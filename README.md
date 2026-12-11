@@ -4,7 +4,7 @@ Rust port of the [PapyriX](https://github.com/bigbag/papyrix-reader) e-paper rea
 Targets: Xteink X4 Pro (ESP32-S3), then Xteink X3/X4 (ESP32-C3). The same application code runs in
 a PC simulator and on the device.
 
-Status: phase 0 of [the plan](docs/PLAN.md) — repository skeleton, tooling and C++ oracles.
+Status: phase 0 of [the plan](docs/PLAN.md) is complete; phase 1 (X4 Pro hardware) is in progress.
 
 ## Tooling
 
