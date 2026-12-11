@@ -6,3 +6,7 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 # 1 ms tick, as in the C++ firmware: panel BUSY polling and button sampling use short delays.
 CONFIG_FREERTOS_HZ=1000
+# SD card: long file names in UTF-8, as SdFat is configured in the C++ firmware.
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_FATFS_MAX_LFN=255
+CONFIG_FATFS_API_ENCODING_UTF_8=y

@@ -2,12 +2,16 @@
 
 use std::time::Duration;
 
+use esp_idf_svc::fs::fatfs::Fatfs;
 use esp_idf_svc::hal::delay::Delay;
 use esp_idf_svc::hal::gpio::{AnyIOPin, PinDriver, Pull};
 use esp_idf_svc::hal::peripherals::Peripherals;
+use esp_idf_svc::hal::sd::mmc::{SdMmcHostConfiguration, SdMmcHostDriver};
+use esp_idf_svc::hal::sd::{SdCardConfiguration, SdCardDriver};
 use esp_idf_svc::hal::spi::config::{Config as SpiConfig, DriverConfig};
 use esp_idf_svc::hal::spi::{SpiBusDriver, SpiDriver};
 use esp_idf_svc::hal::units::Hertz;
+use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::sys;
 use papyrust_epd::SpiPanelBus;
 use papyrust_epd::uc8279_x4pro::{RefreshMode, Uc8279X4Pro};
@@ -41,6 +45,30 @@ fn running_partition() -> String {
     format!("{} @ {:#x}", label.to_string_lossy(), partition.address)
 }
 
+/// Mount point of the SD card; `std::fs` works below it.
+const SD_ROOT: &str = "/sd";
+
+/// Logs the capacity and the first entries of the SD card root.
+fn report_sd() {
+    let (mut total, mut free) = (0u64, 0u64);
+    // SAFETY: the path is a NUL-terminated literal and both outputs are valid for writes.
+    let info = unsafe { sys::esp_vfs_fat_info(c"/sd".as_ptr(), &mut total, &mut free) };
+    log::info!("sd: info={info}, total {} MiB, free {} MiB", total >> 20, free >> 20);
+    match std::fs::read_dir(SD_ROOT) {
+        Ok(entries) => {
+            for entry in entries.flatten().take(20) {
+                let kind = match entry.metadata() {
+                    Ok(meta) if meta.is_dir() => "dir".to_string(),
+                    Ok(meta) => format!("{} B", meta.len()),
+                    Err(error) => format!("metadata error: {error}"),
+                };
+                log::info!("sd: {:?} ({kind})", entry.file_name());
+            }
+        }
+        Err(error) => log::error!("sd: cannot list {SD_ROOT}: {error}"),
+    }
+}
+
 fn main() -> Result<(), sys::EspError> {
     sys::link_patches();
     esp_idf_svc::log::EspLogger::initialize_default();
@@ -69,6 +97,36 @@ fn main() -> Result<(), sys::EspError> {
     let up = PinDriver::input(pins.gpio0, Pull::Up)?;
     let down = PinDriver::input(pins.gpio7, Pull::Up)?;
     let power = PinDriver::input(pins.gpio3, Pull::Up)?;
+
+    // SD card: SDMMC slot 1 in 1-bit mode (CLK 41, CMD 42, D0 40); power rail on GPIO5, active low.
+    let mut sd_power = PinDriver::output(pins.gpio5)?;
+    sd_power.set_high()?;
+    std::thread::sleep(Duration::from_millis(50));
+    sd_power.set_low()?;
+    std::thread::sleep(Duration::from_millis(50));
+    let sd = SdMmcHostDriver::new_1bit(
+        peripherals.sdmmc1,
+        pins.gpio42,
+        pins.gpio41,
+        pins.gpio40,
+        AnyIOPin::none(),
+        AnyIOPin::none(),
+        &SdMmcHostConfiguration::new(),
+    )
+    .and_then(|host| SdCardDriver::new_mmc(host, &SdCardConfiguration::new()))
+    .and_then(|card| Fatfs::new_sdcard(0, card))
+    .and_then(|fatfs| MountedFatfs::mount(fatfs, SD_ROOT, 8));
+    // Keep the mount alive for the whole run.
+    let _sd = match sd {
+        Ok(mounted) => {
+            report_sd();
+            Some(mounted)
+        }
+        Err(error) => {
+            log::error!("sd: mount failed: {error}");
+            None
+        }
+    };
 
     let spi = SpiDriver::new(peripherals.spi2, pins.gpio12, pins.gpio11, AnyIOPin::none(), &DriverConfig::new())?;
     let spi_config = SpiConfig::new().baudrate(Hertz(DISPLAY_SPI_HZ));
