@@ -89,7 +89,13 @@ fn main() -> Result<(), sys::EspError> {
     let (width, height) = BOARD.panel_size();
     log::info!("Papyrust {} on {} ({width}x{height})", env!("CARGO_PKG_VERSION"), BOARD.name());
     log::info!("tag {}", String::from_utf8_lossy(&PAPYRIX_BOARD_TAG));
-    log::info!("running from {}, wake cause {}", running_partition(), power::wake_cause());
+    // SAFETY: plain queries; marking the running image valid has no preconditions.
+    let (reset_reason, marked) = unsafe { (sys::esp_reset_reason(), sys::esp_ota_mark_app_valid_cancel_rollback()) };
+    log::info!(
+        "running from {}, reset reason {reset_reason}, wake cause {}, mark valid {marked}",
+        running_partition(),
+        power::wake_cause()
+    );
 
     // Buttons are active low with pull-ups.
     let up = PinDriver::input(pins.gpio0, Pull::Up)?;
