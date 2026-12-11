@@ -23,6 +23,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "papyrust-fonts"
+version = "0.0.0"
+dependencies = [
+ "papyrust-text",
+]
+
+[[package]]
+name = "papyrust-gfx"
+version = "0.0.0"
+dependencies = [
+ "papyrust-fonts",
+ "papyrust-platform",
+ "papyrust-text",
+]
+
+[[package]]
 name = "papyrust-platform"
 version = "0.0.0"
 
@@ -32,3 +48,7 @@ version = "0.0.0"
 dependencies = [
  "papyrust-platform",
 ]
+
+[[package]]
+name = "papyrust-text"
+version = "0.0.0"

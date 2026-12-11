@@ -1,0 +1,127 @@
+//! UTF-8 decoding and Unicode helpers for text layout.
+//!
+//! Book text is not guaranteed to be valid UTF-8, so decoding works on bytes and replaces broken
+//! sequences the same way as the C++ firmware. Layout parity depends on this.
+
+/// Code point substituted for a broken sequence.
+pub const REPLACEMENT: u32 = 0xFFFD;
+
+/// Length of a UTF-8 sequence from its lead byte; 1 for an invalid lead byte.
+const fn sequence_len(lead: u8) -> usize {
+    if lead < 0x80 {
+        1
+    } else if lead >> 5 == 0x6 {
+        2
+    } else if lead >> 4 == 0xE {
+        3
+    } else if lead >> 3 == 0x1E {
+        4
+    } else {
+        1
+    }
+}
+
+/// Iterator over the code points of a byte string.
+///
+/// A broken sequence (bad continuation byte, overlong form, surrogate, value above U+10FFFF)
+/// yields [`REPLACEMENT`] and consumes one byte. Iteration stops at a NUL byte, as C strings do.
+#[derive(Debug, Clone)]
+pub struct Codepoints<'a> {
+    bytes: &'a [u8],
+}
+
+impl<'a> Codepoints<'a> {
+    pub fn new(bytes: &'a [u8]) -> Self {
+        Self { bytes }
+    }
+
+    /// Bytes not consumed yet.
+    pub fn rest(&self) -> &'a [u8] {
+        self.bytes
+    }
+}
+
+impl Iterator for Codepoints<'_> {
+    type Item = u32;
+
+    fn next(&mut self) -> Option<u32> {
+        let lead = *self.bytes.first()?;
+        if lead == 0 {
+            return None;
+        }
+        let len = sequence_len(lead);
+        if len == 1 {
+            self.bytes = &self.bytes[1..];
+            return Some(if lead < 0x80 { u32::from(lead) } else { REPLACEMENT });
+        }
+
+        let broken = (1..len).any(|i| self.bytes.get(i).is_none_or(|byte| byte & 0xC0 != 0x80));
+        if broken {
+            self.bytes = &self.bytes[1..];
+            return Some(REPLACEMENT);
+        }
+
+        let mut cp = u32::from(lead) & ((1 << (7 - len)) - 1);
+        for byte in &self.bytes[1..len] {
+            cp = (cp << 6) | u32::from(byte & 0x3F);
+        }
+        let overlong = (len == 2 && cp < 0x80) || (len == 3 && cp < 0x800) || (len == 4 && cp < 0x1_0000);
+        if overlong || (0xD800..=0xDFFF).contains(&cp) || cp > 0x10_FFFF {
+            self.bytes = &self.bytes[1..];
+            return Some(REPLACEMENT);
+        }
+
+        self.bytes = &self.bytes[len..];
+        Some(cp)
+    }
+}
+
+/// Combining marks that are drawn over the previous base glyph instead of advancing.
+pub const fn is_combining_mark(cp: u32) -> bool {
+    matches!(cp, 0x0300..=0x036F | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn decode(bytes: &[u8]) -> Vec<u32> {
+        Codepoints::new(bytes).collect()
+    }
+
+    #[test]
+    fn decodes_valid_text_like_std() {
+        let text = "Aя€😀 e\u{301}";
+        assert_eq!(decode(text.as_bytes()), text.chars().map(u32::from).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn broken_sequences_cost_one_byte() {
+        // Truncated two-byte sequence, then a lone continuation byte.
+        assert_eq!(decode(b"a\xC3b"), [0x61, REPLACEMENT, 0x62]);
+        assert_eq!(decode(b"\x80x"), [REPLACEMENT, 0x78]);
+        // Truncated three-byte sequence at the end: the lead and the continuation are replaced.
+        assert_eq!(decode(b"\xE2\x82"), [REPLACEMENT, REPLACEMENT]);
+    }
+
+    #[test]
+    fn rejects_overlong_surrogates_and_out_of_range() {
+        assert_eq!(decode(b"\xC0\x80"), [REPLACEMENT, REPLACEMENT]);
+        assert_eq!(decode(b"\xED\xA0\x80"), [REPLACEMENT, REPLACEMENT, REPLACEMENT]);
+        assert_eq!(decode(b"\xF4\x90\x80\x80"), [REPLACEMENT; 4]);
+    }
+
+    #[test]
+    fn stops_at_nul() {
+        let mut codepoints = Codepoints::new(b"ab\0cd");
+        assert_eq!(codepoints.by_ref().collect::<Vec<_>>(), [0x61, 0x62]);
+        assert_eq!(codepoints.rest(), b"\0cd");
+    }
+
+    #[test]
+    fn combining_ranges() {
+        assert!(is_combining_mark(0x0301));
+        assert!(!is_combining_mark(0x02FF));
+        assert!(is_combining_mark(0xFE2F));
+    }
+}

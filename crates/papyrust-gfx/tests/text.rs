@@ -1,0 +1,122 @@
+//! Compares text rendering with the C++ renderer.
+//!
+//! `tools/oracle/gfx/main.cpp` draws the same samples with `GfxRenderer` and the built-in fonts
+//! and writes the frames to `testdata/golden/gfx` (`just oracle gfx`).
+
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use papyrust_fonts::{Style, builtin};
+use papyrust_gfx::{Orientation, RenderMode, Renderer};
+use papyrust_platform::{Color, Framebuffer};
+
+const FONTS: [(i32, &str); 6] = [
+    (builtin::SMALL, "small"),
+    (builtin::UI, "ui"),
+    (builtin::READER_XSMALL, "reader_xsmall"),
+    (builtin::READER_SMALL, "reader_small"),
+    (builtin::READER_MEDIUM, "reader_medium"),
+    (builtin::READER_LARGE, "reader_large"),
+];
+const STYLES: [Style; 4] = [Style::Regular, Style::Bold, Style::Italic, Style::BoldItalic];
+
+/// Same bytes as `SAMPLES` in the oracle.
+const SAMPLES: [&[u8]; 7] = [
+    b"The quick brown fox jumps over the lazy dog 0123456789",
+    "Съешь же ещё этих мягких французских булок, да выпей чаю.".as_bytes(),
+    "Ünïcödé: ñ ç ø å ß — “quotes” … €".as_bytes(),
+    b"Combining: e\xCC\x81 a\xCC\x8A o\xCC\x88 n\xCC\x83",
+    b"Missing \xE4\xB8\xAD\xE6\x96\x87 and spaces:a\xC2\xA0b\xE2\x80\x82c\xE2\x80\x83d",
+    b"Broken \xC3 utf8 \xE2\x82 end",
+    b"",
+];
+
+fn golden(name: &str) -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/golden/gfx")).join(name)
+}
+
+fn renderer() -> Renderer<'static> {
+    let mut renderer = Renderer::new(Framebuffer::new(800, 480));
+    for (id, family) in builtin::families() {
+        renderer.insert_font(*id, *family);
+    }
+    renderer
+}
+
+/// Reads a binary PBM and returns framebuffer bytes (PBM stores 1 as black, the framebuffer 0).
+fn read_pbm(name: &str) -> Vec<u8> {
+    let data = std::fs::read(golden(name)).expect("golden frame exists");
+    let header = b"P4\n800 480\n";
+    assert!(data.starts_with(header), "{name}: unexpected PBM header");
+    data[header.len()..].iter().map(|byte| !byte).collect()
+}
+
+fn draw_samples(renderer: &mut Renderer, start_x: i32, black: bool) {
+    let mut y = 4;
+    for (font, _) in FONTS {
+        for style in STYLES {
+            for sample in SAMPLES {
+                renderer.draw_text(font, start_x, y, sample, black, style);
+                y += renderer.line_height(font);
+                if y > renderer.screen_height() - 10 {
+                    y = -7;
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn metrics_match_cpp_renderer() {
+    let renderer = renderer();
+    let mut actual = String::new();
+    for (font, name) in FONTS {
+        writeln!(
+            actual,
+            "font {name} line={} ascender={} space={}",
+            renderer.line_height(font),
+            renderer.ascender(font),
+            renderer.space_width(font)
+        )
+        .unwrap();
+        for (style_index, style) in STYLES.into_iter().enumerate() {
+            for (sample_index, sample) in SAMPLES.into_iter().enumerate() {
+                let width = renderer.text_width(font, sample, style);
+                writeln!(actual, "width {name} {style_index} {sample_index} {width}").unwrap();
+            }
+        }
+    }
+    let expected = std::fs::read_to_string(golden("metrics.txt")).expect("golden metrics exist");
+    let mismatch = actual.lines().zip(expected.lines()).find(|(a, e)| a != e);
+    assert_eq!(mismatch, None, "first differing line (rust, c++)");
+    assert_eq!(actual.lines().count(), expected.lines().count());
+}
+
+#[test]
+fn frames_match_cpp_renderer() {
+    let scenarios = [
+        ("portrait", Orientation::Portrait, RenderMode::Bw, 6, true),
+        ("landscape_ccw", Orientation::LandscapeCounterClockwise, RenderMode::Bw, 6, true),
+        ("landscape_cw", Orientation::LandscapeClockwise, RenderMode::Bw, 6, true),
+        ("portrait_inverted", Orientation::PortraitInverted, RenderMode::Bw, 6, true),
+        ("portrait_clipped", Orientation::Portrait, RenderMode::Bw, -37, true),
+        ("portrait_white_on_black", Orientation::Portrait, RenderMode::Bw, 6, false),
+        ("portrait_gray_lsb", Orientation::Portrait, RenderMode::GrayscaleLsb, 6, true),
+        ("portrait_gray_msb", Orientation::Portrait, RenderMode::GrayscaleMsb, 6, true),
+    ];
+    let mut renderer = renderer();
+    for (name, orientation, mode, start_x, black) in scenarios {
+        let dark = !black || mode != RenderMode::Bw;
+        renderer.clear_screen(if dark { Color::Black } else { Color::White });
+        renderer.set_orientation(orientation);
+        renderer.set_render_mode(mode);
+        draw_samples(&mut renderer, start_x, black);
+
+        let expected = read_pbm(&format!("{name}.pbm"));
+        let actual = renderer.framebuffer().as_bytes();
+        let differing = actual.iter().zip(&expected).filter(|(a, e)| a != e).count();
+        let ink = expected.iter().filter(|byte| **byte != if dark { 0x00 } else { 0xFF }).count();
+        assert!(ink > 1000, "{name}: the golden frame is almost empty ({ink} bytes with ink)");
+        assert_eq!(differing, 0, "{name}: {differing} of {} bytes differ from the C++ frame", expected.len());
+    }
+}

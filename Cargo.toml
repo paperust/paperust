@@ -17,7 +17,11 @@ unsafe_code = "forbid"
 all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
+papyrust-epd = { path = "crates/papyrust-epd" }
+papyrust-fonts = { path = "crates/papyrust-fonts" }
+papyrust-gfx = { path = "crates/papyrust-gfx" }
 papyrust-platform = { path = "crates/papyrust-platform" }
+papyrust-text = { path = "crates/papyrust-text" }
 
 [profile.release]
 opt-level = "s"
