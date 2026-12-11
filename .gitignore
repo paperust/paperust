@@ -1,0 +1,9 @@
+/target
+/firmware/*/target
+/firmware/*/.embuild
+/firmware/*/sdkconfig
+/firmware/*/sdkconfig.old
+/out
+/sdcard
+.direnv
+result

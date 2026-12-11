@@ -1,0 +1,7 @@
+# Xteink X4 Pro: ESP32-S3 with 8 MB embedded octal PSRAM, QIO flash.
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_MODE_OCT=y
+CONFIG_SPIRAM_USE_CAPS_ALLOC=y
+# Keep booting if PSRAM does not come up, so the log shows the problem.
+CONFIG_SPIRAM_IGNORE_NOTFOUND=y

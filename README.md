@@ -1,0 +1,66 @@
+# papyrix-rs
+
+Rust port of the [PapyriX](https://github.com/bigbag/papyrix-reader) e-paper reader firmware.
+Targets: Xteink X4 Pro (ESP32-S3), then Xteink X3/X4 (ESP32-C3). The same application code runs in
+a PC simulator and on the device.
+
+Status: phase 0 of [the plan](docs/PLAN.md) — repository skeleton, tooling and C++ oracles.
+
+## Tooling
+
+Nothing is installed system-wide. You need Nix (with flakes) and Docker.
+
+| Task | Where it runs |
+| --- | --- |
+| Host build, tests, simulator | Nix dev shell (`flake.nix`) |
+| Firmware build | Docker, `espressif/idf-rust` pinned by digest in `justfile` |
+| C++ oracles from `papyrix-reader` | Docker, `docker/oracle.Dockerfile` (their CMake files need GNU ld) |
+| Flashing and USB log | Host, `esptool` and `espflash` from the Nix shell |
+
+```sh
+nix develop            # enter the environment
+just check             # fmt, clippy, tests
+just sim x4pro         # simulator (headless for now): writes out/sim/x4pro-test-card.pgm
+just fw x4pro          # firmware image -> out/fw/papyrix-x4pro.bin
+```
+
+## Layout
+
+```text
+crates/papyrix-platform   contracts shared by simulator and firmware: boards, framebuffer, display
+bins/papyrix-sim          PC simulator
+firmware/papyrix-fw       ESP-IDF firmware (separate Cargo workspace, built in Docker)
+tools/oracle              builds and runs the C++ reference tools
+tools/gen_books.py        deterministic reference books -> testdata/books
+tools/otadata.py          builds and decodes the OTA boot-slot selector
+testdata/golden/pages     page layout produced by the C++ firmware code for testdata/books
+docs/                     plan and the firmware update procedure
+```
+
+## C++ oracles
+
+The C++ firmware is the reference for layout and UI. Clone `papyrix-reader` next to this
+repository, or set `PAPYRIX_CPP`.
+
+```sh
+just oracle build                 # reader-test and papyrix-screens
+just oracle screens               # 43 UI scenes x 3 profiles -> out/oracle/screens/<profile>/*.pgm
+just oracle pages path/to/book    # page dump of one book -> out/oracle/pages/
+just oracle golden                # regenerate testdata/golden/pages from testdata/books
+just oracle cpp-tests             # the C++ unit tests
+```
+
+## Running on a device without replacing the C++ firmware
+
+The Rust image keeps the partition table and the board tag of the C++ firmware. During development
+it goes into the spare slot `app1`; the C++ firmware stays in `app0`.
+
+```sh
+just fw x4pro
+just flash-app1 x4pro    # write to 0x650000 and select app1
+just monitor             # USB log
+just boot-app0           # back to the C++ firmware
+just slot                # show which slot boots next
+```
+
+Set `PAPYRIX_PORT=/dev/cu.usbmodem101` if the port is not detected.

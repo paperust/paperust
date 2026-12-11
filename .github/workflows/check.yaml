@@ -1,0 +1,30 @@
+name: Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      - name: Format, lint, test
+        run: nix develop -c just check
+      - name: Reference books are reproducible
+        run: nix develop -c sh -c 'python3 tools/gen_books.py && git diff --exit-code testdata/books'
+
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - name: Build the X4 Pro image in Docker
+        run: nix develop -c just fw x4pro
+      - uses: actions/upload-artifact@v4
+        with:
+          name: papyrix-x4pro
+          path: out/fw/papyrix-x4pro.bin
