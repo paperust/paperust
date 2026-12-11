@@ -1,4 +1,4 @@
-//! Papyrust firmware. Phase 1 bring-up for Xteink X4 Pro: power latch, panel, buttons.
+//! Papyrust firmware. Phase 1 bring-up for Xteink X4 Pro: power latch, SD card, panel, buttons.
 
 mod probe_io;
 
@@ -15,10 +15,13 @@ use esp_idf_svc::hal::spi::{SpiBusDriver, SpiDriver};
 use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::sys;
+use papyrust_app::bringup;
 use papyrust_epd::SpiPanelBus;
 use papyrust_epd::probe::{self, BitBang, X4ProPanel};
 use papyrust_epd::uc8279_x4pro::{RefreshMode, Uc8279X4Pro};
-use papyrust_platform::{Board, Framebuffer, testcard};
+use papyrust_fonts::builtin;
+use papyrust_gfx::Renderer;
+use papyrust_platform::{Board, Framebuffer};
 use probe_io::{GpioProbeIo, ProbePins};
 
 const BOARD: Board = Board::X4Pro;
@@ -160,8 +163,12 @@ fn main() -> Result<(), sys::EspError> {
     );
 
     let mut panel = Uc8279X4Pro::new();
-    let mut frame = Framebuffer::new(width, height);
-    testcard::draw(&mut frame);
+    let mut renderer = Renderer::new(Framebuffer::new(width, height));
+    for (id, family) in builtin::families() {
+        renderer.insert_font(*id, *family);
+    }
+    let footer = format!("firmware {}, {}, {}", env!("CARGO_PKG_VERSION"), BOARD.name(), running_partition());
+    bringup::draw(&mut renderer, std::path::Path::new(SD_ROOT), &footer);
 
     let ok = panel.begin(&mut bus, report.lut_version(), true);
     log::info!("panel begin: {ok}, grayscale {}", panel.supports_grayscale());
@@ -170,7 +177,7 @@ fn main() -> Result<(), sys::EspError> {
         let ok = panel.display(&mut bus, frame.as_bytes(), mode, true);
         log::info!("refresh {name}: ok={ok}, {} ms, bus fault={}", start.elapsed().as_millis(), bus.faulted());
     };
-    show(&frame, RefreshMode::Full, "full");
+    show(renderer.framebuffer(), RefreshMode::Full, "full");
 
     // Up: invert and refresh fast. Down: half refresh. Power: full refresh.
     let mut pressed = [false; 3];
@@ -179,16 +186,16 @@ fn main() -> Result<(), sys::EspError> {
         let now = [up.is_low(), down.is_low(), power.is_low()];
         if now[0] && !pressed[0] {
             log::info!("button up");
-            frame.invert();
-            show(&frame, RefreshMode::Fast, "fast");
+            renderer.framebuffer_mut().invert();
+            show(renderer.framebuffer(), RefreshMode::Fast, "fast");
         }
         if now[1] && !pressed[1] {
             log::info!("button down");
-            show(&frame, RefreshMode::Half, "half");
+            show(renderer.framebuffer(), RefreshMode::Half, "half");
         }
         if now[2] && !pressed[2] {
             log::info!("button power");
-            show(&frame, RefreshMode::Full, "full");
+            show(renderer.framebuffer(), RefreshMode::Full, "full");
         }
         pressed = now;
 

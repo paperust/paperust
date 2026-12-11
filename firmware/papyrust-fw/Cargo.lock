@@ -985,11 +985,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 
 [[package]]
+name = "papyrust-app"
+version = "0.0.0"
+dependencies = [
+ "papyrust-fonts",
+ "papyrust-gfx",
+ "papyrust-platform",
+]
+
+[[package]]
 name = "papyrust-epd"
 version = "0.0.0"
 dependencies = [
  "embedded-hal 1.0.0",
  "log",
+]
+
+[[package]]
+name = "papyrust-fonts"
+version = "0.0.0"
+dependencies = [
+ "papyrust-text",
 ]
 
 [[package]]
@@ -999,12 +1015,28 @@ dependencies = [
  "embuild",
  "esp-idf-svc",
  "log",
+ "papyrust-app",
  "papyrust-epd",
+ "papyrust-fonts",
+ "papyrust-gfx",
  "papyrust-platform",
 ]
 
 [[package]]
+name = "papyrust-gfx"
+version = "0.0.0"
+dependencies = [
+ "papyrust-fonts",
+ "papyrust-platform",
+ "papyrust-text",
+]
+
+[[package]]
 name = "papyrust-platform"
+version = "0.0.0"
+
+[[package]]
+name = "papyrust-text"
 version = "0.0.0"
 
 [[package]]

@@ -20,7 +20,7 @@ Nothing is installed system-wide. You need Nix (with flakes) and Docker.
 ```sh
 nix develop            # enter the environment
 just check             # fmt, clippy, tests
-just sim x4pro         # simulator (headless for now): writes out/sim/x4pro-test-card.pgm
+just sim x4pro --sd DIR   # simulator (headless for now): writes out/sim/x4pro-bringup.pgm
 just fw x4pro          # firmware image -> out/fw/papyrust-x4pro.bin
 ```
 
@@ -28,6 +28,11 @@ just fw x4pro          # firmware image -> out/fw/papyrust-x4pro.bin
 
 ```text
 crates/papyrust-platform   contracts shared by simulator and firmware: boards, framebuffer, display
+crates/papyrust-epd        panel bus, panel probe and the UC8279 X4 Pro driver
+crates/papyrust-text       UTF-8 decoding as in the C++ firmware
+crates/papyrust-fonts      .epdfont format and the built-in fonts (assets/fonts)
+crates/papyrust-gfx        renderer: orientation, text, grayscale planes
+crates/papyrust-app        application logic shared by simulator and firmware
 bins/papyrust-sim          PC simulator
 firmware/papyrust-fw       ESP-IDF firmware (separate Cargo workspace, built in Docker)
 tools/oracle              builds and runs the C++ reference tools
@@ -47,6 +52,8 @@ just oracle build                 # reader-test and papyrix-screens
 just oracle screens               # 43 UI scenes x 3 profiles -> out/oracle/screens/<profile>/*.pgm
 just oracle pages path/to/book    # page dump of one book -> out/oracle/pages/
 just oracle golden                # regenerate testdata/golden/pages from testdata/books
+just oracle epd-trace             # panel driver and probe traces -> testdata/golden/epd
+just oracle gfx                   # built-in fonts -> assets/fonts, reference frames -> testdata/golden/gfx
 just oracle cpp-tests             # the C++ unit tests
 ```
 

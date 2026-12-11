@@ -102,19 +102,43 @@ impl<'f> Renderer<'f> {
         self.framebuffer.clear(color);
     }
 
-    /// Sets a pixel at logical coordinates. Pixels outside the screen are ignored.
-    pub fn draw_pixel(&mut self, x: i32, y: i32, color: Color) {
+    /// Maps logical coordinates to panel coordinates; `None` outside the screen.
+    fn to_panel(&self, x: i32, y: i32) -> Option<(i32, i32)> {
         if x < 0 || y < 0 || x >= self.screen_width() || y >= self.screen_height() {
-            return;
+            return None;
         }
         let (panel_width, panel_height) = (i32::from(self.framebuffer.width()), i32::from(self.framebuffer.height()));
-        let (panel_x, panel_y) = match self.orientation {
+        Some(match self.orientation {
             Orientation::LandscapeCounterClockwise => (x, y),
             Orientation::Portrait => (y, panel_height - 1 - x),
             Orientation::LandscapeClockwise => (panel_width - 1 - x, panel_height - 1 - y),
             Orientation::PortraitInverted => (panel_width - 1 - y, x),
-        };
-        self.framebuffer.set(panel_x, panel_y, color);
+        })
+    }
+
+    /// Sets a pixel at logical coordinates. Pixels outside the screen are ignored.
+    pub fn draw_pixel(&mut self, x: i32, y: i32, color: Color) {
+        if let Some((panel_x, panel_y)) = self.to_panel(x, y) {
+            self.framebuffer.set(panel_x, panel_y, color);
+        }
+    }
+
+    /// Reads a pixel at logical coordinates; `None` outside the screen.
+    pub fn pixel(&self, x: i32, y: i32) -> Option<Color> {
+        let (panel_x, panel_y) = self.to_panel(x, y)?;
+        self.framebuffer.get(panel_x, panel_y)
+    }
+
+    /// Encodes the screen as a binary PGM (P5) image in logical orientation.
+    pub fn to_pgm(&self) -> Vec<u8> {
+        let (width, height) = (self.screen_width(), self.screen_height());
+        let mut out = format!("P5\n{width} {height}\n255\n").into_bytes();
+        for y in 0..height {
+            for x in 0..width {
+                out.push(if self.pixel(x, y) == Some(Color::Black) { 0 } else { 255 });
+            }
+        }
+        out
     }
 
     /// Distance between baselines of a font; 0 for an unknown font.

@@ -15,6 +15,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "papyrust-app"
+version = "0.0.0"
+dependencies = [
+ "papyrust-fonts",
+ "papyrust-gfx",
+ "papyrust-platform",
+]
+
+[[package]]
 name = "papyrust-epd"
 version = "0.0.0"
 dependencies = [
@@ -46,6 +55,9 @@ version = "0.0.0"
 name = "papyrust-sim"
 version = "0.0.0"
 dependencies = [
+ "papyrust-app",
+ "papyrust-fonts",
+ "papyrust-gfx",
  "papyrust-platform",
 ]
 

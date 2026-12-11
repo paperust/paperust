@@ -7,6 +7,9 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+papyrust-app.workspace = true
+papyrust-fonts.workspace = true
+papyrust-gfx.workspace = true
 papyrust-platform.workspace = true
 
 [lints]
