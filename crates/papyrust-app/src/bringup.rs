@@ -82,6 +82,19 @@ pub fn draw(renderer: &mut Renderer, sd_root: &Path, footer: &str) {
     renderer.draw_text(builtin::SMALL, MARGIN, footer_y, footer, true, Style::Regular);
 }
 
+/// Draws a short centred message, for example before the device goes to sleep.
+pub fn draw_message(renderer: &mut Renderer, title: &str, hint: &str) {
+    renderer.clear_screen(Color::White);
+    let center = |renderer: &Renderer, font: i32, text: &str, style: Style| {
+        (renderer.screen_width() - renderer.text_width(font, text, style)) / 2
+    };
+    let y = renderer.screen_height() / 2 - renderer.line_height(builtin::READER_LARGE);
+    let x = center(renderer, builtin::READER_LARGE, title, Style::Bold);
+    renderer.draw_text(builtin::READER_LARGE, x, y, title, true, Style::Bold);
+    let x = center(renderer, builtin::UI, hint, Style::Regular);
+    renderer.draw_text(builtin::UI, x, y + renderer.line_height(builtin::READER_LARGE) + 8, hint, true, Style::Regular);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

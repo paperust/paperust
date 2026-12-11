@@ -1,8 +1,9 @@
 //! Papyrust firmware. Phase 1 bring-up for Xteink X4 Pro: power latch, SD card, panel, buttons.
 
+mod power;
 mod probe_io;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use esp_idf_svc::fs::fatfs::Fatfs;
 use esp_idf_svc::hal::delay::Delay;
@@ -74,6 +75,7 @@ fn report_sd() {
 
 fn main() -> Result<(), sys::EspError> {
     sys::link_patches();
+    let boot = Instant::now();
     esp_idf_svc::log::EspLogger::initialize_default();
 
     let peripherals = Peripherals::take()?;
@@ -82,20 +84,23 @@ fn main() -> Result<(), sys::EspError> {
     // Power latch: GPIO1, active high. Without it the board loses power on battery.
     let mut latch = PinDriver::output(pins.gpio1)?;
     latch.set_high()?;
-    // SAFETY: plain GPIO configuration calls with valid pin numbers.
-    unsafe {
-        sys::gpio_hold_dis(1);
-    }
+    power::release_sleep_holds();
 
     let (width, height) = BOARD.panel_size();
     log::info!("Papyrust {} on {} ({width}x{height})", env!("CARGO_PKG_VERSION"), BOARD.name());
     log::info!("tag {}", String::from_utf8_lossy(&PAPYRIX_BOARD_TAG));
-    log::info!("running from {}", running_partition());
+    log::info!("running from {}, wake cause {}", running_partition(), power::wake_cause());
 
     // Buttons are active low with pull-ups.
     let up = PinDriver::input(pins.gpio0, Pull::Up)?;
     let down = PinDriver::input(pins.gpio7, Pull::Up)?;
     let power = PinDriver::input(pins.gpio3, Pull::Up)?;
+
+    // A short touch of the power button must not wake the device.
+    if power::woke_by_power_button() && !power::wake_press_confirmed(boot, || power.is_low()) {
+        log::info!("power button released too early; sleeping again");
+        power::deep_sleep();
+    }
 
     // SD card: SDMMC slot 1 in 1-bit mode (CLK 41, CMD 42, D0 40); power rail on GPIO5, active low.
     let mut sd_power = PinDriver::output(pins.gpio5)?;
@@ -115,8 +120,7 @@ fn main() -> Result<(), sys::EspError> {
     .and_then(|host| SdCardDriver::new_mmc(host, &SdCardConfiguration::new()))
     .and_then(|card| Fatfs::new_sdcard(0, card))
     .and_then(|fatfs| MountedFatfs::mount(fatfs, SD_ROOT, 8));
-    // Keep the mount alive for the whole run.
-    let _sd = match sd {
+    let mut sd = match sd {
         Ok(mounted) => {
             report_sd();
             Some(mounted)
@@ -172,35 +176,58 @@ fn main() -> Result<(), sys::EspError> {
 
     let ok = panel.begin(&mut bus, report.lut_version(), true);
     log::info!("panel begin: {ok}, grayscale {}", panel.supports_grayscale());
-    let mut show = |frame: &Framebuffer, mode: RefreshMode, name: &str| {
-        let start = std::time::Instant::now();
-        let ok = panel.display(&mut bus, frame.as_bytes(), mode, true);
-        log::info!("refresh {name}: ok={ok}, {} ms, bus fault={}", start.elapsed().as_millis(), bus.faulted());
+    let show = |panel: &mut Uc8279X4Pro, bus: &mut _, frame: &Framebuffer, mode: RefreshMode, name: &str| {
+        let start = Instant::now();
+        let ok = panel.display(bus, frame.as_bytes(), mode, true);
+        log::info!("refresh {name}: ok={ok}, {} ms", start.elapsed().as_millis());
     };
-    show(renderer.framebuffer(), RefreshMode::Full, "full");
+    show(&mut panel, &mut bus, renderer.framebuffer(), RefreshMode::Full, "full");
 
-    // Up: invert and refresh fast. Down: half refresh. Power: full refresh.
+    // Up: invert and refresh fast. Down: half refresh. Power: short press refreshes fully,
+    // holding it sends the device to deep sleep.
     let mut pressed = [false; 3];
+    let mut power_since: Option<Instant> = None;
     let mut ticks = 0u32;
     loop {
         let now = [up.is_low(), down.is_low(), power.is_low()];
         if now[0] && !pressed[0] {
             log::info!("button up");
             renderer.framebuffer_mut().invert();
-            show(renderer.framebuffer(), RefreshMode::Fast, "fast");
+            show(&mut panel, &mut bus, renderer.framebuffer(), RefreshMode::Fast, "fast");
         }
         if now[1] && !pressed[1] {
             log::info!("button down");
-            show(renderer.framebuffer(), RefreshMode::Half, "half");
+            show(&mut panel, &mut bus, renderer.framebuffer(), RefreshMode::Half, "half");
         }
-        if now[2] && !pressed[2] {
-            log::info!("button power");
-            show(renderer.framebuffer(), RefreshMode::Full, "full");
+        match (now[2], power_since) {
+            (true, None) => power_since = Some(Instant::now()),
+            (true, Some(since)) if since.elapsed() >= power::HOLD_TO_TOGGLE => {
+                log::info!("power held: going to sleep");
+                bringup::draw_message(&mut renderer, "Sleeping", "Hold Power to wake");
+                show(&mut panel, &mut bus, renderer.framebuffer(), RefreshMode::Full, "sleep screen");
+                let slept = panel.deep_sleep(&mut bus);
+                log::info!("panel deep sleep: {slept}, bus fault={}", bus.faulted());
+                // Unmount the card before its rail goes off.
+                drop(sd.take());
+                // Wait for the release so the held button does not wake the device at once.
+                while power.is_low() {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                power::deep_sleep();
+            }
+            (false, Some(_)) => {
+                power_since = None;
+                log::info!("button power");
+                bringup::draw(&mut renderer, std::path::Path::new(SD_ROOT), &footer);
+                show(&mut panel, &mut bus, renderer.framebuffer(), RefreshMode::Full, "full");
+            }
+            _ => {}
         }
         pressed = now;
 
         ticks += 1;
-        if ticks % 250 == 0 {
+        if ticks.is_multiple_of(250) {
             // SAFETY: plain queries of allocator statistics.
             let (heap, psram) =
                 unsafe { (sys::esp_get_free_heap_size(), sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM)) };
