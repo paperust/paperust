@@ -3,12 +3,32 @@
 version = 4
 
 [[package]]
-name = "papyrix-platform"
+name = "embedded-hal"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "361a90feb7004eca4019fb28352a9465666b24f840f5c3cddf0ff13920590b89"
+
+[[package]]
+name = "log"
+version = "0.4.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "papyrust-epd"
+version = "0.0.0"
+dependencies = [
+ "embedded-hal",
+ "log",
+]
+
+[[package]]
+name = "papyrust-platform"
 version = "0.0.0"
 
 [[package]]
-name = "papyrix-sim"
+name = "papyrust-sim"
 version = "0.0.0"
 dependencies = [
- "papyrix-platform",
+ "papyrust-platform",
 ]

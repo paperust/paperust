@@ -26,5 +26,5 @@ jobs:
         run: nix develop -c just fw x4pro
       - uses: actions/upload-artifact@v4
         with:
-          name: papyrix-x4pro
-          path: out/fw/papyrix-x4pro.bin
+          name: papyrust-x4pro
+          path: out/fw/papyrust-x4pro.bin

@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use papyrix_platform::{Board, Color, Display, Framebuffer, RefreshMode};
+use papyrust_platform::{Board, Color, Display, Framebuffer, RefreshMode};
 
 /// Display that keeps the last refreshed frame in memory.
 struct HeadlessDisplay {
@@ -82,7 +82,7 @@ fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(args) => args,
         Err(message) => {
-            eprintln!("{message}\nusage: papyrix-sim [--board x4pro|x4|x3] [--out DIR]");
+            eprintln!("{message}\nusage: papyrust-sim [--board x4pro|x4|x3] [--out DIR]");
             return ExitCode::from(2);
         }
     };

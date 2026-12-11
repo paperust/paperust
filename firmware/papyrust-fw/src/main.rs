@@ -5,7 +5,7 @@ use std::time::Duration;
 use esp_idf_svc::hal::gpio::PinDriver;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::sys;
-use papyrix_platform::Board;
+use papyrust_platform::Board;
 
 const BOARD: Board = Board::X4Pro;
 
@@ -37,7 +37,7 @@ fn main() {
     latch.set_high().expect("power latch");
 
     let (width, height) = BOARD.panel_size();
-    log::info!("PapyriX-rs {} on {} ({width}x{height})", env!("CARGO_PKG_VERSION"), BOARD.name());
+    log::info!("Papyrust {} on {} ({width}x{height})", env!("CARGO_PKG_VERSION"), BOARD.name());
     log::info!("tag {}", String::from_utf8_lossy(&PAPYRIX_BOARD_TAG));
     log::info!("running from {}", running_partition());
 

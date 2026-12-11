@@ -1,4 +1,4 @@
-# papyrix-rs
+# Papyrust
 
 Rust port of the [PapyriX](https://github.com/bigbag/papyrix-reader) e-paper reader firmware.
 Targets: Xteink X4 Pro (ESP32-S3), then Xteink X3/X4 (ESP32-C3). The same application code runs in
@@ -21,15 +21,15 @@ Nothing is installed system-wide. You need Nix (with flakes) and Docker.
 nix develop            # enter the environment
 just check             # fmt, clippy, tests
 just sim x4pro         # simulator (headless for now): writes out/sim/x4pro-test-card.pgm
-just fw x4pro          # firmware image -> out/fw/papyrix-x4pro.bin
+just fw x4pro          # firmware image -> out/fw/papyrust-x4pro.bin
 ```
 
 ## Layout
 
 ```text
-crates/papyrix-platform   contracts shared by simulator and firmware: boards, framebuffer, display
-bins/papyrix-sim          PC simulator
-firmware/papyrix-fw       ESP-IDF firmware (separate Cargo workspace, built in Docker)
+crates/papyrust-platform   contracts shared by simulator and firmware: boards, framebuffer, display
+bins/papyrust-sim          PC simulator
+firmware/papyrust-fw       ESP-IDF firmware (separate Cargo workspace, built in Docker)
 tools/oracle              builds and runs the C++ reference tools
 tools/gen_books.py        deterministic reference books -> testdata/books
 tools/otadata.py          builds and decodes the OTA boot-slot selector
@@ -63,4 +63,4 @@ just boot-app0           # back to the C++ firmware
 just slot                # show which slot boots next
 ```
 
-Set `PAPYRIX_PORT=/dev/cu.usbmodem101` if the port is not detected.
+Set `PAPYRUST_PORT=/dev/cu.usbmodem101` if the port is not detected.

@@ -1,5 +1,5 @@
 [package]
-name = "papyrix-fw"
+name = "papyrust-fw"
 description = "PapyriX Rust firmware for ESP-IDF targets"
 version = "0.0.0"
 edition = "2024"
@@ -14,7 +14,7 @@ x4pro = []
 [dependencies]
 esp-idf-svc = "0.54"
 log = "0.4"
-papyrix-platform = { path = "../../crates/papyrix-platform" }
+papyrust-platform = { path = "../../crates/papyrust-platform" }
 
 [build-dependencies]
 embuild = "0.33"
