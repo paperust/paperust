@@ -6,6 +6,7 @@
 pub mod board;
 pub mod display;
 pub mod framebuffer;
+pub mod testcard;
 
 pub use board::Board;
 pub use display::{Display, RefreshMode};

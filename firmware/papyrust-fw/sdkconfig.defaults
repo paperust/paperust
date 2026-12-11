@@ -4,3 +4,5 @@ CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 # Log and console over the built-in USB Serial/JTAG port.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+# 1 ms tick, as in the C++ firmware: panel BUSY polling and button sampling use short delays.
+CONFIG_FREERTOS_HZ=1000

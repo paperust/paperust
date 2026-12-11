@@ -14,6 +14,7 @@ x4pro = []
 [dependencies]
 esp-idf-svc = "0.54"
 log = "0.4"
+papyrust-epd = { path = "../../crates/papyrust-epd" }
 papyrust-platform = { path = "../../crates/papyrust-platform" }
 
 [build-dependencies]

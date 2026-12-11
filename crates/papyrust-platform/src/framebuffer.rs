@@ -52,6 +52,13 @@ impl Framebuffer {
         });
     }
 
+    /// Inverts every pixel.
+    pub fn invert(&mut self) {
+        for byte in &mut self.data {
+            *byte = !*byte;
+        }
+    }
+
     /// Sets a pixel. Coordinates outside the panel are ignored.
     pub fn set(&mut self, x: i32, y: i32, color: Color) {
         let Some((index, mask)) = self.locate(x, y) else { return };

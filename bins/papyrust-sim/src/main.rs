@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use papyrust_platform::{Board, Color, Display, Framebuffer, RefreshMode};
+use papyrust_platform::{Board, Display, Framebuffer, RefreshMode, testcard};
 
 /// Display that keeps the last refreshed frame in memory.
 struct HeadlessDisplay {
@@ -30,29 +30,6 @@ impl Display for HeadlessDisplay {
         self.shown = Some(self.framebuffer.clone());
         self.refreshes += 1;
         Ok(())
-    }
-}
-
-/// Border, diagonals and a checkerboard block: enough to see orientation and bit order.
-fn draw_test_card(fb: &mut Framebuffer) {
-    let (w, h) = (i32::from(fb.width()), i32::from(fb.height()));
-    fb.clear(Color::White);
-    for x in 0..w {
-        fb.set(x, 0, Color::Black);
-        fb.set(x, h - 1, Color::Black);
-        fb.set(x, x * h / w, Color::Black);
-        fb.set(x, h - 1 - x * h / w, Color::Black);
-    }
-    for y in 0..h {
-        fb.set(0, y, Color::Black);
-        fb.set(w - 1, y, Color::Black);
-    }
-    for y in 16..80 {
-        for x in 16..80 {
-            if (x / 8 + y / 8) % 2 == 0 {
-                fb.set(x, y, Color::Black);
-            }
-        }
     }
 }
 
@@ -88,7 +65,7 @@ fn main() -> ExitCode {
     };
 
     let mut display = HeadlessDisplay::new(args.board);
-    draw_test_card(display.framebuffer());
+    testcard::draw(display.framebuffer());
     let Ok(()) = display.refresh(RefreshMode::Full);
 
     let frame = display.shown.as_ref().expect("refresh stores a frame");
