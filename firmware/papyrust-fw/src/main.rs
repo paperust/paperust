@@ -1,5 +1,7 @@
 //! Papyrust firmware. Phase 1 bring-up for Xteink X4 Pro: power latch, panel, buttons.
 
+mod probe_io;
+
 use std::time::Duration;
 
 use esp_idf_svc::fs::fatfs::Fatfs;
@@ -14,8 +16,10 @@ use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::sys;
 use papyrust_epd::SpiPanelBus;
+use papyrust_epd::probe::{self, BitBang, X4ProPanel};
 use papyrust_epd::uc8279_x4pro::{RefreshMode, Uc8279X4Pro};
 use papyrust_platform::{Board, Framebuffer, testcard};
+use probe_io::{GpioProbeIo, ProbePins};
 
 const BOARD: Board = Board::X4Pro;
 
@@ -25,12 +29,8 @@ const BOARD: Board = Board::X4Pro;
 #[unsafe(no_mangle)]
 static PAPYRIX_BOARD_TAG: [u8; 23] = *b"PAPYRIX-BOARD-V1:x4pro;";
 
-/// Panel variant of the development unit: UC8279, LUT version 0x68 (from the C++ firmware log).
-/// The panel probe is not ported yet; do not flash this build to a unit with another panel.
-const PANEL_LUT_VERSION: u8 = 0x68;
-
-/// Display pins of X4 Pro: SCLK 12, MOSI 11, CS 13, DC 18, RST 14, BUSY 6.
-const DISPLAY_PINS: [i32; 6] = [12, 11, 13, 18, 14, 6];
+/// Display pins of X4 Pro. `PinDriver` and `SpiDriver` below take the same pins after the probe.
+const DISPLAY_PINS: ProbePins = ProbePins { sclk: 12, sda: 11, cs: 13, dc: 18, reset: 14, busy: 6 };
 const DISPLAY_SPI_HZ: u32 = 20_000_000;
 
 fn running_partition() -> String {
@@ -82,10 +82,6 @@ fn main() -> Result<(), sys::EspError> {
     // SAFETY: plain GPIO configuration calls with valid pin numbers.
     unsafe {
         sys::gpio_hold_dis(1);
-        // Deep sleep of the C++ firmware leaves the panel pins held.
-        for pin in DISPLAY_PINS {
-            sys::gpio_hold_dis(pin);
-        }
     }
 
     let (width, height) = BOARD.panel_size();
@@ -128,6 +124,28 @@ fn main() -> Result<(), sys::EspError> {
         }
     };
 
+    // Identify the panel before any driver sends commands to it.
+    let report = probe::run(&mut BitBang(GpioProbeIo::new(DISPLAY_PINS)));
+    log::info!(
+        "panel probe: VER1={:02X?} FLG1={:02X} VER2={:02X?} FLG2={:02X} mtp_valid={} -> {:?}, {:?}, LUT={:02X}",
+        report.pass1.ver,
+        report.pass1.flg,
+        report.pass2.ver,
+        report.pass2.flg,
+        report.mtp_valid,
+        report.verdict,
+        report.x4pro_panel(),
+        report.lut_version()
+    );
+    if report.x4pro_panel() != X4ProPanel::Uc8279 {
+        // Only the UC8279 driver is ported. Sending its commands to another controller is unsafe.
+        log::error!("unsupported panel; the display stays off");
+        loop {
+            std::thread::sleep(Duration::from_secs(5));
+            log::error!("unsupported panel: {:?}", report.x4pro_panel());
+        }
+    }
+
     let spi = SpiDriver::new(peripherals.spi2, pins.gpio12, pins.gpio11, AnyIOPin::none(), &DriverConfig::new())?;
     let spi_config = SpiConfig::new().baudrate(Hertz(DISPLAY_SPI_HZ));
     let spi = SpiBusDriver::new(spi, &spi_config)?;
@@ -145,7 +163,7 @@ fn main() -> Result<(), sys::EspError> {
     let mut frame = Framebuffer::new(width, height);
     testcard::draw(&mut frame);
 
-    let ok = panel.begin(&mut bus, PANEL_LUT_VERSION, true);
+    let ok = panel.begin(&mut bus, report.lut_version(), true);
     log::info!("panel begin: {ok}, grayscale {}", panel.supports_grayscale());
     let mut show = |frame: &Framebuffer, mode: RefreshMode, name: &str| {
         let start = std::time::Instant::now();

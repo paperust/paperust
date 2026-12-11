@@ -5,6 +5,7 @@
 //! top of `embedded-hal`.
 
 mod bus;
+pub mod probe;
 pub mod uc8279_x4pro;
 
 pub use bus::{Bus, SpiPanelBus};
