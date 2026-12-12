@@ -162,7 +162,7 @@ const PAGES = 85;
 const SETTINGS = [["Font size", ["Extra small", "Small", "Medium", "Large"], 1], ["Alignment", ["Justified", "Left"], 0],
   ["Line spacing", ["Tight", "Normal", "Wide"], 1], ["First-line indent", ["None", "Small", "Normal", "Large"], 0],
   ["Hyphenation", ["On", "Off"], 0], ["Page margins", ["Narrow", "Normal", "Wide"], 1], ["Text smoothing", ["Off", "On"], 0],
-  ["Reading orientation", ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"], 0]];
+  ["Reading orientation", ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"], 0], ["Language", ["English", "Русский"], 0]];
 const ROOT = [["Фантастика/", "folder"], ["library.zip/", "folder"], ["notes.md", "book"], ["Псионик 2.fb2", "book"], ["broken.fb2.zip", "bad"]];
 const INNER = [["..", "up"], ["Псионик 1.fb2", "book"], ["Псионик 3.fb2.zip", "book"]];
 
@@ -208,7 +208,7 @@ const SCREENS = {
     ["swipeUp", "список на экран вниз", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
     ["swipeLeft", "ничего", null, "—"], ["swipeRight", "ничего", null, "—"], ["powerHold", "сон; проснётся в книге", "sleep", "полная"] ],
     notes: ["Глава без названия показывается как «Section N».", "Пока книга раскладывается, видны только найденные главы."] },
-  settings: { desc: "Восемь настроек, общие для всех книг; ориентация действует только на страницу книги. Первая строка — Back; после изменения — «Apply and return to the book».", rows: [
+  settings: { desc: "Девять настроек, общие для всех книг; ориентация действует только на страницу книги. Первая строка — Back; после изменения — «Apply and return to the book».", rows: [
     ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
     ["power", "на настройке — следующее значение", null, "быстрая"], ["power", "на Back, изменений нет — в меню, выделено Settings", "menu", "средняя"],
     ["power", "на Apply, есть изменения — сохранить и разложить заново", "applying", "быстрая"],
@@ -283,9 +283,9 @@ function openMenu() {
 }
 function leaveSettings() {
   if (!changed()) { S.edited = null; S.sel = 2; return go("menu", "Изменений нет: назад в меню, выделено Settings.", "средняя"); }
-  const layout = S.edited.some((v, i) => v !== S.values[i] && SETTINGS[i][0] !== "Text smoothing");
+  const layout = S.edited.some((v, i) => v !== S.values[i] && !["Text smoothing", "Language"].includes(SETTINGS[i][0]));
   S.values = S.edited; S.edited = null;
-  if (!layout) return go("reader", "Изменено только сглаживание: страницы прежние, та же страница.", "средняя");
+  if (!layout) return go("reader", "Изменён только вид (сглаживание или язык): страницы прежние, та же страница.", "средняя");
   S.complete = false;
   go("applying", "Настройки сохранены. Книга раскладывается заново…", "быстрая");
   setTimeout(() => { if (S.screen === "applying") { go("reader", "Книга разложена заново и открыта на том же месте главы.", "средняя"); render(); } }, 1400);

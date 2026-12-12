@@ -1,0 +1,323 @@
+//! Every text of the interface, in English and in Russian.
+//!
+//! A key names a text; [`Text::get`] gives it in a language. Both languages are written next
+//! to each other, so neither table can miss a key. Texts with a number take it after the text
+//! (`Section 3`).
+
+/// Language of the interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Language {
+    English,
+    Russian,
+}
+
+macro_rules! texts {
+    ($($key:ident => $english:literal, $russian:literal;)*) => {
+        /// A text of the interface.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Text {
+            $($key,)*
+        }
+
+        impl Text {
+            /// Every key, for tests.
+            #[cfg(test)]
+            pub const ALL: &'static [Text] = &[$(Text::$key,)*];
+
+            pub fn get(self, language: Language) -> &'static str {
+                match (self, language) {
+                    $(
+                        (Text::$key, Language::English) => $english,
+                        (Text::$key, Language::Russian) => $russian,
+                    )*
+                }
+            }
+        }
+    };
+}
+
+texts! {
+    // Library.
+    SdCard => "SD card", "Карта памяти";
+    EmptyFolder => "No folders or books here", "Здесь нет папок и книг";
+    // Russian hints are shorter: the library's hint follows the platform's footer on one line.
+    HintOpen => "Up/Down: move, Power: open, hold: sleep", "Power: открыть, удерж.: сон";
+    // Book menu.
+    ContinueReading => "Continue reading", "Продолжить чтение";
+    Library => "Library", "Библиотека";
+    Settings => "Settings", "Настройки";
+    GoToRow => "Go to...", "Перейти...";
+    AddBookmark => "Add bookmark", "Добавить закладку";
+    RemoveBookmark => "Remove bookmark", "Убрать закладку";
+    BookmarksFull => "Bookmarks are full", "Закладки заполнены";
+    Section => "Section", "Раздел";
+    ChaptersStillFound => "(chapters are still being found)", "(главы ещё ищутся)";
+    // Reading settings.
+    ReadingSettings => "Reading settings", "Настройки чтения";
+    Back => "Back", "Назад";
+    ApplyAndReturn => "Apply and return to the book", "Применить и вернуться к книге";
+    HintChange => "Up/Down: move, Power: change, hold: sleep", "Вверх/вниз: выбор, Power: изменить, удерж.: сон";
+    FontSize => "Font size", "Размер шрифта";
+    ExtraSmall => "Extra small", "Очень мелкий";
+    Small => "Small", "Мелкий";
+    Medium => "Medium", "Средний";
+    Large => "Large", "Крупный";
+    Alignment => "Alignment", "Выравнивание";
+    Justified => "Justified", "По ширине";
+    Left => "Left", "По левому краю";
+    LineSpacing => "Line spacing", "Межстрочный интервал";
+    Tight => "Tight", "Плотный";
+    Normal => "Normal", "Обычный";
+    Wide => "Wide", "Широкий";
+    Indent => "First-line indent", "Абзацный отступ";
+    NoIndent => "None", "Нет";
+    SmallIndent => "Small", "Малый";
+    NormalIndent => "Normal", "Обычный";
+    LargeIndent => "Large", "Большой";
+    Hyphenation => "Hyphenation", "Переносы";
+    On => "On", "Вкл.";
+    Off => "Off", "Выкл.";
+    Margins => "Page margins", "Поля страницы";
+    Narrow => "Narrow", "Узкие";
+    NormalMargins => "Normal", "Обычные";
+    WideMargins => "Wide", "Широкие";
+    Smoothing => "Text smoothing", "Сглаживание текста";
+    Orientation => "Reading orientation", "Ориентация";
+    Portrait => "Portrait", "Книжная";
+    LandscapeClockwise => "Landscape CW", "Альбом. по час.";
+    Inverted => "Inverted", "Перевёрнутая";
+    LandscapeCounterClockwise => "Landscape CCW", "Альбом. против час.";
+    LanguageSetting => "Language", "Язык";
+    // A language is named in itself.
+    English => "English", "English";
+    Russian => "Русский", "Русский";
+    // Go to.
+    GoTo => "Go to", "Перейти";
+    HintGo => "Up/Down: move, Power: go, hold: sleep", "Вверх/вниз: выбор, Power: перейти, удерж.: сон";
+    LayingOutToEnd => "Laying out the book to its end", "Книга раскладывается до конца";
+    // The page of a book.
+    ImagePlaceholder => "[Image]", "[Рисунок]";
+    EmptyBook => "the book has no text", "в книге нет текста";
+    CannotReadBook => "cannot read the book", "книга не читается";
+    // Messages.
+    CannotRead => "Cannot read", "Не удалось прочитать";
+    Sleeping => "Sleeping", "Сон";
+    HoldPowerToWake => "Hold Power to wake", "Держите Power, чтобы проснуться";
+    ApplyingSettings => "Applying settings", "Применение настроек";
+    LayingOutAgain => "Laying out the book again", "Книга раскладывается заново";
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_text_has_both_languages() {
+        for text in Text::ALL {
+            for language in [Language::English, Language::Russian] {
+                let value = text.get(language);
+                assert!(!value.is_empty() && value.trim() == value, "{text:?} in {language:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn russian_texts_are_russian() {
+        // Except the names of the buttons and of the languages, every Russian text has
+        // Cyrillic letters.
+        for text in Text::ALL.iter().filter(|text| **text != Text::English) {
+            let russian = text.get(Language::Russian);
+            assert!(
+                russian.chars().any(|c| ('а'..='я').contains(&c.to_lowercase().next().unwrap_or(c)) || c == 'ё'),
+                "{text:?}: {russian}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_interface_fonts_have_every_letter() {
+        use paperust_fonts::{Style, builtin};
+        let family =
+            |id: i32| builtin::families().iter().find(|(font, _)| *font == id).map(|(_, family)| family).unwrap();
+        // Lists use the UI font (titles in bold), footers the small one, message titles the
+        // large reader font in bold; the page placeholder is in the reader fonts.
+        let mut fonts = vec![
+            family(builtin::UI).font(Style::Regular),
+            family(builtin::UI).font(Style::Bold),
+            family(builtin::SMALL).font(Style::Regular),
+        ];
+        fonts.extend(
+            [builtin::READER_XSMALL, builtin::READER_SMALL, builtin::READER_MEDIUM, builtin::READER_LARGE]
+                .map(|id| family(id).font(Style::Regular)),
+        );
+        fonts.push(family(builtin::READER_LARGE).font(Style::Bold));
+        for text in Text::ALL {
+            for language in [Language::English, Language::Russian] {
+                for c in text.get(language).chars().filter(|c| *c != ' ') {
+                    for font in &fonts {
+                        assert!(font.glyph(u32::from(c)).is_some(), "{c:?} of {text:?} is missing");
+                    }
+                }
+            }
+        }
+    }
+
+    /// String literals of the code of a source file: not in comments and not in its tests.
+    fn literals(source: &str) -> Vec<String> {
+        let code = source.replace("\r\n", "\n");
+        let code = code.split("#[cfg(test)]\nmod tests").next().unwrap_or(&code).to_string();
+        let mut literals = Vec::new();
+        let mut chars = code.chars().peekable();
+        while let Some(c) = chars.next() {
+            match c {
+                '/' if chars.peek() == Some(&'/') => {
+                    // A comment to the end of the line.
+                    for c in chars.by_ref() {
+                        if c == '\n' {
+                            break;
+                        }
+                    }
+                }
+                '\'' => {
+                    // A character literal ('"', '\'') or a lifetime: skip what cannot open a
+                    // string.
+                    let mut taken = String::new();
+                    while let Some(&next) = chars.peek() {
+                        if taken.len() > 4 || next == '\n' {
+                            break;
+                        }
+                        chars.next();
+                        taken.push(next);
+                        if next == '\'' && !taken.ends_with("\\'") {
+                            break;
+                        }
+                    }
+                }
+                '"' => {
+                    let mut literal = String::new();
+                    while let Some(c) = chars.next() {
+                        match c {
+                            '\\' => {
+                                chars.next();
+                                literal.push('_');
+                            }
+                            '"' => break,
+                            c => literal.push(c),
+                        }
+                    }
+                    literals.push(literal);
+                }
+                _ => {}
+            }
+        }
+        literals
+    }
+
+    #[test]
+    fn literals_are_found_outside_comments_and_characters() {
+        let source = "let a = \"Hello world\"; // \"comment\"\nlet b = '\"'; let c = '\\''; f::<'static>(\"x\\\"y\");\n#[cfg(test)]\nmod tests { \"test\" }";
+        assert_eq!(literals(source), ["Hello world", "x_y"]);
+    }
+
+    /// Hints fit the footer line, the library's after a platform footer of the firmware's
+    /// length; the English one was too long before this table and is left as it was.
+    #[test]
+    fn hints_fit_the_footer() {
+        use paperust_fonts::{Style, builtin};
+        let mut renderer = paperust_gfx::Renderer::new(paperust_platform::Framebuffer::new(800, 480));
+        for (id, family) in builtin::families() {
+            renderer.insert_font(*id, *family);
+        }
+        let room = renderer.screen_width() - 2 * crate::list::MARGIN;
+        let width = |text: &str| renderer.text_width(builtin::SMALL, text, Style::Regular);
+        for language in [Language::English, Language::Russian] {
+            for hint in [Text::HintOpen, Text::HintChange, Text::HintGo] {
+                assert!(width(hint.get(language)) <= room, "{hint:?} in {language:?}");
+            }
+        }
+        let library = format!("Paperust 0.1.0 X4 Pro    {}", Text::HintOpen.get(Language::Russian));
+        assert!(width(&library) <= room, "{library}");
+    }
+
+    /// The interface writes no text of its own: every string literal with words in it outside
+    /// this table is one of these, which are not interface texts (file names and keys, error
+    /// reasons that carry the system's own text, and diagnostics of the reader's own faults).
+    #[test]
+    fn no_interface_literals_outside_the_table() {
+        const TECHNICAL: &[&str] = &[
+            "__MACOSX",
+            "fingerprint",
+            "complete",
+            "fingerprint={}_complete={}_",
+            "layout_{}",
+            "layout_{}_",
+            "page",
+            "chapter",
+            "permille",
+            "page={}_",
+            "chapter={chapter}_permille={permille}_",
+            "path",
+            "entry",
+            "path={}_entry={}_",
+            ".paperust",
+            // Panics of helpers that only tests use.
+            "no book is open",
+            "the page is stored",
+            "pages.bin",
+            "cache.txt",
+            "position.txt",
+            "sections.txt",
+            "bookmarks.txt",
+            "last-book.txt",
+            "settings.txt",
+            "cache",
+            "images",
+            "tmp",
+            "cache: {error}",
+            "cannot open: {error}",
+            "bookmarks: {error}",
+            "cannot open the archive: {error}",
+            "the reader font is missing",
+            "pagination made no progress",
+            "[Page ",
+        ];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        let mut folders = vec![dir];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    folders.push(path);
+                    continue;
+                }
+                // The table itself, and the stored names of the settings' values.
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if name == "strings.rs" {
+                    continue;
+                }
+                let source = std::fs::read_to_string(&path).unwrap();
+                for literal in literals(&source) {
+                    // Words outside the placeholders of `format!`.
+                    let mut text = String::new();
+                    let mut depth = 0;
+                    for c in literal.chars() {
+                        match c {
+                            '{' => depth += 1,
+                            '}' => depth = (depth - 1).max(0),
+                            c if depth == 0 => text.push(c),
+                            _ => {}
+                        }
+                    }
+                    let words =
+                        text.split(|c: char| !c.is_alphabetic()).filter(|word| word.chars().count() >= 2).count();
+                    let stored_value = name == "settings.rs";
+                    if words > 0 && !TECHNICAL.contains(&literal.as_str()) && !stored_value {
+                        found.push(format!("{name}: {literal:?}"));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "interface texts outside the table: {found:#?}");
+    }
+}

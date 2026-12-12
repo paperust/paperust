@@ -6,29 +6,87 @@ use paperust_fonts::builtin;
 use paperust_gfx::Orientation;
 use paperust_layout::BlockStyle;
 
-/// One setting with a fixed list of values. The first name of each value is what is stored in
-/// the file and shown on screen.
+use crate::strings::{Language, Text};
+
+/// One setting with a fixed list of values. A value is stored in the file under its English
+/// name and shown in the language of the interface.
 struct Choice {
     key: &'static str,
-    label: &'static str,
-    values: &'static [&'static str],
+    label: Text,
+    values: &'static [(&'static str, Text)],
     default: usize,
 }
 
-const CHOICES: [Choice; 8] = [
-    Choice { key: "font_size", label: "Font size", values: &["Extra small", "Small", "Medium", "Large"], default: 1 },
-    Choice { key: "alignment", label: "Alignment", values: &["Justified", "Left"], default: 0 },
-    Choice { key: "line_spacing", label: "Line spacing", values: &["Tight", "Normal", "Wide"], default: 1 },
-    Choice { key: "indent", label: "First-line indent", values: &["None", "Small", "Normal", "Large"], default: 0 },
-    Choice { key: "hyphenation", label: "Hyphenation", values: &["On", "Off"], default: 0 },
-    Choice { key: "margins", label: "Page margins", values: &["Narrow", "Normal", "Wide"], default: 1 },
+const CHOICES: [Choice; 9] = [
+    Choice {
+        key: "font_size",
+        label: Text::FontSize,
+        values: &[
+            ("Extra small", Text::ExtraSmall),
+            ("Small", Text::Small),
+            ("Medium", Text::Medium),
+            ("Large", Text::Large),
+        ],
+        default: 1,
+    },
+    Choice {
+        key: "alignment",
+        label: Text::Alignment,
+        values: &[("Justified", Text::Justified), ("Left", Text::Left)],
+        default: 0,
+    },
+    Choice {
+        key: "line_spacing",
+        label: Text::LineSpacing,
+        values: &[("Tight", Text::Tight), ("Normal", Text::Normal), ("Wide", Text::Wide)],
+        default: 1,
+    },
+    Choice {
+        key: "indent",
+        label: Text::Indent,
+        values: &[
+            ("None", Text::NoIndent),
+            ("Small", Text::SmallIndent),
+            ("Normal", Text::NormalIndent),
+            ("Large", Text::LargeIndent),
+        ],
+        default: 0,
+    },
+    Choice {
+        key: "hyphenation",
+        label: Text::Hyphenation,
+        values: &[("On", Text::On), ("Off", Text::Off)],
+        default: 0,
+    },
+    Choice {
+        key: "margins",
+        label: Text::Margins,
+        values: &[("Narrow", Text::Narrow), ("Normal", Text::NormalMargins), ("Wide", Text::WideMargins)],
+        default: 1,
+    },
     // Off by default, as in the C++ firmware.
-    Choice { key: "text_smoothing", label: "Text smoothing", values: &["Off", "On"], default: 0 },
+    Choice {
+        key: "text_smoothing",
+        label: Text::Smoothing,
+        values: &[("Off", Text::Off), ("On", Text::On)],
+        default: 0,
+    },
     // The values and their order of `Settings::Orientation` in the C++ firmware.
     Choice {
         key: "orientation",
-        label: "Reading orientation",
-        values: &["Portrait", "Landscape CW", "Inverted", "Landscape CCW"],
+        label: Text::Orientation,
+        values: &[
+            ("Portrait", Text::Portrait),
+            ("Landscape CW", Text::LandscapeClockwise),
+            ("Inverted", Text::Inverted),
+            ("Landscape CCW", Text::LandscapeCounterClockwise),
+        ],
+        default: 0,
+    },
+    Choice {
+        key: "language",
+        label: Text::LanguageSetting,
+        values: &[("English", Text::English), ("Russian", Text::Russian)],
         default: 0,
     },
 ];
@@ -41,6 +99,7 @@ const HYPHENATION: usize = 4;
 const MARGINS: usize = 5;
 const TEXT_SMOOTHING: usize = 6;
 const ORIENTATION: usize = 7;
+const LANGUAGE: usize = 8;
 
 /// The chosen value of every setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +125,8 @@ impl Settings {
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
             let found = CHOICES.iter().position(|choice| choice.key == key.trim()).and_then(|index| {
-                let value = CHOICES[index].values.iter().position(|name| name.eq_ignore_ascii_case(value.trim()))?;
+                let value =
+                    CHOICES[index].values.iter().position(|(name, _)| name.eq_ignore_ascii_case(value.trim()))?;
                 Some((index, value))
             });
             if let Some((index, value)) = found {
@@ -80,7 +140,7 @@ impl Settings {
         let content: String = CHOICES
             .iter()
             .zip(self.chosen)
-            .map(|(choice, value)| format!("{}={}\n", choice.key, choice.values[value]))
+            .map(|(choice, value)| format!("{}={}\n", choice.key, choice.values[value].0))
             .collect();
         std::fs::create_dir_all(data_root)?;
         let path = Self::path(data_root);
@@ -97,8 +157,13 @@ impl Settings {
     }
 
     /// Label and current value of a setting, for the settings screen.
-    pub fn row(&self, index: usize) -> (&'static str, &'static str) {
-        (CHOICES[index].label, CHOICES[index].values[self.chosen[index]])
+    pub fn row(&self, index: usize, language: Language) -> (&'static str, &'static str) {
+        (CHOICES[index].label.get(language), CHOICES[index].values[self.chosen[index]].1.get(language))
+    }
+
+    /// Language of the interface.
+    pub fn language(&self) -> Language {
+        [Language::English, Language::Russian][self.chosen[LANGUAGE]]
     }
 
     /// Switches a setting to its next value, wrapping around.
@@ -152,7 +217,7 @@ impl Settings {
         let landscape = |settings: &Settings| settings.chosen[ORIENTATION] % 2 == 1;
         landscape(self) != landscape(other)
             || (0..CHOICES.len()).any(|index| {
-                index != TEXT_SMOOTHING && index != ORIENTATION && self.chosen[index] != other.chosen[index]
+                ![TEXT_SMOOTHING, ORIENTATION, LANGUAGE].contains(&index) && self.chosen[index] != other.chosen[index]
             })
     }
 
@@ -177,6 +242,46 @@ mod tests {
         assert_eq!(settings.side_margin(), 8);
         assert!(!settings.text_smoothing());
         assert_eq!(settings.orientation(), Orientation::Portrait);
+        assert_eq!(settings.language(), Language::English);
+    }
+
+    /// Every label and value fits a row of the settings screen in both languages: the value
+    /// is drawn at the right edge over the label.
+    #[test]
+    fn settings_rows_fit_the_screen() {
+        use paperust_fonts::Style;
+        let mut renderer = paperust_gfx::Renderer::new(paperust_platform::Framebuffer::new(800, 480));
+        for (id, family) in builtin::families() {
+            renderer.insert_font(*id, *family);
+        }
+        // The list's margins and the gap the value keeps from the label.
+        let room = renderer.screen_width() - 2 * crate::list::MARGIN - 8;
+        let width = |text: &str| renderer.text_width(builtin::UI, text, Style::Regular);
+        for language in [Language::English, Language::Russian] {
+            for choice in &CHOICES {
+                for (_, value) in choice.values {
+                    let (label, value) = (choice.label.get(language), value.get(language));
+                    assert!(width(label) + width(value) <= room, "{label} {value}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_language_is_shown_and_stored() {
+        let mut settings = Settings::default();
+        settings.cycle(LANGUAGE);
+        assert_eq!(settings.language(), Language::Russian);
+        assert_eq!(settings.row(LANGUAGE, Language::English), ("Language", "Русский"));
+        assert_eq!(settings.row(FONT_SIZE, Language::Russian), ("Размер шрифта", "Мелкий"));
+        assert!(!settings.changes_layout(&Settings::default()));
+        let dir = std::env::temp_dir().join(format!("paperust-settings-language-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        settings.save(&dir).unwrap();
+        // Stored under the English name.
+        assert!(std::fs::read_to_string(dir.join("settings.txt")).unwrap().contains("language=Russian\n"));
+        assert_eq!(Settings::load(&dir).language(), Language::Russian);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -184,7 +289,7 @@ mod tests {
         let mut settings = Settings::default();
         let mut seen = Vec::new();
         for _ in 0..4 {
-            seen.push((settings.row(ORIENTATION).1, settings.orientation()));
+            seen.push((settings.row(ORIENTATION, Language::English).1, settings.orientation()));
             settings.cycle(ORIENTATION);
         }
         assert_eq!(
@@ -210,7 +315,7 @@ mod tests {
     fn text_smoothing_does_not_change_the_layout() {
         let mut settings = Settings::default();
         settings.cycle(TEXT_SMOOTHING);
-        assert_eq!(settings.row(TEXT_SMOOTHING), ("Text smoothing", "On"));
+        assert_eq!(settings.row(TEXT_SMOOTHING, Language::English), ("Text smoothing", "On"));
         assert!(settings.text_smoothing());
         assert!(!settings.changes_layout(&Settings::default()));
         settings.cycle(MARGINS);
@@ -220,11 +325,11 @@ mod tests {
     #[test]
     fn margins_are_narrow_normal_or_wide() {
         let mut settings = Settings::default();
-        assert_eq!(settings.row(MARGINS), ("Page margins", "Normal"));
+        assert_eq!(settings.row(MARGINS, Language::English), ("Page margins", "Normal"));
         settings.cycle(MARGINS);
-        assert_eq!((settings.row(MARGINS).1, settings.side_margin()), ("Wide", 16));
+        assert_eq!((settings.row(MARGINS, Language::English).1, settings.side_margin()), ("Wide", 16));
         settings.cycle(MARGINS);
-        assert_eq!((settings.row(MARGINS).1, settings.side_margin()), ("Narrow", 4));
+        assert_eq!((settings.row(MARGINS, Language::English).1, settings.side_margin()), ("Narrow", 4));
         let dir = std::env::temp_dir().join(format!("paperust-settings-margins-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         settings.save(&dir).unwrap();
@@ -243,14 +348,14 @@ mod tests {
         settings.cycle(FONT_SIZE);
         settings.cycle(ALIGNMENT);
         settings.cycle(HYPHENATION);
-        assert_eq!(settings.row(FONT_SIZE), ("Font size", "Large"));
+        assert_eq!(settings.row(FONT_SIZE, Language::English), ("Font size", "Large"));
         assert_eq!(settings.font_id(), builtin::READER_LARGE);
         settings.save(&dir).unwrap();
         assert_eq!(Settings::load(&dir), settings);
 
         // The last value wraps to the first.
         settings.cycle(FONT_SIZE);
-        assert_eq!(settings.row(FONT_SIZE).1, "Extra small");
+        assert_eq!(settings.row(FONT_SIZE, Language::English).1, "Extra small");
 
         // Unknown keys and values are ignored, case does not matter.
         std::fs::write(dir.join("settings.txt"), "font_size=MEDIUM\nalignment=diagonal\ncolour=red\nnonsense\n")

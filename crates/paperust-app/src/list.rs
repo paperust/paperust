@@ -4,7 +4,7 @@ use paperust_fonts::{Style, builtin};
 use paperust_gfx::Renderer;
 use paperust_platform::Color;
 
-const MARGIN: i32 = 12;
+pub(crate) const MARGIN: i32 = 12;
 const ROW_PADDING: i32 = 6;
 
 /// One row: a label on the left and an optional note at the right edge.

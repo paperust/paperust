@@ -10,6 +10,7 @@ mod reader;
 mod screens;
 mod settings;
 mod shell;
+mod strings;
 
 use paperust_platform::RefreshMode;
 

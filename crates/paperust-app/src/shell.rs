@@ -25,6 +25,7 @@ use crate::list::{ListState, Row};
 use crate::reader::Reader;
 use crate::screens::draw_message;
 use crate::settings::Settings;
+use crate::strings::Text;
 use crate::{Action, Plane};
 
 /// A half refresh replaces the fast one after this many page turns, to clear ghosting.
@@ -144,24 +145,26 @@ impl Shell {
             _ => Orientation::Portrait,
         };
         renderer.set_orientation(orientation);
+        let language = self.settings.language();
+        let t = |text: Text| text.get(language);
         let drawn = match &mut self.state {
             State::Browser => {
-                self.browser.draw(renderer, &self.footer);
+                self.browser.draw(renderer, &self.footer, language);
                 Ok(())
             }
             State::Reader(reader) => reader.draw(renderer),
             State::BookMenu(reader, list) => {
                 let mut rows = vec![
-                    Row::with_note("Continue reading", format!("{}", reader.page_index() + 1)),
-                    Row::new("Library"),
-                    Row::new("Settings"),
-                    Row::new("Go to..."),
+                    Row::with_note(t(Text::ContinueReading), format!("{}", reader.page_index() + 1)),
+                    Row::new(t(Text::Library)),
+                    Row::new(t(Text::Settings)),
+                    Row::new(t(Text::GoToRow)),
                     Row::new(if reader.bookmark_here().is_some() {
-                        "Remove bookmark"
+                        t(Text::RemoveBookmark)
                     } else if reader.bookmarks_full() {
-                        "Bookmarks are full"
+                        t(Text::BookmarksFull)
                     } else {
-                        "Add bookmark"
+                        t(Text::AddBookmark)
                     }),
                 ];
                 rows.extend(reader.bookmarks().iter().map(|bookmark| {
@@ -170,26 +173,32 @@ impl Shell {
                     Row::with_note(format!("* {}", bookmark.label), page)
                 }));
                 rows.extend(reader.sections().iter().enumerate().map(|(index, section)| {
-                    let title =
-                        if section.title.is_empty() { format!("Section {}", index + 1) } else { section.title.clone() };
+                    let title = if section.title.is_empty() {
+                        format!("{} {}", t(Text::Section), index + 1)
+                    } else {
+                        section.title.clone()
+                    };
                     Row::with_note(title, format!("{}", section.page + 1))
                 }));
                 let footer = if reader.is_complete() {
-                    "Up/Down: move, Power: open, hold: sleep"
+                    t(Text::HintOpen).to_string()
                 } else {
-                    "Up/Down: move, Power: open, hold: sleep    (chapters are still being found)"
+                    format!("{}    {}", t(Text::HintOpen), t(Text::ChaptersStillFound))
                 };
-                list.draw(renderer, &reader.source().name(), &rows, "", footer);
+                list.draw(renderer, &reader.source().name(), &rows, "", &footer);
                 Ok(())
             }
             State::Settings(_, list, edited) => {
                 let changed = *edited != self.settings;
-                let mut rows = vec![Row::new(if changed { "Apply and return to the book" } else { "Back" })];
+                // In the language being chosen, so that the choice shows at once.
+                let language = edited.language();
+                let t = |text: Text| text.get(language);
+                let mut rows = vec![Row::new(t(if changed { Text::ApplyAndReturn } else { Text::Back }))];
                 rows.extend((0..edited.len()).map(|index| {
-                    let (label, value) = edited.row(index);
+                    let (label, value) = edited.row(index, language);
                     Row::with_note(label, value)
                 }));
-                list.draw(renderer, "Reading settings", &rows, "", "Up/Down: move, Power: change, hold: sleep");
+                list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
                 Ok(())
             }
             State::GoTo(reader, list) => {
@@ -199,7 +208,7 @@ impl Shell {
                         Row::with_note(format!("{percent} %"), format!("{}", reader.page_at_percent(percent) + 1))
                     })
                     .collect();
-                list.draw(renderer, "Go to", &rows, "", "Up/Down: move, Power: go, hold: sleep");
+                list.draw(renderer, t(Text::GoTo), &rows, "", t(Text::HintGo));
                 Ok(())
             }
             State::Message | State::Working(_) => Ok(()),
@@ -218,7 +227,7 @@ impl Shell {
     }
 
     fn show_error(&mut self, renderer: &mut Renderer, message: &str) -> Action {
-        draw_message(renderer, "Cannot read", message);
+        draw_message(renderer, Text::CannotRead.get(self.settings.language()), message);
         self.state = State::Message;
         Action::Refresh(RefreshMode::Half)
     }
@@ -274,7 +283,8 @@ impl Shell {
             {
                 reader.save_position();
             }
-            draw_message(renderer, "Sleeping", "Hold Power to wake");
+            let language = self.settings.language();
+            draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
             return Action::Sleep;
         }
         match event {
@@ -550,7 +560,8 @@ impl Shell {
         }
         if selected == MENU_GO_TO {
             if !reader.is_complete() {
-                draw_message(renderer, "Go to", "Laying out the book to its end");
+                let language = self.settings.language();
+                draw_message(renderer, Text::GoTo.get(language), Text::LayingOutToEnd.get(language));
                 self.state = State::Working(Work::LayOut(reader));
                 return Action::Refresh(RefreshMode::Fast);
             }
@@ -613,7 +624,8 @@ impl Shell {
         // A failed write keeps the settings for this session only.
         let _ = self.settings.save(&self.data_root);
         // Finding the place again can take a minute deep in a large book: say so first.
-        draw_message(renderer, "Applying settings", "Laying out the book again");
+        let language = self.settings.language();
+        draw_message(renderer, Text::ApplyingSettings.get(language), Text::LayingOutAgain.get(language));
         self.state = State::Working(Work::Reopen(source));
         Action::Refresh(RefreshMode::Fast)
     }
@@ -843,7 +855,7 @@ mod tests {
         // "Apply" lays the book out again and returns to it.
         assert_eq!(tap_row(&mut shell, &mut renderer, SETTINGS_BACK), Action::Refresh(RefreshMode::Half));
         assert!(!shell.in_book_menu());
-        assert_eq!(shell.settings.row(0).1, "Medium");
+        assert_eq!(shell.settings.row(0, crate::strings::Language::English).1, "Medium");
 
         // Menu again, "Library": back in the browser.
         tap(&mut shell, &mut renderer, width / 2, height / 2);
@@ -901,7 +913,7 @@ mod tests {
         tap_row(&mut shell, &mut renderer, 1);
         assert_eq!(back(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half));
         assert!(!shell.in_book_menu());
-        assert_eq!(shell.settings.row(0).1, "Medium");
+        assert_eq!(shell.settings.row(0, crate::strings::Language::English).1, "Medium");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1645,6 +1657,33 @@ mod tests {
         // Sleep and the wake-up screen are in portrait too.
         shell.handle(&mut renderer, InputEvent::LongPress(POWER));
         assert_eq!(renderer.screen_width(), 480);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn russian_is_chosen_without_a_new_layout() {
+        let root = card("language");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        let english_library = renderer.framebuffer().clone();
+        press(&mut shell, &mut renderer, POWER);
+        let position = shell.reading_position().unwrap();
+        press(&mut shell, &mut renderer, POWER);
+        let english_menu = renderer.framebuffer().clone();
+        press(&mut shell, &mut renderer, Button::Back);
+
+        // Language is the ninth setting; it changes no page.
+        assert_eq!(change_settings(&mut shell, &mut renderer, &[9]), Action::Refresh(RefreshMode::Half));
+        assert!(!shell.in_book_menu());
+        assert_eq!(shell.reading_position().unwrap(), position);
+        assert_eq!(shell.settings.language(), crate::strings::Language::Russian);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(renderer.framebuffer() != &english_menu, "the menu is in Russian");
+        tap_row(&mut shell, &mut renderer, MENU_LIBRARY);
+        assert!(renderer.framebuffer() != &english_library, "the library is in Russian");
+        // The choice is kept.
+        assert_eq!(Shell::new(&root, "test").settings.language(), crate::strings::Language::Russian);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

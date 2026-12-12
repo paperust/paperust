@@ -10,6 +10,7 @@ use paperust_formats::{BookSource, FileKind, Format, ZipArchive, single_book};
 use paperust_gfx::Renderer;
 
 use crate::list::{ListState, Row};
+use crate::strings::{Language, Text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EntryKind {
@@ -245,17 +246,17 @@ impl Browser {
     }
 
     /// The current location relative to the card, for the title.
-    fn title(&self) -> String {
+    fn title(&self, language: Language) -> String {
         let relative = |path: &Path| path.strip_prefix(&self.root).unwrap_or(path).to_string_lossy().into_owned();
         let title = match &self.location {
             Location::Folder(dir) => relative(dir),
             Location::Archive { zip, prefix } => format!("{}/{}", relative(zip), prefix.trim_end_matches('/')),
         };
         let title = title.trim_end_matches('/');
-        if title.is_empty() { "SD card".to_string() } else { title.to_string() }
+        if title.is_empty() { Text::SdCard.get(language).to_string() } else { title.to_string() }
     }
 
-    pub fn draw(&mut self, renderer: &mut Renderer, footer: &str) {
+    pub fn draw(&mut self, renderer: &mut Renderer, footer: &str, language: Language) {
         let rows: Vec<Row> = self
             .entries
             .iter()
@@ -264,9 +265,9 @@ impl Browser {
                 EntryKind::Parent | EntryKind::Book => Row::new(entry.name.clone()),
             })
             .collect();
-        let hint = format!("{footer}    Up/Down: move, Power: open, hold: sleep");
-        let title = self.title();
-        self.list.draw(renderer, &title, &rows, "No folders or books here", &hint);
+        let hint = format!("{footer}    {}", Text::HintOpen.get(language));
+        let title = self.title(language);
+        self.list.draw(renderer, &title, &rows, Text::EmptyFolder.get(language), &hint);
     }
 }
 
@@ -366,7 +367,7 @@ mod tests {
         // Two text files: not a single book, so the archive is a folder.
         assert!(matches!(open(&mut browser, "two.txt.zip"), Opened::Folder));
         assert_eq!(names(&browser), ["..", "first.txt", "second.txt"]);
-        assert_eq!(browser.title(), "Книги/Сборник/two.txt.zip");
+        assert_eq!(browser.title(Language::English), "Книги/Сборник/two.txt.zip");
         assert!(matches!(open(&mut browser, ".."), Opened::Folder));
         assert_eq!(browser.entries[browser.list.selected].name, "two.txt.zip");
 
@@ -376,7 +377,7 @@ mod tests {
         assert!(matches!(open(&mut browser, "Проза"), Opened::Folder));
         assert_eq!(names(&browser), ["..", "Сборник", "reference.txt"]);
         assert!(matches!(open(&mut browser, "Сборник"), Opened::Folder));
-        assert_eq!(browser.title(), "Книги/Сборник/library.zip/Проза/Сборник");
+        assert_eq!(browser.title(Language::English), "Книги/Сборник/library.zip/Проза/Сборник");
         let zip = root.join("Книги/Сборник/library.zip");
         match open(&mut browser, "features.md") {
             Opened::Book(source) => assert_eq!(source, BookSource::zip_entry(&zip, "Проза/Сборник/features.md")),

@@ -19,6 +19,7 @@ use paperust_platform::Color;
 use crate::Plane;
 use crate::library::{BookFiles, Bookmark, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, Position, bookmark_label};
 use crate::settings::Settings;
+use crate::strings::{Language, Text};
 
 /// Margins of the reading area in portrait orientation, as in the C++ firmware: the panel's
 /// viewable inset plus padding, and room for the status bar at the bottom.
@@ -61,6 +62,8 @@ pub struct Reader {
     config: RenderConfig,
     /// Left and right margin of the page, from the settings.
     margin_side: i32,
+    /// Language of the texts the reader draws or reports.
+    language: Language,
     files: BookFiles,
     store: PageStore,
     /// `None` once the whole book is laid out, or before the parser is needed.
@@ -130,6 +133,7 @@ impl Reader {
             source: source.clone(),
             config,
             margin_side: settings.side_margin(),
+            language: settings.language(),
             files,
             store,
             parser: None,
@@ -151,7 +155,7 @@ impl Reader {
         }
         reader.extend_to_lookahead()?;
         if reader.store.is_empty() {
-            return Err("the book has no text".to_string());
+            return Err(Text::EmptyBook.get(settings.language()).to_string());
         }
         reader.current = reader.current.min(reader.store.len() - 1);
         Ok(reader)
@@ -226,7 +230,7 @@ impl Reader {
             self.store.sync().map_err(|error| format!("cache: {error}"))?;
         }
         if !parsed {
-            return Err("cannot read the book".to_string());
+            return Err(Text::CannotReadBook.get(self.language).to_string());
         }
         // Chapters found so far; the parser counts pages from the start of the book. It reports
         // them from the first one on, with titles that can still be growing.
@@ -621,7 +625,7 @@ impl Reader {
                         Some(mut bitmap) => renderer.draw_bitmap(&mut bitmap, x, y, width, height),
                         None => {
                             // The picture's file is gone (a cleaned card): a placeholder keeps its place.
-                            let text = "[Image]";
+                            let text = Text::ImagePlaceholder.get(self.language);
                             let text_width = renderer.text_width(self.config.font_id, text, Style::Regular);
                             let text_x = (x + (width - text_width) / 2).max(x);
                             renderer.draw_text(self.config.font_id, text_x, y + height / 2, text, true, Style::Regular);
