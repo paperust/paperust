@@ -1,0 +1,162 @@
+//! Reading settings, shared by all books and kept in `/.paperust/settings.txt`.
+
+use std::path::{Path, PathBuf};
+
+use paperust_fonts::builtin;
+use paperust_layout::BlockStyle;
+
+/// One setting with a fixed list of values. The first name of each value is what is stored in
+/// the file and shown on screen.
+struct Choice {
+    key: &'static str,
+    label: &'static str,
+    values: &'static [&'static str],
+    default: usize,
+}
+
+const CHOICES: [Choice; 5] = [
+    Choice { key: "font_size", label: "Font size", values: &["Extra small", "Small", "Medium", "Large"], default: 1 },
+    Choice { key: "alignment", label: "Alignment", values: &["Justified", "Left"], default: 0 },
+    Choice { key: "line_spacing", label: "Line spacing", values: &["Tight", "Normal", "Wide"], default: 1 },
+    Choice { key: "indent", label: "First-line indent", values: &["None", "Small", "Normal", "Large"], default: 0 },
+    Choice { key: "hyphenation", label: "Hyphenation", values: &["On", "Off"], default: 0 },
+];
+
+const FONT_SIZE: usize = 0;
+const ALIGNMENT: usize = 1;
+const LINE_SPACING: usize = 2;
+const INDENT: usize = 3;
+const HYPHENATION: usize = 4;
+
+/// The chosen value of every setting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    chosen: [usize; CHOICES.len()],
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self { chosen: CHOICES.each_ref().map(|choice| choice.default) }
+    }
+}
+
+impl Settings {
+    fn path(data_root: &Path) -> PathBuf {
+        data_root.join("settings.txt")
+    }
+
+    /// Reads the settings; anything missing or unknown keeps its default.
+    pub fn load(data_root: &Path) -> Self {
+        let mut settings = Self::default();
+        let text = std::fs::read_to_string(Self::path(data_root)).unwrap_or_default();
+        for line in text.lines() {
+            let Some((key, value)) = line.split_once('=') else { continue };
+            let found = CHOICES.iter().position(|choice| choice.key == key.trim()).and_then(|index| {
+                let value = CHOICES[index].values.iter().position(|name| name.eq_ignore_ascii_case(value.trim()))?;
+                Some((index, value))
+            });
+            if let Some((index, value)) = found {
+                settings.chosen[index] = value;
+            }
+        }
+        settings
+    }
+
+    pub fn save(&self, data_root: &Path) -> std::io::Result<()> {
+        let content: String = CHOICES
+            .iter()
+            .zip(self.chosen)
+            .map(|(choice, value)| format!("{}={}\n", choice.key, choice.values[value]))
+            .collect();
+        std::fs::create_dir_all(data_root)?;
+        let path = Self::path(data_root);
+        let temporary = path.with_extension("tmp");
+        std::fs::write(&temporary, content)?;
+        // FAT cannot rename over an existing file.
+        let _ = std::fs::remove_file(&path);
+        std::fs::rename(&temporary, &path)
+    }
+
+    /// Number of settings.
+    pub fn len(&self) -> usize {
+        CHOICES.len()
+    }
+
+    /// Label and current value of a setting, for the settings screen.
+    pub fn row(&self, index: usize) -> (&'static str, &'static str) {
+        (CHOICES[index].label, CHOICES[index].values[self.chosen[index]])
+    }
+
+    /// Switches a setting to its next value, wrapping around.
+    pub fn cycle(&mut self, index: usize) {
+        self.chosen[index] = (self.chosen[index] + 1) % CHOICES[index].values.len();
+    }
+
+    /// Identifier of the reader font.
+    pub fn font_id(&self) -> i32 {
+        [builtin::READER_XSMALL, builtin::READER_SMALL, builtin::READER_MEDIUM, builtin::READER_LARGE]
+            [self.chosen[FONT_SIZE]]
+    }
+
+    pub fn alignment(&self) -> BlockStyle {
+        [BlockStyle::Justified, BlockStyle::Left][self.chosen[ALIGNMENT]]
+    }
+
+    /// Factor applied to the font's line height.
+    pub fn line_compression(&self) -> f32 {
+        [0.9, 1.0, 1.15][self.chosen[LINE_SPACING]]
+    }
+
+    /// Indent level of the layout: 0 none to 3 large.
+    pub fn indent_level(&self) -> u8 {
+        self.chosen[INDENT] as u8
+    }
+
+    pub fn hyphenation(&self) -> bool {
+        self.chosen[HYPHENATION] == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_match_the_first_release() {
+        let settings = Settings::default();
+        assert_eq!(settings.font_id(), builtin::READER_SMALL);
+        assert_eq!(settings.alignment(), BlockStyle::Justified);
+        assert_eq!(settings.line_compression(), 1.0);
+        assert_eq!(settings.indent_level(), 0);
+        assert!(settings.hyphenation());
+    }
+
+    #[test]
+    fn values_cycle_and_survive_a_round_trip() {
+        let dir = std::env::temp_dir().join(format!("paperust-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(Settings::load(&dir), Settings::default(), "no file gives the defaults");
+
+        let mut settings = Settings::default();
+        settings.cycle(FONT_SIZE);
+        settings.cycle(FONT_SIZE);
+        settings.cycle(ALIGNMENT);
+        settings.cycle(HYPHENATION);
+        assert_eq!(settings.row(FONT_SIZE), ("Font size", "Large"));
+        assert_eq!(settings.font_id(), builtin::READER_LARGE);
+        settings.save(&dir).unwrap();
+        assert_eq!(Settings::load(&dir), settings);
+
+        // The last value wraps to the first.
+        settings.cycle(FONT_SIZE);
+        assert_eq!(settings.row(FONT_SIZE).1, "Extra small");
+
+        // Unknown keys and values are ignored, case does not matter.
+        std::fs::write(dir.join("settings.txt"), "font_size=MEDIUM\nalignment=diagonal\ncolour=red\nnonsense\n")
+            .unwrap();
+        let loaded = Settings::load(&dir);
+        assert_eq!(loaded.font_id(), builtin::READER_MEDIUM);
+        assert_eq!(loaded.alignment(), BlockStyle::Justified);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
