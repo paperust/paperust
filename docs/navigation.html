@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paperust: экраны и навигация</title>
+<style>
+  :root {
+    --bg: #f4f2ec; --panel: #fffdf8; --ink: #1d1c1a; --muted: #6b675f; --line: #d9d4c8;
+    --accent: #1f5f8b; --accent-soft: #dcebf5; --paper: #e8e6e0; --hit: rgba(31,95,139,.16);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #17181a; --panel: #202225; --ink: #ecebe7; --muted: #9a978f; --line: #383b40;
+      --accent: #7db9e0; --accent-soft: #23384a; --paper: #d9d6cd; --hit: rgba(31,95,139,.28); }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 18px 24px 8px; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0; color: var(--muted); max-width: 70ch; }
+  main { display: grid; grid-template-columns: 250px minmax(300px, 380px) 1fr; gap: 16px; padding: 12px 24px 32px; align-items: start; }
+  @media (max-width: 1050px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
+  h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .tree { list-style: none; margin: 0; padding: 0; }
+  .tree ul { list-style: none; margin: 0 0 0 9px; padding-left: 16px; border-left: 1px solid var(--line); }
+  .tree button { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 6px; padding: 4px 8px; }
+  .tree button:hover { background: var(--accent-soft); }
+  .tree button.current { background: var(--accent); color: #fff; }
+  .devwrap { padding: 0 62px; }
+  .device { width: 260px; margin: 0 auto; background: #2a2b2e; border-radius: 22px; padding: 14px 14px 10px; position: relative; }
+  .screen { position: relative; height: 400px; background: var(--paper); color: #1b1b1b; border-radius: 4px; overflow: hidden;
+    font: 11px/1.35 system-ui, sans-serif; user-select: none; }
+  .screen .title { font-weight: 700; padding: 6px 0 3px; border-bottom: 1px solid #1b1b1b; margin: 0 8px 3px; }
+  .screen .row { display: flex; justify-content: space-between; gap: 8px; padding: 3px 8px; cursor: pointer; }
+  .screen .row:hover { outline: 1px dashed #555; outline-offset: -1px; }
+  .screen .row.sel { background: #1b1b1b; color: var(--paper); }
+  .screen .foot { position: absolute; left: 8px; right: 8px; bottom: 5px; font-size: 9px; display: flex; justify-content: space-between; }
+  .screen .text { padding: 8px; }
+  .screen .msg { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 4px; }
+  .screen .msg b { font-size: 16px; }
+  .zones { position: absolute; inset: 0; display: grid; grid-template-columns: 1fr 1fr 1fr; }
+  .zones button { border: 0; background: transparent; border-left: 1px dashed transparent; font-size: 10px; color: transparent; }
+  .show-zones .zones button { background: var(--hit); border-left-color: #55718a; color: #12344d; }
+  .zones button:first-child { border-left: 0; }
+  .zones button:hover { background: rgba(31,95,139,.3); color: #12344d; }
+  .homekey { display: block; margin: 8px auto 0; width: 22px; height: 22px; border-radius: 50%; padding: 0; border: 1px solid #777; background: #3a3b3f; color: #bbb; font-size: 9px; line-height: 1; }
+  /* As on the device: Previous Page on the left edge, Power above Next Page on the right edge. */
+  .side { position: absolute; right: -62px; top: 78px; display: grid; gap: 22px; width: 56px; }
+  .side.left { right: auto; left: -62px; top: 128px; }
+  .side small { display: block; font-size: 9px; color: var(--muted); line-height: 1.1; }
+  .device::before, .device::after { content: ""; position: absolute; width: 4px; border-radius: 2px; background: #55575c; }
+  .device::before { left: -4px; top: 132px; height: 34px; }
+  .device::after { right: -4px; top: 82px; height: 34px; box-shadow: 0 56px 0 #55575c; }
+  .side button, .pad button, .tools button { border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 8px; font-size: 12px; }
+  .side button:hover, .pad button:hover, .homekey:hover { border-color: var(--accent); }
+  .pad { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; justify-content: center; }
+  .pad .grp { width: 100%; text-align: center; color: var(--muted); font-size: 11px; margin-top: 4px; }
+  .said { margin-top: 12px; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 6px 6px 0; min-height: 3em; }
+  .said.none { border-left-color: var(--muted); }
+  .trail { margin: 10px 0 0; color: var(--muted); font-size: 12px; word-break: break-word; }
+  .tools { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin-top: 10px; font-size: 13px; }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  tr.go { cursor: pointer; }
+  tr.go:hover td { background: var(--accent-soft); }
+  kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; padding: 1px 5px; background: var(--bg); white-space: nowrap; }
+  .to { color: var(--accent); font-weight: 600; white-space: nowrap; }
+  .stay { color: var(--muted); }
+  .rf { font-size: 12px; color: var(--muted); }
+  .filters { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+  .filters button { border: 1px solid var(--line); background: none; border-radius: 999px; padding: 2px 12px; font-size: 13px; }
+  .filters button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .desc { margin: 0 0 12px; }
+  .notes { margin: 12px 0 0; padding-left: 18px; color: var(--muted); font-size: 13px; }
+  details { margin-top: 14px; }
+  summary { cursor: pointer; color: var(--accent); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Paperust: экраны и навигация</h1>
+  <p>Нажимайте кнопки и касайтесь экрана макета — он ведёт себя как прошивка на Xteink X4 Pro. Справа — все переходы с текущего экрана; строку таблицы тоже можно нажать. С клавиатуры: стрелки ↑↓ — Up/Down (с Shift — удержание), Enter — Power, Esc — Back, ←→ — свайпы, S — сон.</p>
+</header>
+<main>
+  <section>
+    <h2>Дерево экранов</h2>
+    <ul class="tree" id="tree"></ul>
+    <details>
+      <summary>Обозначения ввода</summary>
+      <ul class="notes">
+        <li><kbd>Up</kbd> <kbd>Down</kbd> <kbd>Power</kbd> — короткое нажатие (до 0,4 с)</li>
+        <li><kbd>Up⏵</kbd> <kbd>Down⏵</kbd> <kbd>Power⏵</kbd> — удержание от 0,4 с</li>
+        <li><kbd>Back</kbd> — сенсорная клавиша Home по центру под экраном</li>
+        <li>Расположение по руководству Xteink: Up (Previous Page) — на левой грани; Power — на правой грани сверху, Down (Next Page) — под ней</li>
+        <li><kbd>Tap</kbd> — касание; <kbd>Swipe</kbd> — быстрый прямой сдвиг от 40 точек</li>
+        <li>Перерисовка: полная (мигание), средняя (чистит следы), быстрая</li>
+        <li>Нажатия кнопок во время перерисовки ждут в очереди; касания отбрасываются</li>
+      </ul>
+    </details>
+  </section>
+
+  <section>
+    <h2>Устройство</h2>
+    <div class="devwrap">
+      <div class="device">
+        <div class="screen" id="screen"></div>
+        <button class="homekey" data-in="back" title="Сенсорная клавиша Home: действует как Back" aria-label="Back">⌂</button>
+        <div class="side left">
+          <button data-in="up" title="Левая грань: Previous Page">Up<small>назад</small></button>
+        </div>
+        <div class="side">
+          <button data-in="power" title="Правая грань, верхняя кнопка">Power</button>
+          <button data-in="down" title="Правая грань, нижняя кнопка: Next Page">Down<small>вперёд</small></button>
+        </div>
+      </div>
+    </div>
+    <div class="pad">
+      <span class="grp">удержание</span>
+      <button data-in="upHold">Up⏵</button><button data-in="downHold">Down⏵</button><button data-in="powerHold">Power⏵</button>
+      <span class="grp">свайпы</span>
+      <button data-in="swipeLeft">←</button><button data-in="swipeRight">→</button><button data-in="swipeUp">↑</button><button data-in="swipeDown">↓</button>
+    </div>
+    <div class="said none" id="said"></div>
+    <div class="tools">
+      <label><input type="checkbox" id="zones"> показать зоны касания</label>
+      <label><input type="checkbox" id="lastbook"> есть последняя книга</label>
+      <button id="reset">Сначала</button>
+    </div>
+    <p class="trail" id="trail"></p>
+  </section>
+
+  <section>
+    <h2 id="tname">Экран</h2>
+    <p class="desc" id="tdesc"></p>
+    <div class="filters" id="filters">
+      <button data-f="all" class="on">Всё</button><button data-f="btn">Кнопки</button><button data-f="touch">Сенсор</button>
+    </div>
+    <div class="tablewrap">
+      <table>
+        <thead><tr><th>Ввод</th><th>Что происходит</th><th>Куда</th><th>Перерисовка</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <ul class="notes" id="notes"></ul>
+  </section>
+</main>
+
+<script>
+"use strict";
+const NAMES = { sleep: "Сон", library: "Библиотека", folder: "Папка / архив", reader: "Книга", menu: "Меню книги",
+  settings: "Настройки чтения", applying: "Применение настроек", error: "Ошибка" };
+const TREE = [["sleep", [["library", [["folder", []], ["reader", [["menu", [["settings", [["applying", []]]]]]]]]]]], ["error", []]];
+const KEYS = { up: "Up", down: "Down", power: "Power", upHold: "Up⏵", downHold: "Down⏵", powerHold: "Power⏵", back: "Back",
+  tap: "Tap", swipeLeft: "Swipe ←", swipeRight: "Swipe →", swipeUp: "Swipe ↑", swipeDown: "Swipe ↓" };
+const TOUCH = new Set(["back", "tap", "swipeLeft", "swipeRight", "swipeUp", "swipeDown"]);
+const CHAPTERS = [["Глава 1. Артефакт", 0], ["Глава 2. Условия", 20], ["Глава 3. Свои и не свои", 40], ["Глава 4. Итоги", 63]];
+const PAGES = 85;
+const SETTINGS = [["Font size", ["Extra small", "Small", "Medium", "Large"], 1], ["Alignment", ["Justified", "Left"], 0],
+  ["Line spacing", ["Tight", "Normal", "Wide"], 1], ["First-line indent", ["None", "Small", "Normal", "Large"], 0],
+  ["Hyphenation", ["On", "Off"], 0]];
+const ROOT = [["Фантастика/", "folder"], ["library.zip/", "folder"], ["notes.md", "book"], ["Псионик 2.fb2", "book"], ["broken.fb2.zip", "bad"]];
+const INNER = [["..", "up"], ["Псионик 1.fb2", "book"], ["Псионик 3.fb2.zip", "book"]];
+
+// Reference: every transition of every screen: [input, effect, target or null, refresh, condition].
+const SCREENS = {
+  sleep: { desc: "Глубокий сон. Экран показывает «Sleeping», питание панели и карты отключено.", rows: [
+    ["powerHold", "запуск: последняя книга на сохранённой странице", "reader", "полная", "если есть последняя книга и она открывается"],
+    ["powerHold", "запуск: список файлов в корне карты", "library", "полная", "если последней книги нет"],
+    ["power", "нажатие короче 0,4 с — устройство остаётся спать", null, "—"] ],
+    notes: ["Последней книга становится при открытии и перестаёт ею быть при выходе через Library.", "После потери питания запуск такой же: книга и страница сохранены."] },
+  library: { desc: "Корень карты памяти: папки, архивы и книги. Заголовок «SD card».", rows: [
+    ["up", "выделение на строку выше, по кругу", null, "быстрая"], ["down", "выделение на строку ниже, по кругу", null, "быстрая"],
+    ["power", "на папке или архиве .zip — войти", "folder", "быстрая"], ["power", "на книге — открыть; книга запоминается как последняя", "reader", "средняя"],
+    ["power", "книга не открылась", "error", "средняя"], ["back", "в корне — ничего", null, "—"],
+    ["tap", "по строке — то же, что Power на ней", "reader", "как у Power"], ["tap", "мимо строк — ничего", null, "—"],
+    ["swipeUp", "список на экран вниз; в конце ничего", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
+    ["swipeLeft", "ничего", null, "—"], ["swipeRight", "ничего", null, "—"], ["upHold", "ничего сверх обычного шага", null, "—"], ["downHold", "ничего сверх обычного шага", null, "—"],
+    ["powerHold", "сон", "sleep", "полная"] ],
+    notes: ["*.fb2.zip, *.md.zip, *.txt.zip и .fbz открываются как книга, если внутри ровно один файл этого формата; иначе как папка.", "Скрытые файлы и неподдерживаемые форматы не показываются."] },
+  folder: { desc: "Папка или архив, открытый как папка. Первая строка — «..». Вложенность любая.", rows: [
+    ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
+    ["power", "на «..» — уровень выше; выделено место, откуда пришли", "library", "быстрая"], ["power", "на папке — войти глубже", "folder", "быстрая"],
+    ["power", "на книге — открыть", "reader", "средняя"], ["back", "уровень выше", "library", "быстрая"],
+    ["tap", "по строке — то же, что Power на ней", "reader", "как у Power"],
+    ["swipeUp", "список на экран вниз", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
+    ["swipeLeft", "ничего", null, "—"], ["swipeRight", "ничего", null, "—"], ["powerHold", "сон", "sleep", "полная"] ],
+    notes: ["Внутри архива видны только книги и папки с ними.", "Папка между запусками не запоминается: после сна без открытой книги показывается корень."] },
+  reader: { desc: "Страница книги. Внизу «страница / всего» и имя файла.", rows: [
+    ["down", "следующая страница; на последней ничего", null, "быстрая, каждая 10-я средняя"], ["up", "предыдущая страница; на первой ничего", null, "быстрая, каждая 10-я средняя"],
+    ["downHold", "начало следующей главы", null, "средняя"], ["upHold", "начало текущей главы; если уже на нём — предыдущей", null, "средняя"],
+    ["power", "меню книги, открытое на текущей главе", "menu", "средняя"], ["back", "меню книги", "menu", "средняя"],
+    ["tap", "левая треть — страница назад", null, "быстрая"], ["tap", "правая треть — страница вперёд", null, "быстрая"], ["tap", "середина — меню книги", "menu", "средняя"],
+    ["swipeLeft", "следующая страница", null, "быстрая"], ["swipeRight", "предыдущая страница", null, "быстрая"],
+    ["swipeUp", "ничего", null, "—"], ["swipeDown", "ничего", null, "—"], ["powerHold", "позиция сохраняется, сон", "sleep", "полная"] ],
+    notes: ["Позиция сохраняется при каждом перелистывании.", "Если следующая глава ещё не разложена, вёрстка продолжается до 60 страниц вперёд; не нашлась — страница не меняется.", "В книге без глав удержание Up/Down ничего не делает."] },
+  menu: { desc: "Continue reading, Library, Settings и оглавление с номерами страниц. Открывается на текущей главе, поставленной в середину экрана.", rows: [
+    ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
+    ["power", "на Continue reading — та же страница", "reader", "средняя"], ["power", "на Library — книга больше не «последняя»", "library", "средняя"],
+    ["power", "на Settings", "settings", "средняя"], ["power", "на главе — её первая страница", "reader", "средняя"],
+    ["back", "вернуться на страницу", "reader", "средняя"], ["tap", "по строке — то же, что Power на ней", "reader", "средняя"], ["tap", "мимо строк — ничего", null, "—"],
+    ["swipeUp", "список на экран вниз", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
+    ["swipeLeft", "ничего", null, "—"], ["swipeRight", "ничего", null, "—"], ["powerHold", "сон; проснётся в книге", "sleep", "полная"] ],
+    notes: ["Глава без названия показывается как «Section N».", "Пока книга раскладывается, видны только найденные главы."] },
+  settings: { desc: "Пять настроек вёрстки, общие для всех книг. Первая строка — Back; после изменения — «Apply and return to the book».", rows: [
+    ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
+    ["power", "на настройке — следующее значение", null, "быстрая"], ["power", "на Back, изменений нет — в меню, выделено Settings", "menu", "средняя"],
+    ["power", "на Apply, есть изменения — сохранить и разложить заново", "applying", "быстрая"],
+    ["back", "то же, что Power на первой строке", "menu", "средняя"], ["tap", "по строке — то же, что Power на ней", null, "быстрая"],
+    ["swipeUp", "ничего: все строки помещаются", null, "—"], ["swipeDown", "ничего", null, "—"],
+    ["powerHold", "сон; неприменённые изменения теряются", "sleep", "полная"] ],
+    notes: ["Значение, возвращённое к исходному, изменением не считается."] },
+  applying: { desc: "Сообщение «Applying settings». Книга раскладывается заново и открывается на том же месте главы; в большой книге до минуты.", rows: [
+    ["power", "ввод не обрабатывается; нажатия кнопок ждут в очереди", null, "—"], ["tap", "касания отбрасываются", null, "—"] ],
+    notes: ["Исход: книга (средняя перерисовка) или ошибка.", "Место находится по главе и доле её длины, а не по номеру страницы."] },
+  error: { desc: "Сообщение «Cannot read» и причина. Появляется, когда книга или архив не открываются.", rows: [
+    ["up", "в библиотеку", "library", "средняя"], ["down", "в библиотеку", "library", "средняя"], ["power", "в библиотеку", "library", "средняя"],
+    ["back", "в библиотеку", "library", "средняя"], ["tap", "в библиотеку", "library", "средняя"], ["swipeLeft", "ничего", null, "—"], ["powerHold", "сон", "sleep", "полная"] ],
+    notes: ["Причины: cannot open, the book has no text, cache, cannot open the archive."] },
+};
+
+// ----- The mock: the same state machine as crates/paperust-app/src/shell.rs ---
+const START = "Устройство спит. Удерживайте Power (кнопка Power⏵).";
+const fresh = () => ({ screen: "sleep", sel: 0, page: 0, book: "Псионик 2.fb2", lastBook: false, turns: 0,
+  values: SETTINGS.map(s => s[2]), edited: null, trail: ["Сон"] });
+let S = fresh(), filter = "all", said = [START, true];
+const $ = id => document.getElementById(id);
+
+const chapterOf = page => { let c = -1; CHAPTERS.forEach((ch, i) => { if (ch[1] <= page) c = i; }); return c; };
+const menuRows = () => [["Continue reading", S.page + 1], ["Library", ""], ["Settings", ""], ...CHAPTERS.map(c => [c[0], c[1] + 1])];
+const listOf = () => S.screen === "library" ? ROOT : S.screen === "folder" ? INNER : S.screen === "menu" ? menuRows()
+  : S.screen === "settings" ? [0, ...SETTINGS] : [];
+const changed = () => !!S.edited && S.edited.some((v, i) => v !== S.values[i]);
+
+function go(screen, text, refresh) {
+  S.screen = screen; S.trail.push(NAMES[screen]);
+  said = [text + (refresh ? ` Перерисовка: ${refresh}.` : ""), false];
+}
+const stay = (text, refresh) => { said = [text + (refresh ? ` Перерисовка: ${refresh}.` : ""), !refresh]; };
+
+function openBook(name) {
+  S.book = name; S.lastBook = true; S.page = 0; S.turns = 0;
+  go("reader", `Открыта книга «${name}»; она запомнена как последняя.`, "средняя");
+}
+function turn(forward) {
+  const next = S.page + (forward ? 1 : -1);
+  if (next < 0 || next >= PAGES) return stay(forward ? "Последняя страница: ничего." : "Первая страница: ничего.");
+  S.page = next; S.turns++;
+  stay(`Страница ${next + 1}. Позиция сохранена.`, S.turns % 10 === 0 ? "средняя (каждая 10-я)" : "быстрая");
+}
+function jump(forward) {
+  const target = forward ? CHAPTERS.map(c => c[1]).find(p => p > S.page)
+    : [...CHAPTERS].reverse().map(c => c[1]).find(p => p < S.page);
+  if (target === undefined) return stay(forward ? "Дальше глав нет: страница не меняется." : "Это начало первой главы: ничего.");
+  S.page = target; stay(`Начало главы, страница ${target + 1}.`, "средняя");
+}
+function openMenu() {
+  const c = chapterOf(S.page); S.sel = c < 0 ? 0 : 3 + c;
+  go("menu", "Меню книги открыто на текущей главе.", "средняя");
+}
+function leaveSettings() {
+  if (!changed()) { S.edited = null; S.sel = 2; return go("menu", "Изменений нет: назад в меню, выделено Settings.", "средняя"); }
+  S.values = S.edited; S.edited = null;
+  go("applying", "Настройки сохранены. Книга раскладывается заново…", "быстрая");
+  setTimeout(() => { if (S.screen === "applying") { go("reader", "Книга разложена заново и открыта на том же месте главы.", "средняя"); render(); } }, 1400);
+}
+function activate(i) {
+  const sc = S.screen;
+  if (sc === "library" || sc === "folder") {
+    const [name, kind] = listOf()[i];
+    if (kind === "folder") { S.sel = 0; return go("folder", `Открыта папка «${name}».`, "быстрая"); }
+    if (kind === "up") { S.sel = 0; return go("library", "На уровень выше; выделено место, откуда пришли.", "быстрая"); }
+    if (kind === "bad") return go("error", "Архив повреждён: книга не открылась.", "средняя");
+    return openBook(name);
+  }
+  if (sc === "menu") {
+    if (i === 0) return go("reader", "Возврат на ту же страницу.", "средняя");
+    if (i === 1) { S.lastBook = false; S.sel = 0; return go("library", "Позиция сохранена; книга больше не «последняя».", "средняя"); }
+    if (i === 2) { S.edited = [...S.values]; S.sel = 1; return go("settings", "Настройки чтения, выделен Font size.", "средняя"); }
+    S.page = CHAPTERS[i - 3][1]; return go("reader", `Первая страница главы: ${S.page + 1}.`, "средняя");
+  }
+  if (sc === "settings") {
+    if (i === 0) return leaveSettings();
+    const s = SETTINGS[i - 1]; S.edited[i - 1] = (S.edited[i - 1] + 1) % s[1].length;
+    return stay(`${s[0]}: ${s[1][S.edited[i - 1]]}.`, "быстрая");
+  }
+}
+function sleep() {
+  const inBook = ["reader", "menu", "settings"].includes(S.screen);
+  go("sleep", inBook ? "Позиция сохранена. Экран «Sleeping», глубокий сон." : "Экран «Sleeping», глубокий сон.", "полная");
+  S.edited = null;
+}
+
+function input(key, arg) {
+  const sc = S.screen, n = listOf().length;
+  if (sc === "sleep") {
+    if (key !== "powerHold") return stay(key === "power" ? "Нажатие короче 0,4 с: устройство остаётся спать." : "Устройство спит: реагирует только на удержание Power.");
+    if (S.lastBook) return go("reader", `Запуск: последняя книга «${S.book}» на странице ${S.page + 1}.`, "полная");
+    S.sel = 0; return go("library", "Запуск: последней книги нет, показан корень карты.", "полная");
+  }
+  if (key === "powerHold") return sleep();
+  if (sc === "applying") return stay(TOUCH.has(key) ? "Идёт вёрстка: касания отбрасываются." : "Идёт вёрстка: нажатие ждёт в очереди.");
+  if (sc === "error") {
+    if (key.startsWith("swipe") || key.endsWith("Hold")) return stay("Ничего.");
+    S.sel = 0; return go("library", "Сообщение закрыто.", "средняя");
+  }
+  if (sc === "reader") {
+    switch (key) {
+      case "down": case "swipeLeft": return turn(true);
+      case "up": case "swipeRight": return turn(false);
+      case "downHold": return jump(true);
+      case "upHold": return jump(false);
+      case "power": case "back": return openMenu();
+      case "tap": return arg === 0 ? turn(false) : arg === 2 ? turn(true) : openMenu();
+      default: return stay("Вертикальный свайп в книге ничего не делает.");
+    }
+  }
+  switch (key) {
+    case "up": S.sel = (S.sel + n - 1) % n; return stay("Выделение выше.", "быстрая");
+    case "down": S.sel = (S.sel + 1) % n; return stay("Выделение ниже.", "быстрая");
+    case "power": return activate(S.sel);
+    case "tap": S.sel = arg; return activate(arg);
+    case "back":
+      if (sc === "library") return stay("Корень карты: выше некуда.");
+      if (sc === "folder") { S.sel = 0; return go("library", "На уровень выше.", "быстрая"); }
+      if (sc === "menu") return go("reader", "Возврат на ту же страницу.", "средняя");
+      return leaveSettings();
+    case "swipeUp": case "swipeDown": return stay("Список помещается на экран: листать нечего.");
+    case "upHold": case "downHold": return stay("Удержание в списке не повторяет шаг.");
+    default: return stay("Горизонтальный свайп в списке ничего не делает.");
+  }
+}
+
+// ----- Rendering -------------------------------------------------------------
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const rowsHtml = rows => rows.map(([a, b], i) => `<div class="row${i === S.sel ? " sel" : ""}" data-row="${i}"><span>${esc(a)}</span><span>${esc(b)}</span></div>`).join("");
+const HINT = `<div class="foot"><span>Up/Down: move, Power: open, hold: sleep</span></div>`;
+
+function screenHtml() {
+  switch (S.screen) {
+    case "sleep": return `<div class="msg"><b>Sleeping</b><span>Hold Power to wake</span></div>`;
+    case "applying": return `<div class="msg"><b>Applying settings</b><span>Laying out the book again</span></div>`;
+    case "error": return `<div class="msg"><b>Cannot read</b><span>cannot open the archive</span></div>`;
+    case "library": return `<div class="title">SD card</div>${rowsHtml(ROOT.map(r => [r[0], ""]))}${HINT}`;
+    case "folder": return `<div class="title">Фантастика</div>${rowsHtml(INNER.map(r => [r[0], ""]))}${HINT}`;
+    case "menu": return `<div class="title">${esc(S.book)}</div>${rowsHtml(menuRows())}${HINT}`;
+    case "settings": return `<div class="title">Reading settings</div>${rowsHtml([[changed() ? "Apply and return to the book" : "Back", ""],
+      ...SETTINGS.map((s, i) => [s[0], s[1][S.edited[i]]])])}<div class="foot"><span>Up/Down: move, Power: change, hold: sleep</span></div>`;
+    default: {
+      const c = chapterOf(S.page), size = [9, 11, 13, 15][S.values[0]], align = S.values[1] ? "left" : "justify";
+      const head = c >= 0 && CHAPTERS[c][1] === S.page ? `<b>${esc(CHAPTERS[c][0])}</b><br>` : "";
+      const style = `font-size:${size}px;text-align:${align};line-height:${[1.2, 1.35, 1.55][S.values[2]]};text-indent:${S.values[3] * 8}px;hyphens:${S.values[4] ? "none" : "auto"}`;
+      return `<div class="text" style="${style}">${head}${"Съешь же ещё этих мягких французских булок, да выпей чаю. ".repeat(9)}</div>
+        <div class="zones"><button data-zone="0">← назад</button><button data-zone="1">меню</button><button data-zone="2">вперёд →</button></div>
+        <div class="foot"><span>${S.page + 1} / ${PAGES}</span><span>${esc(S.book)}</span></div>`;
+    }
+  }
+}
+function treeHtml(nodes) {
+  return nodes.map(([id, kids]) => `<li><button data-screen="${id}" class="${id === S.screen ? "current" : ""}">${NAMES[id]}</button>${kids.length ? `<ul>${treeHtml(kids)}</ul>` : ""}</li>`).join("");
+}
+function render() {
+  const info = SCREENS[S.screen];
+  $("tree").innerHTML = treeHtml(TREE);
+  $("screen").innerHTML = screenHtml();
+  $("screen").classList.toggle("show-zones", $("zones").checked);
+  $("said").textContent = said[0]; $("said").classList.toggle("none", said[1]);
+  $("trail").textContent = "Путь: " + S.trail.slice(-9).join(" → ");
+  $("lastbook").checked = S.lastBook;
+  $("tname").textContent = NAMES[S.screen]; $("tdesc").textContent = info.desc;
+  $("rows").innerHTML = info.rows.filter(r => filter === "all" || (filter === "touch") === TOUCH.has(r[0])).map(r =>
+    `<tr class="go" data-key="${r[0]}" data-to="${r[2] || ""}"><td><kbd>${KEYS[r[0]]}</kbd></td><td>${esc(r[1])}${r[4] ? `<br><small class="stay">${esc(r[4])}</small>` : ""}</td>
+     <td>${r[2] ? `<span class="to">→ ${NAMES[r[2]]}</span>` : `<span class="stay">остаётся</span>`}</td><td class="rf">${esc(r[3])}</td></tr>`).join("");
+  $("notes").innerHTML = info.notes.map(n => `<li>${esc(n)}</li>`).join("");
+}
+function show(id) {
+  // Jump straight to a screen to study it.
+  S.sel = id === "settings" ? 1 : 0; S.edited = id === "settings" ? [...S.values] : null;
+  if (["reader", "menu", "settings", "applying"].includes(id)) S.lastBook = true;
+  go(id, `Показан экран «${NAMES[id]}».`); said[1] = true;
+}
+
+document.addEventListener("click", e => {
+  const t = e.target.closest("[data-in],[data-row],[data-zone],[data-screen],[data-f],tr.go");
+  if (!t) return;
+  if (t.dataset.in) input(t.dataset.in);
+  else if (t.dataset.row) input("tap", +t.dataset.row);
+  else if (t.dataset.zone) input("tap", +t.dataset.zone);
+  else if (t.dataset.f) { filter = t.dataset.f; document.querySelectorAll("#filters button").forEach(b => b.classList.toggle("on", b === t)); }
+  else if (t.dataset.screen) show(t.dataset.screen);
+  else if (t.dataset.to) show(t.dataset.to);       // a table row that leads elsewhere: go there
+  else if (t.dataset.key !== "tap") input(t.dataset.key);
+  render();
+});
+document.addEventListener("keydown", e => {
+  const map = { ArrowUp: "up", ArrowDown: "down", Enter: "power", Escape: "back", ArrowLeft: "swipeRight", ArrowRight: "swipeLeft", s: "powerHold", "ы": "powerHold" };
+  const key = map[e.key];
+  if (!key || e.target.tagName === "INPUT" || e.target.tagName === "BUTTON" && e.key === "Enter") return;
+  e.preventDefault(); input(e.shiftKey && (key === "up" || key === "down") ? key + "Hold" : key); render();
+});
+$("zones").addEventListener("change", render);
+$("lastbook").addEventListener("change", e => { S.lastBook = e.target.checked; });
+$("reset").addEventListener("click", () => { S = fresh(); said = [START, true]; render(); });
+render();
+</script>
+</body>
+</html>

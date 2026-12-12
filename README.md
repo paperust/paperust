@@ -77,3 +77,5 @@ just slot                # show which slot boots next
 ```
 
 Set `PAPERUST_PORT=/dev/cu.usbmodem101` if the port is not detected.
+
+Экраны и навигация: [docs/NAVIGATION.md](docs/NAVIGATION.md), интерактивная схема — [docs/navigation.html](docs/navigation.html).
