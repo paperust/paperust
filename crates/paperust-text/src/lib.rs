@@ -3,8 +3,10 @@
 //! Book text is not guaranteed to be valid UTF-8, so decoding works on bytes and replaces broken
 //! sequences the same way as the C++ firmware. Layout parity depends on this.
 
+pub mod arabic;
 mod nfc;
 mod nfc_table;
+pub mod thai;
 
 pub use nfc::normalize_nfc;
 
@@ -84,6 +86,27 @@ impl Iterator for Codepoints<'_> {
 /// Combining marks that are drawn over the previous base glyph instead of advancing.
 pub const fn is_combining_mark(cp: u32) -> bool {
     matches!(cp, 0x0300..=0x036F | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
+}
+
+/// Scripts of a text that need shaping, as `detectTextScripts` of the C++ renderer finds them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Scripts {
+    pub arabic: bool,
+    pub thai: bool,
+}
+
+impl Scripts {
+    pub fn detect(text: &[u8]) -> Self {
+        let mut scripts = Self::default();
+        for cp in Codepoints::new(text) {
+            scripts.arabic |= arabic::is_arabic_codepoint(cp);
+            scripts.thai |= thai::is_thai_codepoint(cp);
+            if scripts.arabic && scripts.thai {
+                break;
+            }
+        }
+        scripts
+    }
 }
 
 /// Bytes of a sample examined by [`detect_language`]; the rest is ignored.

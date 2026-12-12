@@ -8,7 +8,7 @@
 //! | Glyphs | 14 each | u8 width, u8 height, u8 advanceX, u8 pad, i16 left, i16 top, u16 data length, u32 data offset |
 //! | Bitmap | bitmap size | glyph bitmaps, tightly packed, rows not byte-aligned |
 
-use paperust_text::{Codepoints, is_combining_mark};
+use paperust_text::{Codepoints, Scripts, arabic, is_combining_mark, thai};
 
 const MAGIC: u32 = 0x4644_5045;
 const VERSION: u16 = 1;
@@ -229,10 +229,34 @@ impl<'a> EpdFont<'a> {
         (min_x, min_y, max_x, max_y)
     }
 
-    /// Width of the bounding box of a text. This is the width the layout uses.
+    /// Width of the bounding box of a text, as `EpdFont::getTextDimensions` of C++ measures.
     pub fn text_width(&self, text: &[u8]) -> i32 {
         let (min_x, _, max_x, _) = self.text_bounds(text);
         max_x - min_x
+    }
+
+    /// Advance of a glyph, of `?` for one the font lacks, 0 when it lacks `?` too.
+    fn advance_or_question(&self, cp: u32) -> i32 {
+        self.glyph(cp).or_else(|| self.glyph(u32::from(b'?'))).map_or(0, |glyph| i32::from(glyph.advance_x))
+    }
+
+    /// Width of a text as the renderer of C++ measures it (`GfxRenderer::getTextWidth`), the
+    /// width the layout and the screens use: Arabic text shaped and Thai text in clusters, by
+    /// the sum of the advances; any other text by its bounding box.
+    pub fn render_width(&self, text: &[u8]) -> i32 {
+        let scripts = Scripts::detect(text);
+        if scripts.arabic {
+            arabic::shape_text(text).into_iter().map(|cp| self.advance_or_question(cp)).sum()
+        } else if scripts.thai {
+            thai::build_clusters(text)
+                .iter()
+                .flatten()
+                .filter(|glyph| !glyph.zero_advance)
+                .map(|glyph| self.advance_or_question(glyph.codepoint))
+                .sum()
+        } else {
+            self.text_width(text)
+        }
     }
 }
 
