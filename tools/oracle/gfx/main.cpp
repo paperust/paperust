@@ -2,12 +2,7 @@
 //
 //   gfx_oracle fonts DIR   write every built-in font as <name>.epdfont
 //   gfx_oracle text DIR    render the text scenarios: <scenario>.pbm (panel-native bits) and metrics.txt
-//   gfx_oracle images IN OUT   convert the BMPs of IN with ImageConverterFactory and draw them:
-//                              <name>.<1|2>bit.bmp and images_<scenario>.pbm
-#include <Bitmap.h>
 #include <GfxRenderer.h>
-#include <ImageConverter.h>
-#include <SDCardManager.h>
 #include <builtinFonts/reader_2b.h>
 #include <builtinFonts/reader_bold_2b.h>
 #include <builtinFonts/reader_italic_2b.h>
@@ -210,129 +205,11 @@ int renderText(const std::string& directory) {
   return metrics ? 0 : 1;
 }
 
-// Conversions: every input to 1 and 2 bits within 150 x 100, and the photo at full size.
-struct Conversion {
-  const char* input;
-  const char* output;
-  int maxWidth;
-  int maxHeight;
-  bool oneBit;
-};
-const Conversion CONVERSIONS[] = {
-    {"photo24", "photo24.1bit", 150, 100, true},   {"photo24", "photo24.2bit", 150, 100, false},
-    {"palette8", "palette8.1bit", 150, 100, true}, {"palette8", "palette8.2bit", 150, 100, false},
-    {"rgba32", "rgba32.1bit", 150, 100, true},     {"rgba32", "rgba32.2bit", 150, 100, false},
-    {"photo24", "photo24.full.1bit", 0, 0, true},  {"photo24", "photo24.full.2bit", 0, 0, false},
-};
-
-// One draw call of the image scene; the same list is in paperust-gfx/tests/images.rs.
-enum class DrawKind { Plain, OnWhite, Streamed };
-struct ImageDraw {
-  const char* file;
-  DrawKind kind;
-  bool dithering;
-  int x, y, maxWidth, maxHeight;
-};
-const ImageDraw IMAGE_SCENE[] = {
-    {"photo24.2bit.bmp", DrawKind::Plain, false, 10, 10, 0, 0},
-    {"palette8.2bit.bmp", DrawKind::Plain, false, 170, 10, 100, 0},
-    {"rgba32.1bit.bmp", DrawKind::Plain, false, 300, 10, 0, 0},
-    {"photo24.bmp", DrawKind::Plain, true, 10, 130, 0, 0},
-    {"palette8.bmp", DrawKind::Plain, false, 200, 130, 120, 60},
-    {"rgba32.bmp", DrawKind::Plain, true, -20, 300, 0, 0},
-    {"photo24.full.2bit.bmp", DrawKind::Plain, false, 100, 560, 133, 77},
-    {"photo24.1bit.bmp", DrawKind::OnWhite, false, 330, 300, 80, 80},
-    {"rgba32.2bit.bmp", DrawKind::OnWhite, false, 460, 420, 0, 0},
-    {"photo24.full.1bit.bmp", DrawKind::Streamed, false, 250, 640, 0, 0},
-    {"photo24.bmp", DrawKind::Plain, true, 20, 700, 90, 60},
-};
-
-std::string readFile(const std::string& path) {
-  std::ifstream file(path, std::ios::binary);
-  return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-}
-
-int renderImages(const std::string& in, const std::string& out) {
-  SdMan.clearFiles();
-  SdMan.clearWrittenFiles();
-  for (const char* name : {"photo24", "palette8", "rgba32"}) {
-    const std::string data = readFile(in + "/" + name + ".bmp");
-    if (data.empty()) return 1;
-    SdMan.registerFile(std::string("/") + name + ".bmp", data);
-  }
-  for (const auto& conversion : CONVERSIONS) {
-    ImageConvertConfig config;
-    config.maxWidth = conversion.maxWidth;
-    config.maxHeight = conversion.maxHeight;
-    config.oneBit = conversion.oneBit;
-    const std::string target = std::string("/") + conversion.output + ".bmp";
-    if (!ImageConverterFactory::convertToBmp(std::string("/") + conversion.input + ".bmp", target, config)) {
-      std::fprintf(stderr, "conversion failed: %s\n", conversion.output);
-      return 1;
-    }
-    const std::string data = SdMan.getWrittenData(target);
-    std::ofstream(out + "/" + conversion.output + ".bmp", std::ios::binary) << data;
-    // Register the result for reading, as the converter wrote it to the mock's write store.
-    SdMan.registerFile(target, data);
-    std::printf("%s.bmp\n", conversion.output);
-  }
-
-  struct Scenario {
-    const char* name;
-    GfxRenderer::Orientation orientation;
-    GfxRenderer::RenderMode mode;
-    uint8_t ground;
-  };
-  const Scenario scenarios[] = {
-      {"images_portrait", GfxRenderer::Portrait, GfxRenderer::BW, 0xFF},
-      {"images_portrait_dark", GfxRenderer::Portrait, GfxRenderer::BW, 0x00},
-      {"images_gray_msb", GfxRenderer::Portrait, GfxRenderer::GRAYSCALE_MSB, 0x00},
-      {"images_gray_lsb", GfxRenderer::Portrait, GfxRenderer::GRAYSCALE_LSB, 0x00},
-      {"images_landscape_cw", GfxRenderer::LandscapeClockwise, GfxRenderer::BW, 0xFF},
-  };
-  papyrix::hal::Display display;
-  GfxRenderer renderer(display);
-  renderer.begin();
-  for (const auto& scenario : scenarios) {
-    const size_t size = static_cast<size_t>(display.getDisplayWidthBytes()) * display.getDisplayHeight();
-    memset(display.getFrameBuffer(), scenario.ground, size);
-    renderer.setOrientation(scenario.orientation);
-    renderer.setRenderMode(scenario.mode);
-    for (const auto& draw : IMAGE_SCENE) {
-      FsFile file = SdMan.open((std::string("/") + draw.file).c_str(), O_RDONLY);
-      Bitmap bitmap(file, draw.dithering);
-      if (bitmap.parseHeaders() != BmpReaderError::Ok) {
-        std::fprintf(stderr, "cannot read %s\n", draw.file);
-        return 1;
-      }
-      switch (draw.kind) {
-        case DrawKind::Plain:
-          renderer.drawBitmap(bitmap, draw.x, draw.y, draw.maxWidth, draw.maxHeight);
-          break;
-        case DrawKind::OnWhite:
-          renderer.drawBitmapOnWhite(bitmap, draw.x, draw.y, draw.maxWidth, draw.maxHeight);
-          break;
-        case DrawKind::Streamed:
-          if (!renderer.drawBitmapStreamed(bitmap, draw.x, draw.y)) {
-            std::fprintf(stderr, "streamed drawing refused %s\n", draw.file);
-            return 1;
-          }
-          break;
-      }
-      file.close();
-    }
-    if (!writePbm(out + "/" + scenario.name + ".pbm", display)) return 1;
-    std::printf("%s.pbm\n", scenario.name);
-  }
-  return 0;
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
-  if (argc == 4 && std::string(argv[1]) == "images") return renderImages(argv[2], argv[3]);
   if (argc != 3) {
-    std::fprintf(stderr, "usage: gfx_oracle fonts|text DIR | images IN OUT\n");
+    std::fprintf(stderr, "usage: gfx_oracle fonts|text DIR\n");
     return 2;
   }
   const std::string command = argv[1], directory = argv[2];

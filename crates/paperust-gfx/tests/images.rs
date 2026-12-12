@@ -1,6 +1,6 @@
 //! Compares bitmap drawing with the C++ renderer.
 //!
-//! `tools/oracle/gfx/main.cpp` (`just oracle images`) draws the same scene with
+//! `tools/oracle/image/main.cpp` (`just oracle images`) draws the same scene with
 //! `GfxRenderer::drawBitmap`, `drawBitmapOnWhite` and `drawBitmapStreamed` from the BMPs in
 //! `testdata/images` and their conversions in `testdata/golden/images`.
 

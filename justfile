@@ -20,7 +20,7 @@ check:
 test:
     cargo test --workspace
 
-fuzz_targets := "zip fb2 markdown txt html_normalizer html_chapter opf toc css epub bmp"
+fuzz_targets := "zip fb2 markdown txt html_normalizer html_chapter opf toc css epub bmp jpeg"
 
 # cargo-fuzz wants nightly; RUSTC_BOOTSTRAP lets the stable rustc of the dev shell take its flags.
 # Without a sanitizer: the crates have no unsafe code, the fuzzer looks for panics, hangs and
