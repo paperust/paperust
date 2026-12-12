@@ -194,6 +194,61 @@ def write_fb2(path):
     )
 
 
+def write_images_fb2(path):
+    """An FB2 book in windows-1251 with pictures of every kind the parser places, skips or replaces.
+
+    C++ skips FB2 pictures, so its pages match only up to the first picture."""
+    import base64
+
+    images = Path(__file__).resolve().parents[1] / "testdata" / "images"
+
+    def binary(ident, content, kind="image/png"):
+        data = base64.encodebytes(content).decode("ascii")
+        return f'<binary id="{ident}" content-type="{kind}">\n{data}</binary>\n'
+
+    text = [p for p in paragraphs(CHAPTERS[0])]
+    para = lambda items: "".join(f"<p>{esc(p)}</p>" for p in items)
+    body = (
+        "<section><title><p>Картинки</p></title>"
+        + para(text[:6])
+        + '<image l:href="#фото.jpg"/>'
+        + para(text[6:8])
+        + '<p>Before the palette <image l:href="#palette.png" alt="Палитра"/> after the palette.</p>'
+        + '<image l:href="#rule.png"/>'
+        + para(text[8:10])
+        + '<image l:href="#tall.png"/>'
+        + para(text[10:12])
+        + '<image l:href="#nope.png" alt="Lost &amp; found"/>'
+        + '<image l:href="#bad.png"/><image l:href="#anim.gif"/><image l:href="http://example.org/a.png"/>'
+        + para(text[12:30])
+        + "</section>\n<section><title><p>More</p></title>"
+        + para(text[:6])
+        + '<image l:href="#medium.png"/>'
+        + para(text[6:9])
+        + '<image l:href="#фото.jpg"/><image l:href="#wide.png"/>'
+        + para(text[9:12])
+        + "</section>"
+    )
+    binaries = (
+        binary("фото.jpg", (images / "jpeg444.jpg").read_bytes(), "image/jpeg")
+        + binary("palette.png", (images / "png_palette.png").read_bytes())
+        + binary("rule.png", png_gray(300, 4))
+        + binary("tall.png", png_gray(600, 1000))
+        + binary("medium.png", png_gray(300, 500))
+        + binary("wide.png", png_gray(1200, 300))
+        + '<binary id="bad.png" content-type="image/png">iVBORw0KG*oAAAANSUhEUgAA</binary>\n'
+        + binary("anim.gif", b"GIF89a\x01\x00\x01\x00\x00\x00\x00;", "image/gif")
+    )
+    document = (
+        '<?xml version="1.0" encoding="windows-1251"?>\n'
+        '<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">'
+        "<description><title-info><book-title>Картинки</book-title><lang>en</lang>"
+        '<coverpage><image l:href="#фото.jpg"/></coverpage></title-info></description>\n'
+        f"<body>{body}</body>\n{binaries}</FictionBook>\n"
+    )
+    path.write_bytes(document.encode("windows-1251"))
+
+
 def write_zip(path, entries):
     """A deflated zip archive of `(name, content)` entries with fixed timestamps."""
     with zipfile.ZipFile(path, "w") as archive:
@@ -212,6 +267,7 @@ def write_archives(out):
     # One book of the named format; the other file is ignored.
     write_zip(out / "reference.fb2.zip", [("readme.txt", b"not the book"), ("reference.fb2", fb2)])
     write_zip(out / "reference.txt.zip", [("reference.txt", txt)])
+    write_zip(out / "images.fb2.zip", [("images.fb2", (out / "images.fb2").read_bytes())])
     write_zip(out / "features.md.zip", [("docs/features.md", md), ("docs/cover.jpg", b"jpeg")])
     # Two text files: not a single book, so the reader shows the archive as a folder.
     write_zip(out / "two.txt.zip", [("first.txt", b"first text\n"), ("second.txt", b"second text\n")])
@@ -505,6 +561,7 @@ def main():
     write_epub(out / "reference.epub")
     write_images_epub(out / "images.epub")
     write_fb2(out / "reference.fb2")
+    write_images_fb2(out / "images.fb2")
     write_html(out / "reference.html")
     write_markdown(out / "reference.md")
     write_markdown_features(out / "features.md")

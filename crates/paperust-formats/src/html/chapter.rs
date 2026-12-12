@@ -131,15 +131,31 @@ pub(crate) fn attribute_text(raw: &[u8], limit: usize) -> Vec<u8> {
         out.push(byte);
         rest = &rest[1..];
     }
-    out.truncate(limit);
-    // Do not leave half a character at the cut.
-    while out.last().is_some_and(|byte| byte & 0xC0 == 0x80) {
-        out.pop();
+    // Cut at the start of a character that the limit would split.
+    let mut cut = out.len().min(limit);
+    let continues = |cut: usize, out: &[u8]| {
+        out.get(cut).or(if cut == out.len() { rest.first() } else { None }).is_some_and(|byte| byte & 0xC0 == 0x80)
+    };
+    while cut > 0 && continues(cut, &out) {
+        cut -= 1;
     }
-    if out.last().is_some_and(|byte| *byte >= 0xC0) {
-        out.pop();
-    }
+    out.truncate(cut);
     out
+}
+
+#[cfg(test)]
+mod attribute_tests {
+    use super::attribute_text;
+
+    #[test]
+    fn attribute_text_keeps_whole_characters() {
+        assert_eq!(attribute_text("Палитра".as_bytes(), 100), "Палитра".as_bytes());
+        assert_eq!(attribute_text("abт&amp;".as_bytes(), 100), "abт&".as_bytes());
+        assert_eq!(attribute_text("abcтz".as_bytes(), 4), b"abc");
+        assert_eq!(attribute_text("abтz".as_bytes(), 4), "abт".as_bytes());
+        assert_eq!(attribute_text("aт&amp;".as_bytes(), 3), "aт".as_bytes());
+        assert_eq!(attribute_text("ab&#1090;".as_bytes(), 3), b"ab");
+    }
 }
 
 /// The attributes the parser looks at.
