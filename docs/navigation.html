@@ -162,7 +162,7 @@ const PAGES = 85;
 const SETTINGS = [["Font size", ["Extra small", "Small", "Medium", "Large"], 1], ["Alignment", ["Justified", "Left"], 0],
   ["Line spacing", ["Tight", "Normal", "Wide"], 1], ["First-line indent", ["None", "Small", "Normal", "Large"], 0],
   ["Hyphenation", ["On", "Off"], 0], ["Page margins", ["Narrow", "Normal", "Wide"], 1], ["Text smoothing", ["Off", "On"], 0],
-  ["Reading orientation", ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"], 0], ["Language", ["English", "Русский"], 0], ["Font", ["Built-in", "Literata", "PT Serif"], 0]];
+  ["Reading orientation", ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"], 0], ["Language", ["English", "Русский"], 0], ["Font", ["Built-in", "Literata", "PT Serif"], 0], ["Books folder", ["/books", "/Комиксы", "/"], 0]];
 const ROOT = [["Фантастика/", "folder"], ["library.zip/", "folder"], ["notes.md", "book"], ["Псионик 2.fb2", "book"], ["broken.fb2.zip", "bad"]];
 const INNER = [["..", "up"], ["Псионик 1.fb2", "book"], ["Псионик 3.fb2.zip", "book"]];
 
@@ -173,7 +173,7 @@ const SCREENS = {
     ["powerHold", "запуск: список файлов в корне карты", "library", "полная", "если последней книги нет"],
     ["power", "нажатие короче 0,4 с — устройство остаётся спать", null, "—"] ],
     notes: ["Последней книга становится при открытии и перестаёт ею быть при выходе через Library.", "После потери питания запуск такой же: книга и страница сохранены."] },
-  library: { desc: "Корень карты памяти: папки, архивы и книги. Заголовок «SD card».", rows: [
+  library: { desc: "Папка книг (по умолчанию /books, меняется в настройках; если её нет — вся карта): папки, архивы и книги. Заголовок — путь от корня карты.", rows: [
     ["up", "выделение на строку выше, по кругу", null, "быстрая"], ["down", "выделение на строку ниже, по кругу", null, "быстрая"],
     ["power", "на Recent/ — недавние книги", "recent", "быстрая"], ["power", "на папке или архиве .zip — войти", "folder", "быстрая"], ["power", "на книге — открыть; книга запоминается как последняя", "reader", "средняя"],
     ["power", "книга не открылась", "error", "средняя"], ["back", "в корне — ничего", null, "—"],
@@ -431,7 +431,7 @@ function screenHtml() {
     }
     case "goto": return `<div class="title">Go to</div>${rowsHtml(goToRows())}<div class="foot"><span>Up/Down: move, Power: go, hold: sleep</span></div>`;
     case "error": return `<div class="msg"><b>Cannot read</b><span>cannot open the archive</span></div>`;
-    case "library": return `<div class="title">SD card</div>${rowsHtml(rootRows().map(r => [r[0], ""]))}${HINT}`;
+    case "library": return `<div class="title">books</div>${rowsHtml(rootRows().map(r => [r[0], ""]))}${HINT}`;
     case "recent": return `<div class="title">Recent</div>${rowsHtml([["..", ""], ...S.recent.map(r => [r[0], r[2] ? `${r[1]} / ${r[2]}` : r[1]])])}${HINT}`;
     case "folder": return `<div class="title">Фантастика</div>${rowsHtml(INNER.map(r => [r[0], ""]))}${HINT}`;
     case "menu": return `<div class="title">${esc(S.book)}</div>${rowsHtml(menuRows())}${HINT}`;

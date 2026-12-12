@@ -22,9 +22,13 @@ const BOLD: &str = "bold.epdfont";
 
 /// True for a name that can be a family: a plain, visible folder name of bounded length.
 pub fn valid_name(name: &str) -> bool {
+    name.len() <= MAX_NAME_BYTES && valid_name_part(name)
+}
+
+/// True for a plain, visible name of a file or a folder, of any length.
+pub fn valid_name_part(name: &str) -> bool {
     !name.is_empty()
         && name.trim() == name
-        && name.len() <= MAX_NAME_BYTES
         && !name.starts_with('.')
         && !name.chars().any(|c| c == '/' || c == '\\' || c.is_control())
 }

@@ -110,11 +110,32 @@ pub struct Settings {
     chosen: [usize; CHOICES.len()],
     /// Reader font family from the card for each font size; empty for the built-in font.
     families: [String; 4],
+    /// Folder of the books, relative to the card; empty for the whole card.
+    books_folder: String,
+}
+
+/// Key of the books folder in the file; `/` stands for the whole card.
+const BOOKS_FOLDER_KEY: &str = "books_folder";
+/// The books folder of a new card.
+const DEFAULT_BOOKS_FOLDER: &str = "books";
+const MAX_BOOKS_FOLDER_BYTES: usize = 255;
+
+/// True for a folder of the card given relative to it: plain visible names, no way out.
+pub fn valid_books_folder(folder: &str) -> bool {
+    folder.len() <= MAX_BOOKS_FOLDER_BYTES
+        && std::path::Path::new(folder).components().all(|component| match component {
+            std::path::Component::Normal(name) => name.to_str().is_some_and(crate::fonts::valid_name_part),
+            _ => false,
+        })
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { chosen: CHOICES.each_ref().map(|choice| choice.default), families: Default::default() }
+        Self {
+            chosen: CHOICES.each_ref().map(|choice| choice.default),
+            families: Default::default(),
+            books_folder: DEFAULT_BOOKS_FOLDER.to_string(),
+        }
     }
 }
 
@@ -129,6 +150,15 @@ impl Settings {
         let text = std::fs::read_to_string(Self::path(data_root)).unwrap_or_default();
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
+            if key.trim() == BOOKS_FOLDER_KEY {
+                let folder = value.trim().trim_matches('/');
+                if valid_books_folder(folder) {
+                    // `a//b` and `a/./b` are kept as `a/b`.
+                    let parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty() && *part != ".").collect();
+                    settings.books_folder = parts.join("/");
+                }
+                continue;
+            }
             if let Some(size) = FAMILY_KEYS.iter().position(|family| *family == key.trim()) {
                 let name = value.trim();
                 if crate::fonts::valid_name(name) {
@@ -154,6 +184,7 @@ impl Settings {
             .zip(self.chosen)
             .map(|(choice, value)| format!("{}={}\n", choice.key, choice.values[value].0))
             .collect();
+        content.push_str(&format!("{BOOKS_FOLDER_KEY}=/{}\n", self.books_folder));
         for (key, name) in FAMILY_KEYS.iter().zip(&self.families) {
             if !name.is_empty() {
                 content.push_str(&format!("{key}={name}\n"));
@@ -211,6 +242,28 @@ impl Settings {
             None => String::new(),
         };
         self.families[self.chosen[FONT_SIZE]] = next;
+    }
+
+    /// Folder of the books relative to the card; empty for the whole card.
+    pub fn books_folder(&self) -> &str {
+        &self.books_folder
+    }
+
+    /// The books folder row of the settings screen.
+    pub fn books_row(&self) -> (Text, String) {
+        (Text::BooksFolder, format!("/{}", self.books_folder))
+    }
+
+    /// Switches the books folder to the next of `available` (folders at the top of the card),
+    /// after them to the whole card.
+    pub fn cycle_books_folder(&mut self, available: &[String]) {
+        // The card's file system ignores case: `Books` on the card is the folder `books`.
+        let current = self.books_folder.to_lowercase();
+        self.books_folder = match available.iter().position(|name| name.to_lowercase() == current) {
+            Some(index) => available.get(index + 1).cloned().unwrap_or_default(),
+            None if current.is_empty() => available.first().cloned().unwrap_or_default(),
+            None => String::new(),
+        };
     }
 
     /// Identifier of the built-in reader font of the current size.
@@ -273,6 +326,38 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_books_folder_is_kept_and_checked() {
+        let root = std::env::temp_dir().join(format!("paperust-settings-books-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut settings = Settings::default();
+        assert_eq!(settings.books_folder(), "books");
+        assert_eq!(settings.books_row().1, "/books");
+        let available = ["books".to_string(), "Комиксы".to_string()];
+        settings.cycle_books_folder(&available);
+        assert_eq!(settings.books_folder(), "Комиксы");
+        let mut upper = Settings::default();
+        upper.cycle_books_folder(&["Books".to_string(), "Комиксы".to_string()]);
+        assert_eq!(upper.books_folder(), "Комиксы", "the folder is found whatever its case");
+        let before = settings.clone();
+        settings.cycle_books_folder(&available);
+        assert_eq!(settings.books_row().1, "/", "the whole card");
+        assert!(!settings.changes_layout(&before));
+        settings.save(&root).unwrap();
+        assert_eq!(Settings::load(&root).books_folder(), "");
+        for (line, folder) in [
+            ("books_folder=/a/b/\n", "a/b"),
+            ("books_folder=../x\n", "books"),
+            ("books_folder=/.config\n", "books"),
+            ("books_folder=a//..\n", "books"),
+            ("books_folder=/a//./b\n", "a/b"),
+        ] {
+            std::fs::write(root.join("settings.txt"), line).unwrap();
+            assert_eq!(Settings::load(&root).books_folder(), folder, "{line}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn each_font_size_has_its_family() {

@@ -4,7 +4,7 @@
 //! `book.fbz`) opens as a book when it holds exactly one file of that format. Any other
 //! archive opens like a folder.
 //!
-//! The root of the card starts with `Recent`, the books opened last, when there are any.
+//! The top of the library (the books folder, or the card) starts with `Recent`, the books opened last, when there are any.
 
 use std::path::{Path, PathBuf};
 
@@ -55,6 +55,9 @@ enum Location {
 }
 
 pub struct Browser {
+    /// The card; the recent books are stored relative to it.
+    sd_root: PathBuf,
+    /// The top of the library: the books folder of the settings, or the card.
     root: PathBuf,
     location: Location,
     entries: Vec<Entry>,
@@ -70,13 +73,22 @@ fn is_hidden(name: &str) -> bool {
 
 impl Browser {
     /// `data_root` holds the recent list.
+    /// A browser of the whole card.
+    #[cfg(test)]
     pub fn new(root: &Path, data_root: &Path) -> Self {
+        Self::with_library(root, root, data_root)
+    }
+
+    /// A browser whose top is `library`, a folder of the card at `sd_root`.
+    pub fn with_library(sd_root: &Path, library: &Path, data_root: &Path) -> Self {
+        let root = library;
         let mut browser = Self {
+            sd_root: sd_root.to_path_buf(),
             root: root.to_path_buf(),
             location: Location::Folder(root.to_path_buf()),
             entries: Vec::new(),
             list: ListState::default(),
-            recent_books: RecentBooks::new(data_root, root),
+            recent_books: RecentBooks::new(data_root, sd_root),
             recent: Vec::new(),
         };
         browser.reload();
@@ -206,7 +218,7 @@ impl Browser {
         self.list.page(down)
     }
 
-    /// Goes one level up, if there is one. Returns false at the top of the card.
+    /// Goes one level up, if there is one. Returns false at the top of the library.
     pub fn go_up(&mut self) -> bool {
         let below_top = self.entries.iter().any(|entry| entry.kind == EntryKind::Parent);
         if below_top {
@@ -317,7 +329,15 @@ impl Browser {
             Location::Recent => return Text::Recent.get(language).to_string(),
         };
         let title = title.trim_end_matches('/');
-        if title.is_empty() { Text::SdCard.get(language).to_string() } else { title.to_string() }
+        // The top of a books folder is named after it.
+        let top =
+            self.root.strip_prefix(&self.sd_root).map(|path| path.to_string_lossy().into_owned()).unwrap_or_default();
+        match (top.is_empty(), title.is_empty()) {
+            (true, true) => Text::SdCard.get(language).to_string(),
+            (false, true) => top,
+            (true, false) => title.to_string(),
+            (false, false) => format!("{top}/{title}"),
+        }
     }
 
     pub fn draw(&mut self, renderer: &mut Renderer, footer: &str, language: Language) {

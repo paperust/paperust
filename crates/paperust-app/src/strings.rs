@@ -99,6 +99,7 @@ texts! {
     Inverted => "Inverted", "Перевёрнутая";
     LandscapeCounterClockwise => "Landscape CCW", "Альбом. против час.";
     Font => "Font", "Шрифт";
+    BooksFolder => "Books folder", "Папка книг";
     BuiltInFont => "Built-in", "Встроенный";
     LanguageSetting => "Language", "Язык";
     // A language is named in itself.
@@ -285,6 +286,9 @@ mod tests {
             "bookmarks.txt",
             "last-book.txt",
             "recent.txt",
+            "books",
+            "books_folder",
+            "{BOOKS_FOLDER_KEY}=/{}_",
             // Font files; their load errors are not shown, the built-in font is used instead.
             "fonts",
             "regular.epdfont",

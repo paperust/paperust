@@ -68,9 +68,40 @@ fn settings_font_row(settings: &Settings) -> usize {
     settings.len() + 1
 }
 
+/// Row of the books folder on the settings screen, after the font family.
+fn settings_books_row(settings: &Settings) -> usize {
+    settings_font_row(settings) + 1
+}
+
 /// Rows of the settings screen.
 fn settings_rows(settings: &Settings) -> usize {
-    settings_font_row(settings) + 1
+    settings_books_row(settings) + 1
+}
+
+/// The top of the library: the books folder of the settings if the card has it, otherwise
+/// the whole card.
+fn library_root(sd_root: &std::path::Path, settings: &Settings) -> PathBuf {
+    let folder = sd_root.join(settings.books_folder());
+    if folder.is_dir() { folder } else { sd_root.to_path_buf() }
+}
+
+/// Folders at the top of the card that can hold the books, by name.
+fn card_folders(sd_root: &std::path::Path) -> Vec<String> {
+    // A card with more folders offers the first ones read; the entries are read with a bound.
+    const MAX_FOLDERS: usize = 64;
+    const MAX_ENTRIES: usize = 1024;
+    let Ok(entries) = std::fs::read_dir(sd_root) else { return Vec::new() };
+    let mut names: Vec<String> = entries
+        .take(MAX_ENTRIES)
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok().map(|name| (entry, name)))
+        .filter(|(_, name)| crate::settings::valid_books_folder(name))
+        .filter(|(entry, _)| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|(_, name)| name)
+        .take(MAX_FOLDERS)
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names
 }
 
 /// Notes how far into the book the reader is, once its length is known.
@@ -107,6 +138,7 @@ enum State {
 }
 
 pub struct Shell {
+    sd_root: PathBuf,
     data_root: PathBuf,
     last_book: LastBook,
     recent: RecentBooks,
@@ -121,6 +153,8 @@ pub struct Shell {
     card_font: Option<(String, Option<ReaderFont>)>,
     /// Families on the card, listed when the settings screen opens.
     fonts_available: Vec<String>,
+    /// Folders at the top of the card, listed when the settings screen opens.
+    folders_available: Vec<String>,
     footer: String,
     browser: Browser,
     state: State,
@@ -134,16 +168,19 @@ impl Shell {
     pub fn new(sd_root: impl Into<PathBuf>, footer: impl Into<String>) -> Self {
         let sd_root = sd_root.into();
         let data_root = sd_root.join(crate::DATA_DIR);
+        let settings = Settings::load(&data_root);
         Self {
             last_book: LastBook::new(&data_root, &sd_root),
-            settings: Settings::load(&data_root),
-            browser: Browser::new(&sd_root, &data_root),
+            browser: Browser::with_library(&sd_root, &library_root(&sd_root, &settings), &data_root),
+            settings,
             recent: RecentBooks::new(&data_root, &sd_root),
             stats: stats::Store::new(&data_root, &sd_root),
             session: Session::default(),
             now_ms: 0,
             card_font: None,
             fonts_available: Vec::new(),
+            folders_available: Vec::new(),
+            sd_root,
             data_root,
             footer: footer.into(),
             state: State::Browser,
@@ -256,6 +293,8 @@ impl Shell {
                 }));
                 let (label, value) = edited.font_row(language);
                 rows.push(Row::with_note(label, value));
+                let (label, value) = edited.books_row();
+                rows.push(Row::with_note(t(label), value));
                 list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
                 Ok(())
             }
@@ -679,6 +718,8 @@ impl Shell {
                 edited.cycle(selected - 1);
             } else if selected == settings_font_row(edited) {
                 edited.cycle_font(&self.fonts_available);
+            } else if selected == settings_books_row(edited) {
+                edited.cycle_books_folder(&self.folders_available);
             } else {
                 return Action::None;
             }
@@ -749,6 +790,7 @@ impl Shell {
         }
         if selected == MENU_SETTINGS {
             self.fonts_available = fonts::list(&self.data_root);
+            self.folders_available = card_folders(&self.sd_root);
             // A family that did not load may have been fixed on the card: try it again.
             if self.card_font.as_ref().is_some_and(|(_, font)| font.is_none()) {
                 self.card_font = None;
@@ -811,6 +853,11 @@ impl Shell {
         if edited == self.settings {
             self.state = State::BookMenu(reader, ListState::at(MENU_SETTINGS));
             return self.redraw(renderer, RefreshMode::Half);
+        }
+        let root = library_root(&self.sd_root, &edited);
+        if root != library_root(&self.sd_root, &self.settings) {
+            // The library starts at the new folder.
+            self.browser = Browser::with_library(&self.sd_root, &root, &self.data_root);
         }
         if !edited.changes_layout(&self.settings) {
             // Only how the page is drawn changed: the pages stay.
@@ -1297,6 +1344,52 @@ mod tests {
     }
 
     #[test]
+    fn the_library_starts_at_the_books_folder() {
+        let root = card("booksfolder");
+        std::fs::create_dir_all(root.join("books/Фантастика")).unwrap();
+        std::fs::write(root.join("books/Фантастика/story.txt"), "Text.\n\n".repeat(50)).unwrap();
+        std::fs::write(root.join("books/note.txt"), "A note.").unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        assert_eq!(shell.browser.row_names(), ["Фантастика", "note.txt"], "/books, not the whole card");
+        // Back at the top goes nowhere: the library ends at its folder.
+        press(&mut shell, &mut renderer, Button::Back);
+        assert_eq!(shell.browser.row_names(), ["Фантастика", "note.txt"]);
+
+        // In the settings of a book: the books folder row, from /books to the next folder of
+        // the card, then to the whole card.
+        while shell.browser.row_names()[shell.browser.selected()] != "note.txt" {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(MENU_SETTINGS) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(settings_books_row(&shell.settings)) {
+            press(&mut shell, &mut renderer, UP);
+        }
+        assert_eq!(shell.folders_available, ["books"], "hidden folders are not offered");
+        press(&mut shell, &mut renderer, POWER);
+        let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+        assert_eq!(edited.books_folder(), "", "after the last folder, the whole card");
+        press(&mut shell, &mut renderer, Button::Back);
+        leave_book(&mut shell, &mut renderer);
+        let names = shell.browser.row_names();
+        assert!(names.contains(&"books".to_string()) && names.contains(&"book.txt".to_string()), "{names:?}");
+        let saved = std::fs::read_to_string(root.join(crate::DATA_DIR).join("settings.txt")).unwrap();
+        assert!(saved.contains("books_folder=/\n"), "{saved}");
+
+        // A books folder the card does not have: the whole card.
+        std::fs::write(root.join(crate::DATA_DIR).join("settings.txt"), "books_folder=/missing\n").unwrap();
+        let shell = Shell::new(&root, "test");
+        assert!(shell.browser.row_names().contains(&"book.txt".to_string()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_font_family_from_the_card_lays_the_book_out() {
         let root = card("cardfont");
         let family = root.join(crate::DATA_DIR).join("fonts/Big");
@@ -1314,7 +1407,7 @@ mod tests {
         while shell.idle() {}
         let builtin_pages = shell.reading_position().unwrap().1;
 
-        // Settings: the font row is the last one; its first family is Big.
+        // Settings: the font row comes before the last one; its first family is Big.
         press(&mut shell, &mut renderer, POWER);
         while shell.menu_selection() != Some(MENU_SETTINGS) {
             press(&mut shell, &mut renderer, DOWN);
