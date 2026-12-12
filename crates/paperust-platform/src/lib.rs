@@ -1,0 +1,21 @@
+//! Platform contracts shared by the simulator and the firmware.
+//!
+//! Application logic depends only on these types and traits. The PC simulator and the ESP-IDF
+//! firmware provide the implementations.
+
+pub mod board;
+pub mod display;
+pub mod framebuffer;
+pub mod input;
+pub mod testcard;
+
+pub use board::Board;
+pub use display::{Display, RefreshMode};
+pub use framebuffer::{Color, Framebuffer};
+pub use input::{Button, ButtonTracker, InputEvent};
+
+/// Monotonic time source. Logic must not read time any other way.
+pub trait Clock {
+    /// Milliseconds since boot.
+    fn now_ms(&self) -> u64;
+}
