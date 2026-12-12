@@ -20,12 +20,18 @@ use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Button, InputEvent, RefreshMode};
 
 use crate::browser::{Browser, Opened};
-use crate::library::LastBook;
+use crate::fonts::{self, ReaderFont};
+use crate::library::{LastBook, RecentBook, RecentBooks};
 use crate::list::{ListState, Row};
 use crate::reader::Reader;
 use crate::screens::draw_message;
 use crate::settings::Settings;
+use crate::stats::{self, Session};
+use crate::strings::Text;
 use crate::{Action, Plane};
+
+/// Identifier of a reader font from the card in the renderer; the built-in ones are hashes.
+const CARD_READER_FONT: i32 = 1;
 
 /// A half refresh replaces the fast one after this many page turns, to clear ghosting.
 const TURNS_PER_CLEAN_REFRESH: u32 = 10;
@@ -35,8 +41,9 @@ const MENU_CONTINUE: usize = 0;
 const MENU_LIBRARY: usize = 1;
 const MENU_SETTINGS: usize = 2;
 const MENU_GO_TO: usize = 3;
-const MENU_BOOKMARK: usize = 4;
-const MENU_FIRST_BOOKMARK: usize = 5;
+const MENU_STATISTICS: usize = 4;
+const MENU_BOOKMARK: usize = 5;
+const MENU_FIRST_BOOKMARK: usize = 6;
 /// Rows of the "Go to" screen: 0 % to 100 % in steps of this many percent.
 const GO_TO_STEP_PERCENT: usize = 5;
 const GO_TO_ROWS: usize = 100 / GO_TO_STEP_PERCENT + 1;
@@ -53,8 +60,57 @@ fn empty_plane(plane: Plane) -> paperust_platform::Color {
 fn first_chapter_row(reader: &Reader) -> usize {
     MENU_FIRST_BOOKMARK + reader.bookmarks().len()
 }
-/// First row of the settings screen; the settings follow it.
+/// First row of the settings screen; the settings follow it, then the font family.
 const SETTINGS_BACK: usize = 0;
+
+/// Row of the font family on the settings screen, the last one.
+fn settings_font_row(settings: &Settings) -> usize {
+    settings.len() + 1
+}
+
+/// Row of the books folder on the settings screen, after the font family.
+fn settings_books_row(settings: &Settings) -> usize {
+    settings_font_row(settings) + 1
+}
+
+/// Rows of the settings screen.
+fn settings_rows(settings: &Settings) -> usize {
+    settings_books_row(settings) + 1
+}
+
+/// The top of the library: the books folder of the settings if the card has it, otherwise
+/// the whole card.
+fn library_root(sd_root: &std::path::Path, settings: &Settings) -> PathBuf {
+    let folder = sd_root.join(settings.books_folder());
+    if folder.is_dir() { folder } else { sd_root.to_path_buf() }
+}
+
+/// Folders at the top of the card that can hold the books, by name.
+fn card_folders(sd_root: &std::path::Path) -> Vec<String> {
+    // A card with more folders offers the first ones read; the entries are read with a bound.
+    const MAX_FOLDERS: usize = 64;
+    const MAX_ENTRIES: usize = 1024;
+    let Ok(entries) = std::fs::read_dir(sd_root) else { return Vec::new() };
+    let mut names: Vec<String> = entries
+        .take(MAX_ENTRIES)
+        .flatten()
+        .filter_map(|entry| entry.file_name().into_string().ok().map(|name| (entry, name)))
+        .filter(|(_, name)| crate::settings::valid_books_folder(name))
+        .filter(|(entry, _)| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+        .map(|(_, name)| name)
+        .take(MAX_FOLDERS)
+        .collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names
+}
+
+/// Notes how far into the book the reader is, once its length is known.
+fn note_progress(session: &mut Session, reader: &Reader) {
+    if reader.is_complete() && reader.pages_known() > 0 {
+        let percent = (reader.page_index() + 1) * 100 / reader.pages_known();
+        session.update_progress(u8::try_from(percent.min(100)).unwrap_or(100));
+    }
+}
 
 /// Long work that a message on screen announces.
 enum Work {
@@ -73,6 +129,8 @@ enum State {
     Settings(Box<Reader>, ListState, Settings),
     /// The place in the book to go to, in percent of its pages.
     GoTo(Box<Reader>, ListState),
+    /// The reading statistics of the open book.
+    Statistics(Box<Reader>, ListState),
     /// A message on screen announces long work; [`Shell::settle`] does it.
     Working(Work),
     /// An error message; any button returns to the browser.
@@ -80,10 +138,26 @@ enum State {
 }
 
 pub struct Shell {
+    sd_root: PathBuf,
     data_root: PathBuf,
     last_book: LastBook,
+    recent: RecentBooks,
+    stats: stats::Store,
+    /// Time read in the open book.
+    session: Session,
+    /// The platform's clock at the event being handled, in milliseconds.
+    now_ms: u64,
     settings: Settings,
+    /// The reader font family from the card by name: in the renderer, or `None` if it did not
+    /// load, so that it is not read again until the settings screen lists the fonts.
+    card_font: Option<(String, Option<ReaderFont>)>,
+    /// Families on the card, listed when the settings screen opens.
+    fonts_available: Vec<String>,
+    /// Folders at the top of the card, listed when the settings screen opens.
+    folders_available: Vec<String>,
     footer: String,
+    /// Battery charge from the platform: `None` without a gauge, `Some(None)` while unknown.
+    battery: Option<Option<u16>>,
     browser: Browser,
     state: State,
     turns: u32,
@@ -92,16 +166,27 @@ pub struct Shell {
 }
 
 impl Shell {
-    /// `sd_root` is the mount point of the SD card; working files go to `.paperust` on it.
+    /// `sd_root` is the mount point of the SD card; working files go to [`crate::DATA_DIR`] on it.
     pub fn new(sd_root: impl Into<PathBuf>, footer: impl Into<String>) -> Self {
         let sd_root = sd_root.into();
-        let data_root = sd_root.join(".paperust");
+        crate::migrate_old_data(&sd_root);
+        let data_root = sd_root.join(crate::DATA_DIR);
+        let settings = Settings::load(&data_root);
         Self {
             last_book: LastBook::new(&data_root, &sd_root),
-            settings: Settings::load(&data_root),
+            browser: Browser::with_library(&sd_root, &library_root(&sd_root, &settings), &data_root),
+            settings,
+            recent: RecentBooks::new(&data_root, &sd_root),
+            stats: stats::Store::new(&data_root, &sd_root),
+            session: Session::default(),
+            now_ms: 0,
+            card_font: None,
+            fonts_available: Vec::new(),
+            folders_available: Vec::new(),
+            sd_root,
             data_root,
             footer: footer.into(),
-            browser: Browser::new(&sd_root),
+            battery: None,
             state: State::Browser,
             turns: 0,
             bw_drawn: false,
@@ -110,15 +195,26 @@ impl Shell {
 
     /// Draws the first screen, also after waking from sleep: the book that was open, on its
     /// page, or the browser.
-    pub fn start(&mut self, renderer: &mut Renderer) -> Action {
+    pub fn start(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
+        self.now_ms = now_ms;
         if matches!(self.state, State::Browser)
             && let Some(source) = self.last_book.load()
         {
-            match Reader::open(&source, &self.data_root, renderer, &self.settings) {
+            match self.open_reader(&source, renderer) {
                 Ok(reader) => self.state = State::Reader(Box::new(reader)),
                 // A book that no longer opens is forgotten; the browser shows instead.
                 Err(_) => self.last_book.clear(),
             }
+        }
+        // Waking on a book left open: a new session.
+        if let State::Reader(reader)
+        | State::BookMenu(reader, _)
+        | State::Settings(reader, ..)
+        | State::GoTo(reader, _)
+        | State::Statistics(reader, _) = &self.state
+            && !self.session.is_active()
+        {
+            self.session.begin(reader.source(), now_ms);
         }
         self.redraw(renderer, RefreshMode::Full)
     }
@@ -130,7 +226,8 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(reader, ..)
-            | State::GoTo(reader, _) => reader.idle().unwrap_or(false),
+            | State::GoTo(reader, _)
+            | State::Statistics(reader, _) => reader.idle().unwrap_or(false),
             _ => false,
         }
     }
@@ -144,24 +241,31 @@ impl Shell {
             _ => Orientation::Portrait,
         };
         renderer.set_orientation(orientation);
+        let language = self.settings.language();
+        let t = |text: Text| text.get(language);
+        let battery = self.battery;
         let drawn = match &mut self.state {
             State::Browser => {
-                self.browser.draw(renderer, &self.footer);
+                self.browser.draw(renderer, &self.footer, language);
                 Ok(())
             }
-            State::Reader(reader) => reader.draw(renderer),
+            State::Reader(reader) => {
+                reader.battery = battery;
+                reader.draw(renderer)
+            }
             State::BookMenu(reader, list) => {
                 let mut rows = vec![
-                    Row::with_note("Continue reading", format!("{}", reader.page_index() + 1)),
-                    Row::new("Library"),
-                    Row::new("Settings"),
-                    Row::new("Go to..."),
+                    Row::with_note(t(Text::ContinueReading), format!("{}", reader.page_index() + 1)),
+                    Row::new(t(Text::Library)),
+                    Row::new(t(Text::Settings)),
+                    Row::new(t(Text::GoToRow)),
+                    Row::new(t(Text::Statistics)),
                     Row::new(if reader.bookmark_here().is_some() {
-                        "Remove bookmark"
+                        t(Text::RemoveBookmark)
                     } else if reader.bookmarks_full() {
-                        "Bookmarks are full"
+                        t(Text::BookmarksFull)
                     } else {
-                        "Add bookmark"
+                        t(Text::AddBookmark)
                     }),
                 ];
                 rows.extend(reader.bookmarks().iter().map(|bookmark| {
@@ -170,26 +274,36 @@ impl Shell {
                     Row::with_note(format!("* {}", bookmark.label), page)
                 }));
                 rows.extend(reader.sections().iter().enumerate().map(|(index, section)| {
-                    let title =
-                        if section.title.is_empty() { format!("Section {}", index + 1) } else { section.title.clone() };
+                    let title = if section.title.is_empty() {
+                        format!("{} {}", t(Text::Section), index + 1)
+                    } else {
+                        section.title.clone()
+                    };
                     Row::with_note(title, format!("{}", section.page + 1))
                 }));
                 let footer = if reader.is_complete() {
-                    "Up/Down: move, Power: open, hold: sleep"
+                    t(Text::HintOpen).to_string()
                 } else {
-                    "Up/Down: move, Power: open, hold: sleep    (chapters are still being found)"
+                    format!("{}    {}", t(Text::HintOpen), t(Text::ChaptersStillFound))
                 };
-                list.draw(renderer, &reader.source().name(), &rows, "", footer);
+                list.draw(renderer, &reader.source().name(), &rows, "", &footer);
                 Ok(())
             }
             State::Settings(_, list, edited) => {
                 let changed = *edited != self.settings;
-                let mut rows = vec![Row::new(if changed { "Apply and return to the book" } else { "Back" })];
+                // In the language being chosen, so that the choice shows at once.
+                let language = edited.language();
+                let t = |text: Text| text.get(language);
+                let mut rows = vec![Row::new(t(if changed { Text::ApplyAndReturn } else { Text::Back }))];
                 rows.extend((0..edited.len()).map(|index| {
-                    let (label, value) = edited.row(index);
+                    let (label, value) = edited.row(index, language);
                     Row::with_note(label, value)
                 }));
-                list.draw(renderer, "Reading settings", &rows, "", "Up/Down: move, Power: change, hold: sleep");
+                let (label, value) = edited.font_row(language);
+                rows.push(Row::with_note(label, value));
+                let (label, value) = edited.books_row();
+                rows.push(Row::with_note(t(label), value));
+                list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
                 Ok(())
             }
             State::GoTo(reader, list) => {
@@ -199,7 +313,27 @@ impl Shell {
                         Row::with_note(format!("{percent} %"), format!("{}", reader.page_at_percent(percent) + 1))
                     })
                     .collect();
-                list.draw(renderer, "Go to", &rows, "", "Up/Down: move, Power: go, hold: sleep");
+                list.draw(renderer, t(Text::GoTo), &rows, "", t(Text::HintGo));
+                Ok(())
+            }
+            State::Statistics(reader, list) => {
+                let live = self.session.snapshot(self.now_ms);
+                let record = self.stats.find(reader.source()).unwrap_or_default().with_live(&live);
+                let units = [t(Text::SecondsUnit), t(Text::MinutesUnit), t(Text::HoursUnit)];
+                let rows = [
+                    Row::new(t(Text::Back)),
+                    Row::with_note(
+                        t(Text::Progress),
+                        record.progress.map_or_else(|| "—".to_string(), |percent| format!("{percent}%")),
+                    ),
+                    Row::with_note(
+                        t(Text::TimeRead),
+                        stats::format_duration(record.seconds, units, language == crate::strings::Language::Russian),
+                    ),
+                    Row::with_note(t(Text::Sessions), format!("{}", record.sessions)),
+                    Row::with_note(t(Text::PagesTurned), format!("{}", record.pages)),
+                ];
+                list.draw(renderer, &reader.source().name(), &rows, "", t(Text::HintReturn));
                 Ok(())
             }
             State::Message | State::Working(_) => Ok(()),
@@ -217,8 +351,74 @@ impl Shell {
         }
     }
 
+    /// The reader font of the settings: the family from the card chosen for the font size, put
+    /// into the renderer, or the built-in font when there is none or it does not load.
+    fn reader_font(&mut self, renderer: &mut Renderer) -> ReaderFont {
+        // Called only with no book open: no reader draws with the family being replaced, and
+        // the old and the new one are never in memory together.
+        let name = self.settings.font_family().to_string();
+        if self.card_font.as_ref().is_some_and(|(loaded, _)| *loaded != name) {
+            // The family no longer chosen leaves memory.
+            self.card_font = None;
+            renderer.remove_font(CARD_READER_FONT);
+        }
+        if !name.is_empty() {
+            if self.card_font.is_none() {
+                let font = fonts::load(&self.data_root, &name).ok().map(|loaded| {
+                    let font = ReaderFont { id: CARD_READER_FONT, key: loaded.key, family: loaded.family };
+                    renderer.insert_font(CARD_READER_FONT, font.family.clone());
+                    font
+                });
+                self.card_font = Some((name, font));
+            }
+            if let Some((_, Some(font))) = &self.card_font {
+                return font.clone();
+            }
+        }
+        let id = self.settings.font_id();
+        let family = paperust_fonts::builtin::families()
+            .iter()
+            .find(|(builtin, _)| *builtin == id)
+            .map(|(_, family)| family.clone())
+            .unwrap_or_else(|| paperust_fonts::builtin::families()[0].1.clone());
+        ReaderFont { id, key: String::new(), family }
+    }
+
+    /// Opens a book with the reader font of the settings.
+    fn open_reader(
+        &mut self,
+        source: &paperust_formats::BookSource,
+        renderer: &mut Renderer,
+    ) -> Result<Reader, String> {
+        let font = self.reader_font(renderer);
+        Reader::open(source, &self.data_root, renderer, &self.settings, &font)
+    }
+
+    /// Puts the book first in the recent list, with the page it is on.
+    fn record_recent(&self, reader: &Reader) {
+        let total = if reader.is_complete() { reader.pages_known() } else { 0 };
+        let book = RecentBook {
+            source: reader.source().clone(),
+            title: reader.source().name(),
+            page: reader.page_index() + 1,
+            total,
+        };
+        let _ = self.recent.record(book);
+    }
+
+    /// Ends the reading session of the open book and saves what was read.
+    fn end_session(&mut self, reader: Option<&Reader>) {
+        if let Some(reader) = reader {
+            note_progress(&mut self.session, reader);
+        }
+        if let Some((book, session)) = self.session.end(self.now_ms) {
+            let _ = self.stats.record(&book, &session);
+        }
+    }
+
     fn show_error(&mut self, renderer: &mut Renderer, message: &str) -> Action {
-        draw_message(renderer, "Cannot read", message);
+        self.end_session(None);
+        draw_message(renderer, Text::CannotRead.get(self.settings.language()), message);
         self.state = State::Message;
         Action::Refresh(RefreshMode::Half)
     }
@@ -228,15 +428,22 @@ impl Shell {
             Opened::Nothing => Action::None,
             Opened::Folder => self.redraw(renderer, RefreshMode::Fast),
             Opened::Failed(message) => self.show_error(renderer, &message),
-            Opened::Book(source) => match Reader::open(&source, &self.data_root, renderer, &self.settings) {
+            Opened::Book(source) => match self.open_reader(&source, renderer) {
                 Ok(reader) => {
                     // Remember the book first, so that even a power loss returns to it.
                     let _ = self.last_book.save(reader.source());
+                    self.record_recent(&reader);
+                    self.session.begin(reader.source(), self.now_ms);
                     self.state = State::Reader(Box::new(reader));
                     self.turns = 0;
                     self.redraw(renderer, RefreshMode::Half)
                 }
-                Err(message) => self.show_error(renderer, &message),
+                Err(message) => {
+                    // A book that does not open is not offered again among the recent ones.
+                    let _ = self.recent.forget(&source);
+                    self.browser.refresh();
+                    self.show_error(renderer, &message)
+                }
             },
         }
     }
@@ -248,6 +455,8 @@ impl Shell {
         match moved {
             Ok(false) => Action::None,
             Ok(true) => {
+                self.session.on_activity(self.now_ms, !chapter);
+                note_progress(&mut self.session, reader);
                 self.turns += 1;
                 // Saved on every turn, so that even a power loss keeps the place.
                 reader.save_position();
@@ -265,16 +474,24 @@ impl Shell {
         }
     }
 
-    pub fn handle(&mut self, renderer: &mut Renderer, event: InputEvent) -> Action {
+    /// Acts on an input event; `now_ms` is the platform's clock, in milliseconds from any
+    /// start, which times the reading.
+    pub fn handle(&mut self, renderer: &mut Renderer, event: InputEvent, now_ms: u64) -> Action {
+        self.now_ms = now_ms;
         if event == InputEvent::LongPress(Button::Power) {
+            let mut state = std::mem::replace(&mut self.state, State::Browser);
             if let State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(reader, ..)
-            | State::GoTo(reader, _) = &self.state
+            | State::GoTo(reader, _)
+            | State::Statistics(reader, _) = &mut state
             {
                 reader.save_position();
+                self.end_session(Some(reader));
             }
-            draw_message(renderer, "Sleeping", "Hold Power to wake");
+            self.state = state;
+            let language = self.settings.language();
+            draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
             return Action::Sleep;
         }
         match event {
@@ -339,7 +556,7 @@ impl Shell {
             State::Settings(_, list, edited) => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    if list.step(button == Button::Down, 1 + edited.len()) {
+                    if list.step(button == Button::Down, settings_rows(edited)) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
                         Action::None
@@ -349,6 +566,10 @@ impl Shell {
                     let selected = list.selected;
                     self.choose_in_settings(renderer, selected)
                 }
+                _ => Action::None,
+            },
+            State::Statistics(..) => match event {
+                _ if short_power => self.leave_statistics(renderer),
                 _ => Action::None,
             },
             State::GoTo(_, list) => match event {
@@ -423,12 +644,22 @@ impl Shell {
                 }
                 None => Action::None,
             },
+            State::Statistics(..) => self.leave_statistics(renderer),
             State::Message => {
                 self.state = State::Browser;
                 self.redraw(renderer, RefreshMode::Half)
             }
             State::Working(_) => Action::None,
         }
+    }
+
+    /// Returns from the statistics to the book menu.
+    fn leave_statistics(&mut self, renderer: &mut Renderer) -> Action {
+        self.state = match std::mem::replace(&mut self.state, State::Browser) {
+            State::Statistics(reader, _) => State::BookMenu(reader, ListState::at(MENU_STATISTICS)),
+            other => other,
+        };
+        self.redraw(renderer, RefreshMode::Half)
     }
 
     /// The Back key.
@@ -444,6 +675,7 @@ impl Shell {
             State::Reader(_) => self.open_menu_of_book(renderer),
             State::BookMenu(..) => self.choose_in_book_menu(renderer, MENU_CONTINUE),
             State::Settings(..) => self.leave_settings(renderer),
+            State::Statistics(..) => self.leave_statistics(renderer),
             State::GoTo(..) => {
                 self.state = match std::mem::replace(&mut self.state, State::Browser) {
                     State::GoTo(reader, _) => State::BookMenu(reader, ListState::at(MENU_GO_TO)),
@@ -489,10 +721,16 @@ impl Shell {
         if selected == SETTINGS_BACK {
             return self.leave_settings(renderer);
         }
-        if let State::Settings(_, _, edited) = &mut self.state
-            && selected <= edited.len()
-        {
-            edited.cycle(selected - 1);
+        if let State::Settings(_, _, edited) = &mut self.state {
+            if selected <= edited.len() {
+                edited.cycle(selected - 1);
+            } else if selected == settings_font_row(edited) {
+                edited.cycle_font(&self.fonts_available);
+            } else if selected == settings_books_row(edited) {
+                edited.cycle_books_folder(&self.folders_available);
+            } else {
+                return Action::None;
+            }
             return self.redraw(renderer, RefreshMode::Fast);
         }
         Action::None
@@ -517,9 +755,14 @@ impl Shell {
             self.state = State::GoTo(reader, list);
             return Action::None;
         }
+        let before = reader.page_index();
         match reader.go_to_percent(selected * GO_TO_STEP_PERCENT) {
             Ok(()) => {
                 reader.save_position();
+                if reader.page_index() != before {
+                    self.session.on_activity(self.now_ms, false);
+                }
+                note_progress(&mut self.session, &reader);
                 self.state = State::Reader(reader);
                 self.redraw(renderer, RefreshMode::Half)
             }
@@ -539,18 +782,34 @@ impl Shell {
         let State::BookMenu(mut reader, list) = std::mem::replace(&mut self.state, State::Browser) else {
             return Action::None;
         };
+        let page_before = reader.page_index();
         if selected == MENU_LIBRARY {
             reader.save_position();
             self.last_book.clear();
+            self.record_recent(&reader);
+            self.end_session(Some(&reader));
+            self.browser.refresh();
+            return self.redraw(renderer, RefreshMode::Half);
+        }
+        if selected == MENU_STATISTICS {
+            note_progress(&mut self.session, &reader);
+            self.state = State::Statistics(reader, ListState::at(0));
             return self.redraw(renderer, RefreshMode::Half);
         }
         if selected == MENU_SETTINGS {
+            self.fonts_available = fonts::list(&self.data_root);
+            self.folders_available = card_folders(&self.sd_root);
+            // A family that did not load may have been fixed on the card: try it again.
+            if self.card_font.as_ref().is_some_and(|(_, font)| font.is_none()) {
+                self.card_font = None;
+            }
             self.state = State::Settings(reader, ListState::at(SETTINGS_BACK + 1), self.settings.clone());
             return self.redraw(renderer, RefreshMode::Half);
         }
         if selected == MENU_GO_TO {
             if !reader.is_complete() {
-                draw_message(renderer, "Go to", "Laying out the book to its end");
+                let language = self.settings.language();
+                draw_message(renderer, Text::GoTo.get(language), Text::LayingOutToEnd.get(language));
                 self.state = State::Working(Work::LayOut(reader));
                 return Action::Refresh(RefreshMode::Fast);
             }
@@ -584,6 +843,11 @@ impl Shell {
                 }
             }
         }
+        if reader.page_index() != page_before {
+            // A bookmark or a chapter moved the reader.
+            self.session.on_activity(self.now_ms, false);
+            note_progress(&mut self.session, &reader);
+        }
         self.state = State::Reader(reader);
         self.redraw(renderer, RefreshMode::Half)
     }
@@ -597,6 +861,11 @@ impl Shell {
         if edited == self.settings {
             self.state = State::BookMenu(reader, ListState::at(MENU_SETTINGS));
             return self.redraw(renderer, RefreshMode::Half);
+        }
+        let root = library_root(&self.sd_root, &edited);
+        if root != library_root(&self.sd_root, &self.settings) {
+            // The library starts at the new folder.
+            self.browser = Browser::with_library(&self.sd_root, &root, &self.data_root);
         }
         if !edited.changes_layout(&self.settings) {
             // Only how the page is drawn changed: the pages stay.
@@ -613,7 +882,8 @@ impl Shell {
         // A failed write keeps the settings for this session only.
         let _ = self.settings.save(&self.data_root);
         // Finding the place again can take a minute deep in a large book: say so first.
-        draw_message(renderer, "Applying settings", "Laying out the book again");
+        let language = self.settings.language();
+        draw_message(renderer, Text::ApplyingSettings.get(language), Text::LayingOutAgain.get(language));
         self.state = State::Working(Work::Reopen(source));
         Action::Refresh(RefreshMode::Fast)
     }
@@ -631,7 +901,7 @@ impl Shell {
             Work::Reopen(source) => source,
             Work::LayOut(reader) => return self.open_go_to(renderer, reader),
         };
-        match Reader::open(&source, &self.data_root, renderer, &self.settings) {
+        match self.open_reader(&source, renderer) {
             Ok(reader) => {
                 reader.save_position();
                 self.state = State::Reader(Box::new(reader));
@@ -654,6 +924,7 @@ impl Shell {
             renderer.clear_screen(empty_plane(plane));
             return;
         };
+        reader.battery = self.battery;
         if reader.draw_plane(renderer, plane).is_err() {
             // The page was just drawn from the same file and is gone now: an empty plane
             // keeps the panel readable, and the page shows the error at the next turn.
@@ -709,6 +980,12 @@ impl Shell {
         }
     }
 
+    /// The battery charge the status bar of a book shows from its next drawing; `None` while
+    /// the gauge has no valid value.
+    pub fn set_battery(&mut self, percentage: Option<u16>) {
+        self.battery = Some(percentage.map(|percentage| percentage.min(100)));
+    }
+
     /// Page shown by the reader and the number of pages laid out so far; `None` in the browser.
     pub fn reading_position(&self) -> Option<(usize, usize)> {
         match &self.state {
@@ -725,6 +1002,23 @@ impl Shell {
 mod tests {
     use super::*;
 
+    thread_local! {
+        static CLOCK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The platform's clock: every event comes a second after the one before.
+    fn clock() -> u64 {
+        CLOCK.with(|clock| {
+            clock.set(clock.get() + 1000);
+            clock.get()
+        })
+    }
+
+    /// Lets time pass without input.
+    fn wait(ms: u64) {
+        CLOCK.with(|clock| clock.set(clock.get() + ms));
+    }
+
     /// First chapter row of a book without bookmarks.
     const FIRST_CHAPTER: usize = MENU_FIRST_BOOKMARK;
     use paperust_fonts::builtin;
@@ -733,7 +1027,7 @@ mod tests {
     fn renderer() -> Renderer<'static> {
         let mut renderer = Renderer::new(Framebuffer::new(800, 480));
         for (id, family) in builtin::families() {
-            renderer.insert_font(*id, *family);
+            renderer.insert_font(*id, family.clone());
         }
         renderer
     }
@@ -761,8 +1055,8 @@ mod tests {
 
     /// A short press: the press and the release. Returns what the application asked for.
     fn press(shell: &mut Shell, renderer: &mut Renderer, button: Button) -> Action {
-        let pressed = shell.handle(renderer, InputEvent::Press(button));
-        let released = shell.handle(renderer, InputEvent::Release { button, long: false });
+        let pressed = shell.handle(renderer, InputEvent::Press(button), clock());
+        let released = shell.handle(renderer, InputEvent::Release { button, long: false }, clock());
         let shown = if pressed == Action::None { released } else { pressed };
         // As the platform does: work announced by the screen is finished after showing it.
         match shell.settle(renderer) {
@@ -777,7 +1071,7 @@ mod tests {
     /// A tap at a point of the screen; the shell gets panel coordinates.
     fn tap(shell: &mut Shell, renderer: &mut Renderer, x: i32, y: i32) -> Action {
         let (x, y) = renderer.to_panel(x, y).unwrap();
-        let shown = shell.handle(renderer, InputEvent::Tap { x: x as i16, y: y as i16 });
+        let shown = shell.handle(renderer, InputEvent::Tap { x: x as i16, y: y as i16 }, clock());
         match shell.settle(renderer) {
             Action::None => shown,
             settled => settled,
@@ -791,7 +1085,7 @@ mod tests {
             (x as i16, y as i16)
         };
         let event = InputEvent::Swipe { from: panel(renderer, from), to: panel(renderer, to) };
-        shell.handle(renderer, event)
+        shell.handle(renderer, event, clock())
     }
 
     /// Height of the middle of a list row on screen, counted from the first row.
@@ -813,7 +1107,7 @@ mod tests {
         let root = card("touch");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         let (width, height) = (renderer.screen_width(), renderer.screen_height());
 
         // The browser lists book.txt, empty.txt, novel.fb2: a tap on the first row opens it.
@@ -843,7 +1137,7 @@ mod tests {
         // "Apply" lays the book out again and returns to it.
         assert_eq!(tap_row(&mut shell, &mut renderer, SETTINGS_BACK), Action::Refresh(RefreshMode::Half));
         assert!(!shell.in_book_menu());
-        assert_eq!(shell.settings.row(0).1, "Medium");
+        assert_eq!(shell.settings.row(0, crate::strings::Language::English).1, "Medium");
 
         // Menu again, "Library": back in the browser.
         tap(&mut shell, &mut renderer, width / 2, height / 2);
@@ -861,9 +1155,9 @@ mod tests {
         std::fs::write(root.join("shelf/inner.txt"), "Text of a book in a folder. ".repeat(200)).unwrap();
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         let back = |shell: &mut Shell, renderer: &mut Renderer| {
-            let shown = shell.handle(renderer, InputEvent::Release { button: Button::Back, long: false });
+            let shown = shell.handle(renderer, InputEvent::Release { button: Button::Back, long: false }, clock());
             match shell.settle(renderer) {
                 Action::None => shown,
                 settled => settled,
@@ -901,7 +1195,7 @@ mod tests {
         tap_row(&mut shell, &mut renderer, 1);
         assert_eq!(back(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half));
         assert!(!shell.in_book_menu());
-        assert_eq!(shell.settings.row(0).1, "Medium");
+        assert_eq!(shell.settings.row(0, crate::strings::Language::English).1, "Medium");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -913,7 +1207,7 @@ mod tests {
         }
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         let first_screen = renderer.framebuffer().clone();
         assert_eq!(swipe(&mut shell, &mut renderer, (200, 600), (210, 200)), Action::Refresh(RefreshMode::Fast));
         assert!(renderer.framebuffer() != &first_screen);
@@ -936,11 +1230,262 @@ mod tests {
         press(shell, renderer, Button::Power)
     }
 
+    #[test]
+    fn recent_books_are_listed_first_newest_first() {
+        let root = card("recent");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        // No book was opened yet: no recent row.
+        assert_eq!(shell.browser.row_names(), ["book.txt", "empty.txt", "novel.fb2"]);
+
+        // book.txt, three pages on; then novel.fb2.
+        press(&mut shell, &mut renderer, POWER);
+        for _ in 0..3 {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        leave_book(&mut shell, &mut renderer);
+        assert_eq!(shell.browser.row_names()[0], "", "the recent row comes first");
+        while shell.browser.row_names()[shell.browser.selected()] != "novel.fb2" {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        leave_book(&mut shell, &mut renderer);
+
+        let books = shell.recent.load();
+        let shown: Vec<(&str, usize)> = books.iter().map(|book| (book.title.as_str(), book.page)).collect();
+        assert_eq!(shown, [("novel.fb2", 1), ("book.txt", 4)]);
+        // The short book was laid out to its end: its length is known.
+        assert!(books[0].total > 0);
+
+        // The list, newest first, with the newest selected; Back returns to the root.
+        while shell.browser.selected() != 0 {
+            press(&mut shell, &mut renderer, UP);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.browser.row_names(), ["..", "novel.fb2", "book.txt"]);
+        assert_eq!(shell.browser.selected(), 1);
+        // Opening book.txt from it returns to its page and moves it to the top.
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.reading_position().unwrap().0, 3);
+        leave_book(&mut shell, &mut renderer);
+        assert_eq!(shell.browser.row_names(), ["..", "book.txt", "novel.fb2"]);
+        assert_eq!(shell.browser.selected(), 1, "the book stays selected");
+
+        // A book removed from the card is dropped when the list is shown.
+        std::fs::remove_file(root.join("novel.fb2")).unwrap();
+        press(&mut shell, &mut renderer, Button::Back);
+        assert_eq!(shell.browser.selected(), 0);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.browser.row_names(), ["..", "book.txt"]);
+        assert_eq!(shell.recent.load().len(), 1);
+        // One that no longer opens is dropped when it fails.
+        std::fs::write(root.join("book.txt"), "").unwrap();
+        assert_eq!(shell.browser.selected(), 1);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.reading_position(), None);
+        assert!(shell.recent.load().is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The statistics of the open book, as the screen shows them.
+    fn statistics(shell: &mut Shell, renderer: &mut Renderer) -> stats::Record {
+        press(shell, renderer, POWER);
+        while shell.menu_selection() != Some(MENU_STATISTICS) {
+            press(shell, renderer, DOWN);
+        }
+        press(shell, renderer, POWER);
+        let State::Statistics(reader, _) = &shell.state else { panic!("the statistics are not shown") };
+        let live = shell.session.snapshot(shell.now_ms);
+        let record = shell.stats.find(reader.source()).unwrap_or_default().with_live(&live);
+        // Any key returns to the menu, on the statistics row.
+        press(shell, renderer, Button::Back);
+        assert_eq!(shell.menu_selection(), Some(MENU_STATISTICS));
+        press(shell, renderer, Button::Back);
+        assert!(!shell.in_book_menu());
+        record
+    }
+
+    #[test]
+    fn reading_time_and_pages_are_counted() {
+        let root = card("statistics");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, POWER);
+        // A press is two events, a second apart; a long pause counts as 90 s.
+        press(&mut shell, &mut renderer, DOWN);
+        wait(20_000);
+        press(&mut shell, &mut renderer, DOWN);
+        wait(3_600_000);
+        press(&mut shell, &mut renderer, DOWN);
+        let first = statistics(&mut shell, &mut renderer);
+        assert_eq!(first.pages, 3);
+        assert_eq!(first.sessions, 1);
+        // 2 s to the first turn, 22 s, 90 s, then the menu: opening it, four steps down and
+        // opening the statistics, 2 s each.
+        assert_eq!(first.seconds, 2 + 22 + 90 + 2 * (1 + 4 + 1));
+        assert_eq!(first.progress, None, "the length of the book is not known yet");
+
+        // Sleep ends the session; it is saved with how far the reader got.
+        while shell.idle() {}
+        hold(&mut shell, &mut renderer, POWER);
+        let saved = shell.stats.load();
+        assert_eq!(saved.len(), 1);
+        let (_, record) = &saved[0];
+        assert_eq!((record.sessions, record.pages), (1, 3));
+        assert!(record.seconds >= first.seconds);
+        let progress = record.progress.expect("laid out to its end");
+        assert!(progress > 0 && progress < 10, "{progress}");
+
+        // Waking: a new session adds up with the saved one.
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, DOWN);
+        let second = statistics(&mut shell, &mut renderer);
+        assert_eq!((second.sessions, second.pages), (2, 4));
+
+        // Asleep in the menu and woken on the same shell, as the simulator does: a new session,
+        // without the time asleep.
+        press(&mut shell, &mut renderer, POWER);
+        hold(&mut shell, &mut renderer, POWER);
+        assert!(!shell.session.is_active());
+        wait(3_600_000);
+        shell.start(&mut renderer, clock());
+        assert!(shell.session.is_active());
+        assert_eq!(shell.session.snapshot(shell.now_ms).seconds, 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_status_bar_shows_the_battery_charge() {
+        let root = card("battery");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, POWER);
+        let without = renderer.framebuffer().clone();
+        shell.set_battery(None);
+        shell.redraw(&mut renderer, RefreshMode::Fast);
+        let unknown = renderer.framebuffer().clone();
+        assert_ne!(without, unknown, "an unknown charge reads --%");
+        shell.set_battery(Some(75));
+        shell.redraw(&mut renderer, RefreshMode::Fast);
+        assert_ne!(renderer.framebuffer(), &unknown);
+        let State::Reader(reader) = &shell.state else { panic!("not in the book") };
+        assert_eq!(reader.battery, Some(Some(75)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_library_starts_at_the_books_folder() {
+        let root = card("booksfolder");
+        std::fs::create_dir_all(root.join("books/Фантастика")).unwrap();
+        std::fs::write(root.join("books/Фантастика/story.txt"), "Text.\n\n".repeat(50)).unwrap();
+        std::fs::write(root.join("books/note.txt"), "A note.").unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        assert_eq!(shell.browser.row_names(), ["Фантастика", "note.txt"], "/books, not the whole card");
+        // Back at the top goes nowhere: the library ends at its folder.
+        press(&mut shell, &mut renderer, Button::Back);
+        assert_eq!(shell.browser.row_names(), ["Фантастика", "note.txt"]);
+
+        // In the settings of a book: the books folder row, from /books to the next folder of
+        // the card, then to the whole card.
+        while shell.browser.row_names()[shell.browser.selected()] != "note.txt" {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(MENU_SETTINGS) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(settings_books_row(&shell.settings)) {
+            press(&mut shell, &mut renderer, UP);
+        }
+        assert_eq!(shell.folders_available, ["books"], "hidden folders are not offered");
+        press(&mut shell, &mut renderer, POWER);
+        let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+        assert_eq!(edited.books_folder(), "", "after the last folder, the whole card");
+        press(&mut shell, &mut renderer, Button::Back);
+        leave_book(&mut shell, &mut renderer);
+        let names = shell.browser.row_names();
+        assert!(names.contains(&"books".to_string()) && names.contains(&"book.txt".to_string()), "{names:?}");
+        let saved = std::fs::read_to_string(root.join(crate::DATA_DIR).join("settings.txt")).unwrap();
+        assert!(saved.contains("books_folder=/\n"), "{saved}");
+
+        // A books folder the card does not have: the whole card.
+        std::fs::write(root.join(crate::DATA_DIR).join("settings.txt"), "books_folder=/missing\n").unwrap();
+        let shell = Shell::new(&root, "test");
+        assert!(shell.browser.row_names().contains(&"book.txt".to_string()));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_font_family_from_the_card_lays_the_book_out() {
+        let root = card("cardfont");
+        let family = root.join(crate::DATA_DIR).join("fonts/Big");
+        std::fs::create_dir_all(&family).unwrap();
+        let large = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/reader_large.epdfont"));
+        std::fs::write(family.join("regular.epdfont"), large).unwrap();
+        // Not a font: never offered as the size's family loads.
+        std::fs::create_dir_all(root.join(crate::DATA_DIR).join("fonts/Broken")).unwrap();
+        std::fs::write(root.join(crate::DATA_DIR).join("fonts/Broken/regular.epdfont"), b"EPDF").unwrap();
+
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, POWER);
+        while shell.idle() {}
+        let builtin_pages = shell.reading_position().unwrap().1;
+
+        // Settings: the font row comes before the last one; its first family is Big.
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(MENU_SETTINGS) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.fonts_available, ["Big", "Broken"]);
+        while shell.menu_selection() != Some(settings_font_row(&shell.settings)) {
+            press(&mut shell, &mut renderer, UP);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+        assert_eq!(edited.font_family(), "Big");
+        while shell.menu_selection() != Some(SETTINGS_BACK) {
+            press(&mut shell, &mut renderer, UP);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        while shell.idle() {}
+        let big_pages = shell.reading_position().unwrap().1;
+        assert!(big_pages > builtin_pages, "{big_pages} pages in the large font, {builtin_pages} before");
+        assert!(matches!(&shell.card_font, Some((name, Some(_))) if name == "Big"));
+        let saved = std::fs::read_to_string(root.join(crate::DATA_DIR).join("settings.txt")).unwrap();
+        assert!(saved.contains("reader_font_small=Big"), "{saved}");
+
+        // The same book on the next start: the family is loaded again, the pages are kept.
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        assert_eq!(shell.reading_position().unwrap().1, big_pages);
+
+        // A broken family falls back to the built-in font.
+        std::fs::write(root.join(crate::DATA_DIR).join("settings.txt"), "reader_font_small=Broken\n").unwrap();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        while shell.idle() {}
+        assert_eq!(shell.reading_position().unwrap().1, builtin_pages);
+        assert!(matches!(&shell.card_font, Some((name, None)) if name == "Broken"), "the failure is remembered");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// A long press: the press, the long-press report and the release.
     fn hold(shell: &mut Shell, renderer: &mut Renderer, button: Button) -> Action {
-        shell.handle(renderer, InputEvent::Press(button));
-        let held = shell.handle(renderer, InputEvent::LongPress(button));
-        shell.handle(renderer, InputEvent::Release { button, long: true });
+        shell.handle(renderer, InputEvent::Press(button), clock());
+        let held = shell.handle(renderer, InputEvent::LongPress(button), clock());
+        shell.handle(renderer, InputEvent::Release { button, long: true }, clock());
         held
     }
 
@@ -949,16 +1494,16 @@ mod tests {
         let root = card("repeat");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         // The card lists book.txt, empty.txt and novel.fb2; the first is selected.
         let start = shell.browser.selected();
-        shell.handle(&mut renderer, InputEvent::Press(DOWN));
-        assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(DOWN)), Action::None);
+        shell.handle(&mut renderer, InputEvent::Press(DOWN), clock());
+        assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(DOWN), clock()), Action::None);
         assert_eq!(shell.browser.selected(), start + 1, "the long press itself does not step");
-        assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(DOWN)), Action::Refresh(RefreshMode::Fast));
+        assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(DOWN), clock()), Action::Refresh(RefreshMode::Fast));
         assert_eq!(shell.browser.selected(), start + 2);
-        shell.handle(&mut renderer, InputEvent::Release { button: DOWN, long: true });
-        assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(UP)), Action::Refresh(RefreshMode::Fast));
+        shell.handle(&mut renderer, InputEvent::Release { button: DOWN, long: true }, clock());
+        assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(UP), clock()), Action::Refresh(RefreshMode::Fast));
         assert_eq!(shell.browser.selected(), start + 1);
 
         // In a book a repeat turns no page: holding is the chapter jump, once.
@@ -967,13 +1512,13 @@ mod tests {
         }
         press(&mut shell, &mut renderer, POWER);
         let page = shell.reading_position().unwrap();
-        assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(DOWN)), Action::None);
+        assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(DOWN), clock()), Action::None);
         assert_eq!(shell.reading_position().unwrap(), page);
 
         // In the book menu and the settings a repeat moves the selection.
         press(&mut shell, &mut renderer, POWER);
         let selected = shell.menu_selection().unwrap();
-        assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(DOWN)), Action::Refresh(RefreshMode::Fast));
+        assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(DOWN), clock()), Action::Refresh(RefreshMode::Fast));
         assert_ne!(shell.menu_selection(), Some(selected));
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -983,7 +1528,7 @@ mod tests {
         let root = card("read");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        assert_eq!(shell.start(&mut renderer), Action::Refresh(RefreshMode::Full));
+        assert_eq!(shell.start(&mut renderer, clock()), Action::Refresh(RefreshMode::Full));
         assert_eq!(shell.reading_position(), None);
 
         // The first entry is book.txt.
@@ -1016,7 +1561,7 @@ mod tests {
 
         assert_eq!(leave_book(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half));
         assert_eq!(shell.reading_position(), None);
-        assert!(root.join(".paperust/cache").is_dir(), "working files go to .paperust on the card");
+        assert!(root.join(".config/paperust/cache").is_dir(), "working files go to .config/paperust on the card");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1025,7 +1570,7 @@ mod tests {
         let root = card("end");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, POWER);
         let mut turns = 0;
         while press(&mut shell, &mut renderer, DOWN) != Action::None {
@@ -1043,7 +1588,7 @@ mod tests {
         let root = card("fb2");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         // Entries: book.txt, empty.txt, novel.fb2.
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, DOWN);
@@ -1058,7 +1603,7 @@ mod tests {
         let root = card("resume");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, POWER);
         for _ in 0..7 {
             press(&mut shell, &mut renderer, DOWN);
@@ -1066,11 +1611,11 @@ mod tests {
         let page_seven = renderer.framebuffer().clone();
         let known_before = shell.reading_position().unwrap().1;
         // Going to sleep saves the place.
-        assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(Button::Power)), Action::Sleep);
+        assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(Button::Power), clock()), Action::Sleep);
 
         // A restart, as after deep sleep: the same book on the same page, without parsing.
         let mut shell = Shell::new(&root, "test");
-        assert_eq!(shell.start(&mut renderer), Action::Refresh(RefreshMode::Full));
+        assert_eq!(shell.start(&mut renderer, clock()), Action::Refresh(RefreshMode::Full));
         assert_eq!(shell.reading_position(), Some((7, known_before)));
         assert!(renderer.framebuffer() == &page_seven, "the same page is shown");
 
@@ -1093,8 +1638,11 @@ mod tests {
         // Leaving the book forgets it as the last book but keeps its page.
         leave_book(&mut shell, &mut renderer);
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         assert_eq!(shell.reading_position(), None, "the browser shows after the book was closed");
+        // The root starts with the recent books; the book is the newest.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.reading_position(), None);
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.reading_position(), Some((27, total)), "the book opens on its page, fully laid out");
         assert!(shell.book_is_complete());
@@ -1121,7 +1669,7 @@ mod tests {
         std::fs::write(root.join("novel.fb2"), fb2).unwrap();
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, POWER);
@@ -1156,7 +1704,7 @@ mod tests {
 
         // The chapter starts are kept with the pages: a restart jumps without parsing.
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         hold(&mut shell, &mut renderer, DOWN);
         assert_eq!(shell.reading_position().unwrap().0, second);
         std::fs::remove_dir_all(&root).unwrap();
@@ -1181,7 +1729,7 @@ mod tests {
         std::fs::write(root.join("novel.fb2"), fb2).unwrap();
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, POWER);
@@ -1219,7 +1767,7 @@ mod tests {
         // Sleep from the menu keeps the place; the device wakes in the book.
         assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         assert_eq!(shell.reading_position().unwrap().0, third);
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -1262,7 +1810,7 @@ mod tests {
         std::fs::write(root.join("novel.fb2"), fb2).unwrap();
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, POWER);
@@ -1288,7 +1836,7 @@ mod tests {
 
         // The settings are saved: a restart uses them and opens on the same page.
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         assert_eq!(shell.reading_position(), Some((large_page, large_total)));
 
         // Back to Small: Large -> Extra small -> Small. The page is the old one, or next to it.
@@ -1319,7 +1867,7 @@ mod tests {
         std::fs::write(root.join("novel.fb2"), fb2).unwrap();
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, POWER);
@@ -1357,7 +1905,7 @@ mod tests {
         let root = card("nosettings");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, POWER);
         press(&mut shell, &mut renderer, DOWN);
         let page = shell.reading_position().unwrap();
@@ -1396,7 +1944,7 @@ mod tests {
         write_three_chapters(&root);
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, POWER);
@@ -1451,7 +1999,7 @@ mod tests {
         write_three_chapters(&root);
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, POWER);
@@ -1506,7 +2054,7 @@ mod tests {
         let root = card("plainbookmark");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, POWER);
         for _ in 0..5 {
             press(&mut shell, &mut renderer, DOWN);
@@ -1529,7 +2077,7 @@ mod tests {
         let root = card("smoothing");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Fast));
         let (page, total) = shell.reading_position().unwrap();
@@ -1573,11 +2121,11 @@ mod tests {
             std::fs::remove_file(entry.unwrap().path()).unwrap();
         }
         std::fs::copy(books.join("images.fb2"), root.join("images.fb2")).unwrap();
-        std::fs::create_dir_all(root.join(".paperust")).unwrap();
-        std::fs::write(root.join(".paperust/settings.txt"), "text_smoothing=On\n").unwrap();
+        std::fs::create_dir_all(root.join(crate::DATA_DIR)).unwrap();
+        std::fs::write(root.join(".config/paperust/settings.txt"), "text_smoothing=On\n").unwrap();
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         let mut action = press(&mut shell, &mut renderer, POWER);
         let mut turns = 0;
         while action != (Action::RefreshGray { mode: RefreshMode::Fast, pictures: true }) {
@@ -1602,7 +2150,7 @@ mod tests {
         let root = card("landscape");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, POWER);
         for _ in 0..3 {
             press(&mut shell, &mut renderer, DOWN);
@@ -1639,28 +2187,58 @@ mod tests {
         change_settings(&mut shell, &mut renderer, &[8, 8]);
         assert_eq!(renderer.orientation(), Orientation::LandscapeCounterClockwise);
         let page = shell.reading_position().unwrap().0;
-        assert_eq!(shell.handle(&mut renderer, InputEvent::Tap { x: 750, y: 240 }), Action::Refresh(RefreshMode::Fast));
+        assert_eq!(
+            shell.handle(&mut renderer, InputEvent::Tap { x: 750, y: 240 }, clock()),
+            Action::Refresh(RefreshMode::Fast)
+        );
         assert_eq!(shell.reading_position().unwrap().0, page + 1);
 
         // Sleep and the wake-up screen are in portrait too.
-        shell.handle(&mut renderer, InputEvent::LongPress(POWER));
+        shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock());
         assert_eq!(renderer.screen_width(), 480);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
-    fn a_book_without_chapters_has_a_menu_of_five_rows() {
+    fn russian_is_chosen_without_a_new_layout() {
+        let root = card("language");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        let english_library = renderer.framebuffer().clone();
+        press(&mut shell, &mut renderer, POWER);
+        let position = shell.reading_position().unwrap();
+        press(&mut shell, &mut renderer, POWER);
+        let english_menu = renderer.framebuffer().clone();
+        press(&mut shell, &mut renderer, Button::Back);
+
+        // Language is the ninth setting; it changes no page.
+        assert_eq!(change_settings(&mut shell, &mut renderer, &[9]), Action::Refresh(RefreshMode::Half));
+        assert!(!shell.in_book_menu());
+        assert_eq!(shell.reading_position().unwrap(), position);
+        assert_eq!(shell.settings.language(), crate::strings::Language::Russian);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(renderer.framebuffer() != &english_menu, "the menu is in Russian");
+        tap_row(&mut shell, &mut renderer, MENU_LIBRARY);
+        assert!(renderer.framebuffer() != &english_library, "the library is in Russian");
+        // The choice is kept.
+        assert_eq!(Shell::new(&root, "test").settings.language(), crate::strings::Language::Russian);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_book_without_chapters_has_a_menu_of_six_rows() {
         let root = card("plainmenu");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, POWER);
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.menu_selection(), Some(MENU_CONTINUE));
-        for _ in 0..5 {
+        for _ in 0..MENU_FIRST_BOOKMARK {
             press(&mut shell, &mut renderer, DOWN);
         }
-        assert_eq!(shell.menu_selection(), Some(MENU_CONTINUE), "five rows wrap around");
+        assert_eq!(shell.menu_selection(), Some(MENU_CONTINUE), "six rows wrap around");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1669,7 +2247,7 @@ mod tests {
         let root = card("nochapters");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, POWER);
         for _ in 0..4 {
             press(&mut shell, &mut renderer, DOWN);
@@ -1689,7 +2267,7 @@ mod tests {
         let root = card("lost");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, POWER);
         for _ in 0..30 {
             press(&mut shell, &mut renderer, DOWN);
@@ -1698,11 +2276,11 @@ mod tests {
         drop(shell);
 
         // The page file is gone, as after a power loss before it reached the card.
-        for book in std::fs::read_dir(root.join(".paperust/cache")).unwrap().flatten() {
+        for book in std::fs::read_dir(root.join(".config/paperust/cache")).unwrap().flatten() {
             std::fs::write(book.path().join("pages.bin"), b"").unwrap();
         }
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         assert_eq!(shell.reading_position().map(|(page, _)| page), Some(30));
         // Only the page count in the status bar may differ; compare after it settles.
         while shell.idle() {}
@@ -1710,7 +2288,7 @@ mod tests {
         press(&mut shell, &mut renderer, UP);
         let restored = renderer.framebuffer().clone();
         let mut reference = Shell::new(&root, "test");
-        reference.start(&mut renderer);
+        reference.start(&mut renderer, clock());
         assert!(renderer.framebuffer() == &restored, "a restart shows the same page");
         assert!(restored != page_thirty || shell.book_is_complete());
         std::fs::remove_dir_all(&root).unwrap();
@@ -1721,7 +2299,7 @@ mod tests {
         let root = card("changed");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, POWER);
         while shell.idle() {}
         let total = shell.reading_position().unwrap().1;
@@ -1751,7 +2329,7 @@ mod tests {
 
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         // Entries by name: features.md.zip, plain.txt, reference.fb2.zip, reference.txt.zip.
         let mut pages_laid_out = Vec::new();
         for _ in 0..4 {
@@ -1773,7 +2351,7 @@ mod tests {
         let root = card("empty");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
+        shell.start(&mut renderer, clock());
         press(&mut shell, &mut renderer, DOWN);
         assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
         assert_eq!(shell.reading_position(), None);
@@ -1786,11 +2364,11 @@ mod tests {
         let root = card("sleep");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
-        shell.start(&mut renderer);
-        assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(Button::Power)), Action::Sleep);
+        shell.start(&mut renderer, clock());
+        assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(Button::Power), clock()), Action::Sleep);
         // The release of a long press must not open the selected entry.
         let release = InputEvent::Release { button: Button::Power, long: true };
-        assert_eq!(shell.handle(&mut renderer, release), Action::None);
+        assert_eq!(shell.handle(&mut renderer, release, clock()), Action::None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

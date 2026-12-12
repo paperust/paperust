@@ -4,16 +4,83 @@
 //! it button events and carries out the [`Action`] it returns.
 
 mod browser;
+mod fonts;
 mod library;
 mod list;
 mod reader;
 mod screens;
 mod settings;
 mod shell;
+mod stats;
+mod strings;
 
 use paperust_platform::RefreshMode;
 
 pub use shell::Shell;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_old_data_folder_moves() {
+        let root = std::env::temp_dir().join(format!("paperust-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".paperust/cache/book")).unwrap();
+        std::fs::write(root.join(".paperust/last-book.txt"), "a.txt").unwrap();
+        std::fs::write(root.join(".paperust/cache/book/pages.bin"), "pages").unwrap();
+        migrate_old_data(&root);
+        assert!(!root.join(".paperust").exists());
+        assert_eq!(std::fs::read_to_string(root.join(DATA_DIR).join("last-book.txt")).unwrap(), "a.txt");
+        assert!(root.join(DATA_DIR).join("cache/book/pages.bin").is_file());
+
+        // Both folders: what the new one lacks moves, what it has stays new.
+        std::fs::create_dir_all(root.join(".paperust")).unwrap();
+        std::fs::write(root.join(".paperust/last-book.txt"), "old.txt").unwrap();
+        std::fs::write(root.join(".paperust/settings.txt"), "language=Russian").unwrap();
+        migrate_old_data(&root);
+        assert_eq!(std::fs::read_to_string(root.join(DATA_DIR).join("last-book.txt")).unwrap(), "a.txt");
+        assert_eq!(std::fs::read_to_string(root.join(DATA_DIR).join("settings.txt")).unwrap(), "language=Russian");
+        assert!(root.join(".paperust/last-book.txt").is_file(), "the old folder keeps what did not move");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+/// Folder of the reader's own files on the card: settings, the place in each book, caches
+/// and the fonts the reader may choose from (`fonts`).
+pub const DATA_DIR: &str = ".config/paperust";
+
+/// The data folder of earlier versions, moved to [`DATA_DIR`] at start.
+const OLD_DATA_DIR: &str = ".paperust";
+
+/// Moves the reader's files from the folder of earlier versions to [`DATA_DIR`]: the whole
+/// folder when the new one does not exist yet, otherwise each entry the new one lacks. Entries
+/// the new folder already has stay behind, as does the old folder then. Renames only, so the
+/// page cache moves without being copied; a failure leaves the files where they were.
+fn migrate_old_data(sd_root: &std::path::Path) {
+    let old = sd_root.join(OLD_DATA_DIR);
+    if !old.is_dir() {
+        return;
+    }
+    let new = sd_root.join(DATA_DIR);
+    if let Some(parent) = new.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if !new.exists() {
+        let _ = std::fs::rename(&old, &new);
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&old) else { return };
+    // The folder holds a few files and the cache folder; the bound only guards a strange card.
+    for entry in entries.flatten().take(256) {
+        let target = new.join(entry.file_name());
+        if !target.exists() {
+            let _ = std::fs::rename(entry.path(), target);
+        }
+    }
+    // Removed only when everything moved.
+    let _ = std::fs::remove_dir(&old);
+}
 
 /// A picture of the open page that the platform asks for while it shows a page with
 /// anti-aliased text ([`Action::RefreshGray`]); see [`Shell::draw_plane`].

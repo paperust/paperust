@@ -17,8 +17,10 @@ use paperust_layout::{ContentParser, FontMeasure, PageElement, PageStore, Render
 use paperust_platform::Color;
 
 use crate::Plane;
+use crate::fonts::ReaderFont;
 use crate::library::{BookFiles, Bookmark, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, Position, bookmark_label};
 use crate::settings::Settings;
+use crate::strings::{Language, Text};
 
 /// Margins of the reading area in portrait orientation, as in the C++ firmware: the panel's
 /// viewable inset plus padding, and room for the status bar at the bottom.
@@ -52,15 +54,17 @@ fn same_word(page_word: &str, label_word: &str, last: bool) -> bool {
         || (page_word.ends_with('-') && label_stem.starts_with(page_stem))
 }
 
-fn font_family(font_id: i32) -> Option<&'static FontFamily<'static>> {
-    builtin::families().iter().find(|(id, _)| *id == font_id).map(|(_, family)| family)
-}
-
 pub struct Reader {
     source: BookSource,
     config: RenderConfig,
+    /// The family of `config.font_id`.
+    family: FontFamily<'static>,
+    /// Battery charge for the status bar: `None` without a gauge, `Some(None)` while unknown.
+    pub(crate) battery: Option<Option<u16>>,
     /// Left and right margin of the page, from the settings.
     margin_side: i32,
+    /// Language of the texts the reader draws or reports.
+    language: Language,
     files: BookFiles,
     store: PageStore,
     /// `None` once the whole book is laid out, or before the parser is needed.
@@ -87,6 +91,7 @@ impl Reader {
         data_root: &Path,
         renderer: &Renderer,
         settings: &Settings,
+        font: &ReaderFont,
     ) -> Result<Self, String> {
         // The page is laid out for the reading orientation, whatever the screen shows now.
         let (panel_width, panel_height) =
@@ -96,7 +101,7 @@ impl Reader {
             Orientation::LandscapeClockwise | Orientation::LandscapeCounterClockwise => (panel_width, panel_height),
         };
         let config = RenderConfig {
-            font_id: settings.font_id(),
+            font_id: font.id,
             line_compression: settings.line_compression(),
             indent_level: settings.indent_level(),
             spacing_level: 1,
@@ -107,7 +112,7 @@ impl Reader {
             viewport_width: (screen_width - 2 * settings.side_margin()) as u16,
             viewport_height: (screen_height - MARGIN_TOP - MARGIN_BOTTOM) as u16,
         };
-        let files = BookFiles::new(data_root, source, &config);
+        let files = BookFiles::new(data_root, source, &config, &font.key);
         let cache_error = |error: std::io::Error| format!("cache: {error}");
 
         // Pages laid out before are used if they belong to this file and these settings.
@@ -129,7 +134,10 @@ impl Reader {
         let mut reader = Self {
             source: source.clone(),
             config,
+            family: font.family.clone(),
+            battery: None,
             margin_side: settings.side_margin(),
+            language: settings.language(),
             files,
             store,
             parser: None,
@@ -151,7 +159,7 @@ impl Reader {
         }
         reader.extend_to_lookahead()?;
         if reader.store.is_empty() {
-            return Err("the book has no text".to_string());
+            return Err(Text::EmptyBook.get(settings.language()).to_string());
         }
         reader.current = reader.current.min(reader.store.len() - 1);
         Ok(reader)
@@ -196,8 +204,7 @@ impl Reader {
             self.parser = Some(parser);
         }
         let Some(parser) = self.parser.as_mut() else { return Ok(false) };
-        let family = font_family(self.config.font_id).ok_or("the reader font is missing")?;
-        let measure = FontMeasure::new(family, WidthMode::BoundingBox);
+        let measure = FontMeasure::new(&self.family, WidthMode::BoundingBox);
 
         let before = (self.store.len(), self.skip_pages);
         let mut failure = None;
@@ -226,7 +233,7 @@ impl Reader {
             self.store.sync().map_err(|error| format!("cache: {error}"))?;
         }
         if !parsed {
-            return Err("cannot read the book".to_string());
+            return Err(Text::CannotReadBook.get(self.language).to_string());
         }
         // Chapters found so far; the parser counts pages from the start of the book. It reports
         // them from the first one on, with titles that can still be growing.
@@ -545,7 +552,7 @@ impl Reader {
 
     /// Whether the reader font has gray levels; a gray frame of a 1-bit font would be wasted.
     pub fn font_is_antialiased(&self) -> bool {
-        font_family(self.config.font_id).is_some_and(|family| family.regular.is_two_bit())
+        self.family.regular.is_two_bit()
     }
 
     /// Whether the page drawn last has pictures.
@@ -621,7 +628,7 @@ impl Reader {
                         Some(mut bitmap) => renderer.draw_bitmap(&mut bitmap, x, y, width, height),
                         None => {
                             // The picture's file is gone (a cleaned card): a placeholder keeps its place.
-                            let text = "[Image]";
+                            let text = Text::ImagePlaceholder.get(self.language);
                             let text_width = renderer.text_width(self.config.font_id, text, Style::Regular);
                             let text_x = (x + (width - text_width) / 2).max(x);
                             renderer.draw_text(self.config.font_id, text_x, y + height / 2, text, true, Style::Regular);
@@ -631,11 +638,17 @@ impl Reader {
             }
         }
 
-        // Status bar: page number on the left, file name on the right when it fits. A plus
-        // marks a page count that is still growing.
+        // Status bar: page number and battery charge on the left, file name on the right when
+        // it fits. A plus marks a page count that is still growing; the charge reads `--%`
+        // while the gauge has none, as in the C++ status bar.
         let status_y = renderer.screen_height() - MARGIN_BOTTOM + 4;
         let more = if self.complete { "" } else { "+" };
-        let position = format!("{} / {}{more}", self.current + 1, self.store.len());
+        let mut position = format!("{} / {}{more}", self.current + 1, self.store.len());
+        match self.battery {
+            Some(Some(percentage)) => position.push_str(&format!("    {percentage}%")),
+            Some(None) => position.push_str("    --%"),
+            None => {}
+        }
         renderer.draw_text(builtin::SMALL, self.margin_side, status_y, &position, true, Style::Regular);
         let name = self.source.name();
         let name_width = renderer.text_width(builtin::SMALL, &name, Style::Regular);
