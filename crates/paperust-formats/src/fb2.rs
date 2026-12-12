@@ -203,11 +203,6 @@ impl Fb2Parser {
         }
     }
 
-    /// The page on which every section seen so far starts.
-    pub fn section_pages(&self) -> &[u32] {
-        &self.section_pages
-    }
-
     /// The hyphenation language taken from the book, once its description has been read.
     pub fn language(&self) -> Option<&'static str> {
         self.hyphenator.language()
@@ -404,7 +399,9 @@ impl Fb2Parser {
                     self.next_y = 0;
                 }
                 self.first_section = false;
-                self.section_pages.push(self.pages_total);
+                if self.section_pages.last() != Some(&self.pages_total) {
+                    self.section_pages.push(self.pages_total);
+                }
                 if batch.max_pages > 0 && batch.pages_created >= batch.max_pages {
                     batch.stop_requested = true;
                 }
@@ -684,5 +681,9 @@ impl ContentParser for Fb2Parser {
 
     fn progress(&self) -> (u64, u64) {
         (self.consumed, self.file_size)
+    }
+
+    fn section_pages(&self) -> &[u32] {
+        &self.section_pages
     }
 }

@@ -66,6 +66,8 @@ struct Batch<'a> {
     bold: bool,
     italic: bool,
     in_code_block: bool,
+    /// The block being collected is a header.
+    in_header: bool,
 }
 
 /// Resumable parser of one Markdown file.
@@ -78,10 +80,20 @@ pub struct MarkdownParser {
     rtl: bool,
     encoding: Encoding,
     // State carried from one batch to the next.
-    /// Blocks read but not laid out yet, each with a flag telling whether its paragraph has
-    /// ended. Only the last block can belong to a paragraph that is still open.
-    pending_blocks: VecDeque<(ParsedText, bool)>,
+    /// Blocks read but not laid out yet. Only the last block can belong to a paragraph that is
+    /// still open.
+    pending_blocks: VecDeque<PendingBlock>,
     pending_page: Option<(Page, i32)>,
+    /// Pages emitted since the start of the book.
+    pages_total: u32,
+    /// The page on which every header starts.
+    section_pages: Vec<u32>,
+}
+
+struct PendingBlock {
+    block: ParsedText,
+    ends_paragraph: bool,
+    is_header: bool,
 }
 
 /// How laying out a block ended.
@@ -106,6 +118,8 @@ impl MarkdownParser {
             encoding: Encoding::Utf8,
             pending_blocks: VecDeque::new(),
             pending_page: None,
+            pages_total: 0,
+            section_pages: Vec::new(),
         }
     }
 
@@ -167,18 +181,28 @@ impl MarkdownParser {
             return;
         }
         let Some(block) = batch.block.take_if(|block| !block.is_empty()) else { return };
+        let is_header = batch.in_header;
         if batch.stopped {
-            self.pending_blocks.push_back((block, ends_paragraph));
+            self.pending_blocks.push_back(PendingBlock { block, ends_paragraph, is_header });
             return;
         }
-        match self.run_layout(batch, block, ends_paragraph) {
+        match self.run_layout(batch, block, ends_paragraph, is_header) {
             Layout::Done => {}
-            Layout::Stopped(block) if ends_paragraph => self.pending_blocks.push_back((block, true)),
+            Layout::Stopped(block) if ends_paragraph => {
+                // Its first line, if it had one, is already recorded as the chapter start.
+                self.pending_blocks.push_back(PendingBlock { block, ends_paragraph, is_header: false });
+            }
             Layout::Stopped(block) | Layout::Continues(block) => batch.block = Some(block),
         }
     }
 
-    fn run_layout(&mut self, batch: &mut Batch, mut block: ParsedText, ends_paragraph: bool) -> Layout {
+    fn run_layout(
+        &mut self,
+        batch: &mut Batch,
+        mut block: ParsedText,
+        ends_paragraph: bool,
+        is_header: bool,
+    ) -> Layout {
         let line_height = self.line_height(batch);
         let spacing = self.config.paragraph_spacing(line_height);
         let viewport_height = i32::from(self.config.viewport_height);
@@ -189,17 +213,22 @@ impl MarkdownParser {
             viewport_width: self.config.viewport_width,
         };
         let stopped = Cell::new(false);
+        // The page that receives the first line of the block.
+        let mut first_line_page = None;
+        let pages_total = &mut self.pages_total;
         let (page, next_y, pages_created) = (&mut batch.page, &mut batch.next_y, &mut batch.pages_created);
         let (max_pages, on_page, should_abort) = (batch.max_pages, &mut *batch.on_page, &mut *batch.should_abort);
         let mut add_line = |line: TextLine| {
             if *next_y + line_height > viewport_height {
                 on_page(std::mem::take(page));
                 *pages_created += 1;
+                *pages_total += 1;
                 *next_y = 0;
                 if max_pages > 0 && *pages_created >= max_pages {
                     stopped.set(true);
                 }
             }
+            first_line_page.get_or_insert(*pages_total);
             page.elements.push(PageElement::Line { line, x: 0, y: *next_y as i16 });
             *next_y += line_height;
         };
@@ -213,6 +242,12 @@ impl MarkdownParser {
             ends_paragraph,
             &mut || stopped.get() || should_abort(),
         );
+        if is_header
+            && let Some(page) = first_line_page
+            && self.section_pages.last() != Some(&page)
+        {
+            self.section_pages.push(page);
+        }
 
         if stopped.get() {
             batch.stopped = true;
@@ -245,10 +280,12 @@ impl MarkdownParser {
                 self.flush_text_block(batch);
                 self.start_text_block(batch, BlockStyle::Center);
                 batch.bold = true;
+                batch.in_header = true;
             }
             Token::HeaderEnd => {
                 self.flush_text_block(batch);
                 batch.bold = false;
+                batch.in_header = false;
             }
             Token::BoldStart | Token::BoldEnd => {
                 self.flush_word(batch);
@@ -386,15 +423,16 @@ impl ContentParser for MarkdownParser {
             bold: false,
             italic: false,
             in_code_block: false,
+            in_header: false,
         };
 
         // Blocks left by the previous batch go first, in order.
         let mut open_paragraph = None;
-        while let Some((block, ends_paragraph)) = self.pending_blocks.pop_front() {
-            match self.run_layout(&mut batch, block, ends_paragraph) {
+        while let Some(PendingBlock { block, ends_paragraph, is_header }) = self.pending_blocks.pop_front() {
+            match self.run_layout(&mut batch, block, ends_paragraph, is_header) {
                 Layout::Done => {}
                 Layout::Stopped(block) => {
-                    self.pending_blocks.push_front((block, ends_paragraph));
+                    self.pending_blocks.push_front(PendingBlock { block, ends_paragraph, is_header: false });
                     break;
                 }
                 Layout::Continues(block) => open_paragraph = Some(block),
@@ -444,7 +482,7 @@ impl ContentParser for MarkdownParser {
         if batch.stopped {
             // The paragraph that was open when the limit was reached continues in the next batch.
             if let Some(block) = batch.block.take_if(|block| !block.is_empty()) {
-                self.pending_blocks.push_back((block, false));
+                self.pending_blocks.push_back(PendingBlock { block, ends_paragraph: false, is_header: false });
             }
             if !batch.page.elements.is_empty() {
                 self.pending_page = Some((std::mem::take(&mut batch.page), batch.next_y));
@@ -458,6 +496,7 @@ impl ContentParser for MarkdownParser {
                 }
             } else if !batch.page.elements.is_empty() {
                 (batch.on_page)(std::mem::take(&mut batch.page));
+                self.pages_total += 1;
             }
         }
 
@@ -472,5 +511,9 @@ impl ContentParser for MarkdownParser {
 
     fn progress(&self) -> (u64, u64) {
         (self.offset, self.file_size)
+    }
+
+    fn section_pages(&self) -> &[u32] {
+        &self.section_pages
     }
 }

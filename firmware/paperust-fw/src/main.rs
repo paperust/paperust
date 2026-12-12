@@ -3,6 +3,8 @@
 mod power;
 mod probe_io;
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::fs::fatfs::Fatfs;
@@ -21,7 +23,7 @@ use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{Panel, RefreshMode, SpiPanelBus, X4ProDriver};
 use paperust_fonts::builtin;
 use paperust_gfx::Renderer;
-use paperust_platform::{Board, Button, ButtonTracker, Framebuffer};
+use paperust_platform::{Board, Button, ButtonTracker, Framebuffer, InputEvent};
 use probe_io::{GpioProbeIo, ProbePins};
 
 const BOARD: Board = Board::X4Pro;
@@ -47,6 +49,11 @@ fn running_partition() -> String {
     let label = unsafe { std::ffi::CStr::from_ptr(partition.label.as_ptr()) };
     format!("{} @ {:#x}", label.to_string_lossy(), partition.address)
 }
+
+/// True while the power button is down; kept current by the input thread.
+static POWER_HELD: AtomicBool = AtomicBool::new(false);
+/// How often the input thread samples the buttons.
+const BUTTON_SAMPLE_MS: u64 = 10;
 
 /// Mount point of the SD card; `std::fs` works below it.
 const SD_ROOT: &str = "/sd";
@@ -138,6 +145,39 @@ fn main() -> Result<(), sys::EspError> {
         power::deep_sleep();
     }
 
+    // The buttons are sampled on their own thread, so that no press is lost while the main
+    // thread refreshes the panel or lays out pages. Events wait in the channel.
+    let (events_out, events) = mpsc::channel::<InputEvent>();
+    std::thread::Builder::new()
+        .name("buttons".into())
+        .stack_size(4096)
+        .spawn(move || {
+            let mut tracker = ButtonTracker::new(power::HOLD_TO_TOGGLE.as_millis() as u64);
+            let sample = |button| match button {
+                Button::Up => up.is_low(),
+                Button::Down => down.is_low(),
+                _ => power.is_low(),
+            };
+            let buttons = [Button::Up, Button::Down, Button::Power];
+            // A button held now is the press that woke the device, not a command.
+            for button in buttons.into_iter().filter(|button| sample(*button)) {
+                tracker.suppress_until_release(button);
+            }
+            loop {
+                let now_ms = boot.elapsed().as_millis() as u64;
+                for button in buttons {
+                    if let Some(event) = tracker.update(button, sample(button), now_ms)
+                        && events_out.send(event).is_err()
+                    {
+                        return;
+                    }
+                }
+                POWER_HELD.store(sample(Button::Power), Ordering::Relaxed);
+                std::thread::sleep(Duration::from_millis(BUTTON_SAMPLE_MS));
+            }
+        })
+        .expect("the input thread starts");
+
     // SD card: SDMMC slot 1 in 1-bit mode (CLK 41, CMD 42, D0 40); power rail on GPIO5, active low.
     let mut sd_power = PinDriver::output(pins.gpio5)?;
     sd_power.set_high()?;
@@ -228,7 +268,7 @@ fn main() -> Result<(), sys::EspError> {
             // Unmount the card before its rail goes off.
             drop(sd.take());
             // Wait for the release so the held button does not wake the device at once.
-            while power.is_low() {
+            while POWER_HELD.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(10));
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -238,39 +278,26 @@ fn main() -> Result<(), sys::EspError> {
     let action = app.start(&mut renderer);
     apply(action, &renderer);
 
-    let mut tracker = ButtonTracker::new(power::HOLD_TO_TOGGLE.as_millis() as u64);
-    // A button held now is the press that woke the device, not a command for the application.
-    for (button, pressed) in [(Button::Up, up.is_low()), (Button::Down, down.is_low()), (Button::Power, power.is_low())]
-    {
-        if pressed {
-            tracker.suppress_until_release(button);
-        }
-    }
-    let mut ticks = 0u32;
+    let mut last_report = Instant::now();
     loop {
-        let now_ms = boot.elapsed().as_millis() as u64;
-        for (button, pressed) in
-            [(Button::Up, up.is_low()), (Button::Down, down.is_low()), (Button::Power, power.is_low())]
-        {
-            if let Some(event) = tracker.update(button, pressed, now_ms) {
-                log::info!("{event:?}");
-                let action = app.handle(&mut renderer, event);
-                apply(action, &renderer);
-            }
+        let mut handled = false;
+        while let Ok(event) = events.try_recv() {
+            log::info!("{event:?}");
+            let action = app.handle(&mut renderer, event);
+            apply(action, &renderer);
+            handled = true;
         }
 
-        ticks += 1;
-        if ticks.is_multiple_of(500) {
+        if last_report.elapsed() >= Duration::from_secs(30) {
+            last_report = Instant::now();
             // SAFETY: plain queries of allocator statistics.
             let (heap, psram) =
                 unsafe { (sys::esp_get_free_heap_size(), sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM)) };
             log::info!("alive {}s, free heap {heap} B, free PSRAM {psram} B", boot.elapsed().as_secs());
         }
-        // Without a button held, idle time goes to laying out the open book; one step is short
-        // enough to keep the buttons responsive.
-        let any_down = [Button::Up, Button::Down, Button::Power].into_iter().any(|button| tracker.is_down(button));
-        if any_down || !app.idle() {
-            std::thread::sleep(Duration::from_millis(20));
+        // Time without input goes to laying out the open book, one short step at a time.
+        if !handled && !app.idle() {
+            std::thread::sleep(Duration::from_millis(BUTTON_SAMPLE_MS));
         }
     }
 }

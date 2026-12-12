@@ -11,9 +11,9 @@ use std::time::UNIX_EPOCH;
 use paperust_formats::BookSource;
 use paperust_layout::RenderConfig;
 
-/// Bumped when the layout or the page file format changes in a way that makes old page caches
-/// wrong.
-const CACHE_VERSION: u32 = 1;
+/// Bumped when the layout or the cached files change in a way that makes old caches wrong or
+/// incomplete. Version 2 added the chapter starts (`sections.txt`).
+const CACHE_VERSION: u32 = 2;
 
 /// Stable 64-bit FNV-1a hash.
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -89,6 +89,24 @@ impl BookFiles {
     pub fn write_cache_state(&self, complete: bool) -> io::Result<()> {
         let content = format!("fingerprint={}\ncomplete={}\n", self.fingerprint, u8::from(complete));
         write_atomically(&self.meta_path(), &content)
+    }
+
+    fn sections_path(&self) -> PathBuf {
+        self.dir.join("sections.txt")
+    }
+
+    /// The pages on which the chapters found so far start.
+    pub fn sections(&self) -> Vec<u32> {
+        let text = std::fs::read_to_string(self.sections_path()).unwrap_or_default();
+        let mut pages: Vec<u32> = text.lines().filter_map(|line| line.trim().parse().ok()).collect();
+        pages.sort_unstable();
+        pages.dedup();
+        pages
+    }
+
+    pub fn write_sections(&self, pages: &[u32]) -> io::Result<()> {
+        let content: String = pages.iter().map(|page| format!("{page}\n")).collect();
+        write_atomically(&self.sections_path(), &content)
     }
 
     /// The page the reader was on, if it was saved.
@@ -192,6 +210,9 @@ mod tests {
         files.write_position(41).unwrap();
         files.write_position(42).unwrap();
         assert_eq!(files.position(), Some(42));
+        assert!(files.sections().is_empty());
+        files.write_sections(&[0, 13, 40]).unwrap();
+        assert_eq!(files.sections(), [0, 13, 40]);
 
         let last = LastBook::new(&data, &root);
         assert_eq!(last.load(), None);

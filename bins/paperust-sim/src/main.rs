@@ -35,9 +35,11 @@ struct Args {
 
 const USAGE: &str = "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--window]
   --sd DIR         directory used as the SD card (default: out/sdcard)
-  --script STEPS   comma-separated steps: up, down, power, power-hold (buttons),
+  --script STEPS   comma-separated steps: up, down, power (short presses), up-hold, down-hold,
+                   power-hold (long presses),
                    idle (run background work to the end), restart (as after deep sleep)
-  --window         interactive window (needs the `window` feature): arrows = Up/Down, P = Power, Esc = quit";
+  --window         interactive window (needs the `window` feature): arrows = Up/Down, P = Power, Esc = quit;
+                   in a book hold an arrow to jump a chapter";
 
 fn parse_script(script: &str) -> Result<Vec<Step>, String> {
     let mut events = Vec::new();
@@ -53,6 +55,8 @@ fn parse_script(script: &str) -> Result<Vec<Step>, String> {
             }
             "up" => (Button::Up, false),
             "down" => (Button::Down, false),
+            "up-hold" => (Button::Up, true),
+            "down-hold" => (Button::Down, true),
             "power" => (Button::Power, false),
             "power-hold" => (Button::Power, true),
             other => return Err(format!("unknown script step: {other}")),

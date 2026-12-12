@@ -31,6 +31,10 @@ fn config() -> RenderConfig {
 }
 
 fn paginate(path: &Path, first_batch: u32) -> Vec<Page> {
+    paginate_with_sections(path, first_batch).0
+}
+
+fn paginate_with_sections(path: &Path, first_batch: u32) -> (Vec<Page>, Vec<u32>) {
     let measure = FontMeasure::new(reader_family(), WidthMode::AdvanceSum);
     let mut parser = MarkdownParser::new(path, config());
     let mut pages = Vec::new();
@@ -44,7 +48,8 @@ fn paginate(path: &Path, first_batch: u32) -> Vec<Page> {
             batch = if pages.len() >= 30 { 50 } else { 5 };
         }
     }
-    pages
+    let sections = parser.section_pages().to_vec();
+    (pages, sections)
 }
 
 fn dump(pages: &[Page]) -> String {
@@ -101,6 +106,32 @@ fn batch_size_does_not_change_pages() {
         for batch in [1, 2, 5] {
             assert!(paginate(&testdata(book), batch) == unlimited, "{book}: batch size {batch} gives different pages");
         }
+    }
+}
+
+/// The page that holds a line starting with `text`.
+fn page_of(pages: &[Page], text: &str) -> u32 {
+    pages
+        .iter()
+        .position(|page| {
+            page.elements.iter().any(|PageElement::Line { line, .. }| {
+                let words: Vec<_> = line.words.iter().map(|word| String::from_utf8_lossy(&word.text)).collect();
+                words.join(" ").starts_with(text)
+            })
+        })
+        .unwrap_or_else(|| panic!("no line starts with {text:?}")) as u32
+}
+
+#[test]
+fn headers_are_chapter_starts_whatever_the_batch_size() {
+    let path = testdata("books/reference.md");
+    let (pages, sections) = paginate_with_sections(&path, 0);
+    let expected =
+        vec![page_of(&pages, "Chapter One"), page_of(&pages, "Глава вторая"), page_of(&pages, "Chapter Three")];
+    assert_eq!(sections, expected);
+    assert!(expected[0] == 0 && expected[1] > 5 && expected[2] > expected[1]);
+    for batch in [1, 2, 5] {
+        assert_eq!(paginate_with_sections(&path, batch).1, expected, "batch size {batch}");
     }
 }
 

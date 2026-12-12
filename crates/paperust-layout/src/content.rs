@@ -22,4 +22,11 @@ pub trait ContentParser {
 
     /// Bytes of the source consumed so far and its size, for progress estimates.
     fn progress(&self) -> (u64, u64);
+
+    /// The page on which every chapter seen so far starts, in ascending order. Pages count
+    /// from the start of the book, whatever batch produced them. Empty for formats without
+    /// chapters.
+    fn section_pages(&self) -> &[u32] {
+        &[]
+    }
 }

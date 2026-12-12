@@ -20,9 +20,14 @@ use crate::library::BookFiles;
 const MARGIN_TOP: i32 = 9;
 const MARGIN_SIDE: i32 = 3 + 5;
 const MARGIN_BOTTOM: i32 = 3 + 23;
-/// Pages laid out per step, and how close to the end of the laid-out pages the reader may come
-/// before more are laid out at once.
+/// Layout steps a chapter jump may take while it looks for the next chapter in a book that is
+/// not laid out to its end yet. The search blocks the device, so it is short.
+const CHAPTER_SEARCH_STEPS: u32 = 12;
+/// Pages laid out per step when the reader needs them, and how close to the end of the laid-out
+/// pages the reader may come before more are laid out at once.
 const BATCH_PAGES: u32 = 5;
+/// Pages laid out per idle step. Small, so that the device reacts to a button quickly.
+const IDLE_BATCH_PAGES: u32 = 2;
 const LOOKAHEAD_PAGES: usize = 3;
 const FONT: i32 = builtin::READER_SMALL;
 
@@ -43,6 +48,8 @@ pub struct Reader {
     /// partly laid out is opened again.
     skip_pages: usize,
     current: usize,
+    /// Pages on which the chapters found so far start, ascending.
+    sections: Vec<u32>,
 }
 
 impl Reader {
@@ -66,18 +73,27 @@ impl Reader {
         // Pages laid out before are used if they belong to this file and these settings.
         let cached =
             files.cache_state().and_then(|complete| Some((PageStore::open(&files.pages_path()).ok()?, complete)));
-        let (store, complete) = match cached {
-            Some((store, complete)) if !store.is_empty() => (store, complete),
+        let (store, complete, sections) = match cached {
+            Some((store, complete)) if !store.is_empty() => (store, complete, files.sections()),
             _ => {
                 let store = PageStore::create(&files.pages_path()).map_err(cache_error)?;
                 files.write_cache_state(false).map_err(cache_error)?;
-                (store, false)
+                (store, false, Vec::new())
             }
         };
         let skip_pages = store.len();
         let saved = files.position().unwrap_or(0);
-        let mut reader =
-            Self { source: source.clone(), config, files, store, parser: None, complete, skip_pages, current: saved };
+        let mut reader = Self {
+            source: source.clone(),
+            config,
+            files,
+            store,
+            parser: None,
+            complete,
+            skip_pages,
+            current: saved,
+            sections,
+        };
         if reader.store.is_empty() {
             // The pages have to be made again. Lay out up to the saved page, so that the
             // reader still lands where it was (or near it, if the layout settings changed).
@@ -94,8 +110,8 @@ impl Reader {
         &self.source
     }
 
-    /// Lays out one batch of pages. Returns whether there is more to lay out.
-    fn extend_step(&mut self) -> Result<bool, String> {
+    /// Lays out one batch of up to `batch_pages` pages. Returns whether there is more to lay out.
+    fn extend_step(&mut self, batch_pages: u32) -> Result<bool, String> {
         if self.complete {
             return Ok(false);
         }
@@ -123,7 +139,7 @@ impl Reader {
                     failure = Some(error);
                 }
             },
-            BATCH_PAGES,
+            batch_pages,
             &mut || false,
         );
         if let Some(error) = failure {
@@ -136,6 +152,18 @@ impl Reader {
         }
         if !parsed {
             return Err("cannot read the book".to_string());
+        }
+        // Chapter starts found so far; the parser counts pages from the start of the book.
+        let found = parser.section_pages();
+        if found.len() > self.sections.len() || found.last() != self.sections.last() {
+            let mut merged = self.sections.clone();
+            merged.extend_from_slice(found);
+            merged.sort_unstable();
+            merged.dedup();
+            if merged != self.sections {
+                self.sections = merged;
+                self.files.write_sections(&self.sections).map_err(|error| format!("cache: {error}"))?;
+            }
         }
         if !parser.has_more_content() {
             self.complete = true;
@@ -153,14 +181,14 @@ impl Reader {
     /// Lays out pages until the current page has pages ahead of it, or the book ends.
     fn extend_to_lookahead(&mut self) -> Result<(), String> {
         while !self.complete && self.store.len() <= self.current + LOOKAHEAD_PAGES {
-            self.extend_step()?;
+            self.extend_step(BATCH_PAGES)?;
         }
         Ok(())
     }
 
     /// Uses idle time to lay out more of the book. Returns whether there is more to do.
     pub fn idle(&mut self) -> Result<bool, String> {
-        self.extend_step()
+        self.extend_step(IDLE_BATCH_PAGES)
     }
 
     pub fn page_index(&self) -> usize {
@@ -194,6 +222,34 @@ impl Reader {
             }
             self.current -= 1;
         }
+        Ok(true)
+    }
+
+    /// Jumps to the start of the next chapter, or of the current one and then the previous one.
+    /// Returns `Ok(false)` and stays on the page if there is no such chapter, or if the next
+    /// chapter is not laid out yet and a short search does not reach it.
+    pub fn jump_chapter(&mut self, forward: bool) -> Result<bool, String> {
+        let current = self.current as u32;
+        let target = if forward {
+            let next = |sections: &[u32]| sections.iter().copied().find(|page| *page > current);
+            let mut steps = 0;
+            while next(&self.sections).is_none() && !self.complete && steps < CHAPTER_SEARCH_STEPS {
+                self.extend_step(BATCH_PAGES)?;
+                steps += 1;
+            }
+            next(&self.sections)
+        } else {
+            // Without chapters there is nothing to jump to, not even the first page.
+            self.sections.iter().copied().rfind(|page| *page < current).or((!self.sections.is_empty()).then_some(0))
+        };
+        let Some(target) = target.map(|page| (page as usize).min(self.store.len().saturating_sub(1))) else {
+            return Ok(false);
+        };
+        if target == self.current {
+            return Ok(false);
+        }
+        self.current = target;
+        self.extend_to_lookahead()?;
         Ok(true)
     }
 

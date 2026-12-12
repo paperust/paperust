@@ -1,8 +1,9 @@
 //! The application: a file browser and a book reader, driven by three buttons.
 //!
-//! Browser: Up and Down move the selection, a short Power press opens it. Reader: Up and Down
-//! turn pages, a short Power press returns to the browser. Holding Power sends the device to
-//! sleep from anywhere. The open book and the page are remembered, so the device wakes up where
+//! Browser: Up and Down move the selection, a short Power press opens it. Reader: a short Up
+//! or Down press turns the page, holding Up or Down jumps to the previous or next chapter, a
+//! short Power press returns to the browser. Holding Power sends the device to sleep from
+//! anywhere. The open book and the page are remembered, so the device wakes up where
 //! the reader stopped.
 
 use std::path::PathBuf;
@@ -113,15 +114,18 @@ impl Shell {
         }
     }
 
-    fn turn_page(&mut self, renderer: &mut Renderer, forward: bool) -> Action {
+    /// Turns the page, or with `chapter` jumps to the neighbouring chapter.
+    fn turn_page(&mut self, renderer: &mut Renderer, forward: bool, chapter: bool) -> Action {
         let State::Reader(reader) = &mut self.state else { return Action::None };
-        match reader.turn(forward) {
+        let moved = if chapter { reader.jump_chapter(forward) } else { reader.turn(forward) };
+        match moved {
             Ok(false) => Action::None,
             Ok(true) => {
                 self.turns += 1;
                 // Saved on every turn, so that even a power loss keeps the place.
                 reader.save_position();
-                let clean = self.turns.is_multiple_of(TURNS_PER_CLEAN_REFRESH);
+                // A chapter start is a new scene: clean the panel.
+                let clean = chapter || self.turns.is_multiple_of(TURNS_PER_CLEAN_REFRESH);
                 self.redraw(renderer, if clean { RefreshMode::Half } else { RefreshMode::Fast })
             }
             Err(message) => self.show_error(renderer, &message),
@@ -149,9 +153,12 @@ impl Shell {
                 _ if short_power => self.open_selected(renderer),
                 _ => Action::None,
             },
+            // Pages turn on release, so that holding a button can mean something else.
             State::Reader(reader) => match event {
-                InputEvent::Press(Button::Down) => self.turn_page(renderer, true),
-                InputEvent::Press(Button::Up) => self.turn_page(renderer, false),
+                InputEvent::Release { button: Button::Down, long: false } => self.turn_page(renderer, true, false),
+                InputEvent::Release { button: Button::Up, long: false } => self.turn_page(renderer, false, false),
+                InputEvent::LongPress(Button::Down) => self.turn_page(renderer, true, true),
+                InputEvent::LongPress(Button::Up) => self.turn_page(renderer, false, true),
                 _ if short_power => {
                     reader.save_position();
                     self.last_book.clear();
@@ -219,9 +226,24 @@ mod tests {
         root
     }
 
-    const POWER: InputEvent = InputEvent::Release { button: Button::Power, long: false };
-    const DOWN: InputEvent = InputEvent::Press(Button::Down);
-    const UP: InputEvent = InputEvent::Press(Button::Up);
+    const POWER: Button = Button::Power;
+    const DOWN: Button = Button::Down;
+    const UP: Button = Button::Up;
+
+    /// A short press: the press and the release. Returns what the application asked for.
+    fn press(shell: &mut Shell, renderer: &mut Renderer, button: Button) -> Action {
+        let pressed = shell.handle(renderer, InputEvent::Press(button));
+        let released = shell.handle(renderer, InputEvent::Release { button, long: false });
+        if pressed == Action::None { released } else { pressed }
+    }
+
+    /// A long press: the press, the long-press report and the release.
+    fn hold(shell: &mut Shell, renderer: &mut Renderer, button: Button) -> Action {
+        shell.handle(renderer, InputEvent::Press(button));
+        let held = shell.handle(renderer, InputEvent::LongPress(button));
+        shell.handle(renderer, InputEvent::Release { button, long: true });
+        held
+    }
 
     #[test]
     fn opens_a_book_and_turns_pages() {
@@ -232,16 +254,16 @@ mod tests {
         assert_eq!(shell.reading_position(), None);
 
         // The first entry is book.txt.
-        assert_eq!(shell.handle(&mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
         let (page, known) = shell.reading_position().unwrap();
         assert_eq!(page, 0);
         assert!(known >= 4, "the first batch lays out several pages, got {known}");
         let first_page = renderer.framebuffer().clone();
 
-        assert_eq!(shell.handle(&mut renderer, UP), Action::None, "no page before the first");
+        assert_eq!(press(&mut shell, &mut renderer, UP), Action::None, "no page before the first");
         for turn in 1..=12 {
             let expected = if turn % 10 == 0 { RefreshMode::Half } else { RefreshMode::Fast };
-            assert_eq!(shell.handle(&mut renderer, DOWN), Action::Refresh(expected), "turn {turn}");
+            assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(expected), "turn {turn}");
         }
         let (page, known) = shell.reading_position().unwrap();
         assert_eq!(page, 12);
@@ -249,17 +271,17 @@ mod tests {
         assert!(renderer.framebuffer() != &first_page, "another page is on screen");
 
         for _ in 0..12 {
-            shell.handle(&mut renderer, UP);
+            press(&mut shell, &mut renderer, UP);
         }
         assert_eq!(shell.reading_position().unwrap().0, 0);
         // The status bar now counts more pages, so compare with a fresh look at the first page.
         let back_on_first = renderer.framebuffer().clone();
         assert!(back_on_first != first_page, "the page count in the status bar grew");
-        shell.handle(&mut renderer, DOWN);
-        shell.handle(&mut renderer, UP);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, UP);
         assert!(renderer.framebuffer() == &back_on_first, "going forth and back shows the same page");
 
-        assert_eq!(shell.handle(&mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
         assert_eq!(shell.reading_position(), None);
         assert!(root.join(".paperust/cache").is_dir(), "working files go to .paperust on the card");
         std::fs::remove_dir_all(&root).unwrap();
@@ -271,9 +293,9 @@ mod tests {
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
         shell.start(&mut renderer);
-        shell.handle(&mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
         let mut turns = 0;
-        while shell.handle(&mut renderer, DOWN) != Action::None {
+        while press(&mut shell, &mut renderer, DOWN) != Action::None {
             turns += 1;
             assert!(turns < 2000, "the book must end");
         }
@@ -290,9 +312,9 @@ mod tests {
         let mut shell = Shell::new(&root, "test");
         shell.start(&mut renderer);
         // Entries: book.txt, empty.txt, novel.fb2.
-        shell.handle(&mut renderer, DOWN);
-        shell.handle(&mut renderer, DOWN);
-        assert_eq!(shell.handle(&mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, DOWN);
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
         // Three sections, each on its own page.
         assert_eq!(shell.reading_position(), Some((0, 3)));
         std::fs::remove_dir_all(&root).unwrap();
@@ -304,9 +326,9 @@ mod tests {
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
         shell.start(&mut renderer);
-        shell.handle(&mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
         for _ in 0..7 {
-            shell.handle(&mut renderer, DOWN);
+            press(&mut shell, &mut renderer, DOWN);
         }
         let page_seven = renderer.framebuffer().clone();
         let known_before = shell.reading_position().unwrap().1;
@@ -321,7 +343,7 @@ mod tests {
 
         // Reading goes on past the pages laid out before the restart.
         for _ in 0..20 {
-            assert_ne!(shell.handle(&mut renderer, DOWN), Action::None);
+            assert_ne!(press(&mut shell, &mut renderer, DOWN), Action::None);
         }
         assert_eq!(shell.reading_position().unwrap().0, 27);
 
@@ -336,14 +358,94 @@ mod tests {
         let total = shell.reading_position().unwrap().1;
 
         // Leaving the book forgets it as the last book but keeps its page.
-        shell.handle(&mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
         let mut shell = Shell::new(&root, "test");
         shell.start(&mut renderer);
         assert_eq!(shell.reading_position(), None, "the browser shows after the book was closed");
-        shell.handle(&mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.reading_position(), Some((27, total)), "the book opens on its page, fully laid out");
         assert!(shell.book_is_complete());
         assert!(!shell.idle(), "nothing is left to lay out");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn holding_up_or_down_jumps_between_chapters() {
+        let root = card("chapters");
+        let chapter = |title: &str| {
+            format!(
+                "<section><title><p>{title}</p></title>{}</section>",
+                "<p>Абзац текста главы, достаточно длинный, чтобы занять несколько строк на экране читалки.</p>"
+                    .repeat(60)
+            )
+        };
+        let fb2 = format!(
+            "<?xml version=\"1.0\"?><FictionBook><description><title-info><lang>ru</lang></title-info></description><body>{}{}{}</body></FictionBook>",
+            chapter("Первая"),
+            chapter("Вторая"),
+            chapter("Третья")
+        );
+        std::fs::write(root.join("novel.fb2"), fb2).unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.reading_position().unwrap().0, 0);
+
+        // Forward: the starts of the second and third chapters, found while laying out.
+        assert_eq!(hold(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Half));
+        let second = shell.reading_position().unwrap().0;
+        assert!(second > 3, "the first chapter has several pages, the second starts on page {second}");
+        hold(&mut shell, &mut renderer, DOWN);
+        let third = shell.reading_position().unwrap().0;
+        assert!(third > second + 3);
+        // There is no chapter after the last one: the page stays.
+        assert_eq!(hold(&mut shell, &mut renderer, DOWN), Action::None);
+        assert_eq!(shell.reading_position().unwrap().0, third);
+        while shell.idle() {}
+        assert_eq!(hold(&mut shell, &mut renderer, DOWN), Action::None);
+        assert_eq!(shell.reading_position().unwrap().0, third);
+
+        // Backward: from inside a chapter to its start, then to the previous ones.
+        press(&mut shell, &mut renderer, DOWN);
+        hold(&mut shell, &mut renderer, UP);
+        assert_eq!(shell.reading_position().unwrap().0, third);
+        hold(&mut shell, &mut renderer, UP);
+        assert_eq!(shell.reading_position().unwrap().0, second);
+        press(&mut shell, &mut renderer, DOWN);
+        hold(&mut shell, &mut renderer, UP);
+        assert_eq!(shell.reading_position().unwrap().0, second, "from inside a chapter, back to its start");
+        hold(&mut shell, &mut renderer, UP);
+        assert_eq!(shell.reading_position().unwrap().0, 0);
+        assert_eq!(hold(&mut shell, &mut renderer, UP), Action::None);
+
+        // The chapter starts are kept with the pages: a restart jumps without parsing.
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        hold(&mut shell, &mut renderer, DOWN);
+        assert_eq!(shell.reading_position().unwrap().0, second);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_book_without_chapters_ignores_chapter_jumps() {
+        let root = card("nochapters");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        for _ in 0..4 {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        // A text file has no chapters: holding a button moves nowhere, laid out or not.
+        assert_eq!(hold(&mut shell, &mut renderer, DOWN), Action::None);
+        assert_eq!(hold(&mut shell, &mut renderer, UP), Action::None);
+        while shell.idle() {}
+        assert_eq!(hold(&mut shell, &mut renderer, DOWN), Action::None);
+        assert_eq!(hold(&mut shell, &mut renderer, UP), Action::None);
+        assert_eq!(shell.reading_position().unwrap().0, 4);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -353,9 +455,9 @@ mod tests {
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
         shell.start(&mut renderer);
-        shell.handle(&mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
         for _ in 0..30 {
-            shell.handle(&mut renderer, DOWN);
+            press(&mut shell, &mut renderer, DOWN);
         }
         let page_thirty = renderer.framebuffer().clone();
         drop(shell);
@@ -369,8 +471,8 @@ mod tests {
         assert_eq!(shell.reading_position().map(|(page, _)| page), Some(30));
         // Only the page count in the status bar may differ; compare after it settles.
         while shell.idle() {}
-        shell.handle(&mut renderer, DOWN);
-        shell.handle(&mut renderer, UP);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, UP);
         let restored = renderer.framebuffer().clone();
         let mut reference = Shell::new(&root, "test");
         reference.start(&mut renderer);
@@ -385,15 +487,15 @@ mod tests {
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
         shell.start(&mut renderer);
-        shell.handle(&mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
         while shell.idle() {}
         let total = shell.reading_position().unwrap().1;
-        shell.handle(&mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
 
         // Half of the text: the old pages must not be used.
         let text = std::fs::read_to_string(root.join("book.txt")).unwrap();
         std::fs::write(root.join("book.txt"), &text[..text.len() / 2]).unwrap();
-        shell.handle(&mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
         while shell.idle() {}
         let shorter = shell.reading_position().unwrap().1;
         assert!(shorter < total && shorter > total / 3, "{shorter} pages after {total}");
@@ -418,14 +520,14 @@ mod tests {
         // Entries by name: features.md.zip, plain.txt, reference.fb2.zip, reference.txt.zip.
         let mut pages_laid_out = Vec::new();
         for _ in 0..4 {
-            assert_eq!(shell.handle(&mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+            assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
             let (page, known) = shell.reading_position().expect("the entry opens as a book");
             assert_eq!(page, 0);
             pages_laid_out.push(known);
-            shell.handle(&mut renderer, DOWN);
+            press(&mut shell, &mut renderer, DOWN);
             assert_eq!(shell.reading_position().unwrap().0, 1, "the second page opens");
-            shell.handle(&mut renderer, POWER);
-            shell.handle(&mut renderer, DOWN);
+            press(&mut shell, &mut renderer, POWER);
+            press(&mut shell, &mut renderer, DOWN);
         }
         assert_eq!(pages_laid_out[1], pages_laid_out[3], "the zipped text file lays out like the plain one");
         std::fs::remove_dir_all(&root).unwrap();
@@ -437,10 +539,10 @@ mod tests {
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
         shell.start(&mut renderer);
-        shell.handle(&mut renderer, DOWN);
-        assert_eq!(shell.handle(&mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        press(&mut shell, &mut renderer, DOWN);
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
         assert_eq!(shell.reading_position(), None);
-        assert_eq!(shell.handle(&mut renderer, DOWN), Action::Refresh(RefreshMode::Half), "any button goes back");
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Half), "any button goes back");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
