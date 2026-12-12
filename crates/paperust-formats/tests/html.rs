@@ -1,6 +1,8 @@
 //! Compares HTML pagination with the C++ firmware (`testdata/golden/pages/reference.html.txt`)
 //! and checks the element handling ported from `ChapterHtmlSlimParser.cpp`.
 
+mod common;
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -231,6 +233,10 @@ fn hostile_documents_are_bounded() {
     // Mismatched closing tags do not keep blocks open: alignment comes back to the document's.
     let mismatched = format!("<body>{}<p>text</p></body>", "<h1></span>".repeat(10_000));
     assert_eq!(lines_of(&mismatched), ["text"]);
+    // Closing tags before anything opens do not lift the nesting limit.
+    let underflow =
+        format!("<body>{}{}x{}<p>text</p></body>", "</b>".repeat(5000), "<div>".repeat(5000), "</div>".repeat(5000));
+    assert_eq!(lines_of(&underflow), ["x", "text"]);
     // Broken markup ends the document with what was read; nothing panics.
     for broken in ["<body><p>a & b</p></body>", "<body><p>unclosed", "<<<>>>", "", "<p attr=\"x</p>"] {
         let _ = lines_of(broken);
@@ -244,50 +250,7 @@ fn html_books_open_from_files_and_archives() {
     std::fs::create_dir_all(&dir).unwrap();
     let html = std::fs::read(testdata("books/reference.html")).unwrap();
     std::fs::write(dir.join("book.htm"), &html).unwrap();
-    // A zip archive with the one file, stored without compression.
-    let mut zip = Vec::new();
-    {
-        let name = b"book.html";
-        let crc = {
-            let mut crc = 0xFFFF_FFFFu32;
-            for byte in &html {
-                crc ^= u32::from(*byte);
-                for _ in 0..8 {
-                    crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
-                }
-            }
-            !crc
-        };
-        let size = html.len() as u32;
-        let local = |out: &mut Vec<u8>| {
-            out.extend(0x0403_4b50u32.to_le_bytes());
-            out.extend([20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-            out.extend(crc.to_le_bytes());
-            out.extend(size.to_le_bytes());
-            out.extend(size.to_le_bytes());
-            out.extend((name.len() as u16).to_le_bytes());
-            out.extend(0u16.to_le_bytes());
-            out.extend(name);
-        };
-        local(&mut zip);
-        zip.extend(&html);
-        let directory_at = zip.len() as u32;
-        zip.extend(0x0201_4b50u32.to_le_bytes());
-        zip.extend([20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        zip.extend(crc.to_le_bytes());
-        zip.extend(size.to_le_bytes());
-        zip.extend(size.to_le_bytes());
-        zip.extend((name.len() as u16).to_le_bytes());
-        zip.extend([0u8; 12]);
-        zip.extend(0u32.to_le_bytes());
-        zip.extend(name);
-        let directory_size = zip.len() as u32 - directory_at;
-        zip.extend(0x0605_4b50u32.to_le_bytes());
-        zip.extend([0, 0, 0, 0, 1, 0, 1, 0]);
-        zip.extend(directory_size.to_le_bytes());
-        zip.extend(directory_at.to_le_bytes());
-        zip.extend(0u16.to_le_bytes());
-    }
+    let zip = common::zip_stored(&[("book.html", &html)]);
     std::fs::write(dir.join("book.html.zip"), zip).unwrap();
 
     let measure = FontMeasure::new(reader_family(), WidthMode::AdvanceSum);
@@ -305,5 +268,35 @@ fn html_books_open_from_files_and_archives() {
     }
     assert!(results[0] == results[1], "the archive must not change the pages");
     assert_same(&dump(&results[0]), &golden("reference.html.txt"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn anchors_take_the_page_of_their_first_content() {
+    let dir = std::env::temp_dir().join(format!("paperust-html-anchors-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let paragraph = "<p>Text of the paragraph, long enough to fill a few lines of the page when repeated.</p>";
+    let html = format!(
+        "<body><h1 id=\"top\">Top</h1>{}<div id=\"middle\"></div>{}<h2 id=\"end\">End</h2><span id=\"last\"></span></body>",
+        paragraph.repeat(40),
+        paragraph.repeat(40)
+    );
+    std::fs::write(dir.join("doc.html"), html).unwrap();
+    let ids = ["top", "middle", "end", "last", "absent"].map(String::from).to_vec();
+    let parser = HtmlChapterParser::new(dir.join("doc.html"), None, config(), Hyphenator::new()).with_anchors(ids);
+    let (pages, parser) = paginate_with(parser, 2);
+    let page_of = |text: &str| {
+        pages.iter().position(|page| {
+            page.elements.iter().any(|PageElement::Line { line, .. }| {
+                line.words.iter().any(|word| String::from_utf8_lossy(&word.text) == text)
+            })
+        })
+    };
+    assert_eq!(parser.anchor_page(0), Some(0));
+    let middle = parser.anchor_page(1).unwrap();
+    assert!(middle > 0 && middle < pages.len() as u32 - 1, "{middle} of {}", pages.len());
+    assert_eq!(parser.anchor_page(2).map(|page| page as usize), page_of("End"));
+    assert_eq!(parser.anchor_page(3), Some(pages.len() as u32 - 1), "an id with nothing after it");
+    assert_eq!(parser.anchor_page(4), None, "an id that is not in the document");
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -51,6 +51,11 @@ const NO_DEPTH: i32 = i32::MAX;
 const MAX_EVENT_BYTES: usize = 128 * 1024;
 /// Longest alternative text of an image kept for its placeholder.
 const MAX_ALT_BYTES: usize = 160;
+/// Longest element id looked at.
+const MAX_ID_BYTES: usize = 256;
+/// Most ids waiting at once for their first content, as in the C++ parser; beyond, the waiting
+/// ids take the page where they were seen.
+const MAX_PENDING_ANCHORS: usize = 32;
 /// Most spaces of `pre` text kept in front of a word; more than a line's worth only makes a
 /// longer run of no-break spaces.
 const MAX_PRE_SPACES: usize = MAX_WORD_BYTES / 2;
@@ -74,7 +79,7 @@ fn is_supported_image(src: &[u8]) -> bool {
 }
 
 /// The text of an entity or character reference (`amp`, `#1040`, `nbsp`), if it is known.
-fn reference_text(name: &[u8]) -> Option<String> {
+pub(crate) fn reference_text(name: &[u8]) -> Option<String> {
     let simple = match name {
         b"lt" => Some('<'),
         b"gt" => Some('>'),
@@ -98,7 +103,7 @@ fn reference_text(name: &[u8]) -> Option<String> {
 }
 
 /// An attribute value with its references expanded, cut to `limit` bytes.
-fn attribute_text(raw: &[u8], limit: usize) -> Vec<u8> {
+pub(crate) fn attribute_text(raw: &[u8], limit: usize) -> Vec<u8> {
     let mut out = Vec::new();
     let mut rest = raw;
     while let Some(&byte) = rest.first() {
@@ -136,6 +141,7 @@ struct Attributes {
     dir: Vec<u8>,
     page_break: bool,
     aria_hidden: bool,
+    id: Vec<u8>,
 }
 
 fn read_attributes(element: &BytesStart) -> Attributes {
@@ -150,6 +156,7 @@ fn read_attributes(element: &BytesStart) -> Attributes {
             b"role" if value == b"doc-pagebreak" => found.page_break = true,
             b"epub:type" if value == b"pagebreak" => found.page_break = true,
             b"aria-hidden" if value == b"true" => found.aria_hidden = true,
+            b"id" if value.len() <= MAX_ID_BYTES => found.id = value.to_vec(),
             _ => {}
         }
     }
@@ -167,6 +174,16 @@ enum Title {
     },
     /// The heading starts a section of the list; more title words may follow.
     Placed(usize),
+}
+
+/// An id that waits for the page of its first content.
+struct PendingAnchor {
+    /// Index into the wanted ids.
+    wanted: usize,
+    /// Source index of the first word after the id, once that word is in a block.
+    source: Option<u32>,
+    /// The page where the id was seen, used when too many ids wait.
+    fallback_page: u32,
 }
 
 /// What one `parse_pages` call works with.
@@ -240,6 +257,10 @@ pub struct HtmlChapterParser {
     long_paragraph_mark: usize,
     pages_total: u32,
     sections: Vec<Section>,
+    /// Element ids whose pages are wanted (targets of the table of contents), and their pages.
+    wanted_anchors: Vec<String>,
+    anchor_pages: Vec<Option<u32>>,
+    pending_anchors: Vec<PendingAnchor>,
 }
 
 impl HtmlChapterParser {
@@ -285,7 +306,65 @@ impl HtmlChapterParser {
             long_paragraph_mark: MAX_WORDS_PER_BLOCK,
             pages_total: 0,
             sections: Vec::new(),
+            wanted_anchors: Vec::new(),
+            anchor_pages: Vec::new(),
+            pending_anchors: Vec::new(),
         }
+    }
+
+    /// Asks for the pages of these element ids, as [`Self::anchor_page`] gives them. An id
+    /// takes the page of the first content that follows it, as in the C++ parser.
+    pub fn with_anchors(mut self, ids: Vec<String>) -> Self {
+        self.anchor_pages = vec![None; ids.len()];
+        self.wanted_anchors = ids;
+        self
+    }
+
+    /// The page, counted from the start of the document, of the id at `index` in the list given
+    /// to [`Self::with_anchors`]; known once its content is on a page or the document is read.
+    pub fn anchor_page(&self, index: usize) -> Option<u32> {
+        self.anchor_pages.get(index).copied().flatten()
+    }
+
+    /// Notes an element id; its page is that of the next content placed.
+    fn defer_anchor(&mut self, id: &[u8]) {
+        if id.is_empty() {
+            return;
+        }
+        let Some(wanted) = self.wanted_anchors.iter().position(|known| known.as_bytes() == id) else { return };
+        if self.anchor_pages[wanted].is_some() || self.pending_anchors.iter().any(|pending| pending.wanted == wanted) {
+            return;
+        }
+        if self.pending_anchors.len() >= MAX_PENDING_ANCHORS {
+            for pending in std::mem::take(&mut self.pending_anchors) {
+                self.anchor_pages[pending.wanted] = Some(pending.fallback_page);
+            }
+        }
+        self.pending_anchors.push(PendingAnchor { wanted, source: None, fallback_page: self.pages_total });
+    }
+
+    /// The word about to join the block is the first content of every id still waiting for one.
+    fn note_anchor_word(&mut self) {
+        if self.pending_anchors.is_empty() {
+            return;
+        }
+        let Some(source) = self.block.as_ref().map(ParsedText::source_word_count) else { return };
+        for pending in &mut self.pending_anchors {
+            pending.source.get_or_insert(source);
+        }
+    }
+
+    /// A placed line gives its page to the ids whose first word is in it.
+    fn bind_anchors_in_line(&mut self, line: &TextLine) {
+        let page = self.pages_total;
+        let anchor_pages = &mut self.anchor_pages;
+        self.pending_anchors.retain(|pending| match pending.source {
+            Some(source) if (line.source_first..=line.source_last).contains(&source) => {
+                anchor_pages[pending.wanted] = Some(page);
+                false
+            }
+            _ => true,
+        });
     }
 
     /// Makes every heading a section, with the heading's text as its title. For a document
@@ -321,7 +400,9 @@ impl HtmlChapterParser {
             return;
         }
         let mut word = std::mem::take(&mut self.word);
-        let Some(block) = self.block.as_mut() else { return };
+        if self.block.is_none() {
+            return;
+        }
         normalize_nfc(&mut word);
         if self.header_depth != NO_DEPTH {
             match &mut self.title {
@@ -340,7 +421,10 @@ impl HtmlChapterParser {
             (false, true) => Style::Italic,
             (false, false) => Style::Regular,
         };
-        block.add_word(word, style);
+        self.note_anchor_word();
+        if let Some(block) = self.block.as_mut() {
+            block.add_word(word, style);
+        }
     }
 
     /// Like [`Self::flush_word`], and lays out the complete lines of the block when it has grown
@@ -354,6 +438,7 @@ impl HtmlChapterParser {
 
     /// Adds a word that does not come from the text (a list marker, a placeholder).
     fn add_whole_word(&mut self, word: Vec<u8>, style: Style) {
+        self.note_anchor_word();
         if let Some(block) = self.block.as_mut() {
             block.add_word(word, style);
         }
@@ -436,6 +521,7 @@ impl HtmlChapterParser {
             self.next_y = 0;
             within_limit = max_pages == 0 || *batch_pages < max_pages;
         }
+        self.bind_anchors_in_line(&line);
         self.page.elements.push(PageElement::Line { line, x: 0, y: self.next_y as i16 });
         self.next_y += line_height;
         if let Title::Waiting { pending: false, .. } = self.title {
@@ -530,6 +616,7 @@ impl HtmlChapterParser {
         if name == b"img" && !skip {
             // Without images on pages, a picture shows as its placeholder in a block of its own.
             self.start_new_block(BlockStyle::Center, batch);
+            self.defer_anchor(&attributes.id);
             let mut placeholder = b"[Image".to_vec();
             if !attributes.alt.is_empty() {
                 placeholder.extend_from_slice(b": ");
@@ -541,6 +628,8 @@ impl HtmlChapterParser {
             return;
         }
         if name == b"table" && !attributes.hidden {
+            self.flush_word();
+            self.defer_anchor(&attributes.id);
             self.start_new_block(BlockStyle::Center, batch);
             self.add_or_keep(b"[Table omitted]".to_vec(), Style::Italic, false);
             self.skip_until_depth = depth;
@@ -548,7 +637,10 @@ impl HtmlChapterParser {
             return;
         }
         if skip {
-            if name != b"img" {
+            if name == b"img" {
+                // An image that is left out gives its id to the next visible word.
+                self.defer_anchor(&attributes.id);
+            } else {
                 self.skip_until_depth = depth;
             }
             self.depth += 1;
@@ -607,10 +699,16 @@ impl HtmlChapterParser {
         } else if name == b"ul" || name == b"ol" {
             self.lists.push((depth, name == b"ol", 0));
         }
+        // The id takes the page of the element's first content, which can come after a page break.
+        self.defer_anchor(&attributes.id);
         self.depth += 1;
     }
 
     fn on_end(&mut self, name: &[u8], batch: &mut Batch) {
+        // A closing tag with nothing open is ignored: depth never goes below the document.
+        if self.depth == 0 {
+            return;
+        }
         if self.depth > MAX_DEPTH as i32 {
             self.depth -= 1;
             return;
@@ -803,6 +901,10 @@ impl HtmlChapterParser {
         }
         if matches!(self.title, Title::Waiting { .. }) {
             self.title = Title::None;
+        }
+        // Ids without content after them are on the last page.
+        for pending in std::mem::take(&mut self.pending_anchors) {
+            self.anchor_pages[pending.wanted] = Some(self.pages_total);
         }
         (batch.on_page)(std::mem::take(&mut self.page));
         self.pages_total += 1;

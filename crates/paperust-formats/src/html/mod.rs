@@ -7,5 +7,6 @@ mod entity_table;
 mod normalizer;
 
 pub use chapter::HtmlChapterParser;
+pub(crate) use chapter::{attribute_text, reference_text};
 pub use entities::lookup_entity;
 pub use normalizer::Html5Normalizer;
