@@ -1,0 +1,15 @@
+[package]
+name = "paperust-app"
+description = "Application logic shared by the simulator and the firmware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+paperust-fonts.workspace = true
+paperust-gfx.workspace = true
+paperust-platform.workspace = true
+
+[lints]
+workspace = true

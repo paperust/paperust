@@ -1,0 +1,35 @@
+[package]
+name = "paperust-fw"
+description = "PapyriX Rust firmware for ESP-IDF targets"
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[features]
+default = ["x4pro"]
+# Xteink X4 Pro (ESP32-S3).
+x4pro = []
+
+[dependencies]
+esp-idf-svc = "0.54"
+log = "0.4"
+paperust-app = { path = "../../crates/paperust-app" }
+paperust-epd = { path = "../../crates/paperust-epd" }
+paperust-fonts = { path = "../../crates/paperust-fonts" }
+paperust-gfx = { path = "../../crates/paperust-gfx" }
+paperust-platform = { path = "../../crates/paperust-platform" }
+
+[build-dependencies]
+embuild = "0.33"
+
+[profile.release]
+opt-level = "s"
+lto = true
+
+[profile.dev]
+debug = true
+opt-level = "z"
+
+[package.metadata.esp-idf-sys]
+esp_idf_sdkconfig_defaults = ["sdkconfig.defaults", "sdkconfig.x4pro.defaults"]

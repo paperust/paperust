@@ -1,4 +1,4 @@
-// Reference output of the C++ renderer for papyrust-fonts and papyrust-gfx.
+// Reference output of the C++ renderer for paperust-fonts and paperust-gfx.
 //
 //   gfx_oracle fonts DIR   write every built-in font as <name>.epdfont
 //   gfx_oracle text DIR    render the text scenarios: <scenario>.pbm (panel-native bits) and metrics.txt
@@ -121,7 +121,7 @@ const char* FONT_NAMES[] = {"small", "ui", "reader_xsmall", "reader_small", "rea
 const EpdFontFamily::Style STYLES[] = {EpdFontFamily::REGULAR, EpdFontFamily::BOLD, EpdFontFamily::ITALIC,
                                        EpdFontFamily::BOLD_ITALIC};
 
-// Shared with crates/papyrust-gfx/tests/text.rs. No Arabic or Thai: their shapers are not ported yet.
+// Shared with crates/paperust-gfx/tests/text.rs. No Arabic or Thai: their shapers are not ported yet.
 const char* SAMPLES[] = {
     "The quick brown fox jumps over the lazy dog 0123456789",
     "Съешь же ещё этих мягких французских булок, да выпей чаю.",

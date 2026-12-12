@@ -21,10 +21,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: DeterminateSystems/nix-installer-action@main
+      # The ESP toolchain image and the ESP-IDF build need more disk than the runner has free.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+      - uses: extractions/setup-just@v2
       - name: Build the X4 Pro image in Docker
-        run: nix develop -c just fw x4pro
+        run: just fw x4pro
       - uses: actions/upload-artifact@v4
         with:
-          name: papyrust-x4pro
-          path: out/fw/papyrust-x4pro.bin
+          name: paperust-x4pro
+          path: out/fw/paperust-x4pro.bin

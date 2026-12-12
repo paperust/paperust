@@ -3,7 +3,8 @@
 # espressif/idf-rust:all_1.95.0.0 (amd64 + arm64), pinned by digest.
 fw_image := "espressif/idf-rust@sha256:1e78286d8e88da2624ad003b7c05c8db0a75e6a819b1e45662a1011a0d6d18c0"
 cpp_dir := env("PAPYRIX_CPP", justfile_directory() / ".." / "papyrix-reader")
-port := env("PAPYRUST_PORT", "")
+port := env("PAPERUST_PORT", "")
+uid := `id -u`
 port_arg := if port == "" { "" } else { "--port " + port }
 
 default:
@@ -13,39 +14,47 @@ default:
 check:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
+    cargo clippy -p paperust-sim --all-targets --features window -- -D warnings
     cargo test --workspace
 
 test:
     cargo test --workspace
 
-# Run the simulator (headless in phase 0).
+# Run the simulator headless: applies a script of button events and writes frames to out/sim.
 sim board="x4pro" *args="":
-    cargo run -p papyrust-sim -- --board {{board}} {{args}}
+    cargo run -q -p paperust-sim -- --board {{board}} {{args}}
+
+# Run the simulator in a window: arrows = Up/Down, P = Power (hold to sleep or wake), Esc = quit.
+sim-window board="x4pro" *args="":
+    cargo run -q -p paperust-sim --features window -- --board {{board}} --window {{args}}
 
 # C++ oracles in a Linux container: build | screens | pages BOOK | cpp-tests (see tools/oracle/oracle.sh).
 oracle *args="build":
-    docker build -q -t papyrust-oracle -f docker/oracle.Dockerfile docker
+    docker build -q -t paperust-oracle -f docker/oracle.Dockerfile docker
     docker run --rm \
-      -v "{{justfile_directory()}}":/work/papyrust \
+      -v "{{justfile_directory()}}":/work/paperust \
       -v "{{cpp_dir}}":/work/papyrix-reader \
       -e PAPYRIX_CPP=/work/papyrix-reader \
-      papyrust-oracle tools/oracle/oracle.sh {{args}}
+      paperust-oracle tools/oracle/oracle.sh {{args}}
 
-fw_mounts := '-v "' + justfile_directory() + '":/work -v papyrust-fw-target:/work/firmware/papyrust-fw/target -v papyrust-fw-embuild:/work/firmware/papyrust-fw/.embuild -v papyrust-cargo-registry:/home/esp/.cargo/registry'
+fw_mounts := '-v "' + justfile_directory() + '":/work -v paperust-fw-target:/work/firmware/paperust-fw/target -v paperust-fw-embuild:/work/firmware/paperust-fw/.embuild -v paperust-cargo-registry:/home/esp/.cargo/registry'
 
-# Build the firmware in Docker and write the application image to out/fw/papyrust-<board>.bin.
+# Build the firmware in Docker and write the application image to out/fw/paperust-<board>.bin.
 fw board="x4pro":
     mkdir -p out/fw
     # Named volumes start root-owned; the image builds as user `esp`.
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
-      chown esp:esp /work/firmware/papyrust-fw/target /work/firmware/papyrust-fw/.embuild /home/esp/.cargo/registry
-    docker run --rm {{fw_mounts}} -w /work/firmware/papyrust-fw {{fw_image}} \
-      bash -c 'cargo build --release --no-default-features --features {{board}} && espflash save-image --chip esp32s3 target/xtensa-esp32s3-espidf/release/papyrust-fw /work/out/fw/papyrust-{{board}}.bin'
-    ls -l out/fw/papyrust-{{board}}.bin
+      chown esp:esp /work/firmware/paperust-fw/target /work/firmware/paperust-fw/.embuild /home/esp/.cargo/registry
+    docker run --rm {{fw_mounts}} -w /work/firmware/paperust-fw {{fw_image}} \
+      bash -c 'cargo build --release --no-default-features --features {{board}} && espflash save-image --chip esp32s3 target/xtensa-esp32s3-espidf/release/paperust-fw target/paperust-{{board}}.bin'
+    # The build user cannot write to the bind mount on every host; copy the image out as root.
+    docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
+      bash -c 'cp /work/firmware/paperust-fw/target/paperust-{{board}}.bin /work/out/fw/ && chown {{uid}} /work/out/fw/paperust-{{board}}.bin'
+    ls -l out/fw/paperust-{{board}}.bin
 
 # Write the Rust image to the spare slot app1 and boot it. The C++ firmware in app0 stays intact.
 flash-app1 board="x4pro":
-    esptool --chip esp32s3 {{port_arg}} --baud 460800 --after no-reset write-flash -z 0x650000 out/fw/papyrust-{{board}}.bin
+    esptool --chip esp32s3 {{port_arg}} --baud 460800 --after no-reset write-flash -z 0x650000 out/fw/paperust-{{board}}.bin
     tools/otadata.py app1 > out/fw/otadata-app1.bin
     esptool --chip esp32s3 {{port_arg}} write-flash 0xe000 out/fw/otadata-app1.bin
 

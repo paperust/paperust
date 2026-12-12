@@ -9,7 +9,7 @@
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in {
       devShells = forAll (pkgs: {
-        default = pkgs.mkShell {
+        default = pkgs.mkShell ({
           packages = with pkgs; [
             # Rust for host crates and the simulator. Firmware is built in Docker (see justfile).
             cargo rustc clippy rustfmt rust-analyzer cargo-nextest
@@ -19,9 +19,16 @@
             (python3.withPackages (ps: [ ps.pillow ]))
             # Device access from the host: Docker on macOS cannot pass USB through.
             esptool espflash
+          ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+            # Window of the simulator (minifb) on Linux.
+            libxkbcommon wayland xorg.libX11 xorg.libXcursor
           ];
           RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
-        };
+        } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+          # minifb (simulator window) builds its macOS code for an old deployment target; the
+          # Nix clang wrapper turns the resulting availability warnings into errors.
+          CFLAGS = "-Wno-error=unguarded-availability";
+        });
       });
     };
 }

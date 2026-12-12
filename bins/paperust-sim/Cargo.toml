@@ -1,0 +1,21 @@
+[package]
+name = "paperust-sim"
+description = "PC simulator for the Paperust firmware"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[features]
+# Interactive window. Off by default so that headless builds need no windowing libraries.
+window = ["dep:minifb"]
+
+[dependencies]
+minifb = { version = "0.28", optional = true }
+paperust-app.workspace = true
+paperust-fonts.workspace = true
+paperust-gfx.workspace = true
+paperust-platform.workspace = true
+
+[lints]
+workspace = true
