@@ -5,7 +5,10 @@
 //! through the orientation mapping. Pixel output matches `GfxRenderer` of the C++ firmware;
 //! `tests/text.rs` compares whole frames.
 
+use std::io::{Read, Seek};
+
 use paperust_fonts::{FontFamily, Glyph, Style};
+use paperust_image::BmpReader;
 use paperust_platform::{Color, Framebuffer};
 use paperust_text::{Codepoints, is_combining_mark};
 
@@ -103,7 +106,7 @@ impl<'f> Renderer<'f> {
     }
 
     /// Maps logical coordinates to panel coordinates; `None` outside the screen.
-    fn to_panel(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+    pub fn to_panel(&self, x: i32, y: i32) -> Option<(i32, i32)> {
         if x < 0 || y < 0 || x >= self.screen_width() || y >= self.screen_height() {
             return None;
         }
@@ -116,10 +119,34 @@ impl<'f> Renderer<'f> {
         })
     }
 
+    /// Maps panel coordinates, as a touch screen reports them, to logical coordinates; `None`
+    /// outside the panel.
+    pub fn from_panel(&self, panel_x: i32, panel_y: i32) -> Option<(i32, i32)> {
+        let (panel_width, panel_height) = (i32::from(self.framebuffer.width()), i32::from(self.framebuffer.height()));
+        if panel_x < 0 || panel_y < 0 || panel_x >= panel_width || panel_y >= panel_height {
+            return None;
+        }
+        Some(match self.orientation {
+            Orientation::LandscapeCounterClockwise => (panel_x, panel_y),
+            Orientation::Portrait => (panel_height - 1 - panel_y, panel_x),
+            Orientation::LandscapeClockwise => (panel_width - 1 - panel_x, panel_height - 1 - panel_y),
+            Orientation::PortraitInverted => (panel_y, panel_width - 1 - panel_x),
+        })
+    }
+
     /// Sets a pixel at logical coordinates. Pixels outside the screen are ignored.
     pub fn draw_pixel(&mut self, x: i32, y: i32, color: Color) {
         if let Some((panel_x, panel_y)) = self.to_panel(x, y) {
             self.framebuffer.set(panel_x, panel_y, color);
+        }
+    }
+
+    /// Fills a rectangle; the part outside the screen is ignored.
+    pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
+        for row in y.max(0)..(y + height).min(self.screen_height()) {
+            for column in x.max(0)..(x + width).min(self.screen_width()) {
+                self.draw_pixel(column, row, color);
+            }
         }
     }
 
@@ -215,6 +242,146 @@ impl<'f> Renderer<'f> {
 
         self.blit_glyph(&glyph, font.bitmap(&glyph), font.is_two_bit(), x, baseline, black);
         if is_combining_mark(cp) { x } else { x + i32::from(glyph.advance_x) }
+    }
+
+    /// The size a bitmap is drawn at within `max_width` by `max_height` (0 for no limit): scaled
+    /// down to fit, never up. Returns the scale too; `f32`, as in C++, so sizes round the same.
+    fn bitmap_scale(width: i32, height: i32, max_width: i32, max_height: i32) -> Option<f32> {
+        let mut scale = None;
+        if max_width > 0 && width > max_width {
+            scale = Some(max_width as f32 / width as f32);
+        }
+        if max_height > 0 && height > max_height {
+            let fit = max_height as f32 / height as f32;
+            scale = Some(scale.map_or(fit, |scale: f32| scale.min(fit)));
+        }
+        scale
+    }
+
+    /// Draws a BMP with its top-left corner at `(x, y)`, scaled down to fit `max_width` by
+    /// `max_height` (0 for no limit) by picking source pixels. Colour images are quantized or
+    /// dithered by the reader. In black-and-white mode every pixel but white is drawn black; the
+    /// grayscale planes mark the gray levels as glyphs do. A row that cannot be read ends the
+    /// drawing there, as in C++.
+    pub fn draw_bitmap<R: Read + Seek>(
+        &mut self,
+        bitmap: &mut BmpReader<R>,
+        x: i32,
+        y: i32,
+        max_width: i32,
+        max_height: i32,
+    ) {
+        let (width, height) = (bitmap.width(), bitmap.height());
+        let scale = Self::bitmap_scale(width, height, max_width, max_height);
+        // The C++ renderer keeps row buffers for the panel width: wider images are not drawn.
+        let panel_width = usize::from(self.framebuffer.width());
+        let out_bytes = (width as usize).div_ceil(4);
+        if out_bytes > panel_width.div_ceil(4) || bitmap.row_bytes() > panel_width * 3 {
+            return;
+        }
+        let (dest_width, dest_height) = match scale {
+            Some(scale) => ((width as f32 * scale) as i32, (height as f32 * scale) as i32),
+            None => (width, height),
+        };
+        // Fixed point 16.16: source pixels per drawn pixel.
+        let inverse = scale.map_or(1 << 16, |scale| ((1.0 / scale) * 65536.0 + 0.5) as u32);
+        let source = |dest: i32, limit: i32| {
+            let index = if scale.is_some() { ((dest as u32).wrapping_mul(inverse) >> 16) as i32 } else { dest };
+            index.min(limit - 1)
+        };
+        let dx_start = (-x).max(0);
+        let dx_end = dest_width.min(self.screen_width() - x);
+        if dx_start >= dx_end {
+            return;
+        }
+
+        let mut row = vec![0u8; out_bytes];
+        let mut raw = vec![0u8; bitmap.row_bytes()];
+        let mut last_row = None;
+        for dest_y in 0..dest_height {
+            let screen_y = if bitmap.is_top_down() { y + dest_y } else { y + dest_height - 1 - dest_y };
+            if screen_y < 0 || screen_y >= self.screen_height() {
+                continue;
+            }
+            let source_y = source(dest_y, height);
+            if last_row != Some(source_y) {
+                if bitmap.read_row(&mut row, &mut raw, source_y).is_err() {
+                    return;
+                }
+                last_row = Some(source_y);
+            }
+            for dx in dx_start..dx_end {
+                let bmp_x = source(dx, width) as usize;
+                let level = (row[bmp_x >> 2] >> (6 - ((bmp_x & 3) << 1))) & 0x3;
+                let color = match self.mode {
+                    RenderMode::Bw if level < 3 => Color::Black,
+                    RenderMode::GrayscaleMsb if level == 1 || level == 2 => Color::White,
+                    RenderMode::GrayscaleLsb if level == 1 => Color::White,
+                    _ => continue,
+                };
+                self.draw_pixel(x + dx, screen_y, color);
+            }
+        }
+    }
+
+    /// [`Self::draw_bitmap`] over white ground of the drawn size: black-and-white drawing only
+    /// paints ink, so a dark page would otherwise show through the image's white.
+    pub fn draw_bitmap_on_white<R: Read + Seek>(
+        &mut self,
+        bitmap: &mut BmpReader<R>,
+        x: i32,
+        y: i32,
+        max_width: i32,
+        max_height: i32,
+    ) {
+        let (width, height) = (bitmap.width(), bitmap.height());
+        let scale = Self::bitmap_scale(width, height, max_width, max_height).unwrap_or(1.0);
+        self.fill_rect(x, y, (width as f32 * scale) as i32, (height as f32 * scale) as i32, Color::White);
+        self.draw_bitmap(bitmap, x, y, max_width, max_height);
+    }
+
+    /// Draws a 1-bit BMP that fits the screen row by row onto white ground, unscaled; a pixel
+    /// whose palette entry is the darker one is black. Returns false, drawing nothing, for any
+    /// other bitmap or an incomplete file, and clears the ground again if a row fails.
+    pub fn draw_bitmap_streamed<R: Read + Seek>(&mut self, bitmap: &mut BmpReader<R>, x: i32, y: i32) -> bool {
+        let (width, height) = (bitmap.width(), bitmap.height());
+        if bitmap.bpp() != 1
+            || width > self.screen_width()
+            || height > self.screen_height()
+            || bitmap.row_bytes() > 128
+            || !bitmap.has_complete_pixel_data()
+        {
+            return false;
+        }
+        // 1-bit palettes run either way: the brighter entry is white.
+        let white_bit = u8::from(bitmap.palette_luminance(0) <= bitmap.palette_luminance(1));
+        let all_white = if white_bit == 1 { 0xFF } else { 0x00 };
+        self.fill_rect(x, y, width, height, Color::White);
+        let mut row = [0u8; 128];
+        for row_y in 0..height {
+            if bitmap.read_raw_row(&mut row, row_y).is_err() {
+                self.fill_rect(x, y, width, height, Color::White);
+                return false;
+            }
+            let mut row_x = 0;
+            while row_x < width {
+                let byte = row[(row_x >> 3) as usize];
+                // Whole white bytes are ground already; pages are mostly white.
+                if byte == all_white {
+                    row_x = (row_x & !7) + 8;
+                    continue;
+                }
+                let bits = (width - row_x).min(8);
+                for bit in 0..bits {
+                    let set = byte & (0x80 >> bit) != 0;
+                    if (white_bit == 1) != set {
+                        self.draw_pixel(x + row_x + bit, y + row_y, Color::Black);
+                    }
+                }
+                row_x += bits;
+            }
+        }
+        true
     }
 
     fn blit_glyph(&mut self, glyph: &Glyph, bitmap: &[u8], two_bit: bool, x: i32, baseline: i32, black: bool) {

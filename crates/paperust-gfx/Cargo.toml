@@ -1,6 +1,6 @@
 [package]
 name = "paperust-gfx"
-description = "Renderer for the one-bit framebuffer: orientation, primitives, text"
+description = "Renderer for the one-bit framebuffer: orientation, primitives, text, bitmaps"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,7 @@ rust-version.workspace = true
 
 [dependencies]
 paperust-fonts.workspace = true
+paperust-image.workspace = true
 paperust-platform.workspace = true
 paperust-text.workspace = true
 
