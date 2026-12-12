@@ -11,6 +11,12 @@
 //!
 //! The C++ code converts a file into another file; this one wraps a reader, so nothing is
 //! written to the card. It keeps a few dozen bytes of state whatever the input.
+//!
+//! One addition: a run of text longer than [`TEXT_RUN_BYTES`] is cut by an empty comment
+//! `<!---->`, at a character boundary outside any entity reference. Expat hands such text to
+//! the C++ parser in pieces; the XML reader used here collects a run of text whole, and would
+//! need memory for a paragraph of any length. The comment produces no text, and the parser
+//! keeps a word that spans the cut.
 
 use std::io::{self, Read};
 
@@ -25,6 +31,8 @@ const MAX_ATTR_NAME_LENGTH: usize = 32;
 /// White space kept between the name of a closing tag and its `>`.
 const MAX_CLOSING_TAG_SPACE: usize = 8;
 const READ_SIZE: usize = 1024;
+/// Text between tags is cut after this many bytes.
+pub const TEXT_RUN_BYTES: usize = 32 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
@@ -71,6 +79,10 @@ struct Machine {
     attr_name: [u8; MAX_ATTR_NAME_LENGTH],
     attr_name_len: usize,
     in_attr_name: bool,
+    /// Bytes of text since the last tag or cut.
+    text_run: usize,
+    /// Inside `&...;` of the text: no cut there.
+    in_reference: bool,
 }
 
 impl Machine {
@@ -87,6 +99,8 @@ impl Machine {
             attr_name: [0; MAX_ATTR_NAME_LENGTH],
             attr_name_len: 0,
             in_attr_name: false,
+            text_run: 0,
+            in_reference: false,
         }
     }
 
@@ -128,7 +142,21 @@ impl Machine {
                     self.state = State::InTagStart;
                     self.tag_name_len = 0;
                     self.current_tag_is_void = false;
+                    self.text_run = 0;
+                    self.in_reference = false;
                 } else {
+                    // A cut goes before a character that starts, not inside one or a reference.
+                    let starts_character = !(0x80..0xC0).contains(&c);
+                    if self.text_run >= TEXT_RUN_BYTES && starts_character && !self.in_reference {
+                        out.extend_from_slice(b"<!---->");
+                        self.text_run = 0;
+                    }
+                    if c == b'&' {
+                        self.in_reference = true;
+                    } else if self.in_reference && !(c.is_ascii_alphanumeric() || c == b'#') {
+                        self.in_reference = false;
+                    }
+                    self.text_run += 1;
                     out.push(c);
                 }
             }
@@ -308,6 +336,10 @@ impl<R: Read> Html5Normalizer<R> {
     pub fn new(inner: R) -> Self {
         Self { inner, machine: Machine::new(), pending: Vec::new(), position: 0, finished: false }
     }
+
+    pub fn get_ref(&self) -> &R {
+        &self.inner
+    }
 }
 
 impl<R: Read> Read for Html5Normalizer<R> {
@@ -479,6 +511,23 @@ mod tests {
             out.push(one[0]);
         }
         assert_eq!(String::from_utf8(out).unwrap(), whole);
+    }
+
+    #[test]
+    fn long_text_is_cut_by_empty_comments() {
+        let text = "слово &amp; ".repeat(10_000);
+        let out = normalize(&format!("<p>{text}</p>"));
+        let pieces: Vec<&str> = out.split("<!---->").collect();
+        assert!(pieces.len() > 3, "{} pieces", pieces.len());
+        // Every piece is valid UTF-8 text, no reference is cut, and nothing is lost.
+        assert!(pieces.iter().all(|piece| piece.len() <= TEXT_RUN_BYTES + 16));
+        assert!(pieces.iter().all(|piece| piece.matches('&').count() == piece.matches("&amp;").count()));
+        assert_eq!(pieces.concat(), format!("<p>{text}</p>"));
+        // A word of one letter repeated is cut too.
+        let word = "x".repeat(100_000);
+        assert!(normalize(&word).split("<!---->").all(|piece| piece.len() <= TEXT_RUN_BYTES));
+        // Short text is untouched.
+        assert!(!normalize(&format!("<p>{}</p>", "a ".repeat(1000))).contains("<!--"));
     }
 
     #[test]
