@@ -14,12 +14,13 @@ struct Choice {
     default: usize,
 }
 
-const CHOICES: [Choice; 5] = [
+const CHOICES: [Choice; 6] = [
     Choice { key: "font_size", label: "Font size", values: &["Extra small", "Small", "Medium", "Large"], default: 1 },
     Choice { key: "alignment", label: "Alignment", values: &["Justified", "Left"], default: 0 },
     Choice { key: "line_spacing", label: "Line spacing", values: &["Tight", "Normal", "Wide"], default: 1 },
     Choice { key: "indent", label: "First-line indent", values: &["None", "Small", "Normal", "Large"], default: 0 },
     Choice { key: "hyphenation", label: "Hyphenation", values: &["On", "Off"], default: 0 },
+    Choice { key: "margins", label: "Page margins", values: &["Narrow", "Normal", "Wide"], default: 1 },
 ];
 
 const FONT_SIZE: usize = 0;
@@ -27,6 +28,7 @@ const ALIGNMENT: usize = 1;
 const LINE_SPACING: usize = 2;
 const INDENT: usize = 3;
 const HYPHENATION: usize = 4;
+const MARGINS: usize = 5;
 
 /// The chosen value of every setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +117,11 @@ impl Settings {
     pub fn hyphenation(&self) -> bool {
         self.chosen[HYPHENATION] == 0
     }
+
+    /// Left and right margin of the page in pixels; the top and bottom ones do not change.
+    pub fn side_margin(&self) -> i32 {
+        [4, 8, 16][self.chosen[MARGINS]]
+    }
 }
 
 #[cfg(test)]
@@ -129,6 +136,22 @@ mod tests {
         assert_eq!(settings.line_compression(), 1.0);
         assert_eq!(settings.indent_level(), 0);
         assert!(settings.hyphenation());
+        assert_eq!(settings.side_margin(), 8);
+    }
+
+    #[test]
+    fn margins_are_narrow_normal_or_wide() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.row(MARGINS), ("Page margins", "Normal"));
+        settings.cycle(MARGINS);
+        assert_eq!((settings.row(MARGINS).1, settings.side_margin()), ("Wide", 16));
+        settings.cycle(MARGINS);
+        assert_eq!((settings.row(MARGINS).1, settings.side_margin()), ("Narrow", 4));
+        let dir = std::env::temp_dir().join(format!("paperust-settings-margins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        settings.save(&dir).unwrap();
+        assert_eq!(Settings::load(&dir).side_margin(), 4);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

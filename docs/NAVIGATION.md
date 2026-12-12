@@ -210,6 +210,7 @@ Up   █ │                         │ █  Down    — правая гран�
 | Line spacing | Tight, Normal, Wide | Normal |
 | First-line indent | None, Small, Normal, Large | None |
 | Hyphenation | On, Off | On |
+| Page margins | Narrow, Normal, Wide (боковые поля 4, 8, 16 пикселей) | Normal |
 
 | Ввод | Что происходит | Перерисовка |
 |---|---|---|

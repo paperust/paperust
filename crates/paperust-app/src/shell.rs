@@ -1049,6 +1049,58 @@ mod tests {
     }
 
     #[test]
+    fn changing_the_margins_keeps_the_place_in_the_chapter() {
+        let root = card("margins");
+        let chapter = |title: &str| {
+            format!(
+                "<section><title><p>{title}</p></title>{}</section>",
+                "<p>Абзац текста главы, достаточно длинный, чтобы занять несколько строк на экране читалки.</p>"
+                    .repeat(80)
+            )
+        };
+        let fb2 = format!(
+            "<?xml version=\"1.0\"?><FictionBook><description><title-info><lang>ru</lang></title-info></description><body>{}{}{}</body></FictionBook>",
+            chapter("Первая"),
+            chapter("Вторая"),
+            chapter("Третья")
+        );
+        std::fs::write(root.join("novel.fb2"), fb2).unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        while shell.idle() {}
+        hold(&mut shell, &mut renderer, DOWN);
+        let chapter_start = shell.reading_position().unwrap().0;
+        for _ in 0..chapter_start / 2 {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        let (page, total) = shell.reading_position().unwrap();
+        assert_eq!(shell.current_chapter(), Some(1));
+
+        // Page margins are the sixth setting: Normal -> Wide makes the text narrower.
+        assert_eq!(change_settings(&mut shell, &mut renderer, &[6]), Action::Refresh(RefreshMode::Half));
+        while shell.idle() {}
+        let (wide_page, wide_total) = shell.reading_position().unwrap();
+        assert!(wide_total > total, "wide margins make more pages: {wide_total} after {total}");
+        assert_eq!(shell.current_chapter(), Some(1), "still in the second chapter");
+        let (before, after) = (page * 1000 / total, wide_page * 1000 / wide_total);
+        assert!(before.abs_diff(after) < 30, "about the same place: {before} and {after} thousandths");
+
+        // Wide -> Narrow: 8 pixels wider than at first, so no more pages.
+        change_settings(&mut shell, &mut renderer, &[6]);
+        while shell.idle() {}
+        let (narrow_page, narrow_total) = shell.reading_position().unwrap();
+        assert!(narrow_total <= total, "narrow margins make no more pages: {narrow_total} after {total}");
+        assert_eq!(shell.current_chapter(), Some(1));
+        let after = narrow_page * 1000 / narrow_total;
+        assert!(before.abs_diff(after) < 30, "about the same place: {before} and {after} thousandths");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn unchanged_settings_return_to_the_menu() {
         let root = card("nosettings");
         let mut renderer = renderer();

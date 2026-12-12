@@ -22,7 +22,6 @@ use crate::settings::Settings;
 /// Margins of the reading area in portrait orientation, as in the C++ firmware: the panel's
 /// viewable inset plus padding, and room for the status bar at the bottom.
 const MARGIN_TOP: i32 = 9;
-const MARGIN_SIDE: i32 = 3 + 5;
 const MARGIN_BOTTOM: i32 = 3 + 23;
 /// Layout steps a chapter jump may take while it looks for the next chapter in a book that is
 /// not laid out to its end yet. The search blocks the device, so it is short.
@@ -41,6 +40,8 @@ fn font_family(font_id: i32) -> Option<&'static FontFamily<'static>> {
 pub struct Reader {
     source: BookSource,
     config: RenderConfig,
+    /// Left and right margin of the page, from the settings.
+    margin_side: i32,
     files: BookFiles,
     store: PageStore,
     /// `None` once the whole book is laid out, or before the parser is needed.
@@ -73,7 +74,7 @@ impl Reader {
             hyphenation: settings.hyphenation(),
             plain_text_hyphenation: settings.hyphenation(),
             show_images: true,
-            viewport_width: (renderer.screen_width() - 2 * MARGIN_SIDE) as u16,
+            viewport_width: (renderer.screen_width() - 2 * settings.side_margin()) as u16,
             viewport_height: (renderer.screen_height() - MARGIN_TOP - MARGIN_BOTTOM) as u16,
         };
         let files = BookFiles::new(data_root, source, &config);
@@ -98,6 +99,7 @@ impl Reader {
         let mut reader = Self {
             source: source.clone(),
             config,
+            margin_side: settings.side_margin(),
             files,
             store,
             parser: None,
@@ -323,7 +325,7 @@ impl Reader {
             match element {
                 PageElement::Line { line, x, y } => {
                     for word in &line.words {
-                        let word_x = MARGIN_SIDE + i32::from(*x) + i32::from(word.x);
+                        let word_x = self.margin_side + i32::from(*x) + i32::from(word.x);
                         renderer.draw_text(
                             self.config.font_id,
                             word_x,
@@ -335,7 +337,7 @@ impl Reader {
                     }
                 }
                 PageElement::Image { path, x, y, width, height } => {
-                    let (x, y) = (MARGIN_SIDE + i32::from(*x), MARGIN_TOP + i32::from(*y));
+                    let (x, y) = (self.margin_side + i32::from(*x), MARGIN_TOP + i32::from(*y));
                     let (width, height) = (i32::from(*width), i32::from(*height));
                     let bitmap = File::open(path).ok().and_then(|file| BmpReader::new(BufReader::new(file), true).ok());
                     match bitmap {
@@ -357,11 +359,11 @@ impl Reader {
         let status_y = renderer.screen_height() - MARGIN_BOTTOM + 4;
         let more = if self.complete { "" } else { "+" };
         let position = format!("{} / {}{more}", self.current + 1, self.store.len());
-        renderer.draw_text(builtin::SMALL, MARGIN_SIDE, status_y, &position, true, Style::Regular);
+        renderer.draw_text(builtin::SMALL, self.margin_side, status_y, &position, true, Style::Regular);
         let name = self.source.name();
         let name_width = renderer.text_width(builtin::SMALL, &name, Style::Regular);
-        let name_x = renderer.screen_width() - MARGIN_SIDE - name_width;
-        if name_x > MARGIN_SIDE + renderer.text_width(builtin::SMALL, &position, Style::Regular) + 16 {
+        let name_x = renderer.screen_width() - self.margin_side - name_width;
+        if name_x > self.margin_side + renderer.text_width(builtin::SMALL, &position, Style::Regular) + 16 {
             renderer.draw_text(builtin::SMALL, name_x, status_y, &name, true, Style::Regular);
         }
         Ok(())
