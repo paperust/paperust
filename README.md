@@ -31,9 +31,12 @@ just fw x4pro          # firmware image -> out/fw/paperust-x4pro.bin
 crates/paperust-platform   contracts shared by simulator and firmware: boards, framebuffer, display
 crates/paperust-epd        panel bus, panel probe and the UC8279 X4 Pro driver
 crates/paperust-text       UTF-8 decoding as in the C++ firmware
+crates/paperust-hyphen     hyphenation: explicit hyphens and Liang patterns (assets/hyphenation)
+crates/paperust-layout     line breaking, pagination, plain-text parser
+crates/paperust-formats    book formats: FB2 (also zipped), Markdown; zip reader
 crates/paperust-fonts      .epdfont format and the built-in fonts (assets/fonts)
 crates/paperust-gfx        renderer: orientation, text, grayscale planes
-crates/paperust-app        application logic shared by simulator and firmware
+crates/paperust-app        the application shared by simulator and firmware: file browser, text reader
 bins/paperust-sim          PC simulator
 firmware/paperust-fw       ESP-IDF firmware (separate Cargo workspace, built in Docker)
 tools/oracle              builds and runs the C++ reference tools
@@ -55,6 +58,8 @@ just oracle pages path/to/book    # page dump of one book -> out/oracle/pages/
 just oracle golden                # regenerate testdata/golden/pages from testdata/books
 just oracle epd-trace             # panel driver and probe traces -> testdata/golden/epd
 just oracle gfx                   # built-in fonts -> assets/fonts, reference frames -> testdata/golden/gfx
+just oracle hyphen                # hyphenation tries -> assets/hyphenation, reference breaks
+just oracle text                  # reference NFC results
 just oracle cpp-tests             # the C++ unit tests
 ```
 

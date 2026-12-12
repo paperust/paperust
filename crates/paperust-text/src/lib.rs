@@ -3,6 +3,11 @@
 //! Book text is not guaranteed to be valid UTF-8, so decoding works on bytes and replaces broken
 //! sequences the same way as the C++ firmware. Layout parity depends on this.
 
+mod nfc;
+mod nfc_table;
+
+pub use nfc::normalize_nfc;
+
 /// Code point substituted for a broken sequence.
 pub const REPLACEMENT: u32 = 0xFFFD;
 

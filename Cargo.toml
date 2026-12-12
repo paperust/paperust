@@ -20,7 +20,10 @@ all = { level = "warn", priority = -1 }
 paperust-app = { path = "crates/paperust-app" }
 paperust-epd = { path = "crates/paperust-epd" }
 paperust-fonts = { path = "crates/paperust-fonts" }
+paperust-formats = { path = "crates/paperust-formats" }
 paperust-gfx = { path = "crates/paperust-gfx" }
+paperust-hyphen = { path = "crates/paperust-hyphen" }
+paperust-layout = { path = "crates/paperust-layout" }
 paperust-platform = { path = "crates/paperust-platform" }
 paperust-text = { path = "crates/paperust-text" }
 

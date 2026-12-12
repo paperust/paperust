@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generates the deterministic reference books in testdata/books.
 
-The same text is written as EPUB, FB2, HTML, Markdown and TXT, so the C++ oracle and the Rust
+The same text is written as EPUB, FB2 (also zipped), HTML, Markdown and TXT, so the C++ oracle and the Rust
 code lay out identical input. Output is byte-stable: fixed timestamps, no randomness.
 """
 import sys
@@ -110,6 +110,39 @@ def write_fb2(path):
     )
 
 
+def write_zip(path, entries):
+    """A deflated zip archive of `(name, content)` entries with fixed timestamps."""
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, content in entries:
+            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            archive.writestr(info, content)
+
+
+def write_archives(out):
+    """Archives for the reader: single-book archives and a library browsed like a folder."""
+    fb2 = (out / "reference.fb2").read_bytes()
+    txt = (out / "reference.txt").read_bytes()
+    md = (out / "features.md").read_bytes()
+    # One book of the named format; the other file is ignored.
+    write_zip(out / "reference.fb2.zip", [("readme.txt", b"not the book"), ("reference.fb2", fb2)])
+    write_zip(out / "reference.txt.zip", [("reference.txt", txt)])
+    write_zip(out / "features.md.zip", [("docs/features.md", md), ("docs/cover.jpg", b"jpeg")])
+    # Two text files: not a single book, so the reader shows the archive as a folder.
+    write_zip(out / "two.txt.zip", [("first.txt", b"first text\n"), ("second.txt", b"second text\n")])
+    write_zip(
+        out / "library.zip",
+        [
+            ("reference.fb2", fb2),
+            ("\u041f\u0440\u043e\u0437\u0430/reference.txt", txt),
+            ("\u041f\u0440\u043e\u0437\u0430/\u0421\u0431\u043e\u0440\u043d\u0438\u043a/features.md", md),
+            ("cover.jpg", b"jpeg"),
+            ("__MACOSX/._reference.fb2", b"junk"),
+        ],
+    )
+
+
 def write_html(path):
     body = "".join(f"<h1>{esc(c[0])}</h1>\n" + "".join(f"<p>{esc(p)}</p>\n" for p in paragraphs(c)) for c in CHAPTERS)
     path.write_text(f"<html><head><title>{TITLE}</title></head>\n<body>\n{body}</body></html>\n", encoding="utf-8")
@@ -118,6 +151,43 @@ def write_html(path):
 def write_markdown(path):
     parts = [f"# {c[0]}\n\n" + "\n\n".join(paragraphs(c)) + "\n" for c in CHAPTERS]
     path.write_text("\n".join(parts), encoding="utf-8")
+
+
+def write_markdown_features(path):
+    """Markdown with every construct the reader handles.
+
+    Paragraphs are single lines shorter than 508 bytes: the C++ parser reads longer lines in
+    pieces and joins words across the pieces, which the Rust parser deliberately does not copy.
+    """
+    filler = " ".join(EN[1:2] * 2)
+    parts = [
+        "# Markdown Features",
+        "Plain paragraph with **bold words**, *italic words*, __more bold__, _more italic_ and `inline code`. " + filler,
+        "## Lists",
+        "- first item with a long text that wraps over more than one line of the reading panel, to check alignment",
+        "- second *item*",
+        "* third item",
+        "+ fourth item",
+        "1. ordered one",
+        "2. ordered two",
+        "12. ordered twelve",
+        "300. ordered three hundred",
+        "### Quotes and rules",
+        "> A quoted line that is long enough to wrap around the edge of the reading panel at least once.",
+        "> Second quoted line.",
+        "---",
+        "***",
+        "Text after the rules with a [link text](https://example.org/page) and an image ![alt text](cover.png) inside.",
+        "#### Code",
+        "```rust",
+        "fn main() { println!(\"hello\"); }",
+        "```",
+        "Escapes: \\*not italic\\* \\_not italic\\_ \\# not a header, snake_case_name and 2*3*4, ~~struck~~ text.",
+        "####### seven hashes are not a header",
+        "#no space is not a header",
+        "Смешанный абзац: **жирный текст**, *курсив* и `код`. " + RU[1],
+    ]
+    path.write_text("\n\n".join(parts) + "\n", encoding="utf-8")
 
 
 def write_txt(path):
@@ -132,7 +202,9 @@ def main():
     write_fb2(out / "reference.fb2")
     write_html(out / "reference.html")
     write_markdown(out / "reference.md")
+    write_markdown_features(out / "features.md")
     write_txt(out / "reference.txt")
+    write_archives(out)
     for path in sorted(out.iterdir()):
         print(f"{path.name}: {path.stat().st_size} bytes")
 

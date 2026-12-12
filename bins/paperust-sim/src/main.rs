@@ -15,34 +15,53 @@ use paperust_platform::{Board, Button, InputEvent};
 
 use crate::device::Device;
 
+/// One step of a headless script.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Step {
+    Input(InputEvent),
+    /// Give the application idle time until it has no background work left.
+    Idle,
+    /// Restart the device, as a wake from deep sleep does.
+    Restart,
+}
+
 struct Args {
     board: Board,
     out: PathBuf,
     sd: PathBuf,
-    script: Vec<InputEvent>,
+    script: Vec<Step>,
     window: bool,
 }
 
 const USAGE: &str = "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--window]
   --sd DIR         directory used as the SD card (default: out/sdcard)
-  --script EVENTS  comma-separated button events: up, down, power, power-hold
+  --script STEPS   comma-separated steps: up, down, power, power-hold (buttons),
+                   idle (run background work to the end), restart (as after deep sleep)
   --window         interactive window (needs the `window` feature): arrows = Up/Down, P = Power, Esc = quit";
 
-fn parse_script(script: &str) -> Result<Vec<InputEvent>, String> {
+fn parse_script(script: &str) -> Result<Vec<Step>, String> {
     let mut events = Vec::new();
     for step in script.split(',').map(str::trim).filter(|step| !step.is_empty()) {
         let (button, long) = match step {
+            "idle" => {
+                events.push(Step::Idle);
+                continue;
+            }
+            "restart" => {
+                events.push(Step::Restart);
+                continue;
+            }
             "up" => (Button::Up, false),
             "down" => (Button::Down, false),
             "power" => (Button::Power, false),
             "power-hold" => (Button::Power, true),
             other => return Err(format!("unknown script step: {other}")),
         };
-        events.push(InputEvent::Press(button));
+        events.push(Step::Input(InputEvent::Press(button)));
         if long {
-            events.push(InputEvent::LongPress(button));
+            events.push(Step::Input(InputEvent::LongPress(button)));
         }
-        events.push(InputEvent::Release { button, long });
+        events.push(Step::Input(InputEvent::Release { button, long }));
     }
     Ok(events)
 }
@@ -86,8 +105,19 @@ fn run_headless(args: &Args) -> Result<(), String> {
 
     let mut frames = 0;
     save(&device, frames)?;
-    for event in &args.script {
-        if device.handle(*event) {
+    for step in &args.script {
+        let changed = match *step {
+            Step::Input(event) => device.handle(event),
+            Step::Idle => {
+                while device.idle() {}
+                false
+            }
+            Step::Restart => {
+                device = Device::new(args.board, &args.sd);
+                true
+            }
+        };
+        if changed {
             frames += 1;
             save(&device, frames)?;
         }
@@ -131,15 +161,17 @@ mod tests {
 
     #[test]
     fn script_expands_to_button_events() {
-        let events = parse_script("up, power-hold").unwrap();
+        let events = parse_script("up, power-hold, idle, restart").unwrap();
         assert_eq!(
             events,
             [
-                InputEvent::Press(Button::Up),
-                InputEvent::Release { button: Button::Up, long: false },
-                InputEvent::Press(Button::Power),
-                InputEvent::LongPress(Button::Power),
-                InputEvent::Release { button: Button::Power, long: true },
+                Step::Input(InputEvent::Press(Button::Up)),
+                Step::Input(InputEvent::Release { button: Button::Up, long: false }),
+                Step::Input(InputEvent::Press(Button::Power)),
+                Step::Input(InputEvent::LongPress(Button::Power)),
+                Step::Input(InputEvent::Release { button: Button::Power, long: true }),
+                Step::Idle,
+                Step::Restart,
             ]
         );
         assert!(parse_script("jump").is_err());

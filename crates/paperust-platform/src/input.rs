@@ -38,15 +38,28 @@ pub struct ButtonTracker {
     long_press_ms: u64,
     /// Time of the press and whether the long press was already reported.
     down: [Option<(u64, bool)>; Button::ALL.len()],
+    /// Buttons that produce no events until they are seen released.
+    suppressed: [bool; Button::ALL.len()],
 }
 
 impl ButtonTracker {
     pub fn new(long_press_ms: u64) -> Self {
-        Self { long_press_ms, down: [None; Button::ALL.len()] }
+        Self { long_press_ms, down: [None; Button::ALL.len()], suppressed: [false; Button::ALL.len()] }
+    }
+
+    /// Ignores a button until it is released. The platform calls this for buttons that are held
+    /// when the application starts: the press that woke the device is not a command.
+    pub fn suppress_until_release(&mut self, button: Button) {
+        self.suppressed[button.index()] = true;
+        self.down[button.index()] = None;
     }
 
     /// Feeds the current state of one button and returns the event it causes, if any.
     pub fn update(&mut self, button: Button, pressed: bool, now_ms: u64) -> Option<InputEvent> {
+        if self.suppressed[button.index()] {
+            self.suppressed[button.index()] = pressed;
+            return None;
+        }
         let slot = &mut self.down[button.index()];
         match (*slot, pressed) {
             (None, true) => {
@@ -98,6 +111,24 @@ mod tests {
         assert_eq!(
             tracker.update(Button::Power, false, 3100),
             Some(InputEvent::Release { button: Button::Power, long: true })
+        );
+    }
+
+    #[test]
+    fn a_button_held_at_start_gives_no_events_until_released() {
+        let mut tracker = ButtonTracker::new(400);
+        tracker.suppress_until_release(Button::Power);
+        // Still held from the wake-up press: nothing, however long.
+        assert_eq!(tracker.update(Button::Power, true, 0), None);
+        assert_eq!(tracker.update(Button::Power, true, 1000), None);
+        assert!(!tracker.is_down(Button::Power));
+        // The release ends the suppression without an event.
+        assert_eq!(tracker.update(Button::Power, false, 1100), None);
+        // The next press is a normal one.
+        assert_eq!(tracker.update(Button::Power, true, 2000), Some(InputEvent::Press(Button::Power)));
+        assert_eq!(
+            tracker.update(Button::Power, false, 2100),
+            Some(InputEvent::Release { button: Button::Power, long: false })
         );
     }
 

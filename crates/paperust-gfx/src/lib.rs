@@ -123,6 +123,15 @@ impl<'f> Renderer<'f> {
         }
     }
 
+    /// Fills a rectangle; the part outside the screen is ignored.
+    pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
+        for row in y.max(0)..(y + height).min(self.screen_height()) {
+            for column in x.max(0)..(x + width).min(self.screen_width()) {
+                self.draw_pixel(column, row, color);
+            }
+        }
+    }
+
     /// Reads a pixel at logical coordinates; `None` outside the screen.
     pub fn pixel(&self, x: i32, y: i32) -> Option<Color> {
         let (panel_x, panel_y) = self.to_panel(x, y)?;

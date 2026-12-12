@@ -42,6 +42,10 @@ pub fn run(mut device: Device) -> Result<(), String> {
                 changed |= device.handle(event);
             }
         }
+        // As in the firmware: idle time goes to the application when no button is held.
+        if !KEYS.iter().any(|(_, button)| tracker.is_down(*button)) {
+            device.idle();
+        }
         if changed {
             buffer = pixels(&device);
             window.set_title(&format!("Paperust simulator: {}", device.status()));

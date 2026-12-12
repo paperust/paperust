@@ -2,14 +2,14 @@
 
 use std::path::Path;
 
-use paperust_app::bringup::{Action, BringupApp};
+use paperust_app::{Action, Shell};
 use paperust_fonts::builtin;
 use paperust_gfx::Renderer;
 use paperust_platform::{Board, Button, Framebuffer, InputEvent, RefreshMode};
 
 pub struct Device {
     renderer: Renderer<'static>,
-    app: BringupApp,
+    app: Shell,
     /// What the panel shows: the framebuffer at the last refresh.
     shown: Renderer<'static>,
     last_refresh: Option<RefreshMode>,
@@ -28,7 +28,7 @@ impl Device {
         };
         let mut device = Self {
             renderer: new_renderer(),
-            app: BringupApp::new(sd_root, format!("simulator, {}", board.name())),
+            app: Shell::new(sd_root, format!("simulator, {}", board.name())),
             shown: new_renderer(),
             last_refresh: None,
             asleep: false,
@@ -65,6 +65,11 @@ impl Device {
         *self.shown.framebuffer_mut() = self.renderer.framebuffer().clone();
         self.last_refresh = Some(mode);
         true
+    }
+
+    /// Gives the application idle time. Returns whether it has more background work.
+    pub fn idle(&mut self) -> bool {
+        !self.asleep && self.app.idle()
     }
 
     /// The frame on the panel.

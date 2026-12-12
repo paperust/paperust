@@ -1,0 +1,230 @@
+//! Reader: lays out a book in small steps, keeps the pages on the card and shows one page.
+//!
+//! Pages are laid out a few ahead of the reader and, while the device is idle, on to the end of
+//! the book. They stay in the book's working folder, so the next time the book opens at once on
+//! the page where the reader left it. A partly laid out book is continued by parsing it again
+//! from the start and dropping the pages that are already stored.
+
+use std::path::Path;
+
+use paperust_fonts::{FontFamily, Style, builtin};
+use paperust_formats::BookSource;
+use paperust_gfx::Renderer;
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure, PageElement, PageStore, RenderConfig, WidthMode};
+use paperust_platform::Color;
+
+use crate::library::BookFiles;
+
+/// Margins of the reading area in portrait orientation, as in the C++ firmware: the panel's
+/// viewable inset plus padding, and room for the status bar at the bottom.
+const MARGIN_TOP: i32 = 9;
+const MARGIN_SIDE: i32 = 3 + 5;
+const MARGIN_BOTTOM: i32 = 3 + 23;
+/// Pages laid out per step, and how close to the end of the laid-out pages the reader may come
+/// before more are laid out at once.
+const BATCH_PAGES: u32 = 5;
+const LOOKAHEAD_PAGES: usize = 3;
+const FONT: i32 = builtin::READER_SMALL;
+
+fn reader_family() -> Option<&'static FontFamily<'static>> {
+    builtin::families().iter().find(|(id, _)| *id == FONT).map(|(_, family)| family)
+}
+
+pub struct Reader {
+    source: BookSource,
+    config: RenderConfig,
+    files: BookFiles,
+    store: PageStore,
+    /// `None` once the whole book is laid out, or before the parser is needed.
+    parser: Option<Box<dyn ContentParser>>,
+    /// The whole book is in the store.
+    complete: bool,
+    /// Pages the parser must produce again before it reaches new ones, after a book that was
+    /// partly laid out is opened again.
+    skip_pages: usize,
+    current: usize,
+}
+
+impl Reader {
+    /// Opens a book on the page where it was left. `data_root` is the folder for the reader's
+    /// working files on the card.
+    pub fn open(source: &BookSource, data_root: &Path, renderer: &Renderer) -> Result<Self, String> {
+        let config = RenderConfig {
+            font_id: FONT,
+            line_compression: 1.0,
+            indent_level: 0,
+            spacing_level: 1,
+            paragraph_alignment: BlockStyle::Justified,
+            hyphenation: true,
+            show_images: false,
+            viewport_width: (renderer.screen_width() - 2 * MARGIN_SIDE) as u16,
+            viewport_height: (renderer.screen_height() - MARGIN_TOP - MARGIN_BOTTOM) as u16,
+        };
+        let files = BookFiles::new(data_root, source, &config);
+        let cache_error = |error: std::io::Error| format!("cache: {error}");
+
+        // Pages laid out before are used if they belong to this file and these settings.
+        let cached =
+            files.cache_state().and_then(|complete| Some((PageStore::open(&files.pages_path()).ok()?, complete)));
+        let (store, complete) = match cached {
+            Some((store, complete)) if !store.is_empty() => (store, complete),
+            _ => {
+                let store = PageStore::create(&files.pages_path()).map_err(cache_error)?;
+                files.write_cache_state(false).map_err(cache_error)?;
+                (store, false)
+            }
+        };
+        let skip_pages = store.len();
+        let saved = files.position().unwrap_or(0);
+        let mut reader =
+            Self { source: source.clone(), config, files, store, parser: None, complete, skip_pages, current: saved };
+        if reader.store.is_empty() {
+            // The pages have to be made again. Lay out up to the saved page, so that the
+            // reader still lands where it was (or near it, if the layout settings changed).
+            reader.extend_to_lookahead()?;
+            if reader.store.is_empty() {
+                return Err("the book has no text".to_string());
+            }
+        }
+        reader.current = saved.min(reader.store.len() - 1);
+        Ok(reader)
+    }
+
+    pub fn source(&self) -> &BookSource {
+        &self.source
+    }
+
+    /// Lays out one batch of pages. Returns whether there is more to lay out.
+    fn extend_step(&mut self) -> Result<bool, String> {
+        if self.complete {
+            return Ok(false);
+        }
+        if self.parser.is_none() {
+            let parser = paperust_formats::open(&self.source, self.config.clone(), self.files.dir())
+                .map_err(|error| format!("cannot open: {error}"))?;
+            self.parser = Some(parser);
+        }
+        let Some(parser) = self.parser.as_mut() else { return Ok(false) };
+        let family = reader_family().ok_or("the reader font is missing")?;
+        let measure = FontMeasure::new(family, WidthMode::BoundingBox);
+
+        let before = (self.store.len(), self.skip_pages);
+        let mut failure = None;
+        let (store, skip_pages) = (&mut self.store, &mut self.skip_pages);
+        let parsed = parser.parse_pages(
+            &measure,
+            &mut |page| {
+                if *skip_pages > 0 {
+                    // Already stored by an earlier session.
+                    *skip_pages -= 1;
+                } else if failure.is_none()
+                    && let Err(error) = store.append(&page)
+                {
+                    failure = Some(error);
+                }
+            },
+            BATCH_PAGES,
+            &mut || false,
+        );
+        if let Some(error) = failure {
+            return Err(format!("cache: {error}"));
+        }
+        // The pages must be on the card before anything refers to them: the device can go to
+        // sleep at any moment, and a file that is only open loses what was appended.
+        if self.store.len() != before.0 {
+            self.store.sync().map_err(|error| format!("cache: {error}"))?;
+        }
+        if !parsed {
+            return Err("cannot read the book".to_string());
+        }
+        if !parser.has_more_content() {
+            self.complete = true;
+            self.parser = None;
+            self.skip_pages = 0;
+            self.files.write_cache_state(true).map_err(|error| format!("cache: {error}"))?;
+            return Ok(false);
+        }
+        if before == (self.store.len(), self.skip_pages) {
+            return Err("pagination made no progress".to_string());
+        }
+        Ok(true)
+    }
+
+    /// Lays out pages until the current page has pages ahead of it, or the book ends.
+    fn extend_to_lookahead(&mut self) -> Result<(), String> {
+        while !self.complete && self.store.len() <= self.current + LOOKAHEAD_PAGES {
+            self.extend_step()?;
+        }
+        Ok(())
+    }
+
+    /// Uses idle time to lay out more of the book. Returns whether there is more to do.
+    pub fn idle(&mut self) -> Result<bool, String> {
+        self.extend_step()
+    }
+
+    pub fn page_index(&self) -> usize {
+        self.current
+    }
+
+    pub fn pages_known(&self) -> usize {
+        self.store.len()
+    }
+
+    pub fn is_complete(&self) -> bool {
+        self.complete
+    }
+
+    /// Goes to the next or the previous page. Returns `Ok(false)` at either end of the book.
+    pub fn turn(&mut self, forward: bool) -> Result<bool, String> {
+        if forward {
+            if self.current + 1 >= self.store.len() {
+                // The reader caught up with the layout: lay out more now.
+                self.extend_to_lookahead()?;
+                if self.current + 1 >= self.store.len() {
+                    return Ok(false);
+                }
+            }
+            self.current += 1;
+            // Stay a few pages ahead even if the platform gives no idle time.
+            self.extend_to_lookahead()?;
+        } else {
+            if self.current == 0 {
+                return Ok(false);
+            }
+            self.current -= 1;
+        }
+        Ok(true)
+    }
+
+    /// Remembers the current page on the card.
+    pub fn save_position(&self) {
+        // A failed write only loses the place; reading goes on.
+        let _ = self.files.write_position(self.current);
+    }
+
+    pub fn draw(&mut self, renderer: &mut Renderer) -> Result<(), String> {
+        let page = self.store.load(self.current).map_err(|error| format!("cache: {error}"))?;
+        renderer.clear_screen(Color::White);
+        for PageElement::Line { line, x, y } in &page.elements {
+            for word in &line.words {
+                let word_x = MARGIN_SIDE + i32::from(*x) + i32::from(word.x);
+                renderer.draw_text(FONT, word_x, MARGIN_TOP + i32::from(*y), &word.text, true, word.style);
+            }
+        }
+
+        // Status bar: page number on the left, file name on the right when it fits. A plus
+        // marks a page count that is still growing.
+        let status_y = renderer.screen_height() - MARGIN_BOTTOM + 4;
+        let more = if self.complete { "" } else { "+" };
+        let position = format!("{} / {}{more}", self.current + 1, self.store.len());
+        renderer.draw_text(builtin::SMALL, MARGIN_SIDE, status_y, &position, true, Style::Regular);
+        let name = self.source.name();
+        let name_width = renderer.text_width(builtin::SMALL, &name, Style::Regular);
+        let name_x = renderer.screen_width() - MARGIN_SIDE - name_width;
+        if name_x > MARGIN_SIDE + renderer.text_width(builtin::SMALL, &position, Style::Regular) + 16 {
+            renderer.draw_text(builtin::SMALL, name_x, status_y, &name, true, Style::Regular);
+        }
+        Ok(())
+    }
+}

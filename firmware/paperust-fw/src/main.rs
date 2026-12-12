@@ -16,7 +16,7 @@ use esp_idf_svc::hal::spi::{SpiBusDriver, SpiDriver};
 use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::sys;
-use paperust_app::bringup::{Action, BringupApp};
+use paperust_app::{Action, Shell};
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{Panel, RefreshMode, SpiPanelBus, X4ProDriver};
 use paperust_fonts::builtin;
@@ -69,6 +69,37 @@ fn report_sd() {
             }
         }
         Err(error) => log::error!("sd: cannot list {SD_ROOT}: {error}"),
+    }
+}
+
+/// Logs the reader's working files on the card, to diagnose what was saved.
+fn report_reader_state() {
+    let root = std::path::Path::new(SD_ROOT).join(".paperust");
+    match std::fs::read_to_string(root.join("last-book.txt")) {
+        Ok(text) => log::info!("state: last-book.txt = {text:?}"),
+        Err(error) => log::info!("state: no last-book.txt ({error})"),
+    }
+    let Ok(books) = std::fs::read_dir(root.join("cache")) else {
+        log::info!("state: no cache folder");
+        return;
+    };
+    for book in books.flatten() {
+        let dir = book.path();
+        let files: Vec<String> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|file| {
+                format!("{}:{}", file.file_name().to_string_lossy(), file.metadata().map_or(0, |meta| meta.len()))
+            })
+            .collect();
+        let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap_or_else(|error| format!("<{error}>"));
+        log::info!(
+            "state: {:?} files={files:?} position={:?} cache={:?}",
+            book.file_name(),
+            read("position.txt"),
+            read("cache.txt")
+        );
     }
 }
 
@@ -128,6 +159,7 @@ fn main() -> Result<(), sys::EspError> {
     let mut sd = match sd {
         Ok(mounted) => {
             report_sd();
+            report_reader_state();
             Some(mounted)
         }
         Err(error) => {
@@ -176,8 +208,8 @@ fn main() -> Result<(), sys::EspError> {
     for (id, family) in builtin::families() {
         renderer.insert_font(*id, *family);
     }
-    let footer = format!("firmware {}, {}, {}", env!("CARGO_PKG_VERSION"), BOARD.name(), running_partition());
-    let mut app = BringupApp::new(SD_ROOT, footer);
+    let footer = format!("Paperust {} {}", env!("CARGO_PKG_VERSION"), BOARD.name());
+    let mut app = Shell::new(SD_ROOT, footer);
 
     // The same application runs in the simulator; here its actions drive the panel and power.
     let mut apply = |action: Action, renderer: &Renderer| {
@@ -207,6 +239,13 @@ fn main() -> Result<(), sys::EspError> {
     apply(action, &renderer);
 
     let mut tracker = ButtonTracker::new(power::HOLD_TO_TOGGLE.as_millis() as u64);
+    // A button held now is the press that woke the device, not a command for the application.
+    for (button, pressed) in [(Button::Up, up.is_low()), (Button::Down, down.is_low()), (Button::Power, power.is_low())]
+    {
+        if pressed {
+            tracker.suppress_until_release(button);
+        }
+    }
     let mut ticks = 0u32;
     loop {
         let now_ms = boot.elapsed().as_millis() as u64;
@@ -227,6 +266,11 @@ fn main() -> Result<(), sys::EspError> {
                 unsafe { (sys::esp_get_free_heap_size(), sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM)) };
             log::info!("alive {}s, free heap {heap} B, free PSRAM {psram} B", boot.elapsed().as_secs());
         }
-        std::thread::sleep(Duration::from_millis(20));
+        // Without a button held, idle time goes to laying out the open book; one step is short
+        // enough to keep the buttons responsive.
+        let any_down = [Button::Up, Button::Down, Button::Power].into_iter().any(|button| tracker.is_down(button));
+        if any_down || !app.idle() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }
