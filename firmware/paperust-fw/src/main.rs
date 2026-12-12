@@ -1,5 +1,6 @@
 //! Paperust firmware. Phase 1 bring-up for Xteink X4 Pro: power latch, SD card, panel, buttons.
 
+mod heap;
 mod power;
 mod probe_io;
 mod touch;
@@ -21,8 +22,8 @@ use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::sys;
 use paperust_app::{Action, Plane, Shell};
-use paperust_epd::probe::{self, BitBang};
 use paperust_epd::gray::{self, GrayStart, PlaneSource};
+use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{Panel, RefreshMode, SpiPanelBus, X4ProDriver};
 use paperust_fonts::builtin;
 use paperust_gfx::Renderer;
@@ -31,6 +32,9 @@ use paperust_platform::{Board, Button, ButtonTracker, Framebuffer, InputEvent};
 use probe_io::{GpioProbeIo, ProbePins};
 
 const BOARD: Board = Board::X4Pro;
+
+#[global_allocator]
+static HEAP: heap::PsramForLargeBlocks = heap::PsramForLargeBlocks;
 
 /// Board tag scanned by the firmware updater (C++ and Rust) before it accepts an image.
 /// Keep exactly one occurrence in the image.
@@ -363,9 +367,17 @@ fn main() -> Result<(), sys::EspError> {
         if last_report.elapsed() >= Duration::from_secs(30) {
             last_report = Instant::now();
             // SAFETY: plain queries of allocator statistics.
-            let (heap, psram) =
-                unsafe { (sys::esp_get_free_heap_size(), sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM)) };
-            log::info!("alive {}s, free heap {heap} B, free PSRAM {psram} B", boot.elapsed().as_secs());
+            let (heap, psram, psram_block) = unsafe {
+                (
+                    sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL),
+                    sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM),
+                    sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_SPIRAM),
+                )
+            };
+            log::info!(
+                "alive {}s, free internal RAM {heap} B, free PSRAM {psram} B (largest block {psram_block} B)",
+                boot.elapsed().as_secs()
+            );
         }
         // Time without input goes to laying out the open book, one short step at a time.
         if !handled && !app.idle() {
