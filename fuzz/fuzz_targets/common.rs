@@ -10,9 +10,9 @@ use paperust_layout::{BlockStyle, ContentParser, FontMeasure, RenderConfig, Widt
 
 /// Pages read from one input. A seed of a hundred kilobytes can unpack to a hundred megabytes of
 /// text, a legitimate book of many thousand pages. The costliest page (words of 200 letters,
-/// each wider than a line) takes about 40 ms in this instrumented build, so a hundred pages stay
+/// each wider than a line) takes about 3 ms in this instrumented build, so a thousand pages stay
 /// well inside `-timeout`, which then catches work per page that grows without bound.
-const MAX_PAGES: usize = 100;
+const MAX_PAGES: usize = 1_000;
 /// Batches one input may take; a parser that never finishes is a bug.
 const MAX_BATCHES: usize = 20_000;
 
