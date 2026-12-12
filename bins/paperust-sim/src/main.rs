@@ -159,14 +159,7 @@ fn run_headless(args: &Args) -> Result<(), String> {
                 Some(event) => device.handle(event),
                 None => return Err(format!("tap:{x}:{y} is off the screen")),
             },
-            Step::Swipe(dx, dy) => {
-                // A third of the screen, through its middle.
-                let (width, height) = device.screen_size();
-                let (reach_x, reach_y) = (dx * width / 6, dy * height / 6);
-                let from = (width / 2 - reach_x, height / 2 - reach_y);
-                let to = (width / 2 + reach_x, height / 2 + reach_y);
-                device.touch_event(from, Some(to)).is_some_and(|event| device.handle(event))
-            }
+            Step::Swipe(dx, dy) => device.swipe_event(dx, dy).is_some_and(|event| device.handle(event)),
             Step::Idle => {
                 while device.idle() {}
                 false

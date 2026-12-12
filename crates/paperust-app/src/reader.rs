@@ -11,7 +11,7 @@ use std::path::Path;
 
 use paperust_fonts::{FontFamily, Style, builtin};
 use paperust_formats::BookSource;
-use paperust_gfx::{RenderMode, Renderer};
+use paperust_gfx::{Orientation, RenderMode, Renderer};
 use paperust_image::BmpReader;
 use paperust_layout::{ContentParser, FontMeasure, PageElement, PageStore, RenderConfig, Section, WidthMode};
 use paperust_platform::Color;
@@ -88,6 +88,13 @@ impl Reader {
         renderer: &Renderer,
         settings: &Settings,
     ) -> Result<Self, String> {
+        // The page is laid out for the reading orientation, whatever the screen shows now.
+        let (panel_width, panel_height) =
+            (i32::from(renderer.framebuffer().width()), i32::from(renderer.framebuffer().height()));
+        let (screen_width, screen_height) = match settings.orientation() {
+            Orientation::Portrait | Orientation::PortraitInverted => (panel_height, panel_width),
+            Orientation::LandscapeClockwise | Orientation::LandscapeCounterClockwise => (panel_width, panel_height),
+        };
         let config = RenderConfig {
             font_id: settings.font_id(),
             line_compression: settings.line_compression(),
@@ -97,8 +104,8 @@ impl Reader {
             hyphenation: settings.hyphenation(),
             plain_text_hyphenation: settings.hyphenation(),
             show_images: true,
-            viewport_width: (renderer.screen_width() - 2 * settings.side_margin()) as u16,
-            viewport_height: (renderer.screen_height() - MARGIN_TOP - MARGIN_BOTTOM) as u16,
+            viewport_width: (screen_width - 2 * settings.side_margin()) as u16,
+            viewport_height: (screen_height - MARGIN_TOP - MARGIN_BOTTOM) as u16,
         };
         let files = BookFiles::new(data_root, source, &config);
         let cache_error = |error: std::io::Error| format!("cache: {error}");

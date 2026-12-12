@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use paperust_fonts::builtin;
+use paperust_gfx::Orientation;
 use paperust_layout::BlockStyle;
 
 /// One setting with a fixed list of values. The first name of each value is what is stored in
@@ -14,7 +15,7 @@ struct Choice {
     default: usize,
 }
 
-const CHOICES: [Choice; 7] = [
+const CHOICES: [Choice; 8] = [
     Choice { key: "font_size", label: "Font size", values: &["Extra small", "Small", "Medium", "Large"], default: 1 },
     Choice { key: "alignment", label: "Alignment", values: &["Justified", "Left"], default: 0 },
     Choice { key: "line_spacing", label: "Line spacing", values: &["Tight", "Normal", "Wide"], default: 1 },
@@ -23,6 +24,13 @@ const CHOICES: [Choice; 7] = [
     Choice { key: "margins", label: "Page margins", values: &["Narrow", "Normal", "Wide"], default: 1 },
     // Off by default, as in the C++ firmware.
     Choice { key: "text_smoothing", label: "Text smoothing", values: &["Off", "On"], default: 0 },
+    // The values and their order of `Settings::Orientation` in the C++ firmware.
+    Choice {
+        key: "orientation",
+        label: "Reading orientation",
+        values: &["Portrait", "Landscape CW", "Inverted", "Landscape CCW"],
+        default: 0,
+    },
 ];
 
 const FONT_SIZE: usize = 0;
@@ -32,6 +40,7 @@ const INDENT: usize = 3;
 const HYPHENATION: usize = 4;
 const MARGINS: usize = 5;
 const TEXT_SMOOTHING: usize = 6;
+const ORIENTATION: usize = 7;
 
 /// The chosen value of every setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,9 +135,25 @@ impl Settings {
         self.chosen[TEXT_SMOOTHING] == 1
     }
 
-    /// Whether the two differ in a setting that changes the layout of the pages.
+    /// How the device is held while reading; lists and messages stay in portrait, as in the
+    /// C++ firmware.
+    pub fn orientation(&self) -> Orientation {
+        [
+            Orientation::Portrait,
+            Orientation::LandscapeClockwise,
+            Orientation::PortraitInverted,
+            Orientation::LandscapeCounterClockwise,
+        ][self.chosen[ORIENTATION]]
+    }
+
+    /// Whether the two differ in a setting that changes the layout of the pages. Turning the
+    /// page by 180 degrees keeps its size.
     pub fn changes_layout(&self, other: &Settings) -> bool {
-        (0..CHOICES.len()).any(|index| index != TEXT_SMOOTHING && self.chosen[index] != other.chosen[index])
+        let landscape = |settings: &Settings| settings.chosen[ORIENTATION] % 2 == 1;
+        landscape(self) != landscape(other)
+            || (0..CHOICES.len()).any(|index| {
+                index != TEXT_SMOOTHING && index != ORIENTATION && self.chosen[index] != other.chosen[index]
+            })
     }
 
     /// Left and right margin of the page in pixels; the top and bottom ones do not change.
@@ -151,6 +176,34 @@ mod tests {
         assert!(settings.hyphenation());
         assert_eq!(settings.side_margin(), 8);
         assert!(!settings.text_smoothing());
+        assert_eq!(settings.orientation(), Orientation::Portrait);
+    }
+
+    #[test]
+    fn orientations_follow_the_cpp_order() {
+        let mut settings = Settings::default();
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            seen.push((settings.row(ORIENTATION).1, settings.orientation()));
+            settings.cycle(ORIENTATION);
+        }
+        assert_eq!(
+            seen,
+            [
+                ("Portrait", Orientation::Portrait),
+                ("Landscape CW", Orientation::LandscapeClockwise),
+                ("Inverted", Orientation::PortraitInverted),
+                ("Landscape CCW", Orientation::LandscapeCounterClockwise),
+            ]
+        );
+        let turned = |times: usize| {
+            let mut other = Settings::default();
+            (0..times).for_each(|_| other.cycle(ORIENTATION));
+            other
+        };
+        assert!(turned(1).changes_layout(&Settings::default()));
+        assert!(!turned(2).changes_layout(&Settings::default()), "inverted has the same page size");
+        assert!(!turned(3).changes_layout(&turned(1)));
     }
 
     #[test]

@@ -16,7 +16,7 @@
 
 use std::path::PathBuf;
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Button, InputEvent, RefreshMode};
 
 use crate::browser::{Browser, Opened};
@@ -137,6 +137,13 @@ impl Shell {
 
     fn redraw(&mut self, renderer: &mut Renderer, mode: RefreshMode) -> Action {
         self.bw_drawn = false;
+        // The page of a book turns with the reading orientation; lists stay in portrait. Touch
+        // points are mapped with the orientation of the screen drawn last.
+        let orientation = match self.state {
+            State::Reader(_) => self.settings.orientation(),
+            _ => Orientation::Portrait,
+        };
+        renderer.set_orientation(orientation);
         let drawn = match &mut self.state {
             State::Browser => {
                 self.browser.draw(renderer, &self.footer);
@@ -1587,6 +1594,57 @@ mod tests {
             |frame: &paperust_platform::Framebuffer| frame.as_bytes().iter().map(|byte| byte.count_ones()).sum::<u32>();
         assert!(white(&blanked) > white(&bw));
         assert!(bw.as_bytes().iter().zip(blanked.as_bytes()).all(|(bw, blanked)| bw & !blanked == 0));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_landscape_book_turns_by_touch_and_its_menu_stays_portrait() {
+        let root = card("landscape");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        for _ in 0..3 {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        let portrait_page = shell.reading_position().unwrap().0;
+        assert_eq!(renderer.screen_width(), 480);
+
+        // Reading orientation is the eighth setting: Portrait -> Landscape CW. The book is laid
+        // out again for a screen 800 wide, near the same place.
+        assert_eq!(change_settings(&mut shell, &mut renderer, &[8]), Action::Refresh(RefreshMode::Half));
+        assert!(!shell.in_book_menu());
+        assert_eq!((renderer.screen_width(), renderer.screen_height()), (800, 480));
+        let page = shell.reading_position().unwrap().0;
+        assert!(page <= portrait_page + 1, "near the same place: {page} after {portrait_page}");
+        // The lines run past the width of a portrait screen.
+        let inked =
+            (600..780).any(|x| (20..400).any(|y| renderer.pixel(x, y) == Some(paperust_platform::Color::Black)));
+        assert!(inked, "text reaches the right part of the landscape page");
+
+        // Touch zones are thirds of the landscape screen.
+        assert_eq!(tap(&mut shell, &mut renderer, 750, 240), Action::Refresh(RefreshMode::Fast));
+        assert_eq!(shell.reading_position().unwrap().0, page + 1);
+        assert_eq!(tap(&mut shell, &mut renderer, 50, 240), Action::Refresh(RefreshMode::Fast));
+        assert_eq!(shell.reading_position().unwrap().0, page);
+
+        // The menu is in portrait, and the page turns again when it closes.
+        assert_eq!(tap(&mut shell, &mut renderer, 400, 240), Action::Refresh(RefreshMode::Half));
+        assert!(shell.in_book_menu());
+        assert_eq!(renderer.screen_width(), 480);
+        press(&mut shell, &mut renderer, Button::Back);
+        assert_eq!(renderer.screen_width(), 800);
+
+        // Landscape CCW is the panel's own layout: a touch point is a screen point.
+        change_settings(&mut shell, &mut renderer, &[8, 8]);
+        assert_eq!(renderer.orientation(), Orientation::LandscapeCounterClockwise);
+        let page = shell.reading_position().unwrap().0;
+        assert_eq!(shell.handle(&mut renderer, InputEvent::Tap { x: 750, y: 240 }), Action::Refresh(RefreshMode::Fast));
+        assert_eq!(shell.reading_position().unwrap().0, page + 1);
+
+        // Sleep and the wake-up screen are in portrait too.
+        shell.handle(&mut renderer, InputEvent::LongPress(POWER));
+        assert_eq!(renderer.screen_width(), 480);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

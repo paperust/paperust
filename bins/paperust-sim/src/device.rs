@@ -4,14 +4,17 @@ use std::path::Path;
 
 use paperust_app::{Action, Plane, Shell};
 use paperust_fonts::builtin;
-use paperust_gfx::Renderer;
+use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Board, Button, Framebuffer, InputEvent, RefreshMode};
 
 pub struct Device {
     renderer: Renderer<'static>,
     app: Shell,
-    /// What the panel shows: the framebuffer at the last refresh.
+    /// What the panel shows: the framebuffer at the last refresh, seen in portrait, as the
+    /// window and touch points see the device.
     shown: Renderer<'static>,
+    /// How the application held the screen at the last refresh; PGM frames are turned so.
+    shown_orientation: Orientation,
     /// The grayscale planes on top of [`Device::shown`] after a frame with anti-aliased text:
     /// least and most significant, as frames in the panel's byte order.
     gray: Option<(Framebuffer, Framebuffer)>,
@@ -34,6 +37,7 @@ impl Device {
             renderer: new_renderer(),
             app: Shell::new(sd_root, format!("simulator, {}", board.name())),
             shown: new_renderer(),
+            shown_orientation: Orientation::Portrait,
             gray: None,
             last_refresh: None,
             last_gray: false,
@@ -65,7 +69,7 @@ impl Device {
     /// A touch-screen event for points given in screen coordinates; the application gets
     /// panel coordinates, as from a touch controller. `None` if a point is off the screen.
     pub fn touch_event(&self, from: (i32, i32), to: Option<(i32, i32)>) -> Option<InputEvent> {
-        let panel = |(x, y): (i32, i32)| self.renderer.to_panel(x, y).map(|(x, y)| (x as i16, y as i16));
+        let panel = |(x, y): (i32, i32)| self.shown.to_panel(x, y).map(|(x, y)| (x as i16, y as i16));
         let from = panel(from)?;
         Some(match to {
             Some(to) => InputEvent::Swipe { from, to: panel(to)? },
@@ -73,9 +77,17 @@ impl Device {
         })
     }
 
-    /// Size of the screen as the application sees it.
-    pub fn screen_size(&self) -> (i32, i32) {
-        (self.renderer.screen_width(), self.renderer.screen_height())
+    /// A swipe across a third of the screen through its middle, in a direction as the reader
+    /// sees the screen shown: on a landscape page, to the left of the landscape page.
+    pub fn swipe_event(&self, dx: i32, dy: i32) -> Option<InputEvent> {
+        let mut screen = Renderer::new(self.shown.framebuffer().clone());
+        screen.set_orientation(self.shown_orientation);
+        let (width, height) = (screen.screen_width(), screen.screen_height());
+        let (reach_x, reach_y) = (dx * width / 6, dy * height / 6);
+        let panel = |(x, y): (i32, i32)| screen.to_panel(x, y).map(|(x, y)| (x as i16, y as i16));
+        let from = panel((width / 2 - reach_x, height / 2 - reach_y))?;
+        let to = panel((width / 2 + reach_x, height / 2 + reach_y))?;
+        Some(InputEvent::Swipe { from, to })
     }
 
     fn apply(&mut self, action: Action) -> bool {
@@ -99,6 +111,7 @@ impl Device {
             (lsb, msb)
         });
         *self.shown.framebuffer_mut() = self.renderer.framebuffer().clone();
+        self.shown_orientation = self.renderer.orientation();
         self.last_refresh = Some(mode);
         self.last_gray = gray;
         true
@@ -117,13 +130,14 @@ impl Device {
 
     /// The frame on the panel as a PGM image, with the gray levels of anti-aliased text.
     pub fn shown_pgm(&self) -> Vec<u8> {
-        let mut pgm = self.shown.to_pgm();
-        let Some((lsb, msb)) = &self.gray else { return pgm };
+        // As the reader holds the device: a landscape page comes out landscape.
         let plane = |frame: &Framebuffer| {
             let mut renderer = Renderer::new(frame.clone());
-            renderer.set_orientation(self.shown.orientation());
+            renderer.set_orientation(self.shown_orientation);
             renderer.to_pgm()
         };
+        let mut pgm = plane(self.shown.framebuffer());
+        let Some((lsb, msb)) = &self.gray else { return pgm };
         let (lsb, msb) = (plane(lsb), plane(msb));
         // The three images share their header, which holds no zero byte, so the header stays.
         for ((pixel, lsb), msb) in pgm.iter_mut().zip(&lsb).zip(&msb) {

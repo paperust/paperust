@@ -161,7 +161,8 @@ const CHAPTERS = [["Глава 1. Артефакт", 0], ["Глава 2. Усл�
 const PAGES = 85;
 const SETTINGS = [["Font size", ["Extra small", "Small", "Medium", "Large"], 1], ["Alignment", ["Justified", "Left"], 0],
   ["Line spacing", ["Tight", "Normal", "Wide"], 1], ["First-line indent", ["None", "Small", "Normal", "Large"], 0],
-  ["Hyphenation", ["On", "Off"], 0], ["Page margins", ["Narrow", "Normal", "Wide"], 1], ["Text smoothing", ["Off", "On"], 0]];
+  ["Hyphenation", ["On", "Off"], 0], ["Page margins", ["Narrow", "Normal", "Wide"], 1], ["Text smoothing", ["Off", "On"], 0],
+  ["Reading orientation", ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"], 0]];
 const ROOT = [["Фантастика/", "folder"], ["library.zip/", "folder"], ["notes.md", "book"], ["Псионик 2.fb2", "book"], ["broken.fb2.zip", "bad"]];
 const INNER = [["..", "up"], ["Псионик 1.fb2", "book"], ["Псионик 3.fb2.zip", "book"]];
 
@@ -207,7 +208,7 @@ const SCREENS = {
     ["swipeUp", "список на экран вниз", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
     ["swipeLeft", "ничего", null, "—"], ["swipeRight", "ничего", null, "—"], ["powerHold", "сон; проснётся в книге", "sleep", "полная"] ],
     notes: ["Глава без названия показывается как «Section N».", "Пока книга раскладывается, видны только найденные главы."] },
-  settings: { desc: "Семь настроек, общие для всех книг. Первая строка — Back; после изменения — «Apply and return to the book».", rows: [
+  settings: { desc: "Восемь настроек, общие для всех книг; ориентация действует только на страницу книги. Первая строка — Back; после изменения — «Apply and return to the book».", rows: [
     ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
     ["power", "на настройке — следующее значение", null, "быстрая"], ["power", "на Back, изменений нет — в меню, выделено Settings", "menu", "средняя"],
     ["power", "на Apply, есть изменения — сохранить и разложить заново", "applying", "быстрая"],
