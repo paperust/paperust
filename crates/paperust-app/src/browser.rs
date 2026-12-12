@@ -135,6 +135,12 @@ impl Browser {
     }
 
     /// Moves the selection by one row, wrapping around. Returns false if nothing changed.
+    /// The selected row.
+    #[cfg(test)]
+    pub fn selected(&self) -> usize {
+        self.list.selected
+    }
+
     pub fn step(&mut self, down: bool) -> bool {
         self.list.step(down, self.entries.len())
     }

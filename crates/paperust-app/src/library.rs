@@ -12,8 +12,9 @@ use paperust_formats::BookSource;
 use paperust_layout::{RenderConfig, Section};
 
 /// Bumped when the layout or the cached files change in a way that makes old caches wrong or
-/// incomplete. Version 2 added the chapter starts (`sections.txt`), version 3 their titles.
-const CACHE_VERSION: u32 = 3;
+/// incomplete. Version 2 added the chapter starts (`sections.txt`), version 3 their titles,
+/// version 4 the pictures of EPUB books, version 5 those of FB2 books.
+const CACHE_VERSION: u32 = 5;
 
 /// Stable 64-bit FNV-1a hash.
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -118,6 +119,63 @@ impl BookFiles {
         write_atomically(&self.sections_path(), &content)
     }
 
+    fn bookmarks_path(&self) -> PathBuf {
+        self.dir.join("bookmarks.txt")
+    }
+
+    /// The bookmarks of the book, in the order of the book. The file starts with the layout the
+    /// pages were counted in, then one `chapter<TAB>permille<TAB>page<TAB>label` line each, `-`
+    /// for no chapter and `~` before a page that is only a guess.
+    pub fn bookmarks(&self) -> Vec<Bookmark> {
+        let mut bytes = Vec::new();
+        if let Ok(file) = std::fs::File::open(self.bookmarks_path()) {
+            // A failed read leaves what was read.
+            let _ = io::Read::read_to_end(&mut io::Read::take(file, MAX_BOOKMARKS_FILE_BYTES), &mut bytes);
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let header = format!("layout\t{}", self.fingerprint);
+        let same_layout = text.lines().next() == Some(header.as_str());
+        let mut bookmarks: Vec<Bookmark> = text
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.splitn(4, '\t');
+                let (chapter, permille, page, label) = (fields.next()?, fields.next()?, fields.next()?, fields.next()?);
+                let chapter = chapter.parse().ok().filter(|chapter| *chapter <= MAX_BOOKMARK_CHAPTER);
+                let permille = permille.parse().ok().filter(|permille| *permille <= 1000);
+                let (page, guess) = match page.strip_prefix('~') {
+                    Some(page) => (page, true),
+                    None => (page, false),
+                };
+                Some(Bookmark {
+                    page: page.parse().ok().filter(|page| *page <= MAX_BOOKMARK_PAGE)?,
+                    exact: same_layout && !guess,
+                    chapter: chapter.zip(permille),
+                    label: bookmark_label(label),
+                })
+            })
+            .take(MAX_BOOKMARKS)
+            .collect();
+        bookmarks.sort_by_key(Bookmark::order);
+        bookmarks
+    }
+
+    pub fn write_bookmarks(&self, bookmarks: &[Bookmark]) -> io::Result<()> {
+        let mut content = format!("layout\t{}\n", self.fingerprint);
+        for bookmark in bookmarks.iter().take(MAX_BOOKMARKS) {
+            let (chapter, permille) = match bookmark.chapter {
+                Some((chapter, permille)) => (chapter.to_string(), permille.to_string()),
+                None => ("-".to_string(), "-".to_string()),
+            };
+            let guess = if bookmark.exact { "" } else { "~" };
+            content.push_str(&format!(
+                "{chapter}\t{permille}\t{guess}{}\t{}\n",
+                bookmark.page,
+                bookmark_label(&bookmark.label)
+            ));
+        }
+        write_atomically(&self.bookmarks_path(), &content)
+    }
+
     /// Where the reader was, if it was saved.
     pub fn position(&self) -> Option<Position> {
         let path = self.position_path();
@@ -134,6 +192,47 @@ impl BookFiles {
         }
         write_atomically(&self.position_path(), &content)
     }
+}
+
+/// Bookmarks kept per book, as in the C++ firmware.
+pub const MAX_BOOKMARKS: usize = 50;
+/// Bounds of the numbers read from `bookmarks.txt`: a larger page or chapter is not in any
+/// book the reader lays out, and the file is short.
+const MAX_BOOKMARK_PAGE: usize = 1_000_000;
+const MAX_BOOKMARK_CHAPTER: usize = paperust_layout::MAX_SECTIONS;
+const MAX_BOOKMARKS_FILE_BYTES: u64 = 64 * 1024;
+
+/// Longest label of a bookmark (the first words of its page), as in the C++ firmware.
+pub const MAX_BOOKMARK_LABEL_BYTES: usize = 63;
+
+/// A marked place in a book.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bookmark {
+    /// The page, and whether it is exact: false once the layout changed since the bookmark was
+    /// made, when the chapter and the distance into it find the place, and the page is a guess.
+    pub page: usize,
+    pub exact: bool,
+    pub chapter: Option<(usize, u32)>,
+    /// The first words of the page.
+    pub label: String,
+}
+
+impl Bookmark {
+    /// Order in the book: by chapter and distance into it, then by page.
+    pub fn order(&self) -> (usize, u32, usize) {
+        let (chapter, permille) = self.chapter.unwrap_or((0, 0));
+        (chapter, permille, self.page)
+    }
+}
+
+/// Cuts a label to [`MAX_BOOKMARK_LABEL_BYTES`] on a character boundary, on one line.
+pub fn bookmark_label(text: &str) -> String {
+    let text = text.replace(['\t', '\n', '\r'], " ");
+    let mut end = text.len().min(MAX_BOOKMARK_LABEL_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text[..end].trim().to_string()
 }
 
 /// A place in a book. The page number is exact for the layout it was saved with; the chapter
@@ -224,6 +323,56 @@ mod tests {
         // An entry of an archive has its own folder.
         let entry = BookFiles::new(&data, &BookSource::zip_entry(&source.path, "a.txt"), &config(464));
         assert_ne!(entry.dir(), files.dir());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn bookmarks_round_trip_and_become_guesses_in_another_layout() {
+        let root = card("bookmarks");
+        let data = root.join(".paperust");
+        let source = BookSource::file(root.join("Книги/роман.txt"));
+        let files = BookFiles::new(&data, &source, &config(464));
+        assert!(files.bookmarks().is_empty());
+        let late = Bookmark { page: 40, exact: true, chapter: Some((2, 500)), label: "Глава\tтри".to_string() };
+        let early = Bookmark { page: 3, exact: true, chapter: Some((0, 120)), label: "Начало".to_string() };
+        let plain = Bookmark { page: 7, exact: false, chapter: None, label: "Без главы".to_string() };
+        files.write_bookmarks(&[late.clone(), early.clone(), plain.clone()]).unwrap();
+        // In the order of the book; a label is one line.
+        let read = files.bookmarks();
+        assert_eq!(read, [plain.clone(), early.clone(), Bookmark { label: "Глава три".to_string(), ..late.clone() }]);
+
+        // Another layout: the pages are guesses now.
+        let other = BookFiles::new(&data, &source, &config(400));
+        assert!(other.bookmarks().iter().all(|bookmark| !bookmark.exact));
+        assert_eq!(other.bookmarks()[1].chapter, Some((0, 120)));
+
+        // At most fifty; long labels are cut on a character boundary; bad lines are skipped.
+        let many: Vec<Bookmark> =
+            (0..60).map(|page| Bookmark { page, exact: true, chapter: None, label: "ж".repeat(40) }).collect();
+        files.write_bookmarks(&many).unwrap();
+        let read = files.bookmarks();
+        assert_eq!(read.len(), MAX_BOOKMARKS);
+        assert_eq!(read[0].label, "ж".repeat(31));
+        files.write_bookmarks(std::slice::from_ref(&early)).unwrap();
+        let path = files.dir().join("bookmarks.txt");
+        let text = std::fs::read_to_string(&path).unwrap();
+        std::fs::write(&path, format!("{text}x\ty\tz\tw\nnonsense\n-\t-\t~5\tтекст\n")).unwrap();
+        let read = files.bookmarks();
+        assert_eq!(read.len(), 2);
+        assert_eq!((read[0].page, read[0].exact, read[0].chapter), (5, false, None));
+
+        // Numbers out of range are dropped; a file without its header line keeps every bookmark,
+        // as guesses; bytes that are not UTF-8 do not lose the other lines.
+        let hostile = format!("3\t1001\t9\ta\n{}\t5\t9\tb\n1\t5\t{}\tc\n", usize::MAX, usize::MAX);
+        std::fs::write(&path, hostile).unwrap();
+        let read = files.bookmarks();
+        assert_eq!(read.len(), 2);
+        assert!(read.iter().all(|bookmark| bookmark.chapter.is_none() && !bookmark.exact));
+        let mut bytes = b"0\t10\t4\t".to_vec();
+        bytes.extend_from_slice(&[0xff, 0xfe, b'\n']);
+        bytes.extend_from_slice("0\t20\t6\tслово\n".as_bytes());
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(files.bookmarks().len(), 2);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

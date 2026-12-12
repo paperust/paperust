@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use paperust_fonts::builtin;
+use paperust_gfx::Orientation;
 use paperust_layout::BlockStyle;
 
 /// One setting with a fixed list of values. The first name of each value is what is stored in
@@ -14,12 +15,22 @@ struct Choice {
     default: usize,
 }
 
-const CHOICES: [Choice; 5] = [
+const CHOICES: [Choice; 8] = [
     Choice { key: "font_size", label: "Font size", values: &["Extra small", "Small", "Medium", "Large"], default: 1 },
     Choice { key: "alignment", label: "Alignment", values: &["Justified", "Left"], default: 0 },
     Choice { key: "line_spacing", label: "Line spacing", values: &["Tight", "Normal", "Wide"], default: 1 },
     Choice { key: "indent", label: "First-line indent", values: &["None", "Small", "Normal", "Large"], default: 0 },
     Choice { key: "hyphenation", label: "Hyphenation", values: &["On", "Off"], default: 0 },
+    Choice { key: "margins", label: "Page margins", values: &["Narrow", "Normal", "Wide"], default: 1 },
+    // Off by default, as in the C++ firmware.
+    Choice { key: "text_smoothing", label: "Text smoothing", values: &["Off", "On"], default: 0 },
+    // The values and their order of `Settings::Orientation` in the C++ firmware.
+    Choice {
+        key: "orientation",
+        label: "Reading orientation",
+        values: &["Portrait", "Landscape CW", "Inverted", "Landscape CCW"],
+        default: 0,
+    },
 ];
 
 const FONT_SIZE: usize = 0;
@@ -27,6 +38,9 @@ const ALIGNMENT: usize = 1;
 const LINE_SPACING: usize = 2;
 const INDENT: usize = 3;
 const HYPHENATION: usize = 4;
+const MARGINS: usize = 5;
+const TEXT_SMOOTHING: usize = 6;
+const ORIENTATION: usize = 7;
 
 /// The chosen value of every setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -115,6 +129,37 @@ impl Settings {
     pub fn hyphenation(&self) -> bool {
         self.chosen[HYPHENATION] == 0
     }
+
+    /// Whether the text of the book is drawn with gray edges.
+    pub fn text_smoothing(&self) -> bool {
+        self.chosen[TEXT_SMOOTHING] == 1
+    }
+
+    /// How the device is held while reading; lists and messages stay in portrait, as in the
+    /// C++ firmware.
+    pub fn orientation(&self) -> Orientation {
+        [
+            Orientation::Portrait,
+            Orientation::LandscapeClockwise,
+            Orientation::PortraitInverted,
+            Orientation::LandscapeCounterClockwise,
+        ][self.chosen[ORIENTATION]]
+    }
+
+    /// Whether the two differ in a setting that changes the layout of the pages. Turning the
+    /// page by 180 degrees keeps its size.
+    pub fn changes_layout(&self, other: &Settings) -> bool {
+        let landscape = |settings: &Settings| settings.chosen[ORIENTATION] % 2 == 1;
+        landscape(self) != landscape(other)
+            || (0..CHOICES.len()).any(|index| {
+                index != TEXT_SMOOTHING && index != ORIENTATION && self.chosen[index] != other.chosen[index]
+            })
+    }
+
+    /// Left and right margin of the page in pixels; the top and bottom ones do not change.
+    pub fn side_margin(&self) -> i32 {
+        [4, 8, 16][self.chosen[MARGINS]]
+    }
 }
 
 #[cfg(test)]
@@ -129,6 +174,62 @@ mod tests {
         assert_eq!(settings.line_compression(), 1.0);
         assert_eq!(settings.indent_level(), 0);
         assert!(settings.hyphenation());
+        assert_eq!(settings.side_margin(), 8);
+        assert!(!settings.text_smoothing());
+        assert_eq!(settings.orientation(), Orientation::Portrait);
+    }
+
+    #[test]
+    fn orientations_follow_the_cpp_order() {
+        let mut settings = Settings::default();
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            seen.push((settings.row(ORIENTATION).1, settings.orientation()));
+            settings.cycle(ORIENTATION);
+        }
+        assert_eq!(
+            seen,
+            [
+                ("Portrait", Orientation::Portrait),
+                ("Landscape CW", Orientation::LandscapeClockwise),
+                ("Inverted", Orientation::PortraitInverted),
+                ("Landscape CCW", Orientation::LandscapeCounterClockwise),
+            ]
+        );
+        let turned = |times: usize| {
+            let mut other = Settings::default();
+            (0..times).for_each(|_| other.cycle(ORIENTATION));
+            other
+        };
+        assert!(turned(1).changes_layout(&Settings::default()));
+        assert!(!turned(2).changes_layout(&Settings::default()), "inverted has the same page size");
+        assert!(!turned(3).changes_layout(&turned(1)));
+    }
+
+    #[test]
+    fn text_smoothing_does_not_change_the_layout() {
+        let mut settings = Settings::default();
+        settings.cycle(TEXT_SMOOTHING);
+        assert_eq!(settings.row(TEXT_SMOOTHING), ("Text smoothing", "On"));
+        assert!(settings.text_smoothing());
+        assert!(!settings.changes_layout(&Settings::default()));
+        settings.cycle(MARGINS);
+        assert!(settings.changes_layout(&Settings::default()));
+    }
+
+    #[test]
+    fn margins_are_narrow_normal_or_wide() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.row(MARGINS), ("Page margins", "Normal"));
+        settings.cycle(MARGINS);
+        assert_eq!((settings.row(MARGINS).1, settings.side_margin()), ("Wide", 16));
+        settings.cycle(MARGINS);
+        assert_eq!((settings.row(MARGINS).1, settings.side_margin()), ("Narrow", 4));
+        let dir = std::env::temp_dir().join(format!("paperust-settings-margins-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        settings.save(&dir).unwrap();
+        assert_eq!(Settings::load(&dir).side_margin(), 4);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

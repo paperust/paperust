@@ -5,21 +5,24 @@
 //! the page where the reader left it. A partly laid out book is continued by parsing it again
 //! from the start and dropping the pages that are already stored.
 
+use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
 
 use paperust_fonts::{FontFamily, Style, builtin};
 use paperust_formats::BookSource;
-use paperust_gfx::Renderer;
+use paperust_gfx::{Orientation, RenderMode, Renderer};
+use paperust_image::BmpReader;
 use paperust_layout::{ContentParser, FontMeasure, PageElement, PageStore, RenderConfig, Section, WidthMode};
 use paperust_platform::Color;
 
-use crate::library::{BookFiles, Position};
+use crate::Plane;
+use crate::library::{BookFiles, Bookmark, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, Position, bookmark_label};
 use crate::settings::Settings;
 
 /// Margins of the reading area in portrait orientation, as in the C++ firmware: the panel's
 /// viewable inset plus padding, and room for the status bar at the bottom.
 const MARGIN_TOP: i32 = 9;
-const MARGIN_SIDE: i32 = 3 + 5;
 const MARGIN_BOTTOM: i32 = 3 + 23;
 /// Layout steps a chapter jump may take while it looks for the next chapter in a book that is
 /// not laid out to its end yet. The search blocks the device, so it is short.
@@ -30,6 +33,24 @@ const BATCH_PAGES: u32 = 5;
 /// Pages laid out per idle step. Small, so that the device reacts to a button quickly.
 const IDLE_BATCH_PAGES: u32 = 2;
 const LOOKAHEAD_PAGES: usize = 3;
+/// Pages on either side of the guessed page where a bookmark made in another layout looks for
+/// its first words, and how many of them must match.
+const BOOKMARK_SEARCH_PAGES: usize = 2;
+const BOOKMARK_MATCH_WORDS: usize = 3;
+/// Start of the label of a page without words; such a label is not searched for.
+const PAGE_LABEL_PREFIX: &str = "[Page ";
+
+/// Whether a word of a page is a word of a label. Either can be a piece of a hyphenated word,
+/// ending in a hyphen, and the last word of a label can be cut at its length limit.
+fn same_word(page_word: &str, label_word: &str, last: bool) -> bool {
+    let (page_stem, label_stem) = (page_word.trim_end_matches('-'), label_word.trim_end_matches('-'));
+    if page_stem.is_empty() || label_stem.is_empty() {
+        return false;
+    }
+    page_stem == label_stem
+        || ((last || label_word.ends_with('-')) && page_stem.starts_with(label_stem))
+        || (page_word.ends_with('-') && label_stem.starts_with(page_stem))
+}
 
 fn font_family(font_id: i32) -> Option<&'static FontFamily<'static>> {
     builtin::families().iter().find(|(id, _)| *id == font_id).map(|(_, family)| family)
@@ -38,6 +59,8 @@ fn font_family(font_id: i32) -> Option<&'static FontFamily<'static>> {
 pub struct Reader {
     source: BookSource,
     config: RenderConfig,
+    /// Left and right margin of the page, from the settings.
+    margin_side: i32,
     files: BookFiles,
     store: PageStore,
     /// `None` once the whole book is laid out, or before the parser is needed.
@@ -50,6 +73,10 @@ pub struct Reader {
     current: usize,
     /// The chapters found so far, in the order of the book.
     sections: Vec<Section>,
+    /// The bookmarks of the book, in the order of the book.
+    bookmarks: Vec<Bookmark>,
+    /// The area of the pictures on the page drawn last, on the screen: x, y, width, height.
+    pictures: Option<(i32, i32, i32, i32)>,
 }
 
 impl Reader {
@@ -61,6 +88,13 @@ impl Reader {
         renderer: &Renderer,
         settings: &Settings,
     ) -> Result<Self, String> {
+        // The page is laid out for the reading orientation, whatever the screen shows now.
+        let (panel_width, panel_height) =
+            (i32::from(renderer.framebuffer().width()), i32::from(renderer.framebuffer().height()));
+        let (screen_width, screen_height) = match settings.orientation() {
+            Orientation::Portrait | Orientation::PortraitInverted => (panel_height, panel_width),
+            Orientation::LandscapeClockwise | Orientation::LandscapeCounterClockwise => (panel_width, panel_height),
+        };
         let config = RenderConfig {
             font_id: settings.font_id(),
             line_compression: settings.line_compression(),
@@ -69,9 +103,9 @@ impl Reader {
             paragraph_alignment: settings.alignment(),
             hyphenation: settings.hyphenation(),
             plain_text_hyphenation: settings.hyphenation(),
-            show_images: false,
-            viewport_width: (renderer.screen_width() - 2 * MARGIN_SIDE) as u16,
-            viewport_height: (renderer.screen_height() - MARGIN_TOP - MARGIN_BOTTOM) as u16,
+            show_images: true,
+            viewport_width: (screen_width - 2 * settings.side_margin()) as u16,
+            viewport_height: (screen_height - MARGIN_TOP - MARGIN_BOTTOM) as u16,
         };
         let files = BookFiles::new(data_root, source, &config);
         let cache_error = |error: std::io::Error| format!("cache: {error}");
@@ -82,6 +116,8 @@ impl Reader {
         let (store, complete, sections) = match cached {
             Some((store, complete)) if !store.is_empty() => (store, complete, files.sections()),
             _ => {
+                // Pictures converted for another file or other settings must not be reused.
+                let _ = std::fs::remove_dir_all(files.dir().join("images"));
                 let store = PageStore::create(&files.pages_path()).map_err(cache_error)?;
                 files.write_cache_state(false).map_err(cache_error)?;
                 (store, false, Vec::new())
@@ -93,6 +129,7 @@ impl Reader {
         let mut reader = Self {
             source: source.clone(),
             config,
+            margin_side: settings.side_margin(),
             files,
             store,
             parser: None,
@@ -100,20 +137,17 @@ impl Reader {
             skip_pages,
             current: saved.page,
             sections,
+            bookmarks: Vec::new(),
+            pictures: None,
         };
+        reader.bookmarks = reader.files.bookmarks();
         if rebuilt && let Some((chapter, permille)) = saved.chapter {
             // The pages are made again, for a changed book or changed settings. Page numbers
             // move with the layout; the chapter and the distance into it do not. Lay out to
             // the end of that chapter and find the same place.
             reader.current = 0;
-            while !reader.complete && reader.sections.len() <= chapter + 1 {
-                reader.extend_step(BATCH_PAGES)?;
-            }
-            reader.current = match reader.section_range(chapter) {
-                Some((start, end)) => start + ((end - start) * permille as usize + 500) / 1000,
-                // The book has fewer chapters now: the page number is the best guess left.
-                None => saved.page,
-            };
+            // The book has fewer chapters now: the page number is the best guess left.
+            reader.current = reader.find_in_chapter(chapter, permille)?.unwrap_or(saved.page);
         }
         reader.extend_to_lookahead()?;
         if reader.store.is_empty() {
@@ -121,6 +155,18 @@ impl Reader {
         }
         reader.current = reader.current.min(reader.store.len() - 1);
         Ok(reader)
+    }
+
+    /// The page at `permille` thousandths into a chapter, laying out the book to the end of the
+    /// chapter first; `None` if the book has no such chapter.
+    fn find_in_chapter(&mut self, chapter: usize, permille: u32) -> Result<Option<usize>, String> {
+        while !self.complete && self.sections.len() <= chapter.saturating_add(1) {
+            self.extend_step(BATCH_PAGES)?;
+        }
+        let permille = permille.min(1000) as usize;
+        Ok(self
+            .section_range(chapter)
+            .map(|(start, end)| start + ((end - start).saturating_mul(permille) + 500) / 1000))
     }
 
     /// First page of a chapter and the page after its last one, once that is known: the start
@@ -288,6 +334,31 @@ impl Reader {
         self.sections.iter().rposition(|section| section.page as usize <= self.current)
     }
 
+    /// The page at a percent of the pages laid out.
+    pub fn page_at_percent(&self, percent: usize) -> usize {
+        let last = self.store.len().saturating_sub(1);
+        (last * percent.min(100) + 50) / 100
+    }
+
+    /// How far into the pages laid out the current page is, in percent.
+    pub fn percent(&self) -> usize {
+        let last = self.store.len().saturating_sub(1);
+        (self.current * 100 + last / 2).checked_div(last).unwrap_or(0)
+    }
+
+    /// Lays out the book to its end.
+    pub fn lay_out_all(&mut self) -> Result<(), String> {
+        while self.extend_step(BATCH_PAGES)? {}
+        Ok(())
+    }
+
+    /// Lays out the whole book and goes to a percent of its pages.
+    pub fn go_to_percent(&mut self, percent: usize) -> Result<(), String> {
+        self.lay_out_all()?;
+        self.current = self.page_at_percent(percent);
+        self.extend_to_lookahead()
+    }
+
     /// Goes to a page that is laid out. Returns `Ok(false)` for a page that is not.
     pub fn go_to(&mut self, page: usize) -> Result<bool, String> {
         if page >= self.store.len() {
@@ -298,33 +369,265 @@ impl Reader {
         Ok(true)
     }
 
-    /// Remembers the current page on the card, together with its place in the chapter when the
-    /// length of the chapter is known.
-    pub fn save_position(&self) {
+    /// The current page, with its place in the chapter when the length of the chapter is known.
+    fn position(&self) -> Position {
         let chapter = self.current_section().and_then(|index| {
             let (start, end) = self.section_range(index)?;
             let length = end - start;
             // Rounded, so that the same layout gives back exactly this page.
             Some((index, (((self.current - start) * 1000 + length / 2) / length) as u32))
         });
+        Position { page: self.current, chapter }
+    }
+
+    /// Remembers the current page on the card.
+    pub fn save_position(&self) {
         // A failed write only loses the place; reading goes on.
-        let _ = self.files.write_position(&Position { page: self.current, chapter });
+        let _ = self.files.write_position(&self.position());
+    }
+
+    /// The bookmarks, in the order of the book.
+    pub fn bookmarks(&self) -> &[Bookmark] {
+        &self.bookmarks
+    }
+
+    /// The bookmark on the current page, if there is one.
+    pub fn bookmark_here(&self) -> Option<usize> {
+        self.bookmarks.iter().position(|bookmark| bookmark.exact && bookmark.page == self.current)
+    }
+
+    /// Whether another bookmark can be added.
+    pub fn bookmarks_full(&self) -> bool {
+        self.bookmarks.len() >= MAX_BOOKMARKS
+    }
+
+    /// Removes the bookmark of the current page, or adds one. Returns `Ok(false)` when the
+    /// bookmarks are full.
+    pub fn toggle_bookmark(&mut self) -> Result<bool, String> {
+        let mut bookmarks = self.bookmarks.clone();
+        if let Some(index) = self.bookmark_here() {
+            bookmarks.remove(index);
+        } else {
+            if self.bookmarks_full() {
+                return Ok(false);
+            }
+            // The place in the chapter needs the length of the chapter: lay it out to its end.
+            if let Some(index) = self.current_section() {
+                while !self.complete && self.sections.len() <= index + 1 {
+                    self.extend_step(BATCH_PAGES)?;
+                }
+            }
+            let Position { page, chapter } = self.position();
+            let label = self.page_label()?;
+            let bookmark = Bookmark { page, exact: true, chapter, label };
+            let at = bookmarks.partition_point(|other| other.order() <= bookmark.order());
+            bookmarks.insert(at, bookmark);
+        }
+        self.files.write_bookmarks(&bookmarks).map_err(|error| format!("bookmarks: {error}"))?;
+        self.bookmarks = bookmarks;
+        Ok(true)
+    }
+
+    /// The first words of a page that fit in `limit` bytes with a space between them; at least
+    /// one word, which can be longer.
+    fn page_words(&mut self, page: usize, limit: usize) -> Result<Vec<String>, String> {
+        let page = self.store.load(page).map_err(|error| format!("cache: {error}"))?;
+        let mut words: Vec<String> = Vec::new();
+        let mut length = 0;
+        for word in page.lines().flat_map(|(line, ..)| line.words.iter()) {
+            let word = String::from_utf8_lossy(&word.text).into_owned();
+            let added = if words.is_empty() { word.len() } else { word.len() + 1 };
+            if !words.is_empty() && length + added > limit {
+                break;
+            }
+            length += added;
+            words.push(word);
+        }
+        Ok(words)
+    }
+
+    /// The first words of the current page.
+    fn page_label(&mut self) -> Result<String, String> {
+        let mut label = self.page_words(self.current, MAX_BOOKMARK_LABEL_BYTES)?.join(" ");
+        if label.is_empty() {
+            label = format!("{PAGE_LABEL_PREFIX}{}]", self.current + 1);
+        }
+        Ok(bookmark_label(&label))
+    }
+
+    /// The page near `guess` that holds the start of a label: the place in the chapter is only
+    /// as exact as a page, and a word at the very start of a page can move to its neighbour.
+    /// The guess stays when no page near it has the words.
+    fn find_words_near(&mut self, guess: usize, label: &str) -> Result<usize, String> {
+        if label.starts_with(PAGE_LABEL_PREFIX) {
+            return Ok(guess);
+        }
+        let all: Vec<&str> = label.split(' ').filter(|word| !word.is_empty()).collect();
+        // The first word can be the tail of a word hyphenated on the page before; in another
+        // layout it is whole, so the words after it are tried too.
+        let attempts: Vec<&[&str]> = [all.get(..), all.get(1..)]
+            .into_iter()
+            .flatten()
+            .filter(|words| !words.is_empty())
+            .map(|words| &words[..words.len().min(BOOKMARK_MATCH_WORDS)])
+            .collect();
+        let cut = label.len() >= MAX_BOOKMARK_LABEL_BYTES;
+        let mut candidates: Vec<usize> = (guess.saturating_sub(BOOKMARK_SEARCH_PAGES)..=guess + BOOKMARK_SEARCH_PAGES)
+            .filter(|page| *page < self.store.len())
+            .collect();
+        candidates.sort_by_key(|page| page.abs_diff(guess));
+        for wanted in attempts {
+            // A label cut at its limit can end in a part of a word; any label's last word can be
+            // the last on the page, hyphenated.
+            let last = wanted.len() - 1;
+            let is_last = |index: usize| index == last && (cut || index + 1 == all.len());
+            for page in &candidates {
+                let words = self.page_words(*page, usize::MAX)?;
+                // The words in a row, as far as the page goes.
+                let holds = (0..words.len()).any(|start| {
+                    words[start..]
+                        .iter()
+                        .zip(wanted)
+                        .enumerate()
+                        .all(|(index, (word, wanted))| same_word(word, wanted, is_last(index)))
+                });
+                if holds {
+                    return Ok(*page);
+                }
+            }
+        }
+        Ok(guess)
+    }
+
+    /// All words of the current page.
+    #[cfg(test)]
+    pub fn page_text(&mut self) -> String {
+        let page = self.store.load(self.current).expect("the page is stored");
+        let words: Vec<String> = page
+            .lines()
+            .flat_map(|(line, ..)| line.words.iter().map(|word| String::from_utf8_lossy(&word.text).into_owned()))
+            .collect();
+        words.join(" ")
+    }
+
+    /// Goes to a bookmark. A bookmark made in another layout is found by its chapter and the
+    /// distance into it, and then remembers the page of this layout.
+    pub fn go_to_bookmark(&mut self, index: usize) -> Result<bool, String> {
+        let Some(bookmark) = self.bookmarks.get(index).cloned() else { return Ok(false) };
+        let found = match (bookmark.exact, bookmark.chapter) {
+            (false, Some((chapter, permille))) => self.find_in_chapter(chapter, permille)?,
+            _ => None,
+        };
+        let target = found.unwrap_or(bookmark.page);
+        while !self.complete && self.store.len() <= target.saturating_add(BOOKMARK_SEARCH_PAGES) {
+            self.extend_step(BATCH_PAGES)?;
+        }
+        if self.store.is_empty() {
+            return Ok(false);
+        }
+        let mut target = target.min(self.store.len() - 1);
+        if !bookmark.exact {
+            target = self.find_words_near(target, &bookmark.label)?;
+        }
+        self.current = target;
+        self.extend_to_lookahead()?;
+        // The place is found now, in this layout, also for a bookmark without a chapter.
+        if !bookmark.exact
+            && let Some(stored) = self.bookmarks.get_mut(index)
+        {
+            stored.page = self.current;
+            stored.exact = true;
+            // A failed write only means the search is made again next time.
+            let _ = self.files.write_bookmarks(&self.bookmarks);
+        }
+        Ok(true)
+    }
+
+    /// Whether the reader font has gray levels; a gray frame of a 1-bit font would be wasted.
+    pub fn font_is_antialiased(&self) -> bool {
+        font_family(self.config.font_id).is_some_and(|family| family.regular.is_two_bit())
+    }
+
+    /// Whether the page drawn last has pictures.
+    pub fn page_has_pictures(&self) -> bool {
+        self.pictures.is_some()
+    }
+
+    /// Draws one picture of the current page for a grayscale frame, as `ReaderState` of the C++
+    /// firmware does: a grayscale plane starts black (no bits set) and gets the page drawn in
+    /// that plane's mode.
+    pub fn draw_plane(&mut self, renderer: &mut Renderer, plane: Plane) -> Result<(), String> {
+        match plane {
+            Plane::Bw => self.draw(renderer),
+            Plane::BwWithoutImages => {
+                // The pictures are not decoded only to be covered.
+                self.draw_on(renderer, Color::White, false)?;
+                if let Some((x, y, width, height)) = self.pictures {
+                    renderer.fill_rect(x, y, width, height, Color::White);
+                }
+                Ok(())
+            }
+            Plane::GrayLsb | Plane::GrayMsb => {
+                let mode = if plane == Plane::GrayLsb { RenderMode::GrayscaleLsb } else { RenderMode::GrayscaleMsb };
+                renderer.set_render_mode(mode);
+                let drawn = self.draw_on(renderer, Color::Black, true);
+                renderer.set_render_mode(RenderMode::Bw);
+                drawn
+            }
+        }
     }
 
     pub fn draw(&mut self, renderer: &mut Renderer) -> Result<(), String> {
+        self.draw_on(renderer, Color::White, true)
+    }
+
+    /// Draws the current page and the status bar on a cleared screen.
+    fn draw_on(&mut self, renderer: &mut Renderer, background: Color, with_pictures: bool) -> Result<(), String> {
         let page = self.store.load(self.current).map_err(|error| format!("cache: {error}"))?;
-        renderer.clear_screen(Color::White);
-        for PageElement::Line { line, x, y } in &page.elements {
-            for word in &line.words {
-                let word_x = MARGIN_SIDE + i32::from(*x) + i32::from(word.x);
-                renderer.draw_text(
-                    self.config.font_id,
-                    word_x,
-                    MARGIN_TOP + i32::from(*y),
-                    &word.text,
-                    true,
-                    word.style,
-                );
+        renderer.clear_screen(background);
+        self.pictures = None;
+        for element in &page.elements {
+            match element {
+                PageElement::Line { line, x, y } => {
+                    for word in &line.words {
+                        let word_x = self.margin_side + i32::from(*x) + i32::from(word.x);
+                        renderer.draw_text(
+                            self.config.font_id,
+                            word_x,
+                            MARGIN_TOP + i32::from(*y),
+                            &word.text,
+                            true,
+                            word.style,
+                        );
+                    }
+                }
+                PageElement::Image { path, x, y, width, height } => {
+                    let (x, y) = (self.margin_side + i32::from(*x), MARGIN_TOP + i32::from(*y));
+                    let (width, height) = (i32::from(*width), i32::from(*height));
+                    // The bounding box of all pictures, as `Page::getImageBoundingBox` gives it.
+                    self.pictures = Some(match self.pictures {
+                        None => (x, y, width, height),
+                        Some((left, top, w, h)) => {
+                            let (right, bottom) = ((left + w).max(x + width), (top + h).max(y + height));
+                            let (left, top) = (left.min(x), top.min(y));
+                            (left, top, right - left, bottom - top)
+                        }
+                    });
+                    if !with_pictures {
+                        continue;
+                    }
+                    let bitmap = File::open(path).ok().and_then(|file| BmpReader::new(BufReader::new(file), true).ok());
+                    match bitmap {
+                        Some(mut bitmap) => renderer.draw_bitmap(&mut bitmap, x, y, width, height),
+                        None => {
+                            // The picture's file is gone (a cleaned card): a placeholder keeps its place.
+                            let text = "[Image]";
+                            let text_width = renderer.text_width(self.config.font_id, text, Style::Regular);
+                            let text_x = (x + (width - text_width) / 2).max(x);
+                            renderer.draw_text(self.config.font_id, text_x, y + height / 2, text, true, Style::Regular);
+                        }
+                    }
+                }
             }
         }
 
@@ -333,13 +636,31 @@ impl Reader {
         let status_y = renderer.screen_height() - MARGIN_BOTTOM + 4;
         let more = if self.complete { "" } else { "+" };
         let position = format!("{} / {}{more}", self.current + 1, self.store.len());
-        renderer.draw_text(builtin::SMALL, MARGIN_SIDE, status_y, &position, true, Style::Regular);
+        renderer.draw_text(builtin::SMALL, self.margin_side, status_y, &position, true, Style::Regular);
         let name = self.source.name();
         let name_width = renderer.text_width(builtin::SMALL, &name, Style::Regular);
-        let name_x = renderer.screen_width() - MARGIN_SIDE - name_width;
-        if name_x > MARGIN_SIDE + renderer.text_width(builtin::SMALL, &position, Style::Regular) + 16 {
+        let name_x = renderer.screen_width() - self.margin_side - name_width;
+        if name_x > self.margin_side + renderer.text_width(builtin::SMALL, &position, Style::Regular) + 16 {
             renderer.draw_text(builtin::SMALL, name_x, status_y, &name, true, Style::Regular);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_word;
+
+    #[test]
+    fn words_match_across_hyphenation_and_the_label_limit() {
+        assert!(same_word("слово,", "слово,", false));
+        assert!(!same_word("слово", "слова", false));
+        // A label cut at its limit.
+        assert!(same_word("Петербурга", "Петер", true));
+        assert!(!same_word("Петербурга", "Петер", false));
+        // Hyphenated on one side or the other.
+        assert!(same_word("inter-", "interesting", false));
+        assert!(same_word("interesting", "inter-", false));
+        assert!(!same_word("-", "-", true));
     }
 }
