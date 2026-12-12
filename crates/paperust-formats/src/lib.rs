@@ -4,6 +4,7 @@
 //! alike. A book is a file, or a file inside a zip archive ([`BookSource`]); [`open`] picks the
 //! parser by the name.
 
+pub mod cover;
 pub mod epub;
 mod fb2;
 pub mod html;

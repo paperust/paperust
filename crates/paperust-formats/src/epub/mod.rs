@@ -18,7 +18,7 @@ use paperust_hyphen::Hyphenator;
 use paperust_layout::{ContentParser, MAX_SECTIONS, Page, RenderConfig, Section, TextMeasure};
 
 pub use package::{EpubPackage, read_package};
-pub(crate) use package::{find_entry, folder_of, resolve};
+pub(crate) use package::{append_bounded, attribute, find_entry, folder_of, local_name, read_entry, resolve};
 pub use toc::{TocEntry, read_toc};
 
 use crate::html::HtmlChapterParser;

@@ -490,23 +490,7 @@ impl Fb2Parser {
 
     /// Text of an entity reference such as `&amp;` or `&#1040;`.
     fn on_reference(&mut self, name: &[u8], batch: &mut Batch) {
-        let ch = match name {
-            b"lt" => Some('<'),
-            b"gt" => Some('>'),
-            b"amp" => Some('&'),
-            b"apos" => Some('\''),
-            b"quot" => Some('"'),
-            b"nbsp" => Some('\u{A0}'),
-            _ => name.strip_prefix(b"#").and_then(|number| {
-                let number = std::str::from_utf8(number).ok()?;
-                let code = match number.strip_prefix(['x', 'X']) {
-                    Some(hex) => u32::from_str_radix(hex, 16).ok()?,
-                    None => number.parse().ok()?,
-                };
-                char::from_u32(code)
-            }),
-        };
-        if let Some(ch) = ch {
+        if let Some(ch) = reference_char(name) {
             self.on_text(ch.encode_utf8(&mut [0; 4]).as_bytes(), batch);
         }
     }
@@ -642,5 +626,26 @@ impl ContentParser for Fb2Parser {
 
     fn sections(&self) -> &[Section] {
         &self.sections
+    }
+}
+
+/// The character of an entity or character reference (`amp`, `#160`, `#xA0`): the predefined
+/// XML entities and `nbsp`.
+pub(crate) fn reference_char(name: &[u8]) -> Option<char> {
+    match name {
+        b"lt" => Some('<'),
+        b"gt" => Some('>'),
+        b"amp" => Some('&'),
+        b"apos" => Some('\''),
+        b"quot" => Some('"'),
+        b"nbsp" => Some('\u{A0}'),
+        _ => name.strip_prefix(b"#").and_then(|number| {
+            let number = std::str::from_utf8(number).ok()?;
+            let code = match number.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+                None => number.parse().ok()?,
+            };
+            char::from_u32(code)
+        }),
     }
 }

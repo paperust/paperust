@@ -149,7 +149,7 @@ Claude Opus и Claude Sonnet. Общая картина и обосновани�
 | I3 | PNG построчно | S | I1 | ✔ |
 | I4 | Картинки на странице | O | I1, F8 | ✔ |
 | I6 | Картинки FB2 | O | I4 | |
-| I5 | Обложка книги | S | I2, I3, F6 | |
+| I5 | Обложка книги | S | I2, I3, F6 | ✔ |
 | R1 | Поля страницы в настройках | S | — | |
 | R2 | Повтор шага при удержании в списках | S | — | |
 | R3 | Закладки | S | — | |
@@ -485,6 +485,11 @@ FB2 в zip — то же через второй читатель записи.
 
 **Сделать.** `paperust_formats::cover(source) -> Option<impl Read>` для EPUB (из OPF) и FB2
 (`coverpage`); кэш миниатюры в папке кэша книги. Использование — в U2 и U3.
+
+**Сделано иначе.** Вместо `cover(source) -> Option<impl Read>` —
+`paperust_formats::cover::{book_cover, book_thumbnail}`: файлы `cover.bmp` и `thumb.bmp` в
+рабочей папке книги, как в C++ (`generateCoverBmp`, `home_thumbnail`); картинка рядом с книгой —
+для всех форматов.
 
 ---
 
