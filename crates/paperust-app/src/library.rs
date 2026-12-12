@@ -1,7 +1,7 @@
 //! What the reader remembers on the card: the page cache of every book, the position in it and
 //! the book that was open last.
 //!
-//! Everything lives under `/.paperust` in small text files of `key=value` lines, written through
+//! Everything lives under `/.config/paperust` in small text files of `key=value` lines, written through
 //! a temporary file so that a power loss leaves the previous version.
 
 use std::io;
@@ -54,7 +54,8 @@ pub struct BookFiles {
 }
 
 impl BookFiles {
-    pub fn new(data_root: &Path, source: &BookSource, config: &RenderConfig) -> Self {
+    /// `font_key` identifies a reader font from the card; empty for a built-in font.
+    pub fn new(data_root: &Path, source: &BookSource, config: &RenderConfig, font_key: &str) -> Self {
         // The folder is named after the book's location, including the archive entry.
         let location = format!("{}\n{}", source.path.to_string_lossy(), source.entry.as_deref().unwrap_or(""));
         let dir = data_root.join("cache").join(format!("{:016x}", fnv1a64(location.as_bytes())));
@@ -66,8 +67,8 @@ impl BookFiles {
                 (meta.len(), modified.map_or(0, |since| since.as_secs()))
             })
             .unwrap_or((0, 0));
-        let fingerprint =
-            format!("{CACHE_VERSION}:{size}:{modified}:{:016x}", fnv1a64(format!("{config:?}").as_bytes()));
+        let layout = format!("{config:?}{font_key}");
+        let fingerprint = format!("{CACHE_VERSION}:{size}:{modified}:{:016x}", fnv1a64(layout.as_bytes()));
         Self { dir, fingerprint }
     }
 
@@ -299,7 +300,7 @@ pub struct RecentBook {
     pub total: usize,
 }
 
-/// The books opened last, newest first, in `/.paperust/recent.txt`: one line per book,
+/// The books opened last, newest first, in `/.config/paperust/recent.txt`: one line per book,
 /// `path<TAB>entry in an archive<TAB>title<TAB>page<TAB>total`, the path relative to the card.
 pub struct RecentBooks {
     path: PathBuf,
@@ -459,24 +460,24 @@ mod tests {
     #[test]
     fn cache_is_valid_only_for_the_same_book_and_settings() {
         let root = card("cache");
-        let data = root.join(".paperust");
+        let data = root.join(crate::DATA_DIR);
         let source = BookSource::file(root.join("Книги/роман.txt"));
-        let files = BookFiles::new(&data, &source, &config(464));
+        let files = BookFiles::new(&data, &source, &config(464), "");
         assert_eq!(files.cache_state(), None, "nothing cached yet");
         files.write_cache_state(false).unwrap();
-        assert_eq!(BookFiles::new(&data, &source, &config(464)).cache_state(), Some(false));
+        assert_eq!(BookFiles::new(&data, &source, &config(464), "").cache_state(), Some(false));
         files.write_cache_state(true).unwrap();
-        assert_eq!(BookFiles::new(&data, &source, &config(464)).cache_state(), Some(true));
+        assert_eq!(BookFiles::new(&data, &source, &config(464), "").cache_state(), Some(true));
 
         // Other settings or a changed file invalidate the cache; the folder stays the same.
-        let other_settings = BookFiles::new(&data, &source, &config(500));
+        let other_settings = BookFiles::new(&data, &source, &config(500), "");
         assert_eq!(other_settings.dir(), files.dir());
         assert_eq!(other_settings.cache_state(), None);
         std::fs::write(&source.path, "текст стал длиннее").unwrap();
-        assert_eq!(BookFiles::new(&data, &source, &config(464)).cache_state(), None);
+        assert_eq!(BookFiles::new(&data, &source, &config(464), "").cache_state(), None);
 
         // An entry of an archive has its own folder.
-        let entry = BookFiles::new(&data, &BookSource::zip_entry(&source.path, "a.txt"), &config(464));
+        let entry = BookFiles::new(&data, &BookSource::zip_entry(&source.path, "a.txt"), &config(464), "");
         assert_ne!(entry.dir(), files.dir());
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -484,9 +485,9 @@ mod tests {
     #[test]
     fn bookmarks_round_trip_and_become_guesses_in_another_layout() {
         let root = card("bookmarks");
-        let data = root.join(".paperust");
+        let data = root.join(crate::DATA_DIR);
         let source = BookSource::file(root.join("Книги/роман.txt"));
-        let files = BookFiles::new(&data, &source, &config(464));
+        let files = BookFiles::new(&data, &source, &config(464), "");
         assert!(files.bookmarks().is_empty());
         let late = Bookmark { page: 40, exact: true, chapter: Some((2, 500)), label: "Глава\tтри".to_string() };
         let early = Bookmark { page: 3, exact: true, chapter: Some((0, 120)), label: "Начало".to_string() };
@@ -497,7 +498,7 @@ mod tests {
         assert_eq!(read, [plain.clone(), early.clone(), Bookmark { label: "Глава три".to_string(), ..late.clone() }]);
 
         // Another layout: the pages are guesses now.
-        let other = BookFiles::new(&data, &source, &config(400));
+        let other = BookFiles::new(&data, &source, &config(400), "");
         assert!(other.bookmarks().iter().all(|bookmark| !bookmark.exact));
         assert_eq!(other.bookmarks()[1].chapter, Some((0, 120)));
 
@@ -534,9 +535,9 @@ mod tests {
     #[test]
     fn position_and_last_book_round_trip() {
         let root = card("position");
-        let data = root.join(".paperust");
+        let data = root.join(crate::DATA_DIR);
         let source = BookSource::zip_entry(root.join("Книги/роман.txt"), "глава/один.md");
-        let files = BookFiles::new(&data, &source, &config(464));
+        let files = BookFiles::new(&data, &source, &config(464), "");
         assert_eq!(files.position(), None);
         files.write_position(&Position { page: 41, chapter: None }).unwrap();
         assert_eq!(files.position(), Some(Position { page: 41, chapter: None }));
@@ -575,7 +576,7 @@ mod tests {
     #[test]
     fn recent_books_keep_order_and_limit() {
         let root = card("recent");
-        let data = root.join(".paperust");
+        let data = root.join(crate::DATA_DIR);
         let store = RecentBooks::new(&data, &root);
         assert!(store.load().is_empty());
         for index in 0..MAX_RECENT + 3 {
@@ -607,7 +608,7 @@ mod tests {
     #[test]
     fn broken_recent_lines_are_ignored_and_missing_books_dropped() {
         let root = card("recent-broken");
-        let data = root.join(".paperust");
+        let data = root.join(crate::DATA_DIR);
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(root.join("here.txt"), "text").unwrap();
         std::fs::write(

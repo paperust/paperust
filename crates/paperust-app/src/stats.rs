@@ -1,6 +1,6 @@
 //! Reading statistics of each book: the time read, the sessions, how far the reader got and
 //! the pages turned. A port of `ReadingSessionTracker` and `ReadingStatsStore` of the C++
-//! firmware; the file is text, as the other files of `.paperust`.
+//! firmware; the file is text, as the other files of `.config/paperust`.
 
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
@@ -131,7 +131,7 @@ pub fn apply_session(records: &mut Vec<(BookSource, Record)>, book: &BookSource,
     changed || *record != before
 }
 
-/// The statistics file: `/.paperust/reading-stats.txt`, one book a line,
+/// The statistics file: `/.config/paperust/reading-stats.txt`, one book a line,
 /// `path⇥entry⇥seconds⇥sessions⇥progress or -⇥pages`, newest first.
 pub struct Store {
     path: PathBuf,
@@ -313,7 +313,7 @@ mod tests {
     fn the_file_keeps_records_and_ignores_damage() {
         let root = std::env::temp_dir().join(format!("paperust-stats-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        let data = root.join(".paperust");
+        let data = root.join(crate::DATA_DIR);
         std::fs::create_dir_all(&data).unwrap();
         let store = Store::new(&data, &root);
         let a = BookSource::file(root.join("a.txt"));

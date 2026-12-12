@@ -382,7 +382,7 @@ mod tests {
     #[test]
     fn lists_folders_then_books() {
         let root = card("list");
-        let browser = Browser::new(&root, &root.join(".paperust"));
+        let browser = Browser::new(&root, &root.join(crate::DATA_DIR));
         assert_eq!(names(&browser), ["Книги", "a.txt", "b.TXT", "c.fb2"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -390,7 +390,7 @@ mod tests {
     #[test]
     fn enters_folders_and_comes_back_to_the_same_row() {
         let root = card("navigate");
-        let mut browser = Browser::new(&root, &root.join(".paperust"));
+        let mut browser = Browser::new(&root, &root.join(crate::DATA_DIR));
         assert!(matches!(browser.open_selected(), Opened::Folder));
         assert_eq!(names(&browser), ["..", "Сборник", "роман.txt"]);
         assert!(browser.step(false));
@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn archives_named_after_a_format_open_as_books() {
         let root = card("zipped");
-        let mut browser = Browser::new(&root, &root.join(".paperust"));
+        let mut browser = Browser::new(&root, &root.join(crate::DATA_DIR));
         open(&mut browser, "Книги");
         open(&mut browser, "Сборник");
         // Archives without a format in the name come first, like folders.
@@ -434,7 +434,7 @@ mod tests {
     #[test]
     fn other_archives_open_as_folders() {
         let root = card("archive");
-        let mut browser = Browser::new(&root, &root.join(".paperust"));
+        let mut browser = Browser::new(&root, &root.join(crate::DATA_DIR));
         open(&mut browser, "Книги");
         open(&mut browser, "Сборник");
 
@@ -469,7 +469,7 @@ mod tests {
     fn a_damaged_archive_reports_an_error() {
         let root = card("damaged");
         std::fs::write(root.join("broken.zip"), "not a zip").unwrap();
-        let mut browser = Browser::new(&root, &root.join(".paperust"));
+        let mut browser = Browser::new(&root, &root.join(crate::DATA_DIR));
         assert!(matches!(open(&mut browser, "broken.zip"), Opened::Failed(_)));
         std::fs::remove_dir_all(&root).unwrap();
     }

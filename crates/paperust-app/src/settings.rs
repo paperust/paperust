@@ -1,4 +1,4 @@
-//! Reading settings, shared by all books and kept in `/.paperust/settings.txt`.
+//! Reading settings, shared by all books and kept in `/.config/paperust/settings.txt`.
 
 use std::path::{Path, PathBuf};
 
@@ -101,15 +101,20 @@ const TEXT_SMOOTHING: usize = 6;
 const ORIENTATION: usize = 7;
 const LANGUAGE: usize = 8;
 
+/// Keys of the reader font family of each font size, as the `[fonts]` section of a C++ theme.
+const FAMILY_KEYS: [&str; 4] = ["reader_font_xsmall", "reader_font_small", "reader_font_medium", "reader_font_large"];
+
 /// The chosen value of every setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     chosen: [usize; CHOICES.len()],
+    /// Reader font family from the card for each font size; empty for the built-in font.
+    families: [String; 4],
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { chosen: CHOICES.each_ref().map(|choice| choice.default) }
+        Self { chosen: CHOICES.each_ref().map(|choice| choice.default), families: Default::default() }
     }
 }
 
@@ -124,6 +129,13 @@ impl Settings {
         let text = std::fs::read_to_string(Self::path(data_root)).unwrap_or_default();
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
+            if let Some(size) = FAMILY_KEYS.iter().position(|family| *family == key.trim()) {
+                let name = value.trim();
+                if crate::fonts::valid_name(name) {
+                    settings.families[size] = name.to_string();
+                }
+                continue;
+            }
             let found = CHOICES.iter().position(|choice| choice.key == key.trim()).and_then(|index| {
                 let value =
                     CHOICES[index].values.iter().position(|(name, _)| name.eq_ignore_ascii_case(value.trim()))?;
@@ -137,11 +149,16 @@ impl Settings {
     }
 
     pub fn save(&self, data_root: &Path) -> std::io::Result<()> {
-        let content: String = CHOICES
+        let mut content: String = CHOICES
             .iter()
             .zip(self.chosen)
             .map(|(choice, value)| format!("{}={}\n", choice.key, choice.values[value].0))
             .collect();
+        for (key, name) in FAMILY_KEYS.iter().zip(&self.families) {
+            if !name.is_empty() {
+                content.push_str(&format!("{key}={name}\n"));
+            }
+        }
         std::fs::create_dir_all(data_root)?;
         let path = Self::path(data_root);
         let temporary = path.with_extension("tmp");
@@ -171,7 +188,32 @@ impl Settings {
         self.chosen[index] = (self.chosen[index] + 1) % CHOICES[index].values.len();
     }
 
-    /// Identifier of the reader font.
+    /// The font row of the settings screen: its label and the family of the current font size.
+    pub fn font_row(&self, language: Language) -> (&'static str, String) {
+        let name = self.font_family();
+        let value = if name.is_empty() { Text::BuiltInFont.get(language).to_string() } else { name.to_string() };
+        (Text::Font.get(language), value)
+    }
+
+    /// Reader font family from the card for the current font size; empty for the built-in one.
+    pub fn font_family(&self) -> &str {
+        &self.families[self.chosen[FONT_SIZE]]
+    }
+
+    /// Switches the family of the current font size to the next one of `available`, after them
+    /// back to the built-in font.
+    pub fn cycle_font(&mut self, available: &[String]) {
+        let current = self.font_family();
+        let next = match available.iter().position(|name| name == current) {
+            Some(index) => available.get(index + 1).cloned().unwrap_or_default(),
+            None if current.is_empty() => available.first().cloned().unwrap_or_default(),
+            // A family that is gone: back to the built-in font.
+            None => String::new(),
+        };
+        self.families[self.chosen[FONT_SIZE]] = next;
+    }
+
+    /// Identifier of the built-in reader font of the current size.
     pub fn font_id(&self) -> i32 {
         [builtin::READER_XSMALL, builtin::READER_SMALL, builtin::READER_MEDIUM, builtin::READER_LARGE]
             [self.chosen[FONT_SIZE]]
@@ -216,6 +258,7 @@ impl Settings {
     pub fn changes_layout(&self, other: &Settings) -> bool {
         let landscape = |settings: &Settings| settings.chosen[ORIENTATION] % 2 == 1;
         landscape(self) != landscape(other)
+            || self.font_family() != other.font_family()
             || (0..CHOICES.len()).any(|index| {
                 ![TEXT_SMOOTHING, ORIENTATION, LANGUAGE].contains(&index) && self.chosen[index] != other.chosen[index]
             })
@@ -230,6 +273,38 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_font_size_has_its_family() {
+        let root = std::env::temp_dir().join(format!("paperust-settings-fonts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let available = ["Noto".to_string(), "Serif".to_string()];
+        let mut settings = Settings::default();
+        assert_eq!(settings.font_row(Language::English), ("Font", "Built-in".to_string()));
+        settings.cycle_font(&available);
+        assert_eq!(settings.font_family(), "Noto");
+        let before = settings.clone();
+        settings.cycle_font(&available);
+        assert!(settings.changes_layout(&before));
+        settings.cycle_font(&available);
+        assert_eq!(settings.font_family(), "", "after the last family, the built-in font");
+        settings.cycle_font(&available);
+        // Another size has its own family.
+        settings.cycle(FONT_SIZE);
+        assert_eq!(settings.font_family(), "");
+        assert!(settings.changes_layout(&before));
+        settings.cycle_font(&available[1..]);
+        settings.save(&root).unwrap();
+        let loaded = Settings::load(&root);
+        assert_eq!(loaded, settings);
+        assert_eq!(loaded.font_family(), "Serif");
+        // A family that is gone is offered no more; a bad name in the file is ignored.
+        settings.cycle_font(&[]);
+        assert_eq!(settings.font_family(), "");
+        std::fs::write(root.join("settings.txt"), "reader_font_small=../x\nreader_font_medium=.h\n").unwrap();
+        assert_eq!(Settings::load(&root), Settings::default());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn defaults_match_the_first_release() {
@@ -252,7 +327,7 @@ mod tests {
         use paperust_fonts::Style;
         let mut renderer = paperust_gfx::Renderer::new(paperust_platform::Framebuffer::new(800, 480));
         for (id, family) in builtin::families() {
-            renderer.insert_font(*id, *family);
+            renderer.insert_font(*id, family.clone());
         }
         // The list's margins and the gap the value keeps from the label.
         let room = renderer.screen_width() - 2 * crate::list::MARGIN - 8;

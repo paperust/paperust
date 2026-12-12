@@ -76,6 +76,11 @@ impl<'f> Renderer<'f> {
         }
     }
 
+    /// Forgets a font family, freeing what it holds.
+    pub fn remove_font(&mut self, id: i32) {
+        self.fonts.retain(|(existing, _)| *existing != id);
+    }
+
     fn family(&self, id: i32) -> Option<&FontFamily<'f>> {
         self.fonts.iter().find(|(existing, _)| *existing == id).map(|(_, family)| family)
     }
@@ -193,7 +198,7 @@ impl<'f> Renderer<'f> {
     /// Draws a line of text. `y` is the top of the line; the baseline is `y` plus the ascender.
     /// `black` selects ink colour in black-and-white mode.
     pub fn draw_text(&mut self, font_id: i32, x: i32, y: i32, text: impl AsRef<[u8]>, black: bool, style: Style) {
-        let Some(family) = self.family(font_id).copied() else { return };
+        let Some(family) = self.family(font_id).cloned() else { return };
         let text = text.as_ref();
         let baseline = y + i32::from(family.regular.ascender());
         // Text with Arabic letters is shaped and drawn in visual order, text with Thai ones in
@@ -243,7 +248,7 @@ impl<'f> Renderer<'f> {
         black: bool,
         style: Style,
     ) -> i32 {
-        let font = *family.font(style);
+        let font = family.font(style);
         // Offsets are in units of a 26-pixel font.
         let y_scale = f32::from(font.advance_y()) / 26.0;
         let mut base_x = x;
@@ -273,7 +278,7 @@ impl<'f> Renderer<'f> {
         black: bool,
         style: Style,
     ) -> i32 {
-        let font = *family.font(style);
+        let font = family.font(style);
         let glyph = match font.glyph(cp) {
             Some(glyph) => glyph,
             None => {

@@ -4,6 +4,7 @@
 //! it button events and carries out the [`Action`] it returns.
 
 mod browser;
+mod fonts;
 mod library;
 mod list;
 mod reader;
@@ -16,6 +17,10 @@ mod strings;
 use paperust_platform::RefreshMode;
 
 pub use shell::Shell;
+
+/// Folder of the reader's own files on the card: settings, the place in each book, caches
+/// and the fonts the reader may choose from (`fonts`).
+pub const DATA_DIR: &str = ".config/paperust";
 
 /// A picture of the open page that the platform asks for while it shows a page with
 /// anti-aliased text ([`Action::RefreshGray`]); see [`Shell::draw_plane`].

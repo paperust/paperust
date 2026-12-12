@@ -40,7 +40,7 @@ fn golden(name: &str) -> PathBuf {
 fn renderer() -> Renderer<'static> {
     let mut renderer = Renderer::new(Framebuffer::new(800, 480));
     for (id, family) in builtin::families() {
-        renderer.insert_font(*id, *family);
+        renderer.insert_font(*id, family.clone());
     }
     renderer
 }

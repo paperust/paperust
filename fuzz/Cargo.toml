@@ -112,3 +112,10 @@ path = "fuzz_targets/png.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "epdfont"
+path = "fuzz_targets/epdfont.rs"
+test = false
+doc = false
+bench = false

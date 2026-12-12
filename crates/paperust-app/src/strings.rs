@@ -98,6 +98,8 @@ texts! {
     LandscapeClockwise => "Landscape CW", "Альбом. по час.";
     Inverted => "Inverted", "Перевёрнутая";
     LandscapeCounterClockwise => "Landscape CCW", "Альбом. против час.";
+    Font => "Font", "Шрифт";
+    BuiltInFont => "Built-in", "Встроенный";
     LanguageSetting => "Language", "Язык";
     // A language is named in itself.
     English => "English", "English";
@@ -237,7 +239,7 @@ mod tests {
         use paperust_fonts::{Style, builtin};
         let mut renderer = paperust_gfx::Renderer::new(paperust_platform::Framebuffer::new(800, 480));
         for (id, family) in builtin::families() {
-            renderer.insert_font(*id, *family);
+            renderer.insert_font(*id, family.clone());
         }
         let room = renderer.screen_width() - 2 * crate::list::MARGIN;
         let width = |text: &str| renderer.text_width(builtin::SMALL, text, Style::Regular);
@@ -270,7 +272,9 @@ mod tests {
             "path",
             "entry",
             "path={}_entry={}_",
-            ".paperust",
+            ".config/paperust",
+            ".config/paperust/cache",
+            ".config/paperust/settings.txt",
             // Panics of helpers that only tests use.
             "no book is open",
             "the page is stored",
@@ -281,6 +285,13 @@ mod tests {
             "bookmarks.txt",
             "last-book.txt",
             "recent.txt",
+            // Font files; their load errors are not shown, the built-in font is used instead.
+            "fonts",
+            "regular.epdfont",
+            "bold.epdfont",
+            "too large",
+            "{}: {error}",
+            "not a font name: {name}",
             "reading-stats.txt",
             "settings.txt",
             "cache",

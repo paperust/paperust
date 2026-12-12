@@ -20,6 +20,7 @@ use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Button, InputEvent, RefreshMode};
 
 use crate::browser::{Browser, Opened};
+use crate::fonts::{self, ReaderFont};
 use crate::library::{LastBook, RecentBook, RecentBooks};
 use crate::list::{ListState, Row};
 use crate::reader::Reader;
@@ -28,6 +29,9 @@ use crate::settings::Settings;
 use crate::stats::{self, Session};
 use crate::strings::Text;
 use crate::{Action, Plane};
+
+/// Identifier of a reader font from the card in the renderer; the built-in ones are hashes.
+const CARD_READER_FONT: i32 = 1;
 
 /// A half refresh replaces the fast one after this many page turns, to clear ghosting.
 const TURNS_PER_CLEAN_REFRESH: u32 = 10;
@@ -56,8 +60,18 @@ fn empty_plane(plane: Plane) -> paperust_platform::Color {
 fn first_chapter_row(reader: &Reader) -> usize {
     MENU_FIRST_BOOKMARK + reader.bookmarks().len()
 }
-/// First row of the settings screen; the settings follow it.
+/// First row of the settings screen; the settings follow it, then the font family.
 const SETTINGS_BACK: usize = 0;
+
+/// Row of the font family on the settings screen, the last one.
+fn settings_font_row(settings: &Settings) -> usize {
+    settings.len() + 1
+}
+
+/// Rows of the settings screen.
+fn settings_rows(settings: &Settings) -> usize {
+    settings_font_row(settings) + 1
+}
 
 /// Notes how far into the book the reader is, once its length is known.
 fn note_progress(session: &mut Session, reader: &Reader) {
@@ -102,6 +116,11 @@ pub struct Shell {
     /// The platform's clock at the event being handled, in milliseconds.
     now_ms: u64,
     settings: Settings,
+    /// The reader font family from the card by name: in the renderer, or `None` if it did not
+    /// load, so that it is not read again until the settings screen lists the fonts.
+    card_font: Option<(String, Option<ReaderFont>)>,
+    /// Families on the card, listed when the settings screen opens.
+    fonts_available: Vec<String>,
     footer: String,
     browser: Browser,
     state: State,
@@ -111,10 +130,10 @@ pub struct Shell {
 }
 
 impl Shell {
-    /// `sd_root` is the mount point of the SD card; working files go to `.paperust` on it.
+    /// `sd_root` is the mount point of the SD card; working files go to [`crate::DATA_DIR`] on it.
     pub fn new(sd_root: impl Into<PathBuf>, footer: impl Into<String>) -> Self {
         let sd_root = sd_root.into();
-        let data_root = sd_root.join(".paperust");
+        let data_root = sd_root.join(crate::DATA_DIR);
         Self {
             last_book: LastBook::new(&data_root, &sd_root),
             settings: Settings::load(&data_root),
@@ -123,6 +142,8 @@ impl Shell {
             stats: stats::Store::new(&data_root, &sd_root),
             session: Session::default(),
             now_ms: 0,
+            card_font: None,
+            fonts_available: Vec::new(),
             data_root,
             footer: footer.into(),
             state: State::Browser,
@@ -138,7 +159,7 @@ impl Shell {
         if matches!(self.state, State::Browser)
             && let Some(source) = self.last_book.load()
         {
-            match Reader::open(&source, &self.data_root, renderer, &self.settings) {
+            match self.open_reader(&source, renderer) {
                 Ok(reader) => self.state = State::Reader(Box::new(reader)),
                 // A book that no longer opens is forgotten; the browser shows instead.
                 Err(_) => self.last_book.clear(),
@@ -233,6 +254,8 @@ impl Shell {
                     let (label, value) = edited.row(index, language);
                     Row::with_note(label, value)
                 }));
+                let (label, value) = edited.font_row(language);
+                rows.push(Row::with_note(label, value));
                 list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
                 Ok(())
             }
@@ -281,6 +304,49 @@ impl Shell {
         }
     }
 
+    /// The reader font of the settings: the family from the card chosen for the font size, put
+    /// into the renderer, or the built-in font when there is none or it does not load.
+    fn reader_font(&mut self, renderer: &mut Renderer) -> ReaderFont {
+        // Called only with no book open: no reader draws with the family being replaced, and
+        // the old and the new one are never in memory together.
+        let name = self.settings.font_family().to_string();
+        if self.card_font.as_ref().is_some_and(|(loaded, _)| *loaded != name) {
+            // The family no longer chosen leaves memory.
+            self.card_font = None;
+            renderer.remove_font(CARD_READER_FONT);
+        }
+        if !name.is_empty() {
+            if self.card_font.is_none() {
+                let font = fonts::load(&self.data_root, &name).ok().map(|loaded| {
+                    let font = ReaderFont { id: CARD_READER_FONT, key: loaded.key, family: loaded.family };
+                    renderer.insert_font(CARD_READER_FONT, font.family.clone());
+                    font
+                });
+                self.card_font = Some((name, font));
+            }
+            if let Some((_, Some(font))) = &self.card_font {
+                return font.clone();
+            }
+        }
+        let id = self.settings.font_id();
+        let family = paperust_fonts::builtin::families()
+            .iter()
+            .find(|(builtin, _)| *builtin == id)
+            .map(|(_, family)| family.clone())
+            .unwrap_or_else(|| paperust_fonts::builtin::families()[0].1.clone());
+        ReaderFont { id, key: String::new(), family }
+    }
+
+    /// Opens a book with the reader font of the settings.
+    fn open_reader(
+        &mut self,
+        source: &paperust_formats::BookSource,
+        renderer: &mut Renderer,
+    ) -> Result<Reader, String> {
+        let font = self.reader_font(renderer);
+        Reader::open(source, &self.data_root, renderer, &self.settings, &font)
+    }
+
     /// Puts the book first in the recent list, with the page it is on.
     fn record_recent(&self, reader: &Reader) {
         let total = if reader.is_complete() { reader.pages_known() } else { 0 };
@@ -315,7 +381,7 @@ impl Shell {
             Opened::Nothing => Action::None,
             Opened::Folder => self.redraw(renderer, RefreshMode::Fast),
             Opened::Failed(message) => self.show_error(renderer, &message),
-            Opened::Book(source) => match Reader::open(&source, &self.data_root, renderer, &self.settings) {
+            Opened::Book(source) => match self.open_reader(&source, renderer) {
                 Ok(reader) => {
                     // Remember the book first, so that even a power loss returns to it.
                     let _ = self.last_book.save(reader.source());
@@ -443,7 +509,7 @@ impl Shell {
             State::Settings(_, list, edited) => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    if list.step(button == Button::Down, 1 + edited.len()) {
+                    if list.step(button == Button::Down, settings_rows(edited)) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
                         Action::None
@@ -608,10 +674,14 @@ impl Shell {
         if selected == SETTINGS_BACK {
             return self.leave_settings(renderer);
         }
-        if let State::Settings(_, _, edited) = &mut self.state
-            && selected <= edited.len()
-        {
-            edited.cycle(selected - 1);
+        if let State::Settings(_, _, edited) = &mut self.state {
+            if selected <= edited.len() {
+                edited.cycle(selected - 1);
+            } else if selected == settings_font_row(edited) {
+                edited.cycle_font(&self.fonts_available);
+            } else {
+                return Action::None;
+            }
             return self.redraw(renderer, RefreshMode::Fast);
         }
         Action::None
@@ -678,6 +748,11 @@ impl Shell {
             return self.redraw(renderer, RefreshMode::Half);
         }
         if selected == MENU_SETTINGS {
+            self.fonts_available = fonts::list(&self.data_root);
+            // A family that did not load may have been fixed on the card: try it again.
+            if self.card_font.as_ref().is_some_and(|(_, font)| font.is_none()) {
+                self.card_font = None;
+            }
             self.state = State::Settings(reader, ListState::at(SETTINGS_BACK + 1), self.settings.clone());
             return self.redraw(renderer, RefreshMode::Half);
         }
@@ -771,7 +846,7 @@ impl Shell {
             Work::Reopen(source) => source,
             Work::LayOut(reader) => return self.open_go_to(renderer, reader),
         };
-        match Reader::open(&source, &self.data_root, renderer, &self.settings) {
+        match self.open_reader(&source, renderer) {
             Ok(reader) => {
                 reader.save_position();
                 self.state = State::Reader(Box::new(reader));
@@ -890,7 +965,7 @@ mod tests {
     fn renderer() -> Renderer<'static> {
         let mut renderer = Renderer::new(Framebuffer::new(800, 480));
         for (id, family) in builtin::families() {
-            renderer.insert_font(*id, *family);
+            renderer.insert_font(*id, family.clone());
         }
         renderer
     }
@@ -1221,6 +1296,63 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    #[test]
+    fn a_font_family_from_the_card_lays_the_book_out() {
+        let root = card("cardfont");
+        let family = root.join(crate::DATA_DIR).join("fonts/Big");
+        std::fs::create_dir_all(&family).unwrap();
+        let large = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/reader_large.epdfont"));
+        std::fs::write(family.join("regular.epdfont"), large).unwrap();
+        // Not a font: never offered as the size's family loads.
+        std::fs::create_dir_all(root.join(crate::DATA_DIR).join("fonts/Broken")).unwrap();
+        std::fs::write(root.join(crate::DATA_DIR).join("fonts/Broken/regular.epdfont"), b"EPDF").unwrap();
+
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, POWER);
+        while shell.idle() {}
+        let builtin_pages = shell.reading_position().unwrap().1;
+
+        // Settings: the font row is the last one; its first family is Big.
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(MENU_SETTINGS) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.fonts_available, ["Big", "Broken"]);
+        while shell.menu_selection() != Some(settings_font_row(&shell.settings)) {
+            press(&mut shell, &mut renderer, UP);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+        assert_eq!(edited.font_family(), "Big");
+        while shell.menu_selection() != Some(SETTINGS_BACK) {
+            press(&mut shell, &mut renderer, UP);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        while shell.idle() {}
+        let big_pages = shell.reading_position().unwrap().1;
+        assert!(big_pages > builtin_pages, "{big_pages} pages in the large font, {builtin_pages} before");
+        assert!(matches!(&shell.card_font, Some((name, Some(_))) if name == "Big"));
+        let saved = std::fs::read_to_string(root.join(crate::DATA_DIR).join("settings.txt")).unwrap();
+        assert!(saved.contains("reader_font_small=Big"), "{saved}");
+
+        // The same book on the next start: the family is loaded again, the pages are kept.
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        assert_eq!(shell.reading_position().unwrap().1, big_pages);
+
+        // A broken family falls back to the built-in font.
+        std::fs::write(root.join(crate::DATA_DIR).join("settings.txt"), "reader_font_small=Broken\n").unwrap();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        while shell.idle() {}
+        assert_eq!(shell.reading_position().unwrap().1, builtin_pages);
+        assert!(matches!(&shell.card_font, Some((name, None)) if name == "Broken"), "the failure is remembered");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// A long press: the press, the long-press report and the release.
     fn hold(shell: &mut Shell, renderer: &mut Renderer, button: Button) -> Action {
         shell.handle(renderer, InputEvent::Press(button), clock());
@@ -1301,7 +1433,7 @@ mod tests {
 
         assert_eq!(leave_book(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half));
         assert_eq!(shell.reading_position(), None);
-        assert!(root.join(".paperust/cache").is_dir(), "working files go to .paperust on the card");
+        assert!(root.join(".config/paperust/cache").is_dir(), "working files go to .config/paperust on the card");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1861,8 +1993,8 @@ mod tests {
             std::fs::remove_file(entry.unwrap().path()).unwrap();
         }
         std::fs::copy(books.join("images.fb2"), root.join("images.fb2")).unwrap();
-        std::fs::create_dir_all(root.join(".paperust")).unwrap();
-        std::fs::write(root.join(".paperust/settings.txt"), "text_smoothing=On\n").unwrap();
+        std::fs::create_dir_all(root.join(crate::DATA_DIR)).unwrap();
+        std::fs::write(root.join(".config/paperust/settings.txt"), "text_smoothing=On\n").unwrap();
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
         shell.start(&mut renderer, clock());
@@ -2016,7 +2148,7 @@ mod tests {
         drop(shell);
 
         // The page file is gone, as after a power loss before it reached the card.
-        for book in std::fs::read_dir(root.join(".paperust/cache")).unwrap().flatten() {
+        for book in std::fs::read_dir(root.join(".config/paperust/cache")).unwrap().flatten() {
             std::fs::write(book.path().join("pages.bin"), b"").unwrap();
         }
         let mut shell = Shell::new(&root, "test");

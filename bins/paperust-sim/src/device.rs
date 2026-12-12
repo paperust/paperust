@@ -36,7 +36,7 @@ impl Device {
         let new_renderer = || {
             let mut renderer = Renderer::new(Framebuffer::new(width, height));
             for (id, family) in builtin::families() {
-                renderer.insert_font(*id, *family);
+                renderer.insert_font(*id, family.clone());
             }
             renderer
         };

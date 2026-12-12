@@ -17,6 +17,7 @@ use paperust_layout::{ContentParser, FontMeasure, PageElement, PageStore, Render
 use paperust_platform::Color;
 
 use crate::Plane;
+use crate::fonts::ReaderFont;
 use crate::library::{BookFiles, Bookmark, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, Position, bookmark_label};
 use crate::settings::Settings;
 use crate::strings::{Language, Text};
@@ -53,13 +54,11 @@ fn same_word(page_word: &str, label_word: &str, last: bool) -> bool {
         || (page_word.ends_with('-') && label_stem.starts_with(page_stem))
 }
 
-fn font_family(font_id: i32) -> Option<&'static FontFamily<'static>> {
-    builtin::families().iter().find(|(id, _)| *id == font_id).map(|(_, family)| family)
-}
-
 pub struct Reader {
     source: BookSource,
     config: RenderConfig,
+    /// The family of `config.font_id`.
+    family: FontFamily<'static>,
     /// Left and right margin of the page, from the settings.
     margin_side: i32,
     /// Language of the texts the reader draws or reports.
@@ -90,6 +89,7 @@ impl Reader {
         data_root: &Path,
         renderer: &Renderer,
         settings: &Settings,
+        font: &ReaderFont,
     ) -> Result<Self, String> {
         // The page is laid out for the reading orientation, whatever the screen shows now.
         let (panel_width, panel_height) =
@@ -99,7 +99,7 @@ impl Reader {
             Orientation::LandscapeClockwise | Orientation::LandscapeCounterClockwise => (panel_width, panel_height),
         };
         let config = RenderConfig {
-            font_id: settings.font_id(),
+            font_id: font.id,
             line_compression: settings.line_compression(),
             indent_level: settings.indent_level(),
             spacing_level: 1,
@@ -110,7 +110,7 @@ impl Reader {
             viewport_width: (screen_width - 2 * settings.side_margin()) as u16,
             viewport_height: (screen_height - MARGIN_TOP - MARGIN_BOTTOM) as u16,
         };
-        let files = BookFiles::new(data_root, source, &config);
+        let files = BookFiles::new(data_root, source, &config, &font.key);
         let cache_error = |error: std::io::Error| format!("cache: {error}");
 
         // Pages laid out before are used if they belong to this file and these settings.
@@ -132,6 +132,7 @@ impl Reader {
         let mut reader = Self {
             source: source.clone(),
             config,
+            family: font.family.clone(),
             margin_side: settings.side_margin(),
             language: settings.language(),
             files,
@@ -200,8 +201,7 @@ impl Reader {
             self.parser = Some(parser);
         }
         let Some(parser) = self.parser.as_mut() else { return Ok(false) };
-        let family = font_family(self.config.font_id).ok_or("the reader font is missing")?;
-        let measure = FontMeasure::new(family, WidthMode::BoundingBox);
+        let measure = FontMeasure::new(&self.family, WidthMode::BoundingBox);
 
         let before = (self.store.len(), self.skip_pages);
         let mut failure = None;
@@ -549,7 +549,7 @@ impl Reader {
 
     /// Whether the reader font has gray levels; a gray frame of a 1-bit font would be wasted.
     pub fn font_is_antialiased(&self) -> bool {
-        font_family(self.config.font_id).is_some_and(|family| family.regular.is_two_bit())
+        self.family.regular.is_two_bit()
     }
 
     /// Whether the page drawn last has pictures.

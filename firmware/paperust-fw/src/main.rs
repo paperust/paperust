@@ -112,7 +112,7 @@ fn report_sd() {
 
 /// Logs the reader's working files on the card, to diagnose what was saved.
 fn report_reader_state() {
-    let root = std::path::Path::new(SD_ROOT).join(".paperust");
+    let root = std::path::Path::new(SD_ROOT).join(paperust_app::DATA_DIR);
     match std::fs::read_to_string(root.join("last-book.txt")) {
         Ok(text) => log::info!("state: last-book.txt = {text:?}"),
         Err(error) => log::info!("state: no last-book.txt ({error})"),
@@ -296,7 +296,7 @@ fn main() -> Result<(), sys::EspError> {
 
     let mut renderer = Renderer::new(Framebuffer::new(width, height));
     for (id, family) in builtin::families() {
-        renderer.insert_font(*id, *family);
+        renderer.insert_font(*id, family.clone());
     }
     let footer = format!("Paperust {} {}", env!("CARGO_PKG_VERSION"), BOARD.name());
     let mut app = Shell::new(SD_ROOT, footer);
