@@ -22,7 +22,7 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 /// Writes a file so that either the old or the new content survives a power loss.
-fn write_atomically(path: &Path, content: &str) -> io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, content: &str) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -35,7 +35,7 @@ fn write_atomically(path: &Path, content: &str) -> io::Result<()> {
 
 /// A path read from a file of the card, relative to its root: only plain names, so that it
 /// cannot leave the card (`..`, an absolute path).
-fn on_card(sd_root: &Path, relative: &str) -> Option<PathBuf> {
+pub(crate) fn on_card(sd_root: &Path, relative: &str) -> Option<PathBuf> {
     let relative = Path::new(relative);
     let plain = relative.components().all(|component| matches!(component, std::path::Component::Normal(_)));
     (plain && !relative.as_os_str().is_empty()).then(|| sd_root.join(relative))
@@ -312,7 +312,7 @@ fn field(text: &str) -> String {
 }
 
 /// True if a name cannot be stored as a field without changing it.
-fn breaks_line(text: &str) -> bool {
+pub(crate) fn breaks_line(text: &str) -> bool {
     text.contains(['\t', '\n', '\r'])
 }
 

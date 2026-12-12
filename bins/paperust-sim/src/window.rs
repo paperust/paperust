@@ -40,6 +40,7 @@ pub fn run(mut device: Device) -> Result<(), String> {
     println!("arrows = Up/Down, P = Power (hold to sleep or wake), Esc = quit");
     while window.is_open() && !window.is_key_down(Key::Escape) {
         let now_ms = start.elapsed().as_millis() as u64;
+        device.set_clock(now_ms);
         let mut changed = false;
         for (key, button) in KEYS {
             if let Some(event) = tracker.update(button, window.is_key_down(key), now_ms) {

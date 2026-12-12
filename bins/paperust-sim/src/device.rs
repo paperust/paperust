@@ -21,10 +21,17 @@ pub struct Device {
     last_refresh: Option<RefreshMode>,
     last_gray: bool,
     asleep: bool,
+    /// The clock given to the application, in milliseconds.
+    clock_ms: u64,
 }
 
 impl Device {
     pub fn new(board: Board, sd_root: &Path) -> Self {
+        Self::new_at(board, sd_root, 0)
+    }
+
+    /// A device started when the clock reads `now_ms`.
+    pub fn new_at(board: Board, sd_root: &Path, now_ms: u64) -> Self {
         let (width, height) = board.panel_size();
         let new_renderer = || {
             let mut renderer = Renderer::new(Framebuffer::new(width, height));
@@ -42,13 +49,19 @@ impl Device {
             last_refresh: None,
             last_gray: false,
             asleep: false,
+            clock_ms: now_ms,
         };
-        let action = device.app.start(&mut device.renderer);
+        let action = device.app.start(&mut device.renderer, now_ms);
         device.apply(action);
         device
     }
 
     /// Feeds a button event to the application. Returns true if the panel changed.
+    /// Sets the clock that times the reading, in milliseconds.
+    pub fn set_clock(&mut self, now_ms: u64) {
+        self.clock_ms = now_ms;
+    }
+
     pub fn handle(&mut self, event: InputEvent) -> bool {
         if self.asleep {
             // Only a long press of Power wakes the device, as the firmware's wake check does.
@@ -56,10 +69,10 @@ impl Device {
                 return false;
             }
             self.asleep = false;
-            let action = self.app.start(&mut self.renderer);
+            let action = self.app.start(&mut self.renderer, self.clock_ms);
             return self.apply(action);
         }
-        let action = self.app.handle(&mut self.renderer, event);
+        let action = self.app.handle(&mut self.renderer, event, self.clock_ms);
         let changed = self.apply(action);
         // Long work that the screen just announced.
         let action = self.app.settle(&mut self.renderer);

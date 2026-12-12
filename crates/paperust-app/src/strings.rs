@@ -43,11 +43,21 @@ texts! {
     Recent => "Recent", "Недавние";
     // Russian hints are shorter: the library's hint follows the platform's footer on one line.
     HintOpen => "Up/Down: move, Power: open, hold: sleep", "Power: открыть, удерж.: сон";
+    // Reading statistics.
+    Progress => "Progress", "Прочитано";
+    TimeRead => "Time read", "Время чтения";
+    Sessions => "Sessions", "Сеансы";
+    PagesTurned => "Pages turned", "Перелистано страниц";
+    SecondsUnit => "s", "с";
+    MinutesUnit => "m", "мин";
+    HoursUnit => "h", "ч";
+    HintReturn => "Power: back, hold: sleep", "Power: назад, удерж.: сон";
     // Book menu.
     ContinueReading => "Continue reading", "Продолжить чтение";
     Library => "Library", "Библиотека";
     Settings => "Settings", "Настройки";
     GoToRow => "Go to...", "Перейти...";
+    Statistics => "Statistics", "Статистика";
     AddBookmark => "Add bookmark", "Добавить закладку";
     RemoveBookmark => "Remove bookmark", "Убрать закладку";
     BookmarksFull => "Bookmarks are full", "Закладки заполнены";
@@ -271,6 +281,7 @@ mod tests {
             "bookmarks.txt",
             "last-book.txt",
             "recent.txt",
+            "reading-stats.txt",
             "settings.txt",
             "cache",
             "images",

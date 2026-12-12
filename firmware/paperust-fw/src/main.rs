@@ -339,7 +339,7 @@ fn main() -> Result<(), sys::EspError> {
             power::deep_sleep();
         }
     };
-    let action = app.start(&mut renderer);
+    let action = app.start(&mut renderer, boot.elapsed().as_millis() as u64);
     apply(action, &mut app, &mut renderer);
 
     let mut last_report = Instant::now();
@@ -348,7 +348,7 @@ fn main() -> Result<(), sys::EspError> {
         while let Ok(event) = events.try_recv() {
             log::info!("{event:?}");
             TOUCH_IGNORED.store(true, Ordering::Relaxed);
-            let action = app.handle(&mut renderer, event);
+            let action = app.handle(&mut renderer, event, boot.elapsed().as_millis() as u64);
             apply(action, &mut app, &mut renderer);
             // Long work that the screen just announced.
             let action = app.settle(&mut renderer);

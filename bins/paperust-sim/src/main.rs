@@ -28,7 +28,12 @@ enum Step {
     Idle,
     /// Restart the device, as a wake from deep sleep does.
     Restart,
+    /// Let this many seconds pass.
+    Wait(u64),
 }
+
+/// Simulated time between two steps of a script, so that reading takes time.
+const STEP_MS: u64 = 1000;
 
 struct Args {
     board: Board,
@@ -44,7 +49,8 @@ const USAGE: &str = "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out
                    power-hold (long presses), up-repeat:N, down-repeat:N (held for N repeats),
                    tap:X:Y (a tap at a point of the screen),
                    swipe-left, swipe-right, swipe-up, swipe-down,
-                   idle (run background work to the end), restart (as after deep sleep)
+                   idle (run background work to the end), restart (as after deep sleep),
+                   wait:S (S seconds pass; every other step takes one second)
   --window         interactive window (needs the `window` feature): arrows = Up/Down, P = Power, Esc = quit;
                    in a book hold an arrow to jump a chapter; the mouse is the finger on the touch screen";
 
@@ -74,6 +80,12 @@ fn parse_script(script: &str) -> Result<Vec<Step>, String> {
             }
             "swipe-down" => {
                 events.push(Step::Swipe(0, 1));
+                continue;
+            }
+            wait if wait.starts_with("wait:") => {
+                let seconds =
+                    wait["wait:".len()..].parse().map_err(|_| format!("a wait is written wait:S, not {wait}"))?;
+                events.push(Step::Wait(seconds));
                 continue;
             }
             repeat if repeat.starts_with("up-repeat:") || repeat.starts_with("down-repeat:") => {
@@ -152,8 +164,16 @@ fn run_headless(args: &Args) -> Result<(), String> {
 
     let mut frames = 0;
     save(&device, frames)?;
+    let mut clock = 0;
     for step in &args.script {
+        if let Step::Wait(seconds) = *step {
+            clock += seconds * 1000;
+            continue;
+        }
+        clock += STEP_MS;
+        device.set_clock(clock);
         let changed = match *step {
+            Step::Wait(_) => false,
             Step::Input(event) => device.handle(event),
             Step::Tap(x, y) => match device.touch_event((x, y), None) {
                 Some(event) => device.handle(event),
@@ -165,7 +185,7 @@ fn run_headless(args: &Args) -> Result<(), String> {
                 false
             }
             Step::Restart => {
-                device = Device::new(args.board, &args.sd);
+                device = Device::new_at(args.board, &args.sd, clock);
                 true
             }
         };

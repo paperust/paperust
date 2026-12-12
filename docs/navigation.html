@@ -152,8 +152,8 @@
 <script>
 "use strict";
 const NAMES = { sleep: "Сон", library: "Библиотека", recent: "Недавние", folder: "Папка / архив", reader: "Книга", menu: "Меню книги",
-  settings: "Настройки чтения", applying: "Применение настроек", goto: "Переход (Go to)", going: "Переход: вёрстка", error: "Ошибка" };
-const TREE = [["sleep", [["library", [["recent", []], ["folder", []], ["reader", [["menu", [["settings", [["applying", []]]], ["goto", [["going", []]]]]]]]]]]], ["error", []]];
+  settings: "Настройки чтения", applying: "Применение настроек", goto: "Переход (Go to)", stats: "Статистика", going: "Переход: вёрстка", error: "Ошибка" };
+const TREE = [["sleep", [["library", [["recent", []], ["folder", []], ["reader", [["menu", [["settings", [["applying", []]]], ["goto", [["going", []]]], ["stats", []]]]]]]]]], ["error", []]];
 const KEYS = { up: "Up", down: "Down", power: "Power", upHold: "Up⏵", downHold: "Down⏵", powerHold: "Power⏵", back: "Back",
   tap: "Tap", swipeLeft: "Swipe ←", swipeRight: "Swipe →", swipeUp: "Swipe ↑", swipeDown: "Swipe ↓" };
 const TOUCH = new Set(["back", "tap", "swipeLeft", "swipeRight", "swipeUp", "swipeDown"]);
@@ -206,10 +206,10 @@ const SCREENS = {
     ["swipeLeft", "следующая страница", null, "быстрая"], ["swipeRight", "предыдущая страница", null, "быстрая"],
     ["swipeUp", "ничего", null, "—"], ["swipeDown", "ничего", null, "—"], ["powerHold", "позиция сохраняется, сон", "sleep", "полная"] ],
     notes: ["Позиция сохраняется при каждом перелистывании.", "Если следующая глава ещё не разложена, вёрстка продолжается до 60 страниц вперёд; не нашлась — страница не меняется.", "В книге без глав удержание Up/Down ничего не делает."] },
-  menu: { desc: "Continue reading, Library, Settings, Add/Remove bookmark, закладки и оглавление с номерами страниц. Открывается на текущей главе, поставленной в середину экрана.", rows: [
+  menu: { desc: "Continue reading, Library, Settings, Go to, Statistics, Add/Remove bookmark, закладки и оглавление с номерами страниц. Открывается на текущей главе, поставленной в середину экрана.", rows: [
     ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
     ["power", "на Continue reading — та же страница", "reader", "средняя"], ["power", "на Library — книга больше не «последняя»", "library", "средняя"],
-    ["power", "на Settings", "settings", "средняя"], ["power", "на Go to — шкала процентов", "goto", "средняя"], ["power", "на главе — её первая страница", "reader", "средняя"],
+    ["power", "на Settings", "settings", "средняя"], ["power", "на Go to — шкала процентов", "goto", "средняя"], ["power", "на Statistics — статистика чтения", "stats", "средняя"], ["power", "на главе — её первая страница", "reader", "средняя"],
     ["power", "на Add bookmark — закладка на текущей странице", "reader", "средняя"], ["power", "на Remove bookmark — закладка снята", "reader", "средняя"],
     ["power", "на закладке — её страница", "reader", "средняя"],
     ["back", "вернуться на страницу", "reader", "средняя"], ["tap", "по строке — то же, что Power на ней", "reader", "средняя"], ["tap", "мимо строк — ничего", null, "—"],
@@ -228,6 +228,10 @@ const SCREENS = {
   applying: { desc: "Сообщение «Applying settings». Книга раскладывается заново и открывается на том же месте главы; в большой книге до минуты.", rows: [
     ["power", "ввод не обрабатывается; нажатия кнопок ждут в очереди", null, "—"], ["tap", "касания отбрасываются", null, "—"] ],
     notes: ["Исход: книга (средняя перерисовка) или ошибка.", "Место находится по главе и доле её длины, а не по номеру страницы."] },
+  stats: { desc: "Статистика чтения книги: прочитано (%, когда книга разложена до конца), время чтения, сеансы, перелистано страниц. Сохранённое плюс текущий сеанс.", rows: [
+    ["power", "назад в меню, выделено Statistics", "menu", "средняя"], ["back", "назад в меню", "menu", "средняя"], ["tap", "где угодно — назад в меню", "menu", "средняя"],
+    ["up", "ничего", null, "—"], ["down", "ничего", null, "—"], ["powerHold", "сеанс сохраняется, сон", "sleep", "полная"] ],
+    notes: ["Время — сумма промежутков между действиями в книге, каждый не длиннее 90 с.", "Сеанс заканчивается выходом в Библиотеку, сном или ошибкой; тогда же сохраняется."] },
   goto: { desc: "Шкала 0–100 % шагом 5 %, справа номер страницы. Открывается на строке, ближайшей к текущей странице.", rows: [
     ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
     ["power", "на страницу этой строки", "reader", "средняя"],
@@ -247,17 +251,17 @@ const SCREENS = {
 // ----- The mock: the same state machine as crates/paperust-app/src/shell.rs ---
 const START = "Устройство спит. Удерживайте Power (кнопка Power⏵).";
 const fresh = () => ({ screen: "sleep", sel: 0, page: 0, book: "Псионик 2.fb2", lastBook: false, turns: 0,
-  values: SETTINGS.map(s => s[2]), edited: null, marks: [], complete: false, recent: [], place: "library", trail: ["Сон"] });
+  values: SETTINGS.map(s => s[2]), edited: null, marks: [], complete: false, recent: [], pagesTurned: 0, sessions: 0, readMs: 0, sessionMs: 0, place: "library", trail: ["Сон"] });
 let S = fresh(), filter = "all", said = [START, true];
 const $ = id => document.getElementById(id);
 
 const chapterOf = page => { let c = -1; CHAPTERS.forEach((ch, i) => { if (ch[1] <= page) c = i; }); return c; };
-const FIRST_MARK = 5;
+const FIRST_MARK = 6;
 const goToRows = () => Array.from({ length: 21 }, (_, i) => [`${i * 5} %`, Math.round((PAGES - 1) * i / 20) + 1]);
 function openGoTo(text) { S.complete = true; S.sel = Math.round(S.page * 20 / (PAGES - 1)); go("goto", text, "средняя"); }
 const firstChapterRow = () => FIRST_MARK + S.marks.length;
 const markRow = () => S.marks.includes(S.page) ? "Remove bookmark" : S.marks.length >= 50 ? "Bookmarks are full" : "Add bookmark";
-const menuRows = () => [["Continue reading", S.page + 1], ["Library", ""], ["Settings", ""], ["Go to...", ""], [markRow(), ""],
+const menuRows = () => [["Continue reading", S.page + 1], ["Library", ""], ["Settings", ""], ["Go to...", ""], ["Statistics", ""], [markRow(), ""],
   ...S.marks.map(p => [`* Слова страницы ${p + 1}`, p + 1]), ...CHAPTERS.map(c => [c[0], c[1] + 1])];
 const rootRows = () => S.recent.length ? [["Recent/", "recent"], ...ROOT] : ROOT;
 const recentRows = () => [["..", "up"], ...S.recent.map(r => [r[0], "book"])];
@@ -278,21 +282,24 @@ function rememberRecent() {
 }
 function openBook(name) {
   const known = S.recent.find(r => r[0] === name);
+  if (name !== S.book) { S.pagesTurned = 0; S.readMs = 0; S.sessions = 0; S.sessionMs = 0; }
   S.book = name; S.lastBook = true; S.page = known ? known[1] - 1 : 0; S.turns = 0; S.complete = false;
   rememberRecent();
   go("reader", `Открыта книга «${name}»${known ? ` на странице ${S.page + 1}` : ""}; она запомнена как последняя и встала первой в Recent.`, "средняя");
 }
+// Time read: here 40 s for every move in the book (a page, a chapter, a bookmark, a percent).
+function credit() { S.readMs += 40000; S.sessionMs += 40000; }
 function turn(forward) {
   const next = S.page + (forward ? 1 : -1);
   if (next < 0 || next >= PAGES) return stay(forward ? "Последняя страница: ничего." : "Первая страница: ничего.");
-  S.page = next; S.turns++;
+  S.page = next; S.turns++; S.pagesTurned++; credit();
   stay(`Страница ${next + 1}. Позиция сохранена.`, S.turns % 10 === 0 ? "средняя (каждая 10-я)" : "быстрая");
 }
 function jump(forward) {
   const target = forward ? CHAPTERS.map(c => c[1]).find(p => p > S.page)
     : [...CHAPTERS].reverse().map(c => c[1]).find(p => p < S.page);
   if (target === undefined) return stay(forward ? "Дальше глав нет: страница не меняется." : "Это начало первой главы: ничего.");
-  S.page = target; stay(`Начало главы, страница ${target + 1}.`, "средняя");
+  S.page = target; credit(); stay(`Начало главы, страница ${target + 1}.`, "средняя");
 }
 function openMenu() {
   const c = chapterOf(S.page); S.sel = c < 0 ? 0 : firstChapterRow() + c;
@@ -320,7 +327,7 @@ function activate(i) {
   if (sc === "menu") {
     if (i === 0) return go("reader", "Возврат на ту же страницу.", "средняя");
     if (i === 1) {
-      S.lastBook = false; rememberRecent(); S.sel = S.place === "recent" ? 1 : 0;
+      S.lastBook = false; rememberRecent(); endSession(); S.sel = S.place === "recent" ? 1 : 0;
       return go(S.place, "Позиция сохранена; книга больше не «последняя», а в Recent встала первой со своей страницей. Браузер там же, откуда книгу открыли.", "средняя");
     }
     if (i === 2) { S.edited = [...S.values]; S.sel = 1; return go("settings", "Настройки чтения, выделен Font size.", "средняя"); }
@@ -330,17 +337,18 @@ function activate(i) {
       setTimeout(() => { if (S.screen === "going") { openGoTo("Книга разложена: шкала процентов, выделено текущее место."); render(); } }, 1400);
       return;
     }
-    if (i === 4) {
+    if (i === 4) { S.sel = 0; return go("stats", "Статистика книги: прочитано, время, сеансы, перелистано страниц.", "средняя"); }
+    if (i === 5) {
       if (S.marks.includes(S.page)) { S.marks = S.marks.filter(p => p !== S.page); return go("reader", "Закладка снята.", "средняя"); }
       if (S.marks.length >= 50) return stay("Закладок уже 50: новая не ставится.");
       S.marks = [...S.marks, S.page].sort((a, b) => a - b);
       return go("reader", "Закладка поставлена: подпись — первые слова страницы.", "средняя");
     }
-    if (i < firstChapterRow()) { S.page = S.marks[i - FIRST_MARK]; return go("reader", `Страница закладки: ${S.page + 1}.`, "средняя"); }
-    S.page = CHAPTERS[i - firstChapterRow()][1]; return go("reader", `Первая страница главы: ${S.page + 1}.`, "средняя");
+    if (i < firstChapterRow()) { S.page = S.marks[i - FIRST_MARK]; credit(); return go("reader", `Страница закладки: ${S.page + 1}.`, "средняя"); }
+    S.page = CHAPTERS[i - firstChapterRow()][1]; credit(); return go("reader", `Первая страница главы: ${S.page + 1}.`, "средняя");
   }
   if (sc === "goto") {
-    S.page = Math.round((PAGES - 1) * i / 20); return go("reader", `${i * 5} %: страница ${S.page + 1}.`, "средняя");
+    S.page = Math.round((PAGES - 1) * i / 20); credit(); return go("reader", `${i * 5} %: страница ${S.page + 1}.`, "средняя");
   }
   if (sc === "settings") {
     if (i === 0) return leaveSettings();
@@ -348,8 +356,11 @@ function activate(i) {
     return stay(`${s[0]}: ${s[1][S.edited[i - 1]]}.`, "быстрая");
   }
 }
+// A session with time read counts once, when it ends: leaving to the library, sleep.
+function endSession() { if (S.sessionMs) S.sessions++; S.sessionMs = 0; }
 function sleep() {
-  const inBook = ["reader", "menu", "settings", "goto"].includes(S.screen);
+  const inBook = ["reader", "menu", "settings", "goto", "stats"].includes(S.screen);
+  if (inBook) endSession();
   go("sleep", inBook ? "Позиция сохранена. Экран «Sleeping», глубокий сон." : "Экран «Sleeping», глубокий сон.", "полная");
   S.edited = null;
 }
@@ -363,6 +374,10 @@ function input(key, arg) {
   }
   if (key === "powerHold") return sleep();
   if (sc === "applying" || sc === "going") return stay(TOUCH.has(key) ? "Идёт вёрстка: касания отбрасываются." : "Идёт вёрстка: нажатие ждёт в очереди.");
+  if (sc === "stats") {
+    if (["power", "back", "tap"].includes(key)) { S.sel = 4; return go("menu", "Назад в меню, выделено Statistics.", "средняя"); }
+    return stay("На экране статистики ничего.");
+  }
   if (sc === "error") {
     if (key.startsWith("swipe") || key.endsWith("Hold")) return stay("Ничего.");
     S.sel = 0; return go(S.place, "Сообщение закрыто.", "средняя");
@@ -408,6 +423,12 @@ function screenHtml() {
     case "sleep": return `<div class="msg"><b>Sleeping</b><span>Hold Power to wake</span></div>`;
     case "applying": return `<div class="msg"><b>Applying settings</b><span>Laying out the book again</span></div>`;
     case "going": return `<div class="msg"><b>Go to</b><span>Laying out the book to its end</span></div>`;
+    case "stats": {
+      const sec = Math.floor(S.readMs / 1000), m = Math.floor(sec / 60);
+      const time = !sec ? "—" : sec < 60 ? `${sec}s` : m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`;
+      return `<div class="title">${esc(S.book)}</div>${rowsHtml([["Back", ""], ["Progress", S.complete ? `${Math.floor((S.page + 1) * 100 / PAGES)}%` : "—"],
+        ["Time read", time], ["Sessions", S.sessions + (S.sessionMs ? 1 : 0)], ["Pages turned", S.pagesTurned]])}<div class="foot"><span>Power: back, hold: sleep</span></div>`;
+    }
     case "goto": return `<div class="title">Go to</div>${rowsHtml(goToRows())}<div class="foot"><span>Up/Down: move, Power: go, hold: sleep</span></div>`;
     case "error": return `<div class="msg"><b>Cannot read</b><span>cannot open the archive</span></div>`;
     case "library": return `<div class="title">SD card</div>${rowsHtml(rootRows().map(r => [r[0], ""]))}${HINT}`;
