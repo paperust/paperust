@@ -42,7 +42,7 @@ Claude Opus и Claude Sonnet. Общая картина и обосновани�
   `out/sim/*.pgm`, карта памяти — папка `out/sdcard`. Шаги сценария описаны в
   `docs/NAVIGATION.md`, раздел 7.
 - Эталоны из C++: `nix develop -c just oracle <команда>`; команды: `build`, `pages`, `screens`,
-  `golden`, `epd-trace`, `gfx`, `hyphen`, `text`, `cpp-tests`. Работают в Docker, первый запуск долгий.
+  `golden`, `epd-trace`, `gfx`, `images`, `hyphen`, `text`, `cpp-tests`. Работают в Docker, первый запуск долгий. В worktree путь к C++ задаётся явно: `PAPYRIX_CPP=/путь/к/papyrix-reader`.
 - Прошивка: `nix develop -c just fw x4pro` (сборка в Docker, 3–10 минут). Прошивать устройство
   (`just flash-app1`) исполнитель S и O **не должен** — только собрать и убедиться, что собирается.
 
@@ -104,6 +104,7 @@ Claude Opus и Claude Sonnet. Общая картина и обосновани�
 | `paperust-hyphen` | переносы Лианга | сверка на 6480 словах |
 | `paperust-layout` | `ParsedText`, `Page`, `PageStore`, `ContentParser`, `PlainTextParser`, кодировки | раскладка, резюмируемый парсер |
 | `paperust-formats` | `zip`, `fb2`, `markdown`, `Utf8Source`, `open()` | потоковый парсер формата с пределами памяти |
+| `paperust-image` | `BmpReader`, `convert_bmp`, `RowScaler`, ditherers, `write_header` | обработка изображения строками, сверка байт в байт с `just oracle images` |
 | `paperust-app` | `Shell` (автомат экранов), `Browser`, `Reader`, `ListState`, `Settings`, `BookFiles` | экран, список, хранилище на карте |
 | `bins/paperust-sim` | симулятор: сценарии и окно | — |
 | `firmware/paperust-fw` | прошивка X4 Pro: питание, SD, панель, кнопки, сенсор | — |
@@ -143,7 +144,7 @@ Claude Opus и Claude Sonnet. Общая картина и обосновани�
 | F8 | EPUB: книга из глав, сверка с эталоном | O | F4, F6, F7 |✔ |
 | F9 | CSS: разбор и применение к блокам | O | F8 |✔ |
 | F10 | Корпус «плохих» книг и фаззинг парсеров | O | F8 | ✔ |
-| I1 | Крейт изображений: BMP и дизеринг | O | — | |
+| I1 | Крейт изображений: BMP и дизеринг | O | — | ✔ |
 | I2 | JPEG построчно | O | I1 | |
 | I3 | PNG построчно | S | I1 | |
 | I4 | Картинки на странице | O | I1, F8 | |

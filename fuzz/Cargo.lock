@@ -116,8 +116,21 @@ dependencies = [
  "libfuzzer-sys",
  "paperust-fonts",
  "paperust-formats",
+ "paperust-gfx",
  "paperust-hyphen",
+ "paperust-image",
  "paperust-layout",
+ "paperust-platform",
+]
+
+[[package]]
+name = "paperust-gfx"
+version = "0.0.0"
+dependencies = [
+ "paperust-fonts",
+ "paperust-image",
+ "paperust-platform",
+ "paperust-text",
 ]
 
 [[package]]
@@ -128,6 +141,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "paperust-image"
+version = "0.0.0"
+
+[[package]]
 name = "paperust-layout"
 version = "0.0.0"
 dependencies = [
@@ -135,6 +152,10 @@ dependencies = [
  "paperust-hyphen",
  "paperust-text",
 ]
+
+[[package]]
+name = "paperust-platform"
+version = "0.0.0"
 
 [[package]]
 name = "paperust-text"

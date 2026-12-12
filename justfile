@@ -20,7 +20,7 @@ check:
 test:
     cargo test --workspace
 
-fuzz_targets := "zip fb2 markdown txt html_normalizer html_chapter opf toc css epub"
+fuzz_targets := "zip fb2 markdown txt html_normalizer html_chapter opf toc css epub bmp"
 
 # cargo-fuzz wants nightly; RUSTC_BOOTSTRAP lets the stable rustc of the dev shell take its flags.
 # Without a sanitizer: the crates have no unsafe code, the fuzzer looks for panics, hangs and
@@ -35,7 +35,7 @@ fuzz seconds="300" *targets=fuzz_targets:
     for target in {{targets}}; do
       mkdir -p corpus/$target
       # The test books (with hostile/, read recursively) seed every target; new inputs go to corpus/<target>.
-      RUSTC_BOOTSTRAP=1 cargo fuzz run -s none $target corpus/$target ../testdata/books -- \
+      RUSTC_BOOTSTRAP=1 cargo fuzz run -s none $target corpus/$target ../testdata/books ../testdata/images -- \
         -max_total_time={{seconds}} -rss_limit_mb=256 -timeout=10 > logs/$target.log 2>&1 &
     done
     status=0

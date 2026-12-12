@@ -400,6 +400,7 @@ name = "paperust-gfx"
 version = "0.0.0"
 dependencies = [
  "paperust-fonts",
+ "paperust-image",
  "paperust-platform",
  "paperust-text",
 ]
@@ -410,6 +411,10 @@ version = "0.0.0"
 dependencies = [
  "paperust-text",
 ]
+
+[[package]]
+name = "paperust-image"
+version = "0.0.0"
 
 [[package]]
 name = "paperust-layout"

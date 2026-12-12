@@ -14,6 +14,7 @@ add_executable(gfx_oracle
   ${ROOT}/lib/GfxRenderer/src/Bitmap.cpp
   ${ROOT}/lib/GfxRenderer/src/BitmapHelpers.cpp
   ${ROOT}/lib/GfxRenderer/src/HomeThumbnail.cpp
+  ${ROOT}/lib/ImageConverter/src/ImageConverter.cpp
   ${ROOT}/lib/FsHelpers/src/FsHelpers.cpp
   ${ROOT}/lib/EpdFont/src/EpdFont.cpp
   ${ROOT}/lib/EpdFont/src/EpdFontFamily.cpp
@@ -32,6 +33,8 @@ add_executable(gfx_oracle
   ${ROOT}/test/mocks/platform_stubs.cpp
 )
 target_compile_definitions(gfx_oracle PRIVATE TEST_BUILD PAPYRIX_TARGET_XTEINK_C3=1 PAPYRIX_VERSION="host-oracle")
+# The image converter links only its BMP path: JPEG and PNG come from the C++ test mocks.
+target_include_directories(gfx_oracle BEFORE PRIVATE ${ROOT}/test/unit/imageconverter/mocks)
 target_include_directories(gfx_oracle PRIVATE
   ${ROOT}/tools/screens
   ${ROOT}/lib/GfxRenderer/src

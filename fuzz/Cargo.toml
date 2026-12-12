@@ -12,8 +12,11 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 paperust-fonts = { path = "../crates/paperust-fonts" }
 paperust-formats = { path = "../crates/paperust-formats" }
+paperust-gfx = { path = "../crates/paperust-gfx" }
 paperust-hyphen = { path = "../crates/paperust-hyphen" }
+paperust-image = { path = "../crates/paperust-image" }
 paperust-layout = { path = "../crates/paperust-layout" }
+paperust-platform = { path = "../crates/paperust-platform" }
 
 # Its own workspace: the fuzz build needs instrumentation flags the host workspace must not get.
 [workspace]
@@ -91,3 +94,9 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "bmp"
+path = "fuzz_targets/bmp.rs"
+test = false
+doc = false
+bench = false
