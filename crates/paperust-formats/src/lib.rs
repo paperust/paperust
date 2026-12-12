@@ -5,6 +5,7 @@
 //! parser by the name.
 
 mod fb2;
+pub mod html;
 mod markdown;
 mod source;
 mod zip;
