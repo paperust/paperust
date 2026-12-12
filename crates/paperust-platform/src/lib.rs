@@ -3,6 +3,7 @@
 //! Application logic depends only on these types and traits. The PC simulator and the ESP-IDF
 //! firmware provide the implementations.
 
+pub mod battery;
 pub mod board;
 pub mod display;
 pub mod framebuffer;

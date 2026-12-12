@@ -59,6 +59,8 @@ pub struct Reader {
     config: RenderConfig,
     /// The family of `config.font_id`.
     family: FontFamily<'static>,
+    /// Battery charge for the status bar: `None` without a gauge, `Some(None)` while unknown.
+    pub(crate) battery: Option<Option<u16>>,
     /// Left and right margin of the page, from the settings.
     margin_side: i32,
     /// Language of the texts the reader draws or reports.
@@ -133,6 +135,7 @@ impl Reader {
             source: source.clone(),
             config,
             family: font.family.clone(),
+            battery: None,
             margin_side: settings.side_margin(),
             language: settings.language(),
             files,
@@ -635,11 +638,17 @@ impl Reader {
             }
         }
 
-        // Status bar: page number on the left, file name on the right when it fits. A plus
-        // marks a page count that is still growing.
+        // Status bar: page number and battery charge on the left, file name on the right when
+        // it fits. A plus marks a page count that is still growing; the charge reads `--%`
+        // while the gauge has none, as in the C++ status bar.
         let status_y = renderer.screen_height() - MARGIN_BOTTOM + 4;
         let more = if self.complete { "" } else { "+" };
-        let position = format!("{} / {}{more}", self.current + 1, self.store.len());
+        let mut position = format!("{} / {}{more}", self.current + 1, self.store.len());
+        match self.battery {
+            Some(Some(percentage)) => position.push_str(&format!("    {percentage}%")),
+            Some(None) => position.push_str("    --%"),
+            None => {}
+        }
         renderer.draw_text(builtin::SMALL, self.margin_side, status_y, &position, true, Style::Regular);
         let name = self.source.name();
         let name_width = renderer.text_width(builtin::SMALL, &name, Style::Regular);

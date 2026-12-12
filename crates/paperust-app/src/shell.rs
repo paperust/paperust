@@ -156,6 +156,8 @@ pub struct Shell {
     /// Folders at the top of the card, listed when the settings screen opens.
     folders_available: Vec<String>,
     footer: String,
+    /// Battery charge from the platform: `None` without a gauge, `Some(None)` while unknown.
+    battery: Option<Option<u16>>,
     browser: Browser,
     state: State,
     turns: u32,
@@ -183,6 +185,7 @@ impl Shell {
             sd_root,
             data_root,
             footer: footer.into(),
+            battery: None,
             state: State::Browser,
             turns: 0,
             bw_drawn: false,
@@ -239,12 +242,16 @@ impl Shell {
         renderer.set_orientation(orientation);
         let language = self.settings.language();
         let t = |text: Text| text.get(language);
+        let battery = self.battery;
         let drawn = match &mut self.state {
             State::Browser => {
                 self.browser.draw(renderer, &self.footer, language);
                 Ok(())
             }
-            State::Reader(reader) => reader.draw(renderer),
+            State::Reader(reader) => {
+                reader.battery = battery;
+                reader.draw(renderer)
+            }
             State::BookMenu(reader, list) => {
                 let mut rows = vec![
                     Row::with_note(t(Text::ContinueReading), format!("{}", reader.page_index() + 1)),
@@ -916,6 +923,7 @@ impl Shell {
             renderer.clear_screen(empty_plane(plane));
             return;
         };
+        reader.battery = self.battery;
         if reader.draw_plane(renderer, plane).is_err() {
             // The page was just drawn from the same file and is gone now: an empty plane
             // keeps the panel readable, and the page shows the error at the next turn.
@@ -969,6 +977,12 @@ impl Shell {
             | State::GoTo(reader, _) => reader.is_complete(),
             _ => false,
         }
+    }
+
+    /// The battery charge the status bar of a book shows from its next drawing; `None` while
+    /// the gauge has no valid value.
+    pub fn set_battery(&mut self, percentage: Option<u16>) {
+        self.battery = Some(percentage.map(|percentage| percentage.min(100)));
     }
 
     /// Page shown by the reader and the number of pages laid out so far; `None` in the browser.
@@ -1340,6 +1354,26 @@ mod tests {
         shell.start(&mut renderer, clock());
         assert!(shell.session.is_active());
         assert_eq!(shell.session.snapshot(shell.now_ms).seconds, 0);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_status_bar_shows_the_battery_charge() {
+        let root = card("battery");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, POWER);
+        let without = renderer.framebuffer().clone();
+        shell.set_battery(None);
+        shell.redraw(&mut renderer, RefreshMode::Fast);
+        let unknown = renderer.framebuffer().clone();
+        assert_ne!(without, unknown, "an unknown charge reads --%");
+        shell.set_battery(Some(75));
+        shell.redraw(&mut renderer, RefreshMode::Fast);
+        assert_ne!(renderer.framebuffer(), &unknown);
+        let State::Reader(reader) = &shell.state else { panic!("not in the book") };
+        assert_eq!(reader.battery, Some(Some(75)));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

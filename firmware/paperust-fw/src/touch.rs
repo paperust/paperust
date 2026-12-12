@@ -3,6 +3,7 @@
 //! Port of `enableTouch` and `TouchBackend::beginGt911` of the C++ firmware. The power rail and
 //! the reset pin are also handled by `power::deep_sleep`, which switches the controller off.
 
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use esp_idf_svc::hal::delay::TickType;
@@ -22,14 +23,16 @@ const PRODUCT_ID: u16 = 0x8140;
 const TIMEOUT_MS: u64 = 10;
 
 pub struct I2cBus<'d> {
-    i2c: I2cDriver<'d>,
+    /// Shared with the battery gauge.
+    i2c: Arc<Mutex<I2cDriver<'d>>>,
     address: u8,
 }
 
 impl RegisterBus for I2cBus<'_> {
     fn read(&mut self, register: u16, data: &mut [u8]) -> bool {
+        let Ok(mut i2c) = self.i2c.lock() else { return false };
         let timeout = TickType::new_millis(TIMEOUT_MS).ticks();
-        self.i2c.write_read(self.address, &register.to_be_bytes(), data, timeout).is_ok()
+        i2c.write_read(self.address, &register.to_be_bytes(), data, timeout).is_ok()
     }
 
     fn write(&mut self, register: u16, data: &[u8]) -> bool {
@@ -38,8 +41,9 @@ impl RegisterBus for I2cBus<'_> {
         let Some(payload) = frame.get_mut(2..2 + data.len()) else { return false };
         payload.copy_from_slice(data);
         frame[..2].copy_from_slice(&register.to_be_bytes());
+        let Ok(mut i2c) = self.i2c.lock() else { return false };
         let timeout = TickType::new_millis(TIMEOUT_MS).ticks();
-        self.i2c.write(self.address, &frame[..2 + data.len()], timeout).is_ok()
+        i2c.write(self.address, &frame[..2 + data.len()], timeout).is_ok()
     }
 }
 
@@ -71,7 +75,7 @@ fn reset(interrupt_high: bool) {
 }
 
 /// Powers the controller up and finds it on the bus. `None` if it does not answer.
-pub fn start(i2c: I2cDriver<'_>) -> Option<Gt911<I2cBus<'_>>> {
+pub fn start(i2c: Arc<Mutex<I2cDriver<'_>>>) -> Option<Gt911<I2cBus<'_>>> {
     // SAFETY: GPIO calls with pin numbers that exist on the board.
     unsafe {
         for pin in [POWER, RESET, INTERRUPT] {

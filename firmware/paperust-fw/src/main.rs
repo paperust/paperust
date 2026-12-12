@@ -1,12 +1,13 @@
 //! Paperust firmware. Phase 1 bring-up for Xteink X4 Pro: power latch, SD card, panel, buttons.
 
+mod battery;
 mod heap;
 mod power;
 mod probe_io;
 mod touch;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc;
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::fs::fatfs::Fatfs;
@@ -87,6 +88,8 @@ static TOUCH_IGNORED: AtomicBool = AtomicBool::new(false);
 /// has acted on it (and redrawn): repeats that come meanwhile are dropped, so that a redraw
 /// slower than the repeat interval does not pile them up in the channel.
 static REPEAT_WAITING: AtomicBool = AtomicBool::new(false);
+/// How often the input thread reads the battery gauge.
+const BATTERY_POLL_MS: u64 = 30_000;
 /// How often the input thread samples the buttons.
 const BUTTON_SAMPLE_MS: u64 = 10;
 
@@ -183,9 +186,11 @@ fn main() -> Result<(), sys::EspError> {
         power::deep_sleep();
     }
 
-    // Touch controller: GT911 on I2C, SDA GPIO39, SCL GPIO38.
+    // Touch controller (GT911) and battery gauge (CW2017) on one I2C bus: SDA GPIO39, SCL GPIO38.
     let i2c_config = I2cConfig::new().baudrate(Hertz(100_000));
-    let mut touch = touch::start(I2cDriver::new(peripherals.i2c0, pins.gpio39, pins.gpio38, &i2c_config)?);
+    let i2c = Arc::new(Mutex::new(I2cDriver::new(peripherals.i2c0, pins.gpio39, pins.gpio38, &i2c_config)?));
+    let mut touch = touch::start(i2c.clone());
+    let mut gauge = battery::gauge(i2c);
 
     // The buttons and the touch screen are sampled on their own thread, so that no press is
     // lost while the main thread refreshes the panel or lays out pages. Events wait in the
@@ -207,8 +212,13 @@ fn main() -> Result<(), sys::EspError> {
             for button in buttons.into_iter().filter(|button| sample(*button)) {
                 tracker.suppress_until_release(button);
             }
+            let mut gauge_read_ms = None;
             loop {
                 let now_ms = boot.elapsed().as_millis() as u64;
+                if gauge_read_ms.is_none_or(|read: u64| now_ms - read >= BATTERY_POLL_MS) {
+                    gauge_read_ms = Some(now_ms);
+                    battery::publish(gauge.read_status(now_ms as u32));
+                }
                 for button in buttons {
                     let Some(event) = tracker.update(button, sample(button), now_ms) else { continue };
                     if matches!(event, InputEvent::Repeat(_)) && REPEAT_WAITING.swap(true, Ordering::Relaxed) {
@@ -343,12 +353,15 @@ fn main() -> Result<(), sys::EspError> {
             power::deep_sleep();
         }
     };
+    app.set_battery(battery::last().percentage);
     let action = app.start(&mut renderer, boot.elapsed().as_millis() as u64);
     apply(action, &mut app, &mut renderer);
 
     let mut last_report = Instant::now();
     loop {
         let mut handled = false;
+        // Shown from the next drawing of a page.
+        app.set_battery(battery::last().percentage);
         while let Ok(event) = events.try_recv() {
             log::info!("{event:?}");
             TOUCH_IGNORED.store(true, Ordering::Relaxed);
@@ -374,9 +387,12 @@ fn main() -> Result<(), sys::EspError> {
                     sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_SPIRAM),
                 )
             };
+            let charge = battery::last();
             log::info!(
-                "alive {}s, free internal RAM {heap} B, free PSRAM {psram} B (largest block {psram_block} B)",
-                boot.elapsed().as_secs()
+                "alive {}s, free internal RAM {heap} B, free PSRAM {psram} B (largest block {psram_block} B), battery {:?}% {:?} mV",
+                boot.elapsed().as_secs(),
+                charge.percentage,
+                charge.millivolts
             );
         }
         // Time without input goes to laying out the open book, one short step at a time.
