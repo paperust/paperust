@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use paperust_fonts::{FontFamily, Style, builtin};
 use paperust_formats::html::HtmlChapterParser;
 use paperust_hyphen::Hyphenator;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, PageElement, RenderConfig, WidthMode};
+use paperust_layout::{
+    BlockStyle, ContentParser, FontMeasure, Page, PageElement, RenderConfig, TextMeasure, WidthMode,
+};
 use paperust_text::Codepoints;
 
 fn testdata(path: &str) -> PathBuf {
@@ -299,4 +301,72 @@ fn anchors_take_the_page_of_their_first_content() {
     assert_eq!(parser.anchor_page(3), Some(pages.len() as u32 - 1), "an id with nothing after it");
     assert_eq!(parser.anchor_page(4), None, "an id that is not in the document");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Lays out an HTML text and returns, for every line, its horizontal offset, its alignment and
+/// its text.
+fn placed_lines(html: &str) -> Vec<(i16, BlockStyle, String)> {
+    let dir = std::env::temp_dir().join(format!("paperust-html-placed-{}-{}", std::process::id(), html.len()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("doc.html"), html).unwrap();
+    let (pages, _) = paginate(&dir.join("doc.html"), 0);
+    std::fs::remove_dir_all(&dir).unwrap();
+    let mut lines = Vec::new();
+    for page in &pages {
+        for PageElement::Line { line, x, .. } in &page.elements {
+            let words: Vec<String> =
+                line.words.iter().map(|word| String::from_utf8_lossy(&word.text).into_owned()).collect();
+            lines.push((*x, line.style, words.join(" ")));
+        }
+    }
+    lines
+}
+
+#[test]
+fn style_attributes_indent_align_and_hide() {
+    let lines = placed_lines(
+        "<body><p style=\"margin-left: 20px; text-align: center\">indented</p>\
+         <div style=\"padding-left: 10px\"><p style=\"margin-left: 5px\">nested</p></div>\
+         <p style=\"margin-left: 100em\">capped</p>\
+         <p style=\"display: none\">hidden</p>\
+         <p style=\"font-weight: bold\">heavy <b style=\"font-weight: normal\">light</b></p>\
+         <h2 style=\"text-align: left\">Heading</h2>\
+         <p>plain</p></body>",
+    );
+    let summary: Vec<(i16, BlockStyle, &str)> =
+        lines.iter().map(|(x, style, text)| (*x, *style, text.as_str())).collect();
+    // A horizontal inset is at most two line heights.
+    let cap = summary[2].0;
+    let line_height = FontMeasure::new(reader_family(), WidthMode::AdvanceSum).line_height();
+    assert_eq!(i32::from(cap), 2 * line_height);
+    assert_eq!(
+        summary,
+        [
+            (20, BlockStyle::Center, "indented"),
+            (15, BlockStyle::Justified, "nested"),
+            (cap, BlockStyle::Justified, "capped"),
+            (0, BlockStyle::Justified, "heavy light"),
+            (0, BlockStyle::Left, "Heading"),
+            (0, BlockStyle::Justified, "plain"),
+        ]
+    );
+    let styled =
+        lines_of("<body><p style=\"font-weight: bold\">heavy <b style=\"font-weight: normal\">light</b></p></body>");
+    assert_eq!(styled, ["*heavy* light"]);
+}
+
+#[test]
+fn vertical_margins_move_the_next_lines_down() {
+    let y_of = |html: &str| {
+        let dir = std::env::temp_dir().join(format!("paperust-html-y-{}-{}", std::process::id(), html.len()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("doc.html"), html).unwrap();
+        let (pages, _) = paginate(&dir.join("doc.html"), 0);
+        std::fs::remove_dir_all(&dir).unwrap();
+        pages[0].elements.iter().map(|PageElement::Line { y, .. }| *y).collect::<Vec<_>>()
+    };
+    let plain = y_of("<body><p>one</p><p>two</p></body>");
+    let spaced = y_of("<body><p style=\"margin-bottom: 30px\">one</p><p style=\"margin-top: 10px\">two</p></body>");
+    assert_eq!(spaced[0], plain[0]);
+    assert_eq!(spaced[1], plain[1] + 40, "the bottom of one and the top of the next add up");
 }

@@ -1,8 +1,8 @@
 //! One HTML or XHTML document laid out into pages: a chapter of an EPUB book, or a whole
 //! `.html` file.
 //!
-//! Port of `ChapterHtmlSlimParser` of the C++ firmware, for documents without style sheets and
-//! without images; CSS and pictures come later. What it keeps from the C++ parser:
+//! Port of `ChapterHtmlSlimParser` of the C++ firmware, without images, which come later. What
+//! it keeps from the C++ parser:
 //!
 //! - `p`, `div`, `li`, `blockquote`, `pre`, `br` and a few more start a new block; the block is
 //!   laid out when the next one starts, so text after `</p>` joins the paragraph before it;
@@ -12,7 +12,11 @@
 //! - `head`, tables, hidden elements, page-break markers and hidden anchors are left out; a
 //!   table becomes `[Table omitted]`, an image `[Image]` or `[Image: alt text]`;
 //! - `pre` keeps line breaks and spaces;
-//! - the five XML entities, numeric references and the HTML entities of `htmlEntities.cpp`.
+//! - the five XML entities, numeric references and the HTML entities of `htmlEntities.cpp`;
+//! - CSS from the book's style sheets and `style` attributes ([`super::css`]): alignment, bold
+//!   and italic, direction, `display: none`, and margins and paddings, which indent blocks and
+//!   space them vertically. Horizontal insets add up through nested blocks, at most two line
+//!   heights per block; vertical ones are at most four line heights.
 //!
 //! Where it differs on purpose:
 //!
@@ -26,6 +30,7 @@
 use std::cell::Cell;
 use std::io::BufReader;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use paperust_fonts::Style;
 use paperust_hyphen::Hyphenator;
@@ -37,6 +42,7 @@ use paperust_text::normalize_nfc;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 
+use super::css::{CssStyle, Emphasis, StyleSheet, TextAlign};
 use super::{Html5Normalizer, lookup_entity};
 use crate::source::{EventLimit, Utf8Source, open_book_source, skip_text};
 
@@ -56,6 +62,12 @@ const MAX_ID_BYTES: usize = 256;
 /// Most ids waiting at once for their first content, as in the C++ parser; beyond, the waiting
 /// ids take the page where they were seen.
 const MAX_PENDING_ANCHORS: usize = 32;
+/// Longest `class` and `style` attribute looked at.
+const MAX_CLASS_BYTES: usize = 1024;
+const MAX_STYLE_BYTES: usize = 4096;
+/// Largest horizontal inset of one block, and largest vertical one, in line heights.
+const MAX_HORIZONTAL_INSET_EM: f32 = 2.0;
+const MAX_VERTICAL_INSET_EM: f32 = 4.0;
 /// Most spaces of `pre` text kept in front of a word; more than a line's worth only makes a
 /// longer run of no-break spaces.
 const MAX_PRE_SPACES: usize = MAX_WORD_BYTES / 2;
@@ -142,6 +154,8 @@ struct Attributes {
     page_break: bool,
     aria_hidden: bool,
     id: Vec<u8>,
+    class: String,
+    style: String,
 }
 
 fn read_attributes(element: &BytesStart) -> Attributes {
@@ -157,6 +171,8 @@ fn read_attributes(element: &BytesStart) -> Attributes {
             b"epub:type" if value == b"pagebreak" => found.page_break = true,
             b"aria-hidden" if value == b"true" => found.aria_hidden = true,
             b"id" if value.len() <= MAX_ID_BYTES => found.id = value.to_vec(),
+            b"class" => found.class = String::from_utf8_lossy(&value[..value.len().min(MAX_CLASS_BYTES)]).into_owned(),
+            b"style" => found.style = String::from_utf8_lossy(&attribute_text(value, MAX_STYLE_BYTES)).into_owned(),
             _ => {}
         }
     }
@@ -174,6 +190,124 @@ enum Title {
     },
     /// The heading starts a section of the list; more title words may follow.
     Placed(usize),
+}
+
+/// Alignment and insets of a block, in pixels: `BlockStyle` of the C++ firmware.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BoxStyle {
+    alignment: BlockStyle,
+    /// The alignment is the element's own, not inherited.
+    alignment_defined: bool,
+    margin_top: i16,
+    margin_bottom: i16,
+    margin_left: i16,
+    margin_right: i16,
+    padding_top: i16,
+    padding_bottom: i16,
+    padding_left: i16,
+    padding_right: i16,
+}
+
+impl Default for BoxStyle {
+    fn default() -> Self {
+        Self {
+            alignment: BlockStyle::Justified,
+            alignment_defined: false,
+            margin_top: 0,
+            margin_bottom: 0,
+            margin_left: 0,
+            margin_right: 0,
+            padding_top: 0,
+            padding_bottom: 0,
+            padding_left: 0,
+            padding_right: 0,
+        }
+    }
+}
+
+impl BoxStyle {
+    /// The block style of an element's CSS. Without `text-align` the block takes the reader's
+    /// paragraph alignment, which the block around it may override.
+    fn from_css(css: &CssStyle, em_size: f32, paragraph_alignment: BlockStyle, viewport_width: f32) -> Self {
+        let horizontal = (em_size * MAX_HORIZONTAL_INSET_EM) as i16;
+        let vertical = (em_size * MAX_VERTICAL_INSET_EM) as i16;
+        let px = |length: Option<super::css::CssLength>, limit: i16| {
+            length.map_or(0, |length| length.to_pixels_i16(em_size, viewport_width)).clamp(0, limit.max(0))
+        };
+        Self {
+            alignment: match css.text_align {
+                Some(TextAlign::Left) => BlockStyle::Left,
+                Some(TextAlign::Right) => BlockStyle::Right,
+                Some(TextAlign::Center) => BlockStyle::Center,
+                Some(TextAlign::Justify) => BlockStyle::Justified,
+                None => paragraph_alignment,
+            },
+            alignment_defined: css.text_align.is_some(),
+            margin_top: px(css.margin_top, vertical),
+            margin_bottom: px(css.margin_bottom, vertical),
+            margin_left: px(css.margin_left, horizontal),
+            margin_right: px(css.margin_right, horizontal),
+            padding_top: px(css.padding_top, vertical),
+            padding_bottom: px(css.padding_bottom, vertical),
+            padding_left: px(css.padding_left, horizontal),
+            padding_right: px(css.padding_right, horizontal),
+        }
+    }
+
+    fn left_inset(&self) -> i32 {
+        i32::from(self.margin_left) + i32::from(self.padding_left)
+    }
+
+    fn horizontal_inset(&self) -> i32 {
+        self.left_inset() + i32::from(self.margin_right) + i32::from(self.padding_right)
+    }
+
+    fn top_inset(&self) -> i32 {
+        i32::from(self.margin_top) + i32::from(self.padding_top)
+    }
+
+    fn bottom_inset(&self) -> i32 {
+        i32::from(self.margin_bottom) + i32::from(self.padding_bottom)
+    }
+
+    fn without_bottom(self) -> Self {
+        Self { margin_bottom: 0, padding_bottom: 0, ..self }
+    }
+
+    fn without_vertical(self) -> Self {
+        Self { margin_top: 0, padding_top: 0, margin_bottom: 0, padding_bottom: 0, ..self }
+    }
+
+    /// Adds the bottom space of a block that ends to this block's.
+    fn add_bottom(self, source: &Self) -> Self {
+        Self {
+            margin_bottom: self.margin_bottom.max(source.margin_bottom),
+            padding_bottom: self.padding_bottom.saturating_add(source.padding_bottom),
+            ..self
+        }
+    }
+
+    /// A child block inside this one. `horizontal`: insets add up and an undefined alignment is
+    /// inherited; otherwise the vertical margins collapse and paddings add up.
+    fn combined(&self, child: &Self, horizontal: bool) -> Self {
+        let mut result = *child;
+        if horizontal {
+            result.margin_left = child.margin_left.saturating_add(self.margin_left);
+            result.margin_right = child.margin_right.saturating_add(self.margin_right);
+            result.padding_left = child.padding_left.saturating_add(self.padding_left);
+            result.padding_right = child.padding_right.saturating_add(self.padding_right);
+            if !child.alignment_defined && self.alignment_defined {
+                result.alignment = self.alignment;
+                result.alignment_defined = true;
+            }
+        } else {
+            result.margin_top = child.margin_top.max(self.margin_top);
+            result.margin_bottom = child.margin_bottom.max(self.margin_bottom);
+            result.padding_top = child.padding_top.saturating_add(self.padding_top);
+            result.padding_bottom = child.padding_bottom.saturating_add(self.padding_bottom);
+        }
+        result
+    }
 }
 
 /// An id that waits for the page of its first content.
@@ -225,10 +359,16 @@ pub struct HtmlChapterParser {
     italic_at: [bool; MAX_DEPTH + 2],
     /// Spaces of `pre` text waiting to be put in front of the next word.
     pre_spaces: usize,
-    /// Alignment of the open blocks with the depth of their element; the first entry is the
+    /// Styles of the open blocks with the depth of their element; the first entry is the
     /// document's. Entries end with their depth, whatever the closing tag says, so mismatched
     /// tags cannot make the list grow.
-    alignments: Vec<(i32, BlockStyle)>,
+    box_stack: Vec<(i32, BoxStyle)>,
+    /// Style of the block being collected, and of the block waiting for the next batch.
+    current_box: BoxStyle,
+    pending_box: BoxStyle,
+    /// Horizontal position of the lines being laid out.
+    line_x: i16,
+    style_sheet: Option<Arc<StyleSheet>>,
     /// Open lists: their depth, whether they are numbered, and the last number.
     lists: Vec<(i32, bool, u32)>,
     /// Depth of the heading being read.
@@ -266,8 +406,9 @@ pub struct HtmlChapterParser {
 impl HtmlChapterParser {
     /// A parser for the document at `path`, or the file `entry` of the zip archive at `path`.
     pub fn new(path: impl Into<PathBuf>, entry: Option<String>, config: RenderConfig, hyphenator: Hyphenator) -> Self {
-        let mut alignments = Vec::with_capacity(8);
-        alignments.push((-1, config.paragraph_alignment));
+        let root = BoxStyle { alignment: config.paragraph_alignment, alignment_defined: true, ..BoxStyle::default() };
+        let mut box_stack = Vec::with_capacity(8);
+        box_stack.push((-1, root));
         Self {
             path: path.into(),
             entry,
@@ -286,7 +427,11 @@ impl HtmlChapterParser {
             bold_at: [false; MAX_DEPTH + 2],
             italic_at: [false; MAX_DEPTH + 2],
             pre_spaces: 0,
-            alignments,
+            box_stack,
+            current_box: BoxStyle::default(),
+            pending_box: BoxStyle::default(),
+            line_x: 0,
+            style_sheet: None,
             lists: Vec::new(),
             header_depth: NO_DEPTH,
             title: Title::None,
@@ -310,6 +455,12 @@ impl HtmlChapterParser {
             anchor_pages: Vec::new(),
             pending_anchors: Vec::new(),
         }
+    }
+
+    /// Styles the document with the rules of a style sheet; `style` attributes apply in any case.
+    pub fn with_style_sheet(mut self, sheet: Option<Arc<StyleSheet>>) -> Self {
+        self.style_sheet = sheet;
+        self
     }
 
     /// Asks for the pages of these element ids, as [`Self::anchor_page`] gives them. An id
@@ -461,6 +612,7 @@ impl HtmlChapterParser {
             }
             if batch.stop_requested {
                 self.pending_block = Some(style);
+                self.pending_box = BoxStyle::default();
                 return;
             }
             self.drop_unplaced_title();
@@ -476,9 +628,35 @@ impl HtmlChapterParser {
         }
     }
 
+    /// Gives the block just started its style, or the block that waits for the next batch.
+    fn apply_box(&mut self, accumulated: BoxStyle, collapse_vertical: bool) {
+        let mut style = accumulated.without_bottom();
+        if collapse_vertical {
+            style = self.current_box.combined(&style, false);
+        }
+        if self.pending_block.is_some() {
+            self.pending_box = style;
+        } else {
+            self.current_box = style;
+        }
+    }
+
+    /// After a line break inside a block (`br`, a new line of `pre`), the next line keeps the
+    /// block's indent; its vertical space was spent.
+    fn continue_insets(&mut self) {
+        let Some((_, open)) = self.box_stack.last() else { return };
+        let style = open.without_vertical();
+        if self.pending_block.is_some() {
+            self.pending_box = style;
+        } else {
+            self.current_box = style;
+        }
+    }
+
     /// Creates the block that the page limit kept from starting.
     fn start_pending_block(&mut self) {
         let Some(style) = self.pending_block.take() else { return };
+        self.current_box = self.pending_box;
         self.block = Some(self.new_block(style));
         self.long_paragraph_mark = MAX_WORDS_PER_BLOCK;
         if let Title::Waiting { pending, .. } = &mut self.title {
@@ -522,7 +700,7 @@ impl HtmlChapterParser {
             within_limit = max_pages == 0 || *batch_pages < max_pages;
         }
         self.bind_anchors_in_line(&line);
-        self.page.elements.push(PageElement::Line { line, x: 0, y: self.next_y as i16 });
+        self.page.elements.push(PageElement::Line { line, x: self.line_x, y: self.next_y as i16 });
         self.next_y += line_height;
         if let Title::Waiting { pending: false, .. } = self.title {
             let Title::Waiting { mut section, .. } = std::mem::replace(&mut self.title, Title::None) else {
@@ -548,12 +726,16 @@ impl HtmlChapterParser {
         }
         let line_height = self.line_height(batch);
         let spacing = if self.skip_paragraph_spacing { 0 } else { self.config.paragraph_spacing(line_height) };
+        // The space above the block, once.
+        self.next_y += self.current_box.top_inset();
+        self.current_box.margin_top = 0;
+        self.current_box.padding_top = 0;
+        let viewport_width = i32::from(self.config.viewport_width);
+        let inset = self.current_box.horizontal_inset();
+        let width = if inset < viewport_width { viewport_width - inset } else { viewport_width };
+        self.line_x = self.current_box.left_inset() as i16;
         let hyphenator = self.hyphenator;
-        let context = LayoutContext {
-            measure: batch.measure,
-            hyphenator: &hyphenator,
-            viewport_width: self.config.viewport_width,
-        };
+        let context = LayoutContext { measure: batch.measure, hyphenator: &hyphenator, viewport_width: width as u16 };
         let within_limit = Cell::new(true);
         let (max_pages, mut pages_created) = (batch.max_pages, batch.pages_created);
         let on_page = &mut *batch.on_page;
@@ -570,6 +752,12 @@ impl HtmlChapterParser {
         );
         batch.pages_created = pages_created;
 
+        let block_done = ends_paragraph && (within_limit.get() || block.is_empty());
+        if block_done {
+            // The space below the block; the next block starts without insets.
+            self.next_y += self.current_box.bottom_inset();
+            self.current_box = BoxStyle::default();
+        }
         if !within_limit.get() {
             batch.stop_requested = true;
             self.pending_ends_paragraph = ends_paragraph;
@@ -647,18 +835,58 @@ impl HtmlChapterParser {
             return;
         }
 
-        if attributes.dir.eq_ignore_ascii_case(b"rtl") || attributes.dir.eq_ignore_ascii_case(b"ltr") {
-            self.pending_rtl = attributes.dir.eq_ignore_ascii_case(b"rtl");
+        // The tag's rule and its classes' rules, then the `style` attribute, then `dir`.
+        let tag = String::from_utf8_lossy(name);
+        let mut css =
+            self.style_sheet.as_ref().map(|sheet| sheet.style_of(&tag, &attributes.class)).unwrap_or_default();
+        if !attributes.style.is_empty() {
+            css.apply_over(&CssStyle::parse_inline(&attributes.style));
+        }
+        if attributes.dir.eq_ignore_ascii_case(b"rtl") {
+            css.rtl = Some(true);
+        } else if attributes.dir.eq_ignore_ascii_case(b"ltr") {
+            css.rtl = Some(false);
+        }
+        if css.display_none == Some(true) {
+            self.skip_until_depth = depth;
+            self.depth += 1;
+            return;
+        }
+
+        // Emphasis: the parent's, then the tag's, then what the CSS says.
+        let is_header = HEADER_TAGS.contains(&name);
+        let (parent_bold, parent_italic) = (self.bold_at[Self::slot(depth)], self.italic_at[Self::slot(depth)]);
+        let resolve = |tag_default: bool, parent: bool, css: Option<Emphasis>| match css {
+            Some(Emphasis::On) => true,
+            Some(Emphasis::Off) => false,
+            Some(Emphasis::Inherit) => parent,
+            None => parent || tag_default,
+        };
+        self.bold_at[Self::slot(depth + 1)] = resolve(BOLD_TAGS.contains(&name) || is_header, parent_bold, css.bold);
+        self.italic_at[Self::slot(depth + 1)] = resolve(ITALIC_TAGS.contains(&name), parent_italic, css.italic);
+
+        if let Some(rtl) = css.rtl {
+            self.pending_rtl = rtl;
             self.rtl_until_depth = self.rtl_until_depth.min(depth);
         }
 
-        let is_header = HEADER_TAGS.contains(&name);
-        self.bold_at[Self::slot(depth + 1)] |= BOLD_TAGS.contains(&name) || is_header;
-        self.italic_at[Self::slot(depth + 1)] |= ITALIC_TAGS.contains(&name);
+        // An empty block before this one collapses its vertical margins with this one's.
+        let collapse_vertical = self.word.is_empty() && self.block.as_ref().is_some_and(ParsedText::is_empty);
+        let em_size = batch.measure.line_height() as f32;
+        let viewport_width = f32::from(self.config.viewport_width);
+        let own_box = BoxStyle::from_css(&css, em_size, self.config.paragraph_alignment, viewport_width);
+        let parent_box = self.box_stack.last().map_or_else(BoxStyle::default, |(_, style)| *style);
 
         if is_header {
-            self.alignments.push((depth, BlockStyle::Center));
-            self.start_new_block(BlockStyle::Center, batch);
+            let mut header_box = own_box;
+            header_box.alignment_defined = true;
+            if css.text_align.is_none() {
+                header_box.alignment = BlockStyle::Center;
+            }
+            let accumulated = parent_box.combined(&header_box, true);
+            self.box_stack.push((depth, accumulated));
+            self.start_new_block(accumulated.alignment, batch);
+            self.apply_box(accumulated, collapse_vertical);
             if self.header_sections && self.header_depth == NO_DEPTH {
                 self.header_depth = depth;
                 if let Title::Waiting { section, .. } = std::mem::replace(&mut self.title, Title::None)
@@ -679,16 +907,22 @@ impl HtmlChapterParser {
                 self.skip_paragraph_spacing = true;
             }
             self.start_new_block(style, batch);
+            if had_content {
+                self.continue_insets();
+            }
         } else if name == b"pre" {
             self.preformatted_until_depth = self.preformatted_until_depth.min(depth);
             self.pre_spaces = 0;
-            self.alignments.push((depth, BlockStyle::Left));
+            let pre_box = BoxStyle { alignment: BlockStyle::Left, alignment_defined: true, ..own_box };
+            let accumulated = parent_box.combined(&pre_box, true);
+            self.box_stack.push((depth, accumulated));
             self.start_new_block(BlockStyle::Left, batch);
+            self.apply_box(accumulated, collapse_vertical);
         } else if BLOCK_TAGS.contains(&name) {
-            // Without style sheets every block takes the alignment of the block around it.
-            let alignment = self.alignments.last().map_or(self.config.paragraph_alignment, |(_, style)| *style);
-            self.alignments.push((depth, alignment));
-            self.start_new_block(alignment, batch);
+            let accumulated = parent_box.combined(&own_box, true);
+            self.box_stack.push((depth, accumulated));
+            self.start_new_block(accumulated.alignment, batch);
+            self.apply_box(accumulated, collapse_vertical);
             if name == b"li"
                 && let Some((_, ordered, counter)) = self.lists.last_mut()
             {
@@ -738,8 +972,11 @@ impl HtmlChapterParser {
             self.rtl_until_depth = NO_DEPTH;
             self.pending_rtl = false;
         }
-        while self.alignments.len() > 1 && self.alignments.last().is_some_and(|(depth, _)| *depth >= self.depth) {
-            self.alignments.pop();
+        while self.box_stack.len() > 1 && self.box_stack.last().is_some_and(|(depth, _)| *depth >= self.depth) {
+            if let Some((_, ended)) = self.box_stack.pop() {
+                // The space below a block that ends comes after the text collected so far.
+                self.current_box = self.current_box.add_bottom(&ended);
+            }
         }
         while self.lists.last().is_some_and(|(depth, ..)| *depth >= self.depth) {
             self.lists.pop();
@@ -773,6 +1010,9 @@ impl HtmlChapterParser {
                             self.skip_paragraph_spacing = true;
                         }
                         self.start_new_block(BlockStyle::Left, batch);
+                        if had_content {
+                            self.continue_insets();
+                        }
                         index += 1;
                         if batch.stop_requested {
                             self.pending_text = text[index..].to_vec();

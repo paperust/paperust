@@ -2,6 +2,7 @@
 //! real-world HTML into something an XML parser accepts, and the layout of a document.
 
 mod chapter;
+pub mod css;
 mod entities;
 mod entity_table;
 mod normalizer;

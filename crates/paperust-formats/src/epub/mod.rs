@@ -4,12 +4,15 @@
 //! C++ firmware does; pages are numbered through the book. The table of contents gives the
 //! chapters: an entry that points at a document starts on that document's first page, an entry
 //! with a fragment on the page of the element with that id. The language of the book selects
-//! the hyphenation patterns. Style sheets and images are not used yet.
+//! the hyphenation patterns. The style sheets of the manifest style every document; as in the
+//! C++ firmware, a book with a style sheet that is missing or larger than 64 KiB is read without
+//! any. Images are not shown yet.
 
 mod package;
 mod toc;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use paperust_hyphen::Hyphenator;
 use paperust_layout::{ContentParser, MAX_SECTIONS, Page, RenderConfig, Section, TextMeasure};
@@ -18,6 +21,7 @@ pub use package::{EpubPackage, read_package};
 pub use toc::{TocEntry, read_toc};
 
 use crate::html::HtmlChapterParser;
+use crate::html::css::{MAX_STYLE_SHEET_BYTES, StyleSheet};
 use crate::zip::ZipArchive;
 
 /// What the parser knows once the package is read.
@@ -29,6 +33,19 @@ struct Book {
     /// Uncompressed size of each document of the spine.
     sizes: Vec<u64>,
     hyphenator: Hyphenator,
+    style_sheet: Option<Arc<StyleSheet>>,
+}
+
+/// The rules of all style sheets of the book, or none if one of them cannot be used.
+fn load_style_sheets(archive: &ZipArchive, package: &EpubPackage) -> Option<Arc<StyleSheet>> {
+    let mut sheet = StyleSheet::default();
+    for path in &package.style_sheets {
+        let css = package::read_entry(archive, path, MAX_STYLE_SHEET_BYTES as u64).ok()?;
+        if !sheet.add(&css) {
+            return None;
+        }
+    }
+    (!sheet.is_empty()).then(|| Arc::new(sheet))
 }
 
 /// Resumable parser of an EPUB book.
@@ -92,9 +109,10 @@ impl EpubParser {
         let entries = found.iter().map(|entry| entry.map(|entry| entry.name.clone())).collect();
         let sizes = found.iter().map(|entry| entry.map_or(0, |entry| entry.uncompressed_size)).collect();
         let hyphenator = Hyphenator::for_language(&package.language);
+        let style_sheet = load_style_sheets(&archive, &package);
         self.chapter_starts = vec![None; package.spine.len()];
         self.entry_pages = vec![None; toc.len()];
-        self.book = Some(Book { package, toc, entries, sizes, hyphenator });
+        self.book = Some(Book { package, toc, entries, sizes, hyphenator, style_sheet });
         Ok(())
     }
 
@@ -116,7 +134,9 @@ impl EpubParser {
             let ids =
                 self.chapter_anchor_entries.iter().filter_map(|&entry| book.toc[entry].fragment.clone()).collect();
             self.chapter = Some(
-                HtmlChapterParser::new(&self.path, Some(entry), self.config.clone(), book.hyphenator).with_anchors(ids),
+                HtmlChapterParser::new(&self.path, Some(entry), self.config.clone(), book.hyphenator)
+                    .with_style_sheet(book.style_sheet.clone())
+                    .with_anchors(ids),
             );
             return true;
         }
