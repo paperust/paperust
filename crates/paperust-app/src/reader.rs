@@ -5,11 +5,14 @@
 //! the page where the reader left it. A partly laid out book is continued by parsing it again
 //! from the start and dropping the pages that are already stored.
 
+use std::fs::File;
+use std::io::BufReader;
 use std::path::Path;
 
 use paperust_fonts::{FontFamily, Style, builtin};
 use paperust_formats::BookSource;
 use paperust_gfx::Renderer;
+use paperust_image::BmpReader;
 use paperust_layout::{ContentParser, FontMeasure, PageElement, PageStore, RenderConfig, Section, WidthMode};
 use paperust_platform::Color;
 
@@ -69,7 +72,7 @@ impl Reader {
             paragraph_alignment: settings.alignment(),
             hyphenation: settings.hyphenation(),
             plain_text_hyphenation: settings.hyphenation(),
-            show_images: false,
+            show_images: true,
             viewport_width: (renderer.screen_width() - 2 * MARGIN_SIDE) as u16,
             viewport_height: (renderer.screen_height() - MARGIN_TOP - MARGIN_BOTTOM) as u16,
         };
@@ -82,6 +85,8 @@ impl Reader {
         let (store, complete, sections) = match cached {
             Some((store, complete)) if !store.is_empty() => (store, complete, files.sections()),
             _ => {
+                // Pictures converted for another file or other settings must not be reused.
+                let _ = std::fs::remove_dir_all(files.dir().join("images"));
                 let store = PageStore::create(&files.pages_path()).map_err(cache_error)?;
                 files.write_cache_state(false).map_err(cache_error)?;
                 (store, false, Vec::new())
@@ -314,17 +319,36 @@ impl Reader {
     pub fn draw(&mut self, renderer: &mut Renderer) -> Result<(), String> {
         let page = self.store.load(self.current).map_err(|error| format!("cache: {error}"))?;
         renderer.clear_screen(Color::White);
-        for PageElement::Line { line, x, y } in &page.elements {
-            for word in &line.words {
-                let word_x = MARGIN_SIDE + i32::from(*x) + i32::from(word.x);
-                renderer.draw_text(
-                    self.config.font_id,
-                    word_x,
-                    MARGIN_TOP + i32::from(*y),
-                    &word.text,
-                    true,
-                    word.style,
-                );
+        for element in &page.elements {
+            match element {
+                PageElement::Line { line, x, y } => {
+                    for word in &line.words {
+                        let word_x = MARGIN_SIDE + i32::from(*x) + i32::from(word.x);
+                        renderer.draw_text(
+                            self.config.font_id,
+                            word_x,
+                            MARGIN_TOP + i32::from(*y),
+                            &word.text,
+                            true,
+                            word.style,
+                        );
+                    }
+                }
+                PageElement::Image { path, x, y, width, height } => {
+                    let (x, y) = (MARGIN_SIDE + i32::from(*x), MARGIN_TOP + i32::from(*y));
+                    let (width, height) = (i32::from(*width), i32::from(*height));
+                    let bitmap = File::open(path).ok().and_then(|file| BmpReader::new(BufReader::new(file), true).ok());
+                    match bitmap {
+                        Some(mut bitmap) => renderer.draw_bitmap(&mut bitmap, x, y, width, height),
+                        None => {
+                            // The picture's file is gone (a cleaned card): a placeholder keeps its place.
+                            let text = "[Image]";
+                            let text_width = renderer.text_width(self.config.font_id, text, Style::Regular);
+                            let text_x = (x + (width - text_width) / 2).max(x);
+                            renderer.draw_text(self.config.font_id, text_x, y + height / 2, text, true, Style::Regular);
+                        }
+                    }
+                }
             }
         }
 

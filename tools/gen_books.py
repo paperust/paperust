@@ -104,6 +104,83 @@ def write_epub(path):
             archive.writestr(info, content)
 
 
+def png_gray(width, height):
+    """A deterministic 8-bit gray PNG: diagonal bands, so scaling and dithering show."""
+    import zlib
+
+    rows = b"".join(
+        b"\0" + bytes(((x + 2 * y) // 7 * 37) & 0xFF for x in range(width)) for y in range(height)
+    )
+
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b"")
+
+
+def write_images_epub(path):
+    """An EPUB with pictures of every kind the chapter parser places, skips or replaces."""
+    images = Path(__file__).resolve().parents[1] / "testdata" / "images"
+    pictures = {
+        "OEBPS/images/photo.jpg": (images / "jpeg444.jpg").read_bytes(),  # 200 x 150
+        "OEBPS/images/palette.png": (images / "png_palette.png").read_bytes(),  # 180 x 120
+        "OEBPS/images/broken.png": (images / "png_truncated.png").read_bytes(),
+        "OEBPS/images/rule.png": png_gray(300, 4),  # too thin to show
+        "OEBPS/images/tall.png": png_gray(600, 1000),  # scaled to the page height
+        "OEBPS/images/medium.png": png_gray(300, 500),  # taller than half a page
+        "OEBPS/images/wide.png": png_gray(1200, 300),  # scaled to the page width
+        "OEBPS/images/anim.gif": b"GIF89a",
+    }
+    text = [p for p in paragraphs(CHAPTERS[0])]
+    one = (
+        "<h1>Pictures</h1>\n"
+        f"<p>{esc(text[0])}</p>\n<p>{esc(text[1])}</p>\n"
+        '<p>Before the photo <img src="images/photo.jpg" alt="A photo"/> after the photo.</p>\n'
+        f"<p>{esc(text[2])}</p>\n"
+        '<div><img src="../OEBPS/images/rule.png" id="rule"/></div>\n'
+        f"<p>{esc(text[3])}</p>\n"
+        '<img src="images/tall.png"/>\n'
+        f"<p>{esc(text[4])}</p>\n"
+        '<p><img src="images/missing.jpg" alt="Lost &amp; found"/></p>\n'
+        '<p><img src="images/anim.gif" alt="skipped"/><img src="data:image/png;base64,iVBORw0KGgo="/></p>\n'
+        '<p><img src="images/broken.png"/></p>\n'
+        + "".join(f"<p>{esc(p)}</p>\n" for p in text[5:16])
+        + '<p><img src="images/wide.png"/></p>\n'
+        + "".join(f"<p>{esc(p)}</p>\n" for p in text[16:30])
+        + '<img src="images/palette.png" id="pic"/>\n'
+        + "".join(f"<p>{esc(p)}</p>\n" for p in text[30:34])
+    )
+    two = (
+        "<h1>More pictures</h1>\n"
+        + "".join(f"<p>{esc(p)}</p>\n" for p in text[:6])
+        + '<p><img src="images/medium.png"/></p>\n'
+        + "".join(f"<p>{esc(p)}</p>\n" for p in text[6:9])
+        + '<p><img src="images/photo.jpg"/><img src="images/palette.png"/><img src="images/wide.png"/></p>\n'
+        + f"<p>{esc(text[9])}</p>\n"
+    )
+    ncx = (
+        '<?xml version="1.0" encoding="utf-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">'
+        "<navMap>"
+        '<navPoint id="a" playOrder="1"><navLabel><text>Pictures</text></navLabel><content src="one.xhtml"/></navPoint>'
+        '<navPoint id="b" playOrder="2"><navLabel><text>Palette</text></navLabel><content src="one.xhtml#pic"/></navPoint>'
+        '<navPoint id="c" playOrder="3"><navLabel><text>Rule</text></navLabel><content src="one.xhtml#rule"/></navPoint>'
+        '<navPoint id="d" playOrder="4"><navLabel><text>More</text></navLabel><content src="two.xhtml"/></navPoint>'
+        "</navMap></ncx>"
+    )
+    data = epub_bytes([("one.xhtml", xhtml_page(one)), ("two.xhtml", xhtml_page(two))], ncx=ncx)
+    # Add the pictures to the archive, stored as a book would have them.
+    buffer = io.BytesIO(data)
+    with zipfile.ZipFile(buffer, "a") as archive:
+        for name, content in pictures.items():
+            info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_STORED if name.endswith(".jpg") else zipfile.ZIP_DEFLATED
+            info.external_attr = 0o644 << 16
+            archive.writestr(info, content)
+    path.write_bytes(buffer.getvalue())
+
+
 def write_fb2(path):
     sections = "".join(
         f"<section><title><p>{esc(c[0])}</p></title>" + "".join(f"<p>{esc(p)}</p>" for p in paragraphs(c)) + "</section>\n"
@@ -426,6 +503,7 @@ def main():
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parents[1] / "testdata" / "books"
     out.mkdir(parents=True, exist_ok=True)
     write_epub(out / "reference.epub")
+    write_images_epub(out / "images.epub")
     write_fb2(out / "reference.fb2")
     write_html(out / "reference.html")
     write_markdown(out / "reference.md")

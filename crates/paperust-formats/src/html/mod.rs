@@ -5,6 +5,7 @@ mod chapter;
 pub mod css;
 mod entities;
 mod entity_table;
+mod images;
 mod normalizer;
 
 pub use chapter::HtmlChapterParser;

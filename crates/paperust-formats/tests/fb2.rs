@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use paperust_fonts::{FontFamily, Style, builtin};
 use paperust_formats::Fb2Parser;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, PageElement, RenderConfig, WidthMode};
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, RenderConfig, WidthMode};
 use paperust_text::Codepoints;
 
 fn testdata(path: &str) -> PathBuf {
@@ -60,7 +60,7 @@ fn dump(pages: &[Page]) -> String {
     let mut out = String::new();
     for page in pages {
         out.push_str("--- page ---\n");
-        for PageElement::Line { line, .. } in &page.elements {
+        for (line, ..) in page.lines() {
             for word in &line.words {
                 for cp in Codepoints::new(&word.text) {
                     let shown = if family.glyph(cp, Style::Regular).is_some() { char::from_u32(cp) } else { None };
@@ -174,8 +174,8 @@ fn write_book(name: &str, body: &str, tail: &str) -> PathBuf {
 fn words(pages: &[Page]) -> Vec<String> {
     pages
         .iter()
-        .flat_map(|page| &page.elements)
-        .flat_map(|PageElement::Line { line, .. }| &line.words)
+        .flat_map(|page| page.lines())
+        .flat_map(|(line, ..)| &line.words)
         .map(|word| String::from_utf8_lossy(&word.text).into_owned())
         .collect()
 }

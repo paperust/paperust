@@ -12,8 +12,9 @@ use paperust_formats::BookSource;
 use paperust_layout::{RenderConfig, Section};
 
 /// Bumped when the layout or the cached files change in a way that makes old caches wrong or
-/// incomplete. Version 2 added the chapter starts (`sections.txt`), version 3 their titles.
-const CACHE_VERSION: u32 = 3;
+/// incomplete. Version 2 added the chapter starts (`sections.txt`), version 3 their titles,
+/// version 4 the pictures of EPUB books.
+const CACHE_VERSION: u32 = 4;
 
 /// Stable 64-bit FNV-1a hash.
 pub fn fnv1a64(bytes: &[u8]) -> u64 {

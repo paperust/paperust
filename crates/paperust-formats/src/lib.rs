@@ -144,11 +144,18 @@ fn html_book(source: &BookSource, config: RenderConfig) -> html::HtmlChapterPars
     html::HtmlChapterParser::new(&source.path, source.entry.clone(), config, Hyphenator::new()).with_header_sections()
 }
 
+fn epub_book(path: PathBuf, config: RenderConfig, work_dir: &Path) -> epub::EpubParser {
+    let show_images = config.show_images;
+    let parser = epub::EpubParser::new(path, config);
+    if show_images { parser.with_images(work_dir.join("images")) } else { parser }
+}
+
 /// Creates the parser for a book.
 ///
 /// FB2 and HTML are read straight from an archive; an EPUB book is an archive. Text and Markdown parsers need to seek, so
 /// their archive entries are first unpacked into `work_dir`, the book's working folder on the
-/// card.
+/// card. With `show_images` in the configuration, the pictures of an EPUB book are converted
+/// into its `images` folder.
 pub fn open(source: &BookSource, config: RenderConfig, work_dir: &Path) -> io::Result<Box<dyn ContentParser>> {
     let format =
         source.format().ok_or_else(|| io::Error::new(io::ErrorKind::Unsupported, "unsupported book format"))?;
@@ -158,7 +165,7 @@ pub fn open(source: &BookSource, config: RenderConfig, work_dir: &Path) -> io::R
             Format::Markdown => Box::new(MarkdownParser::new(&source.path, config)),
             Format::Fb2 => Box::new(Fb2Parser::new(&source.path, config)),
             Format::Html => Box::new(html_book(source, config)),
-            Format::Epub => Box::new(epub::EpubParser::new(&source.path, config)),
+            Format::Epub => Box::new(epub_book(source.path.clone(), config, work_dir)),
         });
     };
     Ok(match format {
@@ -168,7 +175,7 @@ pub fn open(source: &BookSource, config: RenderConfig, work_dir: &Path) -> io::R
             // An EPUB book is an archive itself; one inside another archive is unpacked first.
             let unpacked = work_dir.join("content.epub");
             extract(source, entry, &unpacked)?;
-            Box::new(epub::EpubParser::new(unpacked, config))
+            Box::new(epub_book(unpacked, config, work_dir))
         }
         Format::Text => {
             let unpacked = work_dir.join("content.txt");

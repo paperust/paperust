@@ -404,6 +404,7 @@ dependencies = [
  "paperust-fonts",
  "paperust-formats",
  "paperust-gfx",
+ "paperust-image",
  "paperust-layout",
  "paperust-platform",
 ]
@@ -430,6 +431,7 @@ dependencies = [
  "miniz_oxide 0.9.1",
  "paperust-fonts",
  "paperust-hyphen",
+ "paperust-image",
  "paperust-layout",
  "paperust-text",
  "quick-xml",
