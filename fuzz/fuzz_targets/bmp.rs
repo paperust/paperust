@@ -18,7 +18,7 @@ fuzz_target!(|data: &[u8]| {
         let _ = bitmap.read_row(&mut packed, &mut raw, row);
     }
     for (max_width, max_height, one_bit) in [(0, 0, false), (37, 23, true)] {
-        let config = ConvertConfig { max_width, max_height, one_bit };
+        let config = ConvertConfig { max_width, max_height, one_bit, progressive_jpeg: true };
         let _ = convert_bmp(Cursor::new(data), &mut std::io::sink(), &config, &mut || false);
     }
     let mut renderer = Renderer::new(Framebuffer::new(800, 480));
