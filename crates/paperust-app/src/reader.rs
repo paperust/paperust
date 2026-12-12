@@ -10,12 +10,11 @@ use std::path::Path;
 use paperust_fonts::{FontFamily, Style, builtin};
 use paperust_formats::BookSource;
 use paperust_gfx::Renderer;
-use paperust_layout::{
-    BlockStyle, ContentParser, FontMeasure, PageElement, PageStore, RenderConfig, Section, WidthMode,
-};
+use paperust_layout::{ContentParser, FontMeasure, PageElement, PageStore, RenderConfig, Section, WidthMode};
 use paperust_platform::Color;
 
-use crate::library::BookFiles;
+use crate::library::{BookFiles, Position};
+use crate::settings::Settings;
 
 /// Margins of the reading area in portrait orientation, as in the C++ firmware: the panel's
 /// viewable inset plus padding, and room for the status bar at the bottom.
@@ -31,10 +30,9 @@ const BATCH_PAGES: u32 = 5;
 /// Pages laid out per idle step. Small, so that the device reacts to a button quickly.
 const IDLE_BATCH_PAGES: u32 = 2;
 const LOOKAHEAD_PAGES: usize = 3;
-const FONT: i32 = builtin::READER_SMALL;
 
-fn reader_family() -> Option<&'static FontFamily<'static>> {
-    builtin::families().iter().find(|(id, _)| *id == FONT).map(|(_, family)| family)
+fn font_family(font_id: i32) -> Option<&'static FontFamily<'static>> {
+    builtin::families().iter().find(|(id, _)| *id == font_id).map(|(_, family)| family)
 }
 
 pub struct Reader {
@@ -57,14 +55,19 @@ pub struct Reader {
 impl Reader {
     /// Opens a book on the page where it was left. `data_root` is the folder for the reader's
     /// working files on the card.
-    pub fn open(source: &BookSource, data_root: &Path, renderer: &Renderer) -> Result<Self, String> {
+    pub fn open(
+        source: &BookSource,
+        data_root: &Path,
+        renderer: &Renderer,
+        settings: &Settings,
+    ) -> Result<Self, String> {
         let config = RenderConfig {
-            font_id: FONT,
-            line_compression: 1.0,
-            indent_level: 0,
+            font_id: settings.font_id(),
+            line_compression: settings.line_compression(),
+            indent_level: settings.indent_level(),
             spacing_level: 1,
-            paragraph_alignment: BlockStyle::Justified,
-            hyphenation: true,
+            paragraph_alignment: settings.alignment(),
+            hyphenation: settings.hyphenation(),
             show_images: false,
             viewport_width: (renderer.screen_width() - 2 * MARGIN_SIDE) as u16,
             viewport_height: (renderer.screen_height() - MARGIN_TOP - MARGIN_BOTTOM) as u16,
@@ -84,7 +87,8 @@ impl Reader {
             }
         };
         let skip_pages = store.len();
-        let saved = files.position().unwrap_or(0);
+        let rebuilt = store.is_empty();
+        let saved = files.position().unwrap_or(Position { page: 0, chapter: None });
         let mut reader = Self {
             source: source.clone(),
             config,
@@ -93,19 +97,41 @@ impl Reader {
             parser: None,
             complete,
             skip_pages,
-            current: saved,
+            current: saved.page,
             sections,
         };
-        if reader.store.is_empty() {
-            // The pages have to be made again. Lay out up to the saved page, so that the
-            // reader still lands where it was (or near it, if the layout settings changed).
-            reader.extend_to_lookahead()?;
-            if reader.store.is_empty() {
-                return Err("the book has no text".to_string());
+        if rebuilt && let Some((chapter, permille)) = saved.chapter {
+            // The pages are made again, for a changed book or changed settings. Page numbers
+            // move with the layout; the chapter and the distance into it do not. Lay out to
+            // the end of that chapter and find the same place.
+            reader.current = 0;
+            while !reader.complete && reader.sections.len() <= chapter + 1 {
+                reader.extend_step(BATCH_PAGES)?;
             }
+            reader.current = match reader.section_range(chapter) {
+                Some((start, end)) => start + ((end - start) * permille as usize + 500) / 1000,
+                // The book has fewer chapters now: the page number is the best guess left.
+                None => saved.page,
+            };
         }
-        reader.current = saved.min(reader.store.len() - 1);
+        reader.extend_to_lookahead()?;
+        if reader.store.is_empty() {
+            return Err("the book has no text".to_string());
+        }
+        reader.current = reader.current.min(reader.store.len() - 1);
         Ok(reader)
+    }
+
+    /// First page of a chapter and the page after its last one, once that is known: the start
+    /// of the next chapter, or the end of a book that is laid out completely.
+    fn section_range(&self, index: usize) -> Option<(usize, usize)> {
+        let start = self.sections.get(index)?.page as usize;
+        let end = match self.sections.get(index + 1) {
+            Some(next) => next.page as usize,
+            None if self.complete => self.store.len(),
+            None => return None,
+        };
+        (end > start).then_some((start, end))
     }
 
     pub fn source(&self) -> &BookSource {
@@ -123,7 +149,7 @@ impl Reader {
             self.parser = Some(parser);
         }
         let Some(parser) = self.parser.as_mut() else { return Ok(false) };
-        let family = reader_family().ok_or("the reader font is missing")?;
+        let family = font_family(self.config.font_id).ok_or("the reader font is missing")?;
         let measure = FontMeasure::new(family, WidthMode::BoundingBox);
 
         let before = (self.store.len(), self.skip_pages);
@@ -271,10 +297,17 @@ impl Reader {
         Ok(true)
     }
 
-    /// Remembers the current page on the card.
+    /// Remembers the current page on the card, together with its place in the chapter when the
+    /// length of the chapter is known.
     pub fn save_position(&self) {
+        let chapter = self.current_section().and_then(|index| {
+            let (start, end) = self.section_range(index)?;
+            let length = end - start;
+            // Rounded, so that the same layout gives back exactly this page.
+            Some((index, (((self.current - start) * 1000 + length / 2) / length) as u32))
+        });
         // A failed write only loses the place; reading goes on.
-        let _ = self.files.write_position(self.current);
+        let _ = self.files.write_position(&Position { page: self.current, chapter });
     }
 
     pub fn draw(&mut self, renderer: &mut Renderer) -> Result<(), String> {
@@ -283,7 +316,14 @@ impl Reader {
         for PageElement::Line { line, x, y } in &page.elements {
             for word in &line.words {
                 let word_x = MARGIN_SIDE + i32::from(*x) + i32::from(word.x);
-                renderer.draw_text(FONT, word_x, MARGIN_TOP + i32::from(*y), &word.text, true, word.style);
+                renderer.draw_text(
+                    self.config.font_id,
+                    word_x,
+                    MARGIN_TOP + i32::from(*y),
+                    &word.text,
+                    true,
+                    word.style,
+                );
             }
         }
 

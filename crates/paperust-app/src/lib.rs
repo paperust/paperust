@@ -8,6 +8,7 @@ mod library;
 mod list;
 mod reader;
 mod screens;
+mod settings;
 mod shell;
 
 use paperust_platform::RefreshMode;

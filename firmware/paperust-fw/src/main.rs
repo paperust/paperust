@@ -288,6 +288,9 @@ fn main() -> Result<(), sys::EspError> {
             log::info!("{event:?}");
             let action = app.handle(&mut renderer, event);
             apply(action, &renderer);
+            // Long work that the screen just announced.
+            let action = app.settle(&mut renderer);
+            apply(action, &renderer);
             handled = true;
         }
 

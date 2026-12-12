@@ -118,14 +118,31 @@ impl BookFiles {
         write_atomically(&self.sections_path(), &content)
     }
 
-    /// The page the reader was on, if it was saved.
-    pub fn position(&self) -> Option<usize> {
-        read_value(&self.position_path(), "page")?.parse().ok()
+    /// Where the reader was, if it was saved.
+    pub fn position(&self) -> Option<Position> {
+        let path = self.position_path();
+        let page = read_value(&path, "page")?.parse().ok()?;
+        let chapter = read_value(&path, "chapter").and_then(|value| value.parse().ok());
+        let permille = read_value(&path, "permille").and_then(|value| value.parse().ok());
+        Some(Position { page, chapter: chapter.zip(permille) })
     }
 
-    pub fn write_position(&self, page: usize) -> io::Result<()> {
-        write_atomically(&self.position_path(), &format!("page={page}\n"))
+    pub fn write_position(&self, position: &Position) -> io::Result<()> {
+        let mut content = format!("page={}\n", position.page);
+        if let Some((chapter, permille)) = position.chapter {
+            content.push_str(&format!("chapter={chapter}\npermille={permille}\n"));
+        }
+        write_atomically(&self.position_path(), &content)
     }
+}
+
+/// A place in a book. The page number is exact for the layout it was saved with; the chapter
+/// and the distance into it find the same place after the layout settings change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Position {
+    pub page: usize,
+    /// Index of the chapter and how far into it the page is, in thousandths of its length.
+    pub chapter: Option<(usize, u32)>,
 }
 
 /// The book that was open when the device went to sleep or lost power.
@@ -216,9 +233,11 @@ mod tests {
         let source = BookSource::zip_entry(root.join("Книги/роман.txt"), "глава/один.md");
         let files = BookFiles::new(&data, &source, &config(464));
         assert_eq!(files.position(), None);
-        files.write_position(41).unwrap();
-        files.write_position(42).unwrap();
-        assert_eq!(files.position(), Some(42));
+        files.write_position(&Position { page: 41, chapter: None }).unwrap();
+        assert_eq!(files.position(), Some(Position { page: 41, chapter: None }));
+        let in_chapter = Position { page: 42, chapter: Some((3, 250)) };
+        files.write_position(&in_chapter).unwrap();
+        assert_eq!(files.position(), Some(in_chapter));
         assert!(files.sections().is_empty());
         let chapters = vec![
             Section { page: 0, title: "Глава первая".to_string() },

@@ -50,7 +50,10 @@ impl Device {
             return self.apply(action);
         }
         let action = self.app.handle(&mut self.renderer, event);
-        self.apply(action)
+        let changed = self.apply(action);
+        // Long work that the screen just announced.
+        let action = self.app.settle(&mut self.renderer);
+        self.apply(action) || changed
     }
 
     fn apply(&mut self, action: Action) -> bool {
