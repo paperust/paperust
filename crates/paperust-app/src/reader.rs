@@ -68,6 +68,7 @@ impl Reader {
             spacing_level: 1,
             paragraph_alignment: settings.alignment(),
             hyphenation: settings.hyphenation(),
+            plain_text_hyphenation: settings.hyphenation(),
             show_images: false,
             viewport_width: (renderer.screen_width() - 2 * MARGIN_SIDE) as u16,
             viewport_height: (renderer.screen_height() - MARGIN_TOP - MARGIN_BOTTOM) as u16,

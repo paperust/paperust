@@ -86,9 +86,58 @@ pub const fn is_combining_mark(cp: u32) -> bool {
     matches!(cp, 0x0300..=0x036F | 0x1DC0..=0x1DFF | 0x20D0..=0x20FF | 0xFE20..=0xFE2F)
 }
 
+/// Bytes of a sample examined by [`detect_language`]; the rest is ignored.
+pub const LANGUAGE_SAMPLE_BYTES: usize = 4096;
+
+/// Guesses the language of a text without markup from the letters of its first
+/// [`LANGUAGE_SAMPLE_BYTES`] bytes of UTF-8: `ru` when Cyrillic letters outnumber Latin ones
+/// (`uk` when the Ukrainian letters ї, і, є or ґ occur), `en` for Latin, `None` for anything
+/// else. The result only selects hyphenation patterns, so a rough guess is enough.
+pub fn detect_language(sample: &[u8]) -> Option<&'static str> {
+    let sample = &sample[..sample.len().min(LANGUAGE_SAMPLE_BYTES)];
+    let (mut latin, mut cyrillic, mut ukrainian) = (0u32, 0u32, false);
+    for cp in Codepoints::new(sample) {
+        match cp {
+            0x41..=0x5A | 0x61..=0x7A | 0xC0..=0x24F => latin += 1,
+            0x400..=0x4FF => {
+                cyrillic += 1;
+                // Ґґ, Єє, Іі, Її: letters Russian does not have.
+                ukrainian |= matches!(cp, 0x490 | 0x491 | 0x404 | 0x454 | 0x406 | 0x456 | 0x407 | 0x457);
+            }
+            _ => {}
+        }
+    }
+    if cyrillic > latin {
+        Some(if ukrainian { "uk" } else { "ru" })
+    } else if latin > 0 {
+        Some("en")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_the_language_of_a_sample() {
+        assert_eq!(detect_language("Жили-были дед да баба.".as_bytes()), Some("ru"));
+        assert_eq!(detect_language("Реве та стогне Дніпр широкий, їх є".as_bytes()), Some("uk"));
+        assert_eq!(detect_language(b"Once upon a time"), Some("en"));
+        assert_eq!(detect_language("Глава 1. Chapter One — дом, где жил кот".as_bytes()), Some("ru"));
+        assert_eq!(detect_language("1234 — !?".as_bytes()), None);
+        assert_eq!(detect_language("東京は日本の首都です".as_bytes()), None);
+        assert_eq!(detect_language(b""), None);
+        assert_eq!(detect_language(&[0xFF, 0xFE, 0x80]), None, "broken bytes are not letters");
+    }
+
+    #[test]
+    fn looks_only_at_the_start_of_the_sample() {
+        let mut sample = "word ".repeat(LANGUAGE_SAMPLE_BYTES / 5).into_bytes();
+        sample.extend("слово ".repeat(10_000).as_bytes());
+        assert_eq!(detect_language(&sample), Some("en"));
+    }
 
     fn decode(bytes: &[u8]) -> Vec<u32> {
         Codepoints::new(bytes).collect()

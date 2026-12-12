@@ -187,6 +187,7 @@ mod tests {
             spacing_level: 1,
             paragraph_alignment: BlockStyle::Justified,
             hyphenation: true,
+            plain_text_hyphenation: false,
             show_images: false,
             viewport_width: width,
             viewport_height: 765,
