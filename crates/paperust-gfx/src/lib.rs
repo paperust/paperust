@@ -10,7 +10,7 @@ use std::io::{Read, Seek};
 use paperust_fonts::{FontFamily, Glyph, Style};
 use paperust_image::BmpReader;
 use paperust_platform::{Color, Framebuffer};
-use paperust_text::{Codepoints, is_combining_mark};
+use paperust_text::{Codepoints, Scripts, arabic, is_combining_mark, thai};
 
 /// How the user holds the device, relative to the panel's native landscape layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,8 +24,8 @@ pub enum Orientation {
     LandscapeCounterClockwise,
 }
 
-/// Which plane a draw call produces. Anti-aliased glyphs have four levels: 0 is background,
-/// 3 is full ink, 1 and 2 are the gray levels.
+/// Which plane a draw call produces. Anti-aliased glyphs and bitmaps have four levels: 3 is
+/// background, 0 is full ink, 1 and 2 are the gray levels (1 the darker), as in the C++ renderer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderMode {
     /// Black-and-white frame: every non-background level is drawn.
@@ -74,6 +74,11 @@ impl<'f> Renderer<'f> {
             Some(entry) => entry.1 = family,
             None => self.fonts.push((id, family)),
         }
+    }
+
+    /// Forgets a font family, freeing what it holds.
+    pub fn remove_font(&mut self, id: i32) {
+        self.fonts.retain(|(existing, _)| *existing != id);
     }
 
     fn family(&self, id: i32) -> Option<&FontFamily<'f>> {
@@ -184,20 +189,39 @@ impl<'f> Renderer<'f> {
             .map_or(0, |glyph| i32::from(glyph.advance_x))
     }
 
-    /// Width of a text in pixels; 0 for an unknown font.
+    /// Width of a text in pixels; 0 for an unknown font. Arabic and Thai text is measured
+    /// shaped, as it is drawn.
     pub fn text_width(&self, font_id: i32, text: impl AsRef<[u8]>, style: Style) -> i32 {
-        self.family(font_id).map_or(0, |family| family.font(style).text_width(text.as_ref()))
+        self.family(font_id).map_or(0, |family| family.font(style).render_width(text.as_ref()))
     }
 
     /// Draws a line of text. `y` is the top of the line; the baseline is `y` plus the ascender.
     /// `black` selects ink colour in black-and-white mode.
     pub fn draw_text(&mut self, font_id: i32, x: i32, y: i32, text: impl AsRef<[u8]>, black: bool, style: Style) {
-        let Some(family) = self.family(font_id).copied() else { return };
+        let Some(family) = self.family(font_id).cloned() else { return };
+        let text = text.as_ref();
         let baseline = y + i32::from(family.regular.ascender());
+        // Text with Arabic letters is shaped and drawn in visual order, text with Thai ones in
+        // clusters; Arabic first, as in C++.
+        let scripts = Scripts::detect(text);
+        if scripts.arabic {
+            let mut cursor = x;
+            for cp in arabic::shape_text(text) {
+                cursor = self.render_char(&family, cp, cursor, baseline, black, style);
+            }
+            return;
+        }
+        if scripts.thai {
+            let mut cursor = x;
+            for cluster in thai::build_clusters(text) {
+                cursor = self.render_thai_cluster(&family, &cluster, cursor, baseline, black, style);
+            }
+            return;
+        }
         let mut cursor = x;
         let mut last_base_x = x;
         let mut last_base_advance = 0;
-        for cp in Codepoints::new(text.as_ref()) {
+        for cp in Codepoints::new(text) {
             if is_combining_mark(cp) {
                 // Centre the mark over the previous base glyph, one pixel higher.
                 if let Some(glyph) = family.glyph(cp, style) {
@@ -212,6 +236,38 @@ impl<'f> Renderer<'f> {
         }
     }
 
+    /// Draws a Thai cluster from `x` and returns the cursor after it (`renderThaiCluster`).
+    /// Marks are drawn from the end of the glyph before them; the higher marks are lifted in
+    /// proportion to the font, the rest stay on the baseline.
+    fn render_thai_cluster(
+        &mut self,
+        family: &FontFamily<'f>,
+        cluster: &[thai::PositionedGlyph],
+        mut x: i32,
+        baseline: i32,
+        black: bool,
+        style: Style,
+    ) -> i32 {
+        let font = family.font(style);
+        // Offsets are in units of a 26-pixel font.
+        let y_scale = f32::from(font.advance_y()) / 26.0;
+        let mut base_x = x;
+        for positioned in cluster {
+            let Some(glyph) = font.glyph(positioned.codepoint).or_else(|| font.glyph(u32::from(b'?'))) else {
+                continue;
+            };
+            let glyph_x = if positioned.zero_advance { base_x } else { x } + i32::from(positioned.x_offset);
+            // Truncated toward zero, as the C++ cast.
+            let y_offset = if positioned.y_offset < -2 { (f32::from(positioned.y_offset) * y_scale) as i32 } else { 0 };
+            self.blit_glyph(&glyph, font.bitmap(&glyph), font.is_two_bit(), glyph_x, baseline + y_offset, black);
+            if !positioned.zero_advance {
+                x += i32::from(glyph.advance_x);
+                base_x = x;
+            }
+        }
+        x
+    }
+
     /// Draws one glyph with its origin at `(x, baseline)` and returns the next cursor position.
     fn render_char(
         &mut self,
@@ -222,7 +278,7 @@ impl<'f> Renderer<'f> {
         black: bool,
         style: Style,
     ) -> i32 {
-        let font = *family.font(style);
+        let font = family.font(style);
         let glyph = match font.glyph(cp) {
             Some(glyph) => glyph,
             None => {

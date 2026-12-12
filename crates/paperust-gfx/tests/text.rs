@@ -21,13 +21,15 @@ const FONTS: [(i32, &str); 6] = [
 const STYLES: [Style; 4] = [Style::Regular, Style::Bold, Style::Italic, Style::BoldItalic];
 
 /// Same bytes as `SAMPLES` in the oracle.
-const SAMPLES: [&[u8]; 7] = [
+const SAMPLES: [&[u8]; 9] = [
     b"The quick brown fox jumps over the lazy dog 0123456789",
     "Съешь же ещё этих мягких французских булок, да выпей чаю.".as_bytes(),
     "Ünïcödé: ñ ç ø å ß — “quotes” … €".as_bytes(),
     b"Combining: e\xCC\x81 a\xCC\x8A o\xCC\x88 n\xCC\x83",
     b"Missing \xE4\xB8\xAD\xE6\x96\x87 and spaces:a\xC2\xA0b\xE2\x80\x82c\xE2\x80\x83d",
     b"Broken \xC3 utf8 \xE2\x82 end",
+    "ภาษาไทย เกี่ยว ปิ่น กุ้ง ก่์ ๑๒ Thai".as_bytes(),
+    "مرحبا بالعالم (Hello) ١٢٣ «لا» بَا".as_bytes(),
     b"",
 ];
 
@@ -38,7 +40,7 @@ fn golden(name: &str) -> PathBuf {
 fn renderer() -> Renderer<'static> {
     let mut renderer = Renderer::new(Framebuffer::new(800, 480));
     for (id, family) in builtin::families() {
-        renderer.insert_font(*id, *family);
+        renderer.insert_font(*id, family.clone());
     }
     renderer
 }
