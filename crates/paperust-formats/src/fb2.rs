@@ -16,8 +16,8 @@ use std::path::PathBuf;
 use paperust_fonts::Style;
 use paperust_hyphen::Hyphenator;
 use paperust_layout::{
-    BlockStyle, ContentParser, LayoutContext, MAX_WORDS_PER_BLOCK, Page, PageElement, ParsedText, RenderConfig,
-    TextLine, TextMeasure,
+    BlockStyle, ContentParser, LayoutContext, MAX_SECTIONS, MAX_WORDS_PER_BLOCK, Page, PageElement, ParsedText,
+    RenderConfig, Section, TextLine, TextMeasure,
 };
 use paperust_text::{Codepoints, normalize_nfc};
 use quick_xml::Reader;
@@ -159,8 +159,10 @@ pub struct Fb2Parser {
     /// Block size at which the words collected so far are laid out in the middle of a paragraph.
     long_paragraph_mark: usize,
     pages_total: u32,
-    /// Page on which every section starts, in document order.
-    section_pages: Vec<u32>,
+    /// The sections of the book, in document order.
+    sections: Vec<Section>,
+    /// The title being read belongs to the last section.
+    in_section_title: bool,
 }
 
 impl Fb2Parser {
@@ -199,7 +201,8 @@ impl Fb2Parser {
             pending_text: Vec::new(),
             long_paragraph_mark: MAX_WORDS_PER_BLOCK,
             pages_total: 0,
-            section_pages: Vec::new(),
+            sections: Vec::new(),
+            in_section_title: false,
         }
     }
 
@@ -232,6 +235,11 @@ impl Fb2Parser {
         }
         let mut word = std::mem::take(&mut self.word);
         normalize_nfc(&mut word);
+        if self.in_section_title
+            && let Some(section) = self.sections.last_mut()
+        {
+            section.push_title_word(&word);
+        }
         if !self.rtl && is_arabic_word(&word) {
             self.rtl = true;
             block.set_rtl(true);
@@ -399,8 +407,11 @@ impl Fb2Parser {
                     self.next_y = 0;
                 }
                 self.first_section = false;
-                if self.section_pages.last() != Some(&self.pages_total) {
-                    self.section_pages.push(self.pages_total);
+                // A section that starts where its parent started (a parent with nothing but
+                // sub-sections) is the same chapter.
+                let new_page = self.sections.last().is_none_or(|section| section.page != self.pages_total);
+                if new_page && self.sections.len() < MAX_SECTIONS {
+                    self.sections.push(Section { page: self.pages_total, title: String::new() });
                 }
                 if batch.max_pages > 0 && batch.pages_created >= batch.max_pages {
                     batch.stop_requested = true;
@@ -409,6 +420,8 @@ impl Fb2Parser {
             b"title" | b"subtitle" => {
                 if name == b"title" {
                     self.in_title = true;
+                    // The first title after a section start names the section.
+                    self.in_section_title = self.sections.last().is_some_and(|section| section.title.is_empty());
                 } else {
                     self.in_subtitle = true;
                 }
@@ -481,7 +494,10 @@ impl Fb2Parser {
             b"body" => self.in_body = false,
             b"title" | b"subtitle" => {
                 if name == b"title" {
+                    // Flush the last word while it still counts as part of the title.
+                    self.flush_word();
                     self.in_title = false;
+                    self.in_section_title = false;
                 } else {
                     self.in_subtitle = false;
                 }
@@ -683,7 +699,7 @@ impl ContentParser for Fb2Parser {
         (self.consumed, self.file_size)
     }
 
-    fn section_pages(&self) -> &[u32] {
-        &self.section_pages
+    fn sections(&self) -> &[Section] {
+        &self.sections
     }
 }

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use paperust_fonts::{FontFamily, Style, builtin};
 use paperust_formats::MarkdownParser;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, PageElement, RenderConfig, WidthMode};
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, PageElement, RenderConfig, Section, WidthMode};
 use paperust_text::Codepoints;
 
 fn testdata(path: &str) -> PathBuf {
@@ -34,7 +34,7 @@ fn paginate(path: &Path, first_batch: u32) -> Vec<Page> {
     paginate_with_sections(path, first_batch).0
 }
 
-fn paginate_with_sections(path: &Path, first_batch: u32) -> (Vec<Page>, Vec<u32>) {
+fn paginate_with_sections(path: &Path, first_batch: u32) -> (Vec<Page>, Vec<Section>) {
     let measure = FontMeasure::new(reader_family(), WidthMode::AdvanceSum);
     let mut parser = MarkdownParser::new(path, config());
     let mut pages = Vec::new();
@@ -48,7 +48,7 @@ fn paginate_with_sections(path: &Path, first_batch: u32) -> (Vec<Page>, Vec<u32>
             batch = if pages.len() >= 30 { 50 } else { 5 };
         }
     }
-    let sections = parser.section_pages().to_vec();
+    let sections = parser.sections().to_vec();
     (pages, sections)
 }
 
@@ -126,13 +126,26 @@ fn page_of(pages: &[Page], text: &str) -> u32 {
 fn headers_are_chapter_starts_whatever_the_batch_size() {
     let path = testdata("books/reference.md");
     let (pages, sections) = paginate_with_sections(&path, 0);
-    let expected =
-        vec![page_of(&pages, "Chapter One"), page_of(&pages, "Глава вторая"), page_of(&pages, "Chapter Three")];
+    let expected: Vec<Section> = ["Chapter One", "Глава вторая", "Chapter Three"]
+        .into_iter()
+        .map(|title| Section { page: page_of(&pages, title), title: title.to_string() })
+        .collect();
     assert_eq!(sections, expected);
-    assert!(expected[0] == 0 && expected[1] > 5 && expected[2] > expected[1]);
+    assert!(expected[0].page == 0 && expected[1].page > 5 && expected[2].page > expected[1].page);
     for batch in [1, 2, 5] {
         assert_eq!(paginate_with_sections(&path, batch).1, expected, "batch size {batch}");
     }
+}
+
+#[test]
+fn the_number_of_chapters_is_capped() {
+    let text = "# заголовок\n\n".repeat(paperust_layout::MAX_SECTIONS + 500);
+    let path = write_book("headers", text.as_bytes());
+    let (pages, sections) = paginate_with_sections(&path, 5);
+    assert_eq!(sections.len(), paperust_layout::MAX_SECTIONS);
+    // The text itself is all there.
+    assert_eq!(words(&pages).len(), paperust_layout::MAX_SECTIONS + 500);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
 fn write_book(name: &str, text: &[u8]) -> PathBuf {

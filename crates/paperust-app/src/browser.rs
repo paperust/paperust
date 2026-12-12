@@ -6,13 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
-use paperust_fonts::{Style, builtin};
 use paperust_formats::{BookSource, FileKind, Format, ZipArchive, single_book};
 use paperust_gfx::Renderer;
-use paperust_platform::Color;
 
-const MARGIN: i32 = 12;
-const ROW_PADDING: i32 = 6;
+use crate::list::{ListState, Row};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EntryKind {
@@ -53,9 +50,7 @@ pub struct Browser {
     root: PathBuf,
     location: Location,
     entries: Vec<Entry>,
-    selected: usize,
-    /// First visible row.
-    top: usize,
+    list: ListState,
 }
 
 fn is_hidden(name: &str) -> bool {
@@ -68,8 +63,7 @@ impl Browser {
             root: root.to_path_buf(),
             location: Location::Folder(root.to_path_buf()),
             entries: Vec::new(),
-            selected: 0,
-            top: 0,
+            list: ListState::default(),
         };
         browser.reload();
         browser
@@ -131,24 +125,18 @@ impl Browser {
             entries.insert(0, Entry { kind: EntryKind::Parent, name: "..".to_string() });
         }
         self.entries = entries;
-        self.selected = 0;
-        self.top = 0;
+        self.list = ListState::default();
     }
 
     fn select(&mut self, name: Option<&str>) {
         if let Some(index) = self.entries.iter().position(|entry| Some(entry.name.as_str()) == name) {
-            self.selected = index;
+            self.list.selected = index;
         }
     }
 
     /// Moves the selection by one row, wrapping around. Returns false if nothing changed.
     pub fn step(&mut self, down: bool) -> bool {
-        if self.entries.len() < 2 {
-            return false;
-        }
-        let count = self.entries.len();
-        self.selected = if down { (self.selected + 1) % count } else { (self.selected + count - 1) % count };
-        true
+        self.list.step(down, self.entries.len())
     }
 
     /// Goes one level up and selects the place the browser came from.
@@ -196,7 +184,7 @@ impl Browser {
     }
 
     pub fn open_selected(&mut self) -> Opened {
-        let Some(entry) = self.entries.get(self.selected).cloned() else { return Opened::Nothing };
+        let Some(entry) = self.entries.get(self.list.selected).cloned() else { return Opened::Nothing };
         if entry.kind == EntryKind::Parent {
             self.open_parent();
             return Opened::Folder;
@@ -239,43 +227,17 @@ impl Browser {
     }
 
     pub fn draw(&mut self, renderer: &mut Renderer, footer: &str) {
-        renderer.clear_screen(Color::White);
-        let (width, height) = (renderer.screen_width(), renderer.screen_height());
-
-        let mut y = MARGIN;
-        renderer.draw_text(builtin::UI, MARGIN, y, self.title(), true, Style::Bold);
-        y += renderer.line_height(builtin::UI) + 4;
-        renderer.fill_rect(MARGIN, y, width - 2 * MARGIN, 1, Color::Black);
-        y += 8;
-
-        let footer_height = renderer.line_height(builtin::SMALL) + MARGIN;
-        let row_height = renderer.line_height(builtin::UI) + ROW_PADDING;
-        let visible = (((height - footer_height - y) / row_height).max(1)) as usize;
-        // Scroll just enough to keep the selection visible.
-        if self.selected < self.top {
-            self.top = self.selected;
-        } else if self.selected >= self.top + visible {
-            self.top = self.selected + 1 - visible;
-        }
-
-        if self.entries.is_empty() {
-            renderer.draw_text(builtin::UI, MARGIN, y, "No folders or books here", true, Style::Regular);
-        }
-        for (index, entry) in self.entries.iter().enumerate().skip(self.top).take(visible) {
-            let selected = index == self.selected;
-            if selected {
-                renderer.fill_rect(MARGIN / 2, y, width - MARGIN, row_height, Color::Black);
-            }
-            let label = match entry.kind {
-                EntryKind::Folder | EntryKind::Archive => format!("{}/", entry.name),
-                EntryKind::Parent | EntryKind::Book => entry.name.clone(),
-            };
-            renderer.draw_text(builtin::UI, MARGIN, y + ROW_PADDING / 2, &label, !selected, Style::Regular);
-            y += row_height;
-        }
-
+        let rows: Vec<Row> = self
+            .entries
+            .iter()
+            .map(|entry| match entry.kind {
+                EntryKind::Folder | EntryKind::Archive => Row::new(format!("{}/", entry.name)),
+                EntryKind::Parent | EntryKind::Book => Row::new(entry.name.clone()),
+            })
+            .collect();
         let hint = format!("{footer}    Up/Down: move, Power: open, hold: sleep");
-        renderer.draw_text(builtin::SMALL, MARGIN, height - footer_height, &hint, true, Style::Regular);
+        let title = self.title();
+        self.list.draw(renderer, &title, &rows, "No folders or books here", &hint);
     }
 }
 
@@ -309,7 +271,7 @@ mod tests {
 
     fn open(browser: &mut Browser, name: &str) -> Opened {
         browser.select(Some(name));
-        assert_eq!(browser.entries[browser.selected].name, name, "{name} is listed");
+        assert_eq!(browser.entries[browser.list.selected].name, name, "{name} is listed");
         browser.open_selected()
     }
 
@@ -328,7 +290,7 @@ mod tests {
         assert!(matches!(browser.open_selected(), Opened::Folder));
         assert_eq!(names(&browser), ["..", "Сборник", "роман.txt"]);
         assert!(browser.step(false));
-        assert_eq!(browser.selected, 2, "moving up from the first row wraps to the last");
+        assert_eq!(browser.list.selected, 2, "moving up from the first row wraps to the last");
         match browser.open_selected() {
             Opened::Book(source) => assert_eq!(source, BookSource::file(root.join("Книги/роман.txt"))),
             _ => panic!("a book opens for reading"),
@@ -336,7 +298,7 @@ mod tests {
         browser.step(true);
         assert!(matches!(browser.open_selected(), Opened::Folder));
         assert_eq!(names(&browser), ["Книги", "a.txt", "b.TXT", "c.fb2"]);
-        assert_eq!(browser.selected, 0, "the folder we left is selected");
+        assert_eq!(browser.list.selected, 0, "the folder we left is selected");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -377,7 +339,7 @@ mod tests {
         assert_eq!(names(&browser), ["..", "first.txt", "second.txt"]);
         assert_eq!(browser.title(), "Книги/Сборник/two.txt.zip");
         assert!(matches!(open(&mut browser, ".."), Opened::Folder));
-        assert_eq!(browser.entries[browser.selected].name, "two.txt.zip");
+        assert_eq!(browser.entries[browser.list.selected].name, "two.txt.zip");
 
         assert!(matches!(open(&mut browser, "library.zip"), Opened::Folder));
         // Files that are not books and service folders are not listed.
@@ -394,7 +356,7 @@ mod tests {
         // Back out, level by level, landing on the row we came from each time.
         for expected in ["Сборник", "Проза", "library.zip"] {
             assert!(matches!(open(&mut browser, ".."), Opened::Folder));
-            assert_eq!(browser.entries[browser.selected].name, expected);
+            assert_eq!(browser.entries[browser.list.selected].name, expected);
         }
         std::fs::remove_dir_all(&root).unwrap();
     }

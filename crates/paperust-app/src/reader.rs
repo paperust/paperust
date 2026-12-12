@@ -10,7 +10,9 @@ use std::path::Path;
 use paperust_fonts::{FontFamily, Style, builtin};
 use paperust_formats::BookSource;
 use paperust_gfx::Renderer;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, PageElement, PageStore, RenderConfig, WidthMode};
+use paperust_layout::{
+    BlockStyle, ContentParser, FontMeasure, PageElement, PageStore, RenderConfig, Section, WidthMode,
+};
 use paperust_platform::Color;
 
 use crate::library::BookFiles;
@@ -48,8 +50,8 @@ pub struct Reader {
     /// partly laid out is opened again.
     skip_pages: usize,
     current: usize,
-    /// Pages on which the chapters found so far start, ascending.
-    sections: Vec<u32>,
+    /// The chapters found so far, in the order of the book.
+    sections: Vec<Section>,
 }
 
 impl Reader {
@@ -153,17 +155,12 @@ impl Reader {
         if !parsed {
             return Err("cannot read the book".to_string());
         }
-        // Chapter starts found so far; the parser counts pages from the start of the book.
-        let found = parser.section_pages();
-        if found.len() > self.sections.len() || found.last() != self.sections.last() {
-            let mut merged = self.sections.clone();
-            merged.extend_from_slice(found);
-            merged.sort_unstable();
-            merged.dedup();
-            if merged != self.sections {
-                self.sections = merged;
-                self.files.write_sections(&self.sections).map_err(|error| format!("cache: {error}"))?;
-            }
+        // Chapters found so far; the parser counts pages from the start of the book. It reports
+        // them from the first one on, with titles that can still be growing.
+        let found = parser.sections();
+        if found.len() >= self.sections.len() && found != self.sections.as_slice() {
+            self.sections = found.to_vec();
+            self.files.write_sections(&self.sections).map_err(|error| format!("cache: {error}"))?;
         }
         if !parser.has_more_content() {
             self.complete = true;
@@ -231,7 +228,7 @@ impl Reader {
     pub fn jump_chapter(&mut self, forward: bool) -> Result<bool, String> {
         let current = self.current as u32;
         let target = if forward {
-            let next = |sections: &[u32]| sections.iter().copied().find(|page| *page > current);
+            let next = |sections: &[Section]| sections.iter().map(|section| section.page).find(|page| *page > current);
             let mut steps = 0;
             while next(&self.sections).is_none() && !self.complete && steps < CHAPTER_SEARCH_STEPS {
                 self.extend_step(BATCH_PAGES)?;
@@ -240,7 +237,8 @@ impl Reader {
             next(&self.sections)
         } else {
             // Without chapters there is nothing to jump to, not even the first page.
-            self.sections.iter().copied().rfind(|page| *page < current).or((!self.sections.is_empty()).then_some(0))
+            let before = self.sections.iter().map(|section| section.page).rfind(|page| *page < current);
+            before.or((!self.sections.is_empty()).then_some(0))
         };
         let Some(target) = target.map(|page| (page as usize).min(self.store.len().saturating_sub(1))) else {
             return Ok(false);
@@ -249,6 +247,26 @@ impl Reader {
             return Ok(false);
         }
         self.current = target;
+        self.extend_to_lookahead()?;
+        Ok(true)
+    }
+
+    /// The chapters found so far.
+    pub fn sections(&self) -> &[Section] {
+        &self.sections
+    }
+
+    /// Index of the chapter the current page belongs to.
+    pub fn current_section(&self) -> Option<usize> {
+        self.sections.iter().rposition(|section| section.page as usize <= self.current)
+    }
+
+    /// Goes to a page that is laid out. Returns `Ok(false)` for a page that is not.
+    pub fn go_to(&mut self, page: usize) -> Result<bool, String> {
+        if page >= self.store.len() {
+            return Ok(false);
+        }
+        self.current = page;
         self.extend_to_lookahead()?;
         Ok(true)
     }

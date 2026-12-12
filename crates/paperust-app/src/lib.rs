@@ -5,6 +5,7 @@
 
 mod browser;
 mod library;
+mod list;
 mod reader;
 mod screens;
 mod shell;

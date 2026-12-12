@@ -3,6 +3,36 @@
 use crate::measure::TextMeasure;
 use crate::page::Page;
 
+/// A chapter of a book.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Section {
+    /// The page on which the chapter starts, counted from the start of the book.
+    pub page: u32,
+    /// The chapter title; empty if the book gives none.
+    pub title: String,
+}
+
+/// Most chapters kept for one book. Further chapters are not listed; a file with more headers
+/// than this is not a book with a usable table of contents.
+pub const MAX_SECTIONS: usize = 1000;
+
+/// Longest chapter title kept, in bytes.
+pub const MAX_SECTION_TITLE_BYTES: usize = 120;
+
+impl Section {
+    /// Adds a word to the title, separated by a space, up to [`MAX_SECTION_TITLE_BYTES`].
+    pub fn push_title_word(&mut self, word: &[u8]) {
+        let word = String::from_utf8_lossy(word);
+        let separator = usize::from(!self.title.is_empty());
+        if self.title.len() + separator + word.len() <= MAX_SECTION_TITLE_BYTES {
+            if separator == 1 {
+                self.title.push(' ');
+            }
+            self.title.push_str(&word);
+        }
+    }
+}
+
 /// A parser that turns a book into pages, a batch at a time.
 pub trait ContentParser {
     /// Parses up to `max_pages` pages (0 means no limit) and hands each to `on_page`.
@@ -23,10 +53,9 @@ pub trait ContentParser {
     /// Bytes of the source consumed so far and its size, for progress estimates.
     fn progress(&self) -> (u64, u64);
 
-    /// The page on which every chapter seen so far starts, in ascending order. Pages count
-    /// from the start of the book, whatever batch produced them. Empty for formats without
-    /// chapters.
-    fn section_pages(&self) -> &[u32] {
+    /// The chapters seen so far, in the order of the book. Pages count from the start of the
+    /// book, whatever batch produced them. Empty for formats without chapters.
+    fn sections(&self) -> &[Section] {
         &[]
     }
 }

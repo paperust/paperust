@@ -100,7 +100,8 @@ fn fb2_pages_match_cpp() {
     assert_same(&dump(&pages), &golden());
     assert_eq!(parser.language(), Some("en"));
     // Every section starts on its own page; the C++ dump has 9, 11 and 19 pages per section.
-    assert_eq!(parser.section_pages(), [0, 9, 20]);
+    let sections: Vec<(u32, &str)> = parser.sections().iter().map(|s| (s.page, s.title.as_str())).collect();
+    assert_eq!(sections, [(0, "Chapter One"), (9, "Глава вторая"), (20, "Chapter Three")]);
 }
 
 #[test]
@@ -212,6 +213,22 @@ fn words_split_by_markup_are_bounded_too() {
     assert_eq!(words(&pages).len(), 4000);
     let (unlimited, _) = paginate(&path, 0);
     assert!(pages == unlimited);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn section_titles_come_from_the_first_title_only() {
+    let body = "<title><p>Название книги</p></title>\
+        <section><title><p>Часть <emphasis>первая</emphasis></p><p>Начало</p></title>\
+        <section><title><p>Глава 1</p></title><p>текст</p><title><p>не название</p></title></section>\
+        <section><p>без названия</p></section></section>";
+    let path = write_book("titles", body, "");
+    let (_, parser) = paginate(&path, 1);
+    let titles: Vec<&str> = parser.sections().iter().map(|section| section.title.as_str()).collect();
+    // The book title belongs to no section; a title of several paragraphs is joined.
+    assert_eq!(titles, ["Часть первая Начало", "Глава 1", ""]);
+    let pages: Vec<u32> = parser.sections().iter().map(|section| section.page).collect();
+    assert!(pages.windows(2).all(|pair| pair[0] < pair[1]), "{pages:?}");
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 

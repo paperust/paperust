@@ -9,11 +9,11 @@ use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use paperust_formats::BookSource;
-use paperust_layout::RenderConfig;
+use paperust_layout::{RenderConfig, Section};
 
 /// Bumped when the layout or the cached files change in a way that makes old caches wrong or
-/// incomplete. Version 2 added the chapter starts (`sections.txt`).
-const CACHE_VERSION: u32 = 2;
+/// incomplete. Version 2 added the chapter starts (`sections.txt`), version 3 their titles.
+const CACHE_VERSION: u32 = 3;
 
 /// Stable 64-bit FNV-1a hash.
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -95,17 +95,26 @@ impl BookFiles {
         self.dir.join("sections.txt")
     }
 
-    /// The pages on which the chapters found so far start.
-    pub fn sections(&self) -> Vec<u32> {
+    /// The chapters found so far: one `page<TAB>title` line each.
+    pub fn sections(&self) -> Vec<Section> {
         let text = std::fs::read_to_string(self.sections_path()).unwrap_or_default();
-        let mut pages: Vec<u32> = text.lines().filter_map(|line| line.trim().parse().ok()).collect();
-        pages.sort_unstable();
-        pages.dedup();
-        pages
+        let mut sections: Vec<Section> = text
+            .lines()
+            .filter_map(|line| {
+                let (page, title) = line.split_once('\t').unwrap_or((line, ""));
+                Some(Section { page: page.trim().parse().ok()?, title: title.to_string() })
+            })
+            .collect();
+        sections.sort_by_key(|section| section.page);
+        sections
     }
 
-    pub fn write_sections(&self, pages: &[u32]) -> io::Result<()> {
-        let content: String = pages.iter().map(|page| format!("{page}\n")).collect();
+    pub fn write_sections(&self, sections: &[Section]) -> io::Result<()> {
+        let content: String = sections
+            .iter()
+            // A title is one line of the file.
+            .map(|section| format!("{}\t{}\n", section.page, section.title.replace(['\t', '\n', '\r'], " ")))
+            .collect();
         write_atomically(&self.sections_path(), &content)
     }
 
@@ -211,8 +220,15 @@ mod tests {
         files.write_position(42).unwrap();
         assert_eq!(files.position(), Some(42));
         assert!(files.sections().is_empty());
-        files.write_sections(&[0, 13, 40]).unwrap();
-        assert_eq!(files.sections(), [0, 13, 40]);
+        let chapters = vec![
+            Section { page: 0, title: "Глава первая".to_string() },
+            Section { page: 13, title: String::new() },
+            Section { page: 40, title: "Tab\tand newline\nin a title".to_string() },
+        ];
+        files.write_sections(&chapters).unwrap();
+        let read = files.sections();
+        assert_eq!(read[..2], chapters[..2]);
+        assert_eq!(read[2], Section { page: 40, title: "Tab and newline in a title".to_string() });
 
         let last = LastBook::new(&data, &root);
         assert_eq!(last.load(), None);

@@ -107,6 +107,9 @@ fn report_reader_state() {
             read("position.txt"),
             read("cache.txt")
         );
+        for line in read("sections.txt").lines() {
+            log::info!("state: section {line:?}");
+        }
     }
 }
 

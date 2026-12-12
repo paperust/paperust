@@ -16,7 +16,7 @@ mod parsed_text;
 mod plain_text;
 
 pub use config::RenderConfig;
-pub use content::ContentParser;
+pub use content::{ContentParser, MAX_SECTION_TITLE_BYTES, MAX_SECTIONS, Section};
 pub use encoding::{Encoding, detect_encoding};
 pub use measure::{FontMeasure, TextMeasure, WidthMode};
 pub use page::{BlockStyle, LineWord, Page, PageElement, TextLine};
