@@ -58,6 +58,10 @@ static POWER_HELD: AtomicBool = AtomicBool::new(false);
 /// True while the main thread acts on an event: the screen is about to change, so a touch now
 /// is aimed at what is no longer there.
 static TOUCH_IGNORED: AtomicBool = AtomicBool::new(false);
+/// True from the moment the input thread sends a repeat of a held button until the main thread
+/// has acted on it (and redrawn): repeats that come meanwhile are dropped, so that a redraw
+/// slower than the repeat interval does not pile them up in the channel.
+static REPEAT_WAITING: AtomicBool = AtomicBool::new(false);
 /// How often the input thread samples the buttons.
 const BUTTON_SAMPLE_MS: u64 = 10;
 
@@ -181,9 +185,11 @@ fn main() -> Result<(), sys::EspError> {
             loop {
                 let now_ms = boot.elapsed().as_millis() as u64;
                 for button in buttons {
-                    if let Some(event) = tracker.update(button, sample(button), now_ms)
-                        && events_out.send(event).is_err()
-                    {
+                    let Some(event) = tracker.update(button, sample(button), now_ms) else { continue };
+                    if matches!(event, InputEvent::Repeat(_)) && REPEAT_WAITING.swap(true, Ordering::Relaxed) {
+                        continue;
+                    }
+                    if events_out.send(event).is_err() {
                         return;
                     }
                 }
@@ -313,6 +319,9 @@ fn main() -> Result<(), sys::EspError> {
             let action = app.settle(&mut renderer);
             apply(action, &renderer);
             TOUCH_IGNORED.store(false, Ordering::Relaxed);
+            if matches!(event, InputEvent::Repeat(_)) {
+                REPEAT_WAITING.store(false, Ordering::Relaxed);
+            }
             handled = true;
         }
 

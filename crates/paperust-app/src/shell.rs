@@ -221,8 +221,9 @@ impl Shell {
         let short_power = event == InputEvent::Release { button: Button::Power, long: false };
         match &mut self.state {
             State::Browser => match event {
-                InputEvent::Press(Button::Up | Button::Down) => {
-                    if self.browser.step(event == InputEvent::Press(Button::Down)) {
+                InputEvent::Press(button @ (Button::Up | Button::Down))
+                | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
+                    if self.browser.step(button == Button::Down) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
                         Action::None
@@ -241,9 +242,10 @@ impl Shell {
                 _ => Action::None,
             },
             State::BookMenu(reader, list) => match event {
-                InputEvent::Press(Button::Up | Button::Down) => {
+                InputEvent::Press(button @ (Button::Up | Button::Down))
+                | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
                     let rows = MENU_FIRST_CHAPTER + reader.sections().len();
-                    if list.step(event == InputEvent::Press(Button::Down), rows) {
+                    if list.step(button == Button::Down, rows) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
                         Action::None
@@ -256,8 +258,9 @@ impl Shell {
                 _ => Action::None,
             },
             State::Settings(_, list, edited) => match event {
-                InputEvent::Press(Button::Up | Button::Down) => {
-                    if list.step(event == InputEvent::Press(Button::Down), 1 + edited.len()) {
+                InputEvent::Press(button @ (Button::Up | Button::Down))
+                | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
+                    if list.step(button == Button::Down, 1 + edited.len()) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
                         Action::None
@@ -725,6 +728,40 @@ mod tests {
         let held = shell.handle(renderer, InputEvent::LongPress(button));
         shell.handle(renderer, InputEvent::Release { button, long: true });
         held
+    }
+
+    #[test]
+    fn holding_an_arrow_scrolls_lists_but_not_the_book() {
+        let root = card("repeat");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        // The card lists book.txt, empty.txt and novel.fb2; the first is selected.
+        let start = shell.browser.selected();
+        shell.handle(&mut renderer, InputEvent::Press(DOWN));
+        assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(DOWN)), Action::None);
+        assert_eq!(shell.browser.selected(), start + 1, "the long press itself does not step");
+        assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(DOWN)), Action::Refresh(RefreshMode::Fast));
+        assert_eq!(shell.browser.selected(), start + 2);
+        shell.handle(&mut renderer, InputEvent::Release { button: DOWN, long: true });
+        assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(UP)), Action::Refresh(RefreshMode::Fast));
+        assert_eq!(shell.browser.selected(), start + 1);
+
+        // In a book a repeat turns no page: holding is the chapter jump, once.
+        while shell.browser.selected() != start {
+            press(&mut shell, &mut renderer, UP);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        let page = shell.reading_position().unwrap();
+        assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(DOWN)), Action::None);
+        assert_eq!(shell.reading_position().unwrap(), page);
+
+        // In the book menu and the settings a repeat moves the selection.
+        press(&mut shell, &mut renderer, POWER);
+        let selected = shell.menu_selection().unwrap();
+        assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(DOWN)), Action::Refresh(RefreshMode::Fast));
+        assert_ne!(shell.menu_selection(), Some(selected));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

@@ -41,7 +41,8 @@ struct Args {
 const USAGE: &str = "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--window]
   --sd DIR         directory used as the SD card (default: out/sdcard)
   --script STEPS   comma-separated steps: up, down, power (short presses), up-hold, down-hold,
-                   power-hold (long presses), tap:X:Y (a tap at a point of the screen),
+                   power-hold (long presses), up-repeat:N, down-repeat:N (held for N repeats),
+                   tap:X:Y (a tap at a point of the screen),
                    swipe-left, swipe-right, swipe-up, swipe-down,
                    idle (run background work to the end), restart (as after deep sleep)
   --window         interactive window (needs the `window` feature): arrows = Up/Down, P = Power, Esc = quit;
@@ -73,6 +74,18 @@ fn parse_script(script: &str) -> Result<Vec<Step>, String> {
             }
             "swipe-down" => {
                 events.push(Step::Swipe(0, 1));
+                continue;
+            }
+            repeat if repeat.starts_with("up-repeat:") || repeat.starts_with("down-repeat:") => {
+                let (name, count) = repeat.split_once(':').unwrap_or_default();
+                let button = if name == "up-repeat" { Button::Up } else { Button::Down };
+                let Ok(count) = count.parse::<u32>() else {
+                    return Err(format!("a repeat is written {name}:N, not {repeat}"));
+                };
+                events.push(Step::Input(InputEvent::Press(button)));
+                events.push(Step::Input(InputEvent::LongPress(button)));
+                events.extend((0..count).map(|_| Step::Input(InputEvent::Repeat(button))));
+                events.push(Step::Input(InputEvent::Release { button, long: true }));
                 continue;
             }
             tap if tap.starts_with("tap:") => {
@@ -225,6 +238,18 @@ mod tests {
             parse_script("tap:10:700, swipe-left, swipe-down").unwrap(),
             [Step::Tap(10, 700), Step::Swipe(-1, 0), Step::Swipe(0, 1)]
         );
+        let down = |event| Step::Input(event);
+        assert_eq!(
+            parse_script("down-repeat:2").unwrap(),
+            [
+                down(InputEvent::Press(Button::Down)),
+                down(InputEvent::LongPress(Button::Down)),
+                down(InputEvent::Repeat(Button::Down)),
+                down(InputEvent::Repeat(Button::Down)),
+                down(InputEvent::Release { button: Button::Down, long: true }),
+            ]
+        );
+        assert!(parse_script("up-repeat:x").is_err());
         assert!(parse_script("tap:10").is_err());
         assert!(parse_script("tap:10:x").is_err());
         assert!(parse_script("tap:1:2:3").is_err());

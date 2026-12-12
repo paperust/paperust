@@ -13,7 +13,7 @@ pub mod touch;
 pub use board::Board;
 pub use display::{Display, RefreshMode};
 pub use framebuffer::{Color, Framebuffer};
-pub use input::{Button, ButtonTracker, InputEvent};
+pub use input::{Button, ButtonTracker, InputEvent, REPEAT_MS};
 
 /// Monotonic time source. Logic must not read time any other way.
 pub trait Clock {
