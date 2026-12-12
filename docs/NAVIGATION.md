@@ -378,6 +378,8 @@ or books here».
 | Шрифты | `/.config/paperust/fonts/<семейство>/regular.epdfont`, `bold.epdfont` | кладёт владелец карты |
 | Разложенные страницы и оглавление | `/.config/paperust/cache/<книга>/pages.bin`, `sections.txt` | по мере вёрстки |
 
+Папка `/.paperust/` прежних версий при старте переносится в `/.config/paperust/`.
+
 ## 6. Кратчайшие пути
 
 | Задача | Кнопками | Касаниями |

@@ -286,6 +286,7 @@ mod tests {
             "bookmarks.txt",
             "last-book.txt",
             "recent.txt",
+            ".paperust",
             "books",
             "books_folder",
             "{BOOKS_FOLDER_KEY}=/{}_",

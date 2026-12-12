@@ -1,7 +1,7 @@
 //! CW2017 battery gauge of Xteink X4 Pro on the I2C bus it shares with the touch controller.
 //!
-//! The gauge is only read: its battery profile lives in its own non-volatile memory and is not
-//! written by this firmware (`allow_configuration` stays off).
+//! As the C++ firmware at start, the gauge is repaired when it needs it: a battery profile
+//! that differs from X4 Pro's is written to its memory, and a gauge that stopped is restarted.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -41,9 +41,9 @@ impl GaugeBus for GaugeI2c<'_> {
     }
 }
 
-/// The gauge of X4 Pro, read only.
+/// The gauge of X4 Pro, which may be repaired.
 pub fn gauge(i2c: Arc<Mutex<I2cDriver<'_>>>) -> Cw2017<GaugeI2c<'_>> {
-    Cw2017::new(GaugeI2c { i2c }, Cw2017Config { profile: Some(&X4PRO_PROFILE), allow_configuration: false })
+    Cw2017::new(GaugeI2c { i2c }, Cw2017Config { profile: Some(&X4PRO_PROFILE), allow_configuration: true })
 }
 
 /// Keeps a status for `last`.

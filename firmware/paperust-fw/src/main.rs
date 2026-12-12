@@ -88,7 +88,7 @@ static TOUCH_IGNORED: AtomicBool = AtomicBool::new(false);
 /// has acted on it (and redrawn): repeats that come meanwhile are dropped, so that a redraw
 /// slower than the repeat interval does not pile them up in the channel.
 static REPEAT_WAITING: AtomicBool = AtomicBool::new(false);
-/// How often the input thread reads the battery gauge.
+/// How often the battery thread reads the gauge.
 const BATTERY_POLL_MS: u64 = 30_000;
 /// How often the input thread samples the buttons.
 const BUTTON_SAMPLE_MS: u64 = 10;
@@ -191,6 +191,18 @@ fn main() -> Result<(), sys::EspError> {
     let i2c = Arc::new(Mutex::new(I2cDriver::new(peripherals.i2c0, pins.gpio39, pins.gpio38, &i2c_config)?));
     let mut touch = touch::start(i2c.clone());
     let mut gauge = battery::gauge(i2c);
+    // The gauge has its own thread: setting it up again can wait about a second, which must
+    // not hold up the buttons. The bus is locked per transfer, never across a wait.
+    std::thread::Builder::new()
+        .name("battery".into())
+        .stack_size(4096)
+        .spawn(move || {
+            loop {
+                battery::publish(gauge.read_status(boot.elapsed().as_millis() as u32));
+                std::thread::sleep(Duration::from_millis(BATTERY_POLL_MS));
+            }
+        })
+        .expect("the battery thread starts");
 
     // The buttons and the touch screen are sampled on their own thread, so that no press is
     // lost while the main thread refreshes the panel or lays out pages. Events wait in the
@@ -212,13 +224,8 @@ fn main() -> Result<(), sys::EspError> {
             for button in buttons.into_iter().filter(|button| sample(*button)) {
                 tracker.suppress_until_release(button);
             }
-            let mut gauge_read_ms = None;
             loop {
                 let now_ms = boot.elapsed().as_millis() as u64;
-                if gauge_read_ms.is_none_or(|read: u64| now_ms - read >= BATTERY_POLL_MS) {
-                    gauge_read_ms = Some(now_ms);
-                    battery::publish(gauge.read_status(now_ms as u32));
-                }
                 for button in buttons {
                     let Some(event) = tracker.update(button, sample(button), now_ms) else { continue };
                     if matches!(event, InputEvent::Repeat(_)) && REPEAT_WAITING.swap(true, Ordering::Relaxed) {
@@ -263,7 +270,6 @@ fn main() -> Result<(), sys::EspError> {
     let mut sd = match sd {
         Ok(mounted) => {
             report_sd();
-            report_reader_state();
             Some(mounted)
         }
         Err(error) => {
@@ -314,6 +320,10 @@ fn main() -> Result<(), sys::EspError> {
     }
     let footer = format!("Paperust {} {}", env!("CARGO_PKG_VERSION"), BOARD.name());
     let mut app = Shell::new(SD_ROOT, footer);
+    // After `Shell::new`, which moves the data folder of earlier versions.
+    if sd.is_some() {
+        report_reader_state();
+    }
 
     // The same application runs in the simulator; here its actions drive the panel and power.
     let mut apply = |action: Action, app: &mut Shell, renderer: &mut Renderer<'static>| {

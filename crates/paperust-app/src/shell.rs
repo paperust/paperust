@@ -169,6 +169,7 @@ impl Shell {
     /// `sd_root` is the mount point of the SD card; working files go to [`crate::DATA_DIR`] on it.
     pub fn new(sd_root: impl Into<PathBuf>, footer: impl Into<String>) -> Self {
         let sd_root = sd_root.into();
+        crate::migrate_old_data(&sd_root);
         let data_root = sd_root.join(crate::DATA_DIR);
         let settings = Settings::load(&data_root);
         Self {
