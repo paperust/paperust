@@ -3,17 +3,22 @@
 //! A zip archive named after a book format (`novel.fb2.zip`, `notes.md.zip`, `story.txt.zip`,
 //! `book.fbz`) opens as a book when it holds exactly one file of that format. Any other
 //! archive opens like a folder.
+//!
+//! The root of the card starts with `Recent`, the books opened last, when there are any.
 
 use std::path::{Path, PathBuf};
 
 use paperust_formats::{BookSource, FileKind, Format, ZipArchive, single_book};
 use paperust_gfx::Renderer;
 
+use crate::library::{RecentBook, RecentBooks};
 use crate::list::{ListState, Row};
 use crate::strings::{Language, Text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum EntryKind {
+    /// The list of recent books, first at the root.
+    Recent,
     Parent,
     Folder,
     /// A zip archive in a folder of the card.
@@ -45,6 +50,8 @@ enum Location {
     Folder(PathBuf),
     /// Inside a zip archive; `prefix` is the folder inside it, empty or ending with `/`.
     Archive { zip: PathBuf, prefix: String },
+    /// The recent books.
+    Recent,
 }
 
 pub struct Browser {
@@ -52,6 +59,9 @@ pub struct Browser {
     location: Location,
     entries: Vec<Entry>,
     list: ListState,
+    recent_books: RecentBooks,
+    /// The books of the recent list while it is shown, in the order of its rows after `..`.
+    recent: Vec<RecentBook>,
 }
 
 fn is_hidden(name: &str) -> bool {
@@ -59,12 +69,15 @@ fn is_hidden(name: &str) -> bool {
 }
 
 impl Browser {
-    pub fn new(root: &Path) -> Self {
+    /// `data_root` holds the recent list.
+    pub fn new(root: &Path, data_root: &Path) -> Self {
         let mut browser = Self {
             root: root.to_path_buf(),
             location: Location::Folder(root.to_path_buf()),
             entries: Vec::new(),
             list: ListState::default(),
+            recent_books: RecentBooks::new(data_root, root),
+            recent: Vec::new(),
         };
         browser.reload();
         browser
@@ -115,18 +128,45 @@ impl Browser {
         entries
     }
 
-    /// Lists the current location: folders first, then archives, then books, each by name.
+    /// Lists the current location: folders first, then archives, then books, each by name; the
+    /// recent books newest first.
     fn reload(&mut self) {
+        self.recent.clear();
         let (mut entries, at_root) = match &self.location {
             Location::Folder(dir) => (Self::folder_entries(dir), *dir == self.root),
             Location::Archive { zip, prefix } => (Self::archive_entries(zip, prefix), false),
+            Location::Recent => {
+                self.recent = self.recent_books.present();
+                let books = self.recent.iter().map(|book| Entry { kind: EntryKind::Book, name: book.title.clone() });
+                (books.collect(), false)
+            }
         };
-        entries.sort();
+        if self.location != Location::Recent {
+            entries.sort();
+        }
+        if at_root && !self.recent_books.load().is_empty() {
+            entries.insert(0, Entry { kind: EntryKind::Recent, name: String::new() });
+        }
         if !at_root {
             entries.insert(0, Entry { kind: EntryKind::Parent, name: "..".to_string() });
         }
         self.entries = entries;
         self.list = ListState::default();
+    }
+
+    /// Lists the root or the recent books again after a book was left, as the recent list has
+    /// changed, keeping the selected row and the scroll. Other locations stay as they were.
+    pub fn refresh(&mut self) {
+        let at_root = self.location == Location::Folder(self.root.clone());
+        if !at_root && self.location != Location::Recent {
+            return;
+        }
+        let (list, selected) = (self.list, self.entries.get(self.list.selected).cloned());
+        self.reload();
+        if let Some(index) = selected.and_then(|selected| self.entries.iter().position(|entry| *entry == selected)) {
+            self.list = list;
+            self.list.selected = index;
+        }
     }
 
     fn select(&mut self, name: Option<&str>) {
@@ -140,6 +180,12 @@ impl Browser {
     #[cfg(test)]
     pub fn selected(&self) -> usize {
         self.list.selected
+    }
+
+    /// The names of the rows; the recent list's row is empty.
+    #[cfg(test)]
+    pub fn row_names(&self) -> Vec<String> {
+        self.entries.iter().map(|entry| entry.name.clone()).collect()
     }
 
     pub fn step(&mut self, down: bool) -> bool {
@@ -183,6 +229,12 @@ impl Browser {
                 self.location = Location::Folder(parent);
                 name
             }
+            Location::Recent => {
+                self.location = Location::Folder(self.root.clone());
+                self.reload();
+                self.list.selected = 0;
+                return;
+            }
             Location::Archive { prefix, .. } => {
                 // Drop the last folder of the prefix: "a/b/" becomes "a/".
                 let trimmed = prefix.trim_end_matches('/');
@@ -219,7 +271,18 @@ impl Browser {
             self.open_parent();
             return Opened::Folder;
         }
+        if entry.kind == EntryKind::Recent {
+            self.location = Location::Recent;
+            self.reload();
+            // The newest book, after `..`.
+            self.list.selected = usize::from(self.entries.len() > 1);
+            return Opened::Folder;
+        }
         match self.location.clone() {
+            Location::Recent => {
+                let book = self.list.selected.checked_sub(1).and_then(|index| self.recent.get(index));
+                book.map_or(Opened::Nothing, |book| Opened::Book(book.source.clone()))
+            }
             Location::Folder(dir) => {
                 let path = dir.join(&entry.name);
                 match (entry.kind, FileKind::of_name(&entry.name)) {
@@ -251,17 +314,28 @@ impl Browser {
         let title = match &self.location {
             Location::Folder(dir) => relative(dir),
             Location::Archive { zip, prefix } => format!("{}/{}", relative(zip), prefix.trim_end_matches('/')),
+            Location::Recent => return Text::Recent.get(language).to_string(),
         };
         let title = title.trim_end_matches('/');
         if title.is_empty() { Text::SdCard.get(language).to_string() } else { title.to_string() }
     }
 
     pub fn draw(&mut self, renderer: &mut Renderer, footer: &str, language: Language) {
+        let mut recent = self.recent.iter();
         let rows: Vec<Row> = self
             .entries
             .iter()
             .map(|entry| match entry.kind {
+                EntryKind::Recent => Row::new(format!("{}/", Text::Recent.get(language))),
                 EntryKind::Folder | EntryKind::Archive => Row::new(format!("{}/", entry.name)),
+                EntryKind::Book if self.location == Location::Recent => match recent.next() {
+                    // The page the book was left on, of how many once that is known.
+                    Some(book) if book.total > 0 => {
+                        Row::with_note(entry.name.clone(), format!("{} / {}", book.page, book.total))
+                    }
+                    Some(book) => Row::with_note(entry.name.clone(), book.page.to_string()),
+                    None => Row::new(entry.name.clone()),
+                },
                 EntryKind::Parent | EntryKind::Book => Row::new(entry.name.clone()),
             })
             .collect();
@@ -308,7 +382,7 @@ mod tests {
     #[test]
     fn lists_folders_then_books() {
         let root = card("list");
-        let browser = Browser::new(&root);
+        let browser = Browser::new(&root, &root.join(".paperust"));
         assert_eq!(names(&browser), ["Книги", "a.txt", "b.TXT", "c.fb2"]);
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -316,7 +390,7 @@ mod tests {
     #[test]
     fn enters_folders_and_comes_back_to_the_same_row() {
         let root = card("navigate");
-        let mut browser = Browser::new(&root);
+        let mut browser = Browser::new(&root, &root.join(".paperust"));
         assert!(matches!(browser.open_selected(), Opened::Folder));
         assert_eq!(names(&browser), ["..", "Сборник", "роман.txt"]);
         assert!(browser.step(false));
@@ -335,7 +409,7 @@ mod tests {
     #[test]
     fn archives_named_after_a_format_open_as_books() {
         let root = card("zipped");
-        let mut browser = Browser::new(&root);
+        let mut browser = Browser::new(&root, &root.join(".paperust"));
         open(&mut browser, "Книги");
         open(&mut browser, "Сборник");
         // Archives without a format in the name come first, like folders.
@@ -360,7 +434,7 @@ mod tests {
     #[test]
     fn other_archives_open_as_folders() {
         let root = card("archive");
-        let mut browser = Browser::new(&root);
+        let mut browser = Browser::new(&root, &root.join(".paperust"));
         open(&mut browser, "Книги");
         open(&mut browser, "Сборник");
 
@@ -395,7 +469,7 @@ mod tests {
     fn a_damaged_archive_reports_an_error() {
         let root = card("damaged");
         std::fs::write(root.join("broken.zip"), "not a zip").unwrap();
-        let mut browser = Browser::new(&root);
+        let mut browser = Browser::new(&root, &root.join(".paperust"));
         assert!(matches!(open(&mut browser, "broken.zip"), Opened::Failed(_)));
         std::fs::remove_dir_all(&root).unwrap();
     }

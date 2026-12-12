@@ -151,9 +151,9 @@
 
 <script>
 "use strict";
-const NAMES = { sleep: "Сон", library: "Библиотека", folder: "Папка / архив", reader: "Книга", menu: "Меню книги",
+const NAMES = { sleep: "Сон", library: "Библиотека", recent: "Недавние", folder: "Папка / архив", reader: "Книга", menu: "Меню книги",
   settings: "Настройки чтения", applying: "Применение настроек", goto: "Переход (Go to)", going: "Переход: вёрстка", error: "Ошибка" };
-const TREE = [["sleep", [["library", [["folder", []], ["reader", [["menu", [["settings", [["applying", []]]], ["goto", [["going", []]]]]]]]]]]], ["error", []]];
+const TREE = [["sleep", [["library", [["recent", []], ["folder", []], ["reader", [["menu", [["settings", [["applying", []]]], ["goto", [["going", []]]]]]]]]]]], ["error", []]];
 const KEYS = { up: "Up", down: "Down", power: "Power", upHold: "Up⏵", downHold: "Down⏵", powerHold: "Power⏵", back: "Back",
   tap: "Tap", swipeLeft: "Swipe ←", swipeRight: "Swipe →", swipeUp: "Swipe ↑", swipeDown: "Swipe ↓" };
 const TOUCH = new Set(["back", "tap", "swipeLeft", "swipeRight", "swipeUp", "swipeDown"]);
@@ -175,13 +175,21 @@ const SCREENS = {
     notes: ["Последней книга становится при открытии и перестаёт ею быть при выходе через Library.", "После потери питания запуск такой же: книга и страница сохранены."] },
   library: { desc: "Корень карты памяти: папки, архивы и книги. Заголовок «SD card».", rows: [
     ["up", "выделение на строку выше, по кругу", null, "быстрая"], ["down", "выделение на строку ниже, по кругу", null, "быстрая"],
-    ["power", "на папке или архиве .zip — войти", "folder", "быстрая"], ["power", "на книге — открыть; книга запоминается как последняя", "reader", "средняя"],
+    ["power", "на Recent/ — недавние книги", "recent", "быстрая"], ["power", "на папке или архиве .zip — войти", "folder", "быстрая"], ["power", "на книге — открыть; книга запоминается как последняя", "reader", "средняя"],
     ["power", "книга не открылась", "error", "средняя"], ["back", "в корне — ничего", null, "—"],
     ["tap", "по строке — то же, что Power на ней", "reader", "как у Power"], ["tap", "мимо строк — ничего", null, "—"],
     ["swipeUp", "список на экран вниз; в конце ничего", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
     ["swipeLeft", "ничего", null, "—"], ["swipeRight", "ничего", null, "—"], ["upHold", "шаг, затем повтор каждые 0,15 с", null, "быстрая"], ["downHold", "шаг, затем повтор каждые 0,15 с", null, "быстрая"],
     ["powerHold", "сон", "sleep", "полная"] ],
     notes: ["*.fb2.zip, *.md.zip, *.txt.zip и .fbz открываются как книга, если внутри ровно один файл этого формата; иначе как папка.", "Скрытые файлы и неподдерживаемые форматы не показываются."] },
+  recent: { desc: "Недавние книги: до 20, новые сверху; справа страница, на которой книгу оставили (или «страница / всего», если книга разложена до конца).", rows: [
+    ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
+    ["power", "на «..» — в корень, выделена строка Recent/", "library", "быстрая"], ["power", "на книге — открыть на её странице; книга встаёт первой", "reader", "средняя"],
+    ["back", "в корень", "library", "быстрая"], ["tap", "по строке — то же, что Power на ней", "reader", "как у Power"],
+    ["upHold", "шаг, затем повтор каждые 0,15 с", null, "быстрая"], ["downHold", "шаг, затем повтор каждые 0,15 с", null, "быстрая"],
+    ["swipeUp", "список на экран вниз", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
+    ["swipeLeft", "ничего", null, "—"], ["swipeRight", "ничего", null, "—"], ["powerHold", "сон", "sleep", "полная"] ],
+    notes: ["Строка Recent/ в корне появляется после первой открытой книги.", "Книга, которой больше нет на карте, при показе списка убирается из него."] },
   folder: { desc: "Папка или архив, открытый как папка. Первая строка — «..». Вложенность любая.", rows: [
     ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
     ["power", "на «..» — уровень выше; выделено место, откуда пришли", "library", "быстрая"], ["power", "на папке — войти глубже", "folder", "быстрая"],
@@ -239,7 +247,7 @@ const SCREENS = {
 // ----- The mock: the same state machine as crates/paperust-app/src/shell.rs ---
 const START = "Устройство спит. Удерживайте Power (кнопка Power⏵).";
 const fresh = () => ({ screen: "sleep", sel: 0, page: 0, book: "Псионик 2.fb2", lastBook: false, turns: 0,
-  values: SETTINGS.map(s => s[2]), edited: null, marks: [], complete: false, trail: ["Сон"] });
+  values: SETTINGS.map(s => s[2]), edited: null, marks: [], complete: false, recent: [], place: "library", trail: ["Сон"] });
 let S = fresh(), filter = "all", said = [START, true];
 const $ = id => document.getElementById(id);
 
@@ -251,19 +259,28 @@ const firstChapterRow = () => FIRST_MARK + S.marks.length;
 const markRow = () => S.marks.includes(S.page) ? "Remove bookmark" : S.marks.length >= 50 ? "Bookmarks are full" : "Add bookmark";
 const menuRows = () => [["Continue reading", S.page + 1], ["Library", ""], ["Settings", ""], ["Go to...", ""], [markRow(), ""],
   ...S.marks.map(p => [`* Слова страницы ${p + 1}`, p + 1]), ...CHAPTERS.map(c => [c[0], c[1] + 1])];
-const listOf = () => S.screen === "library" ? ROOT : S.screen === "folder" ? INNER : S.screen === "menu" ? menuRows() : S.screen === "goto" ? goToRows()
+const rootRows = () => S.recent.length ? [["Recent/", "recent"], ...ROOT] : ROOT;
+const recentRows = () => [["..", "up"], ...S.recent.map(r => [r[0], "book"])];
+const listOf = () => S.screen === "library" ? rootRows() : S.screen === "recent" ? recentRows() : S.screen === "folder" ? INNER : S.screen === "menu" ? menuRows() : S.screen === "goto" ? goToRows()
   : S.screen === "settings" ? [0, ...SETTINGS] : [];
 const changed = () => !!S.edited && S.edited.some((v, i) => v !== S.values[i]);
 
 function go(screen, text, refresh) {
   S.screen = screen; S.trail.push(NAMES[screen]);
+  // The browser stays where it was while a book is open.
+  if (["library", "folder", "recent"].includes(screen)) S.place = screen;
   said = [text + (refresh ? ` Перерисовка: ${refresh}.` : ""), false];
 }
 const stay = (text, refresh) => { said = [text + (refresh ? ` Перерисовка: ${refresh}.` : ""), !refresh]; };
 
+function rememberRecent() {
+  S.recent = [[S.book, S.page + 1, S.complete ? PAGES : 0], ...S.recent.filter(r => r[0] !== S.book)].slice(0, 20);
+}
 function openBook(name) {
-  S.book = name; S.lastBook = true; S.page = 0; S.turns = 0; S.complete = false;
-  go("reader", `Открыта книга «${name}»; она запомнена как последняя.`, "средняя");
+  const known = S.recent.find(r => r[0] === name);
+  S.book = name; S.lastBook = true; S.page = known ? known[1] - 1 : 0; S.turns = 0; S.complete = false;
+  rememberRecent();
+  go("reader", `Открыта книга «${name}»${known ? ` на странице ${S.page + 1}` : ""}; она запомнена как последняя и встала первой в Recent.`, "средняя");
 }
 function turn(forward) {
   const next = S.page + (forward ? 1 : -1);
@@ -292,8 +309,9 @@ function leaveSettings() {
 }
 function activate(i) {
   const sc = S.screen;
-  if (sc === "library" || sc === "folder") {
+  if (sc === "library" || sc === "folder" || sc === "recent") {
     const [name, kind] = listOf()[i];
+    if (kind === "recent") { S.sel = 1; return go("recent", "Недавние книги, новые сверху; выделена самая новая.", "быстрая"); }
     if (kind === "folder") { S.sel = 0; return go("folder", `Открыта папка «${name}».`, "быстрая"); }
     if (kind === "up") { S.sel = 0; return go("library", "На уровень выше; выделено место, откуда пришли.", "быстрая"); }
     if (kind === "bad") return go("error", "Архив повреждён: книга не открылась.", "средняя");
@@ -301,7 +319,10 @@ function activate(i) {
   }
   if (sc === "menu") {
     if (i === 0) return go("reader", "Возврат на ту же страницу.", "средняя");
-    if (i === 1) { S.lastBook = false; S.sel = 0; return go("library", "Позиция сохранена; книга больше не «последняя».", "средняя"); }
+    if (i === 1) {
+      S.lastBook = false; rememberRecent(); S.sel = S.place === "recent" ? 1 : 0;
+      return go(S.place, "Позиция сохранена; книга больше не «последняя», а в Recent встала первой со своей страницей. Браузер там же, откуда книгу открыли.", "средняя");
+    }
     if (i === 2) { S.edited = [...S.values]; S.sel = 1; return go("settings", "Настройки чтения, выделен Font size.", "средняя"); }
     if (i === 3) {
       if (S.complete) return openGoTo("Шкала процентов, выделено текущее место.");
@@ -344,7 +365,7 @@ function input(key, arg) {
   if (sc === "applying" || sc === "going") return stay(TOUCH.has(key) ? "Идёт вёрстка: касания отбрасываются." : "Идёт вёрстка: нажатие ждёт в очереди.");
   if (sc === "error") {
     if (key.startsWith("swipe") || key.endsWith("Hold")) return stay("Ничего.");
-    S.sel = 0; return go("library", "Сообщение закрыто.", "средняя");
+    S.sel = 0; return go(S.place, "Сообщение закрыто.", "средняя");
   }
   if (sc === "reader") {
     switch (key) {
@@ -364,7 +385,7 @@ function input(key, arg) {
     case "tap": S.sel = arg; return activate(arg);
     case "back":
       if (sc === "library") return stay("Корень карты: выше некуда.");
-      if (sc === "folder") { S.sel = 0; return go("library", "На уровень выше.", "быстрая"); }
+      if (sc === "folder" || sc === "recent") { S.sel = 0; return go("library", "На уровень выше.", "быстрая"); }
       if (sc === "menu") return go("reader", "Возврат на ту же страницу.", "средняя");
       if (sc === "goto") { S.sel = 3; return go("menu", "Назад в меню, выделено Go to.", "средняя"); }
       return leaveSettings();
@@ -389,7 +410,8 @@ function screenHtml() {
     case "going": return `<div class="msg"><b>Go to</b><span>Laying out the book to its end</span></div>`;
     case "goto": return `<div class="title">Go to</div>${rowsHtml(goToRows())}<div class="foot"><span>Up/Down: move, Power: go, hold: sleep</span></div>`;
     case "error": return `<div class="msg"><b>Cannot read</b><span>cannot open the archive</span></div>`;
-    case "library": return `<div class="title">SD card</div>${rowsHtml(ROOT.map(r => [r[0], ""]))}${HINT}`;
+    case "library": return `<div class="title">SD card</div>${rowsHtml(rootRows().map(r => [r[0], ""]))}${HINT}`;
+    case "recent": return `<div class="title">Recent</div>${rowsHtml([["..", ""], ...S.recent.map(r => [r[0], r[2] ? `${r[1]} / ${r[2]}` : r[1]])])}${HINT}`;
     case "folder": return `<div class="title">Фантастика</div>${rowsHtml(INNER.map(r => [r[0], ""]))}${HINT}`;
     case "menu": return `<div class="title">${esc(S.book)}</div>${rowsHtml(menuRows())}${HINT}`;
     case "settings": return `<div class="title">Reading settings</div>${rowsHtml([[changed() ? "Apply and return to the book" : "Back", ""],

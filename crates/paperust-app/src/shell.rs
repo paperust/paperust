@@ -20,7 +20,7 @@ use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Button, InputEvent, RefreshMode};
 
 use crate::browser::{Browser, Opened};
-use crate::library::LastBook;
+use crate::library::{LastBook, RecentBook, RecentBooks};
 use crate::list::{ListState, Row};
 use crate::reader::Reader;
 use crate::screens::draw_message;
@@ -83,6 +83,7 @@ enum State {
 pub struct Shell {
     data_root: PathBuf,
     last_book: LastBook,
+    recent: RecentBooks,
     settings: Settings,
     footer: String,
     browser: Browser,
@@ -100,9 +101,10 @@ impl Shell {
         Self {
             last_book: LastBook::new(&data_root, &sd_root),
             settings: Settings::load(&data_root),
+            browser: Browser::new(&sd_root, &data_root),
+            recent: RecentBooks::new(&data_root, &sd_root),
             data_root,
             footer: footer.into(),
-            browser: Browser::new(&sd_root),
             state: State::Browser,
             turns: 0,
             bw_drawn: false,
@@ -226,6 +228,18 @@ impl Shell {
         }
     }
 
+    /// Puts the book first in the recent list, with the page it is on.
+    fn record_recent(&self, reader: &Reader) {
+        let total = if reader.is_complete() { reader.pages_known() } else { 0 };
+        let book = RecentBook {
+            source: reader.source().clone(),
+            title: reader.source().name(),
+            page: reader.page_index() + 1,
+            total,
+        };
+        let _ = self.recent.record(book);
+    }
+
     fn show_error(&mut self, renderer: &mut Renderer, message: &str) -> Action {
         draw_message(renderer, Text::CannotRead.get(self.settings.language()), message);
         self.state = State::Message;
@@ -241,11 +255,17 @@ impl Shell {
                 Ok(reader) => {
                     // Remember the book first, so that even a power loss returns to it.
                     let _ = self.last_book.save(reader.source());
+                    self.record_recent(&reader);
                     self.state = State::Reader(Box::new(reader));
                     self.turns = 0;
                     self.redraw(renderer, RefreshMode::Half)
                 }
-                Err(message) => self.show_error(renderer, &message),
+                Err(message) => {
+                    // A book that does not open is not offered again among the recent ones.
+                    let _ = self.recent.forget(&source);
+                    self.browser.refresh();
+                    self.show_error(renderer, &message)
+                }
             },
         }
     }
@@ -552,6 +572,8 @@ impl Shell {
         if selected == MENU_LIBRARY {
             reader.save_position();
             self.last_book.clear();
+            self.record_recent(&reader);
+            self.browser.refresh();
             return self.redraw(renderer, RefreshMode::Half);
         }
         if selected == MENU_SETTINGS {
@@ -948,6 +970,65 @@ mod tests {
         press(shell, renderer, Button::Power)
     }
 
+    #[test]
+    fn recent_books_are_listed_first_newest_first() {
+        let root = card("recent");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        // No book was opened yet: no recent row.
+        assert_eq!(shell.browser.row_names(), ["book.txt", "empty.txt", "novel.fb2"]);
+
+        // book.txt, three pages on; then novel.fb2.
+        press(&mut shell, &mut renderer, POWER);
+        for _ in 0..3 {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        leave_book(&mut shell, &mut renderer);
+        assert_eq!(shell.browser.row_names()[0], "", "the recent row comes first");
+        while shell.browser.row_names()[shell.browser.selected()] != "novel.fb2" {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        leave_book(&mut shell, &mut renderer);
+
+        let books = shell.recent.load();
+        let shown: Vec<(&str, usize)> = books.iter().map(|book| (book.title.as_str(), book.page)).collect();
+        assert_eq!(shown, [("novel.fb2", 1), ("book.txt", 4)]);
+        // The short book was laid out to its end: its length is known.
+        assert!(books[0].total > 0);
+
+        // The list, newest first, with the newest selected; Back returns to the root.
+        while shell.browser.selected() != 0 {
+            press(&mut shell, &mut renderer, UP);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.browser.row_names(), ["..", "novel.fb2", "book.txt"]);
+        assert_eq!(shell.browser.selected(), 1);
+        // Opening book.txt from it returns to its page and moves it to the top.
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.reading_position().unwrap().0, 3);
+        leave_book(&mut shell, &mut renderer);
+        assert_eq!(shell.browser.row_names(), ["..", "book.txt", "novel.fb2"]);
+        assert_eq!(shell.browser.selected(), 1, "the book stays selected");
+
+        // A book removed from the card is dropped when the list is shown.
+        std::fs::remove_file(root.join("novel.fb2")).unwrap();
+        press(&mut shell, &mut renderer, Button::Back);
+        assert_eq!(shell.browser.selected(), 0);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.browser.row_names(), ["..", "book.txt"]);
+        assert_eq!(shell.recent.load().len(), 1);
+        // One that no longer opens is dropped when it fails.
+        std::fs::write(root.join("book.txt"), "").unwrap();
+        assert_eq!(shell.browser.selected(), 1);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.reading_position(), None);
+        assert!(shell.recent.load().is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// A long press: the press, the long-press report and the release.
     fn hold(shell: &mut Shell, renderer: &mut Renderer, button: Button) -> Action {
         shell.handle(renderer, InputEvent::Press(button));
@@ -1107,6 +1188,9 @@ mod tests {
         let mut shell = Shell::new(&root, "test");
         shell.start(&mut renderer);
         assert_eq!(shell.reading_position(), None, "the browser shows after the book was closed");
+        // The root starts with the recent books; the book is the newest.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.reading_position(), None);
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.reading_position(), Some((27, total)), "the book opens on its page, fully laid out");
         assert!(shell.book_is_complete());

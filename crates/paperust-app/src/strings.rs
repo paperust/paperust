@@ -40,6 +40,7 @@ texts! {
     // Library.
     SdCard => "SD card", "Карта памяти";
     EmptyFolder => "No folders or books here", "Здесь нет папок и книг";
+    Recent => "Recent", "Недавние";
     // Russian hints are shorter: the library's hint follows the platform's footer on one line.
     HintOpen => "Up/Down: move, Power: open, hold: sleep", "Power: открыть, удерж.: сон";
     // Book menu.
@@ -269,6 +270,7 @@ mod tests {
             "sections.txt",
             "bookmarks.txt",
             "last-book.txt",
+            "recent.txt",
             "settings.txt",
             "cache",
             "images",

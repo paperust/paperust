@@ -33,6 +33,14 @@ fn write_atomically(path: &Path, content: &str) -> io::Result<()> {
     std::fs::rename(&temporary, path)
 }
 
+/// A path read from a file of the card, relative to its root: only plain names, so that it
+/// cannot leave the card (`..`, an absolute path).
+fn on_card(sd_root: &Path, relative: &str) -> Option<PathBuf> {
+    let relative = Path::new(relative);
+    let plain = relative.components().all(|component| matches!(component, std::path::Component::Normal(_)));
+    (plain && !relative.as_os_str().is_empty()).then(|| sd_root.join(relative))
+}
+
 fn read_value(path: &Path, key: &str) -> Option<String> {
     let text = std::fs::read_to_string(path).ok()?;
     text.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('=').map(str::to_string))
@@ -257,7 +265,7 @@ impl LastBook {
 
     pub fn load(&self) -> Option<BookSource> {
         // The path is stored relative to the card, so it holds on any mount point.
-        let path = self.sd_root.join(read_value(&self.path, "path")?);
+        let path = on_card(&self.sd_root, &read_value(&self.path, "path")?)?;
         let entry = read_value(&self.path, "entry").filter(|entry| !entry.is_empty());
         path.is_file().then_some(BookSource { path, entry })
     }
@@ -270,6 +278,153 @@ impl LastBook {
 
     pub fn clear(&self) {
         let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+/// Most books the recent list keeps.
+pub const MAX_RECENT: usize = 20;
+/// A recent list file larger than this is damaged and ignored.
+const MAX_RECENT_FILE_BYTES: u64 = 64 * 1024;
+/// Page numbers above this in the recent list are damaged lines.
+const MAX_RECENT_PAGE: usize = 1_000_000;
+
+/// A book in the recent list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecentBook {
+    pub source: BookSource,
+    pub title: String,
+    /// The page the book was left on, from 1.
+    pub page: usize,
+    /// Pages of the book, 0 while its layout is not finished.
+    pub total: usize,
+}
+
+/// The books opened last, newest first, in `/.paperust/recent.txt`: one line per book,
+/// `path<TAB>entry in an archive<TAB>title<TAB>page<TAB>total`, the path relative to the card.
+pub struct RecentBooks {
+    path: PathBuf,
+    sd_root: PathBuf,
+}
+
+/// A field of a line: tabs and line breaks would split it.
+fn field(text: &str) -> String {
+    text.replace(['\t', '\n', '\r'], " ")
+}
+
+/// True if a name cannot be stored as a field without changing it.
+fn breaks_line(text: &str) -> bool {
+    text.contains(['\t', '\n', '\r'])
+}
+
+impl RecentBooks {
+    pub fn new(data_root: &Path, sd_root: &Path) -> Self {
+        Self { path: data_root.join("recent.txt"), sd_root: sd_root.to_path_buf() }
+    }
+
+    /// The stored list as it is, without checking the card. Damaged lines are skipped.
+    pub fn load(&self) -> Vec<RecentBook> {
+        use std::io::Read as _;
+        let mut bytes = Vec::new();
+        let read = std::fs::File::open(&self.path)
+            .and_then(|file| file.take(MAX_RECENT_FILE_BYTES + 1).read_to_end(&mut bytes));
+        if read.is_err() || bytes.len() as u64 > MAX_RECENT_FILE_BYTES {
+            return Vec::new();
+        }
+        let Ok(text) = String::from_utf8(bytes) else { return Vec::new() };
+        let mut books: Vec<RecentBook> = Vec::new();
+        for line in text.lines() {
+            let mut fields = line.split('\t');
+            let (Some(path), Some(entry), Some(title), Some(page), Some(total), None) =
+                (fields.next(), fields.next(), fields.next(), fields.next(), fields.next(), fields.next())
+            else {
+                continue;
+            };
+            let (Ok(page), Ok(total)) = (page.parse::<usize>(), total.parse::<usize>()) else { continue };
+            if page > MAX_RECENT_PAGE || total > MAX_RECENT_PAGE {
+                continue;
+            }
+            let Some(path) = on_card(&self.sd_root, path) else { continue };
+            let source = BookSource { path, entry: (!entry.is_empty()).then(|| entry.to_string()) };
+            if books.iter().any(|book| book.source == source) {
+                continue;
+            }
+            books.push(RecentBook { source, title: title.to_string(), page, total });
+            if books.len() == MAX_RECENT {
+                break;
+            }
+        }
+        books
+    }
+
+    fn save(&self, books: &[RecentBook]) -> io::Result<()> {
+        let content: String = books
+            .iter()
+            .map(|book| {
+                let relative = book.source.path.strip_prefix(&self.sd_root).unwrap_or(&book.source.path);
+                format!(
+                    "{}\t{}\t{}\t{}\t{}\n",
+                    field(&relative.to_string_lossy()),
+                    field(book.source.entry.as_deref().unwrap_or("")),
+                    field(&book.title),
+                    book.page,
+                    book.total
+                )
+            })
+            .collect();
+        write_atomically(&self.path, &content)
+    }
+
+    /// Puts a book first, or moves it there with its new page. A book whose path or archive
+    /// entry has a tab or a line break is not kept: its line could not hold it.
+    pub fn record(&self, book: RecentBook) -> io::Result<()> {
+        let relative = book.source.path.strip_prefix(&self.sd_root).ok().map(|path| path.to_string_lossy());
+        let Some(relative) = relative.filter(|relative| on_card(&self.sd_root, relative).is_some()) else {
+            return Ok(());
+        };
+        if breaks_line(&relative) || book.source.entry.as_deref().is_some_and(breaks_line) {
+            return Ok(());
+        }
+        let mut books = self.load();
+        books.retain(|other| other.source != book.source);
+        books.insert(0, book);
+        books.truncate(MAX_RECENT);
+        self.save(&books)
+    }
+
+    /// Drops a book from the list, as one that no longer opens.
+    pub fn forget(&self, source: &BookSource) -> io::Result<()> {
+        let mut books = self.load();
+        let before = books.len();
+        books.retain(|book| book.source != *source);
+        if books.len() == before { Ok(()) } else { self.save(&books) }
+    }
+
+    /// The list to show: books no longer on the card are dropped, from the file too. Each
+    /// archive is opened once.
+    pub fn present(&self) -> Vec<RecentBook> {
+        let books = self.load();
+        let mut archives: Vec<(PathBuf, Option<Vec<String>>)> = Vec::new();
+        let mut exists = |source: &BookSource| match &source.entry {
+            None => source.path.is_file(),
+            Some(entry) => {
+                let index = match archives.iter().position(|(path, _)| *path == source.path) {
+                    Some(index) => index,
+                    None => {
+                        let names = paperust_formats::ZipArchive::open(&source.path)
+                            .ok()
+                            .map(|archive| archive.entries().iter().map(|candidate| candidate.name.clone()).collect());
+                        archives.push((source.path.clone(), names));
+                        archives.len() - 1
+                    }
+                };
+                archives[index].1.as_ref().is_some_and(|names| names.contains(entry))
+            }
+        };
+        let present: Vec<RecentBook> = books.iter().filter(|book| exists(&book.source)).cloned().collect();
+        if present.len() != books.len() {
+            let _ = self.save(&present);
+        }
+        present
     }
 }
 
@@ -410,6 +565,111 @@ mod tests {
         assert_eq!(last.load(), None);
         last.clear();
         assert!(!data.join("last-book.txt").exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn recent(root: &Path, name: &str, page: usize) -> RecentBook {
+        RecentBook { source: BookSource::file(root.join(name)), title: name.to_string(), page, total: 0 }
+    }
+
+    #[test]
+    fn recent_books_keep_order_and_limit() {
+        let root = card("recent");
+        let data = root.join(".paperust");
+        let store = RecentBooks::new(&data, &root);
+        assert!(store.load().is_empty());
+        for index in 0..MAX_RECENT + 3 {
+            store.record(recent(&root, &format!("{index}.txt"), index + 1)).unwrap();
+        }
+        let books = store.load();
+        assert_eq!(books.len(), MAX_RECENT);
+        // Newest first; the oldest fell out.
+        assert_eq!(books[0].title, format!("{}.txt", MAX_RECENT + 2));
+        assert_eq!(books.last().unwrap().title, "3.txt");
+        // Opening a book again moves it to the top with its new page.
+        store.record(recent(&root, "10.txt", 99)).unwrap();
+        let books = store.load();
+        assert_eq!((books[0].title.as_str(), books[0].page), ("10.txt", 99));
+        assert_eq!(books.iter().filter(|book| book.title == "10.txt").count(), 1);
+        // Tabs in a title do not break the line; an archive entry round-trips.
+        let zipped = RecentBook {
+            source: BookSource::zip_entry(root.join("Книги/a.zip"), "в/архиве.fb2"),
+            title: "Tab\there".to_string(),
+            page: 3,
+            total: 120,
+        };
+        store.record(zipped.clone()).unwrap();
+        assert_eq!(store.load()[0], RecentBook { title: "Tab here".to_string(), ..zipped });
+        assert!(std::fs::read_to_string(data.join("recent.txt")).unwrap().starts_with("Книги/a.zip\tв/архиве.fb2\t"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn broken_recent_lines_are_ignored_and_missing_books_dropped() {
+        let root = card("recent-broken");
+        let data = root.join(".paperust");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(root.join("here.txt"), "text").unwrap();
+        std::fs::write(
+            data.join("recent.txt"),
+            "here.txt\t\tHere\t4\t10\n\
+             too\tfew\n\
+             gone.txt\t\tGone\t1\t0\n\
+             here.txt\t\tDuplicate\t1\t0\n\
+             big.txt\t\tBig\t99999999999\t0\n\
+             \t\tNo path\t1\t0\n\
+             a.txt\t\tA\tx\t0\n\
+             extra.txt\t\tExtra\t1\t0\tfield\n",
+        )
+        .unwrap();
+        let store = RecentBooks::new(&data, &root);
+        let titles: Vec<String> = store.load().into_iter().map(|book| book.title).collect();
+        assert_eq!(titles, ["Here", "Gone"]);
+        // Shown, the book that is gone is dropped, from the file too.
+        let present: Vec<String> = store.present().into_iter().map(|book| book.title).collect();
+        assert_eq!(present, ["Here"]);
+        assert_eq!(store.load().len(), 1);
+        // An archive without the entry is gone too.
+        std::fs::copy(
+            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/books/two.txt.zip")),
+            root.join("two.zip"),
+        )
+        .unwrap();
+        for entry in ["first.txt", "third.txt"] {
+            store
+                .record(RecentBook {
+                    source: BookSource::zip_entry(root.join("two.zip"), entry),
+                    title: entry.into(),
+                    page: 1,
+                    total: 0,
+                })
+                .unwrap();
+        }
+        let present: Vec<String> = store.present().into_iter().map(|book| book.title).collect();
+        assert_eq!(present, ["first.txt", "Here"]);
+        // Paths that leave the card are not read, and not written.
+        std::fs::write(
+            data.join("recent.txt"),
+            "/etc/passwd\t\tRoot\t1\t0\n../outside.txt\t\tUp\t1\t0\nhere.txt\t\tHere\t1\t0\n",
+        )
+        .unwrap();
+        let titles: Vec<String> = store.load().into_iter().map(|book| book.title).collect();
+        assert_eq!(titles, ["Here"]);
+        store
+            .record(RecentBook { source: BookSource::file("/elsewhere/a.txt"), title: "A".into(), page: 1, total: 0 })
+            .unwrap();
+        store
+            .record(RecentBook {
+                source: BookSource::zip_entry(root.join("two.zip"), "tab\there.txt"),
+                title: "T".into(),
+                page: 1,
+                total: 0,
+            })
+            .unwrap();
+        assert_eq!(store.load().len(), 1);
+        // A huge file is ignored.
+        std::fs::write(data.join("recent.txt"), "x".repeat(MAX_RECENT_FILE_BYTES as usize + 1)).unwrap();
+        assert!(store.load().is_empty());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
