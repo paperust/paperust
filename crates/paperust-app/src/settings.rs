@@ -14,13 +14,15 @@ struct Choice {
     default: usize,
 }
 
-const CHOICES: [Choice; 6] = [
+const CHOICES: [Choice; 7] = [
     Choice { key: "font_size", label: "Font size", values: &["Extra small", "Small", "Medium", "Large"], default: 1 },
     Choice { key: "alignment", label: "Alignment", values: &["Justified", "Left"], default: 0 },
     Choice { key: "line_spacing", label: "Line spacing", values: &["Tight", "Normal", "Wide"], default: 1 },
     Choice { key: "indent", label: "First-line indent", values: &["None", "Small", "Normal", "Large"], default: 0 },
     Choice { key: "hyphenation", label: "Hyphenation", values: &["On", "Off"], default: 0 },
     Choice { key: "margins", label: "Page margins", values: &["Narrow", "Normal", "Wide"], default: 1 },
+    // Off by default, as in the C++ firmware.
+    Choice { key: "text_smoothing", label: "Text smoothing", values: &["Off", "On"], default: 0 },
 ];
 
 const FONT_SIZE: usize = 0;
@@ -29,6 +31,7 @@ const LINE_SPACING: usize = 2;
 const INDENT: usize = 3;
 const HYPHENATION: usize = 4;
 const MARGINS: usize = 5;
+const TEXT_SMOOTHING: usize = 6;
 
 /// The chosen value of every setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -118,6 +121,16 @@ impl Settings {
         self.chosen[HYPHENATION] == 0
     }
 
+    /// Whether the text of the book is drawn with gray edges.
+    pub fn text_smoothing(&self) -> bool {
+        self.chosen[TEXT_SMOOTHING] == 1
+    }
+
+    /// Whether the two differ in a setting that changes the layout of the pages.
+    pub fn changes_layout(&self, other: &Settings) -> bool {
+        (0..CHOICES.len()).any(|index| index != TEXT_SMOOTHING && self.chosen[index] != other.chosen[index])
+    }
+
     /// Left and right margin of the page in pixels; the top and bottom ones do not change.
     pub fn side_margin(&self) -> i32 {
         [4, 8, 16][self.chosen[MARGINS]]
@@ -137,6 +150,18 @@ mod tests {
         assert_eq!(settings.indent_level(), 0);
         assert!(settings.hyphenation());
         assert_eq!(settings.side_margin(), 8);
+        assert!(!settings.text_smoothing());
+    }
+
+    #[test]
+    fn text_smoothing_does_not_change_the_layout() {
+        let mut settings = Settings::default();
+        settings.cycle(TEXT_SMOOTHING);
+        assert_eq!(settings.row(TEXT_SMOOTHING), ("Text smoothing", "On"));
+        assert!(settings.text_smoothing());
+        assert!(!settings.changes_layout(&Settings::default()));
+        settings.cycle(MARGINS);
+        assert!(settings.changes_layout(&Settings::default()));
     }
 
     #[test]

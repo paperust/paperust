@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use paperust_app::{Action, Shell};
+use paperust_app::{Action, Plane, Shell};
 use paperust_fonts::builtin;
 use paperust_gfx::Renderer;
 use paperust_platform::{Board, Button, Framebuffer, InputEvent, RefreshMode};
@@ -12,7 +12,11 @@ pub struct Device {
     app: Shell,
     /// What the panel shows: the framebuffer at the last refresh.
     shown: Renderer<'static>,
+    /// The grayscale planes on top of [`Device::shown`] after a frame with anti-aliased text:
+    /// least and most significant, as frames in the panel's byte order.
+    gray: Option<(Framebuffer, Framebuffer)>,
     last_refresh: Option<RefreshMode>,
+    last_gray: bool,
     asleep: bool,
 }
 
@@ -30,7 +34,9 @@ impl Device {
             renderer: new_renderer(),
             app: Shell::new(sd_root, format!("simulator, {}", board.name())),
             shown: new_renderer(),
+            gray: None,
             last_refresh: None,
+            last_gray: false,
             asleep: false,
         };
         let action = device.app.start(&mut device.renderer);
@@ -73,16 +79,28 @@ impl Device {
     }
 
     fn apply(&mut self, action: Action) -> bool {
-        let mode = match action {
+        let (mode, gray) = match action {
             Action::None => return false,
-            Action::Refresh(mode) => mode,
+            Action::Refresh(mode) => (mode, false),
+            Action::RefreshGray { mode, .. } => (mode, true),
             Action::Sleep => {
                 self.asleep = true;
-                RefreshMode::Full
+                (RefreshMode::Full, false)
             }
         };
+        // The simulated panel has grayscale waveforms: the planes are drawn as the firmware
+        // asks for them, the black-and-white frame last.
+        self.gray = gray.then(|| {
+            self.app.draw_plane(&mut self.renderer, Plane::GrayLsb);
+            let lsb = self.renderer.framebuffer().clone();
+            self.app.draw_plane(&mut self.renderer, Plane::GrayMsb);
+            let msb = self.renderer.framebuffer().clone();
+            self.app.draw_plane(&mut self.renderer, Plane::Bw);
+            (lsb, msb)
+        });
         *self.shown.framebuffer_mut() = self.renderer.framebuffer().clone();
         self.last_refresh = Some(mode);
+        self.last_gray = gray;
         true
     }
 
@@ -97,13 +115,31 @@ impl Device {
         &self.shown
     }
 
+    /// The frame on the panel as a PGM image, with the gray levels of anti-aliased text.
     pub fn shown_pgm(&self) -> Vec<u8> {
-        self.shown.to_pgm()
+        let mut pgm = self.shown.to_pgm();
+        let Some((lsb, msb)) = &self.gray else { return pgm };
+        let plane = |frame: &Framebuffer| {
+            let mut renderer = Renderer::new(frame.clone());
+            renderer.set_orientation(self.shown.orientation());
+            renderer.to_pgm()
+        };
+        let (lsb, msb) = (plane(lsb), plane(msb));
+        // The three images share their header, which holds no zero byte, so the header stays.
+        for ((pixel, lsb), msb) in pgm.iter_mut().zip(&lsb).zip(&msb) {
+            // A gray pixel is black in the frame and marked (white) in the most significant
+            // plane; the least significant one marks the darker of the two levels.
+            if *pixel == 0 && *msb == 255 {
+                *pixel = if *lsb == 255 { 85 } else { 170 };
+            }
+        }
+        pgm
     }
 
     pub fn status(&self) -> String {
         let refresh = self.last_refresh.map_or("none".to_string(), |mode| format!("{mode:?}").to_lowercase());
-        format!("refresh {refresh}{}", if self.asleep { ", asleep" } else { "" })
+        let gray = if self.last_gray { " gray" } else { "" };
+        format!("refresh {refresh}{gray}{}", if self.asleep { ", asleep" } else { "" })
     }
 }
 

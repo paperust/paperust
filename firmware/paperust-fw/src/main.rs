@@ -20,8 +20,9 @@ use esp_idf_svc::hal::spi::{SpiBusDriver, SpiDriver};
 use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::sys;
-use paperust_app::{Action, Shell};
+use paperust_app::{Action, Plane, Shell};
 use paperust_epd::probe::{self, BitBang};
+use paperust_epd::gray::{self, GrayStart, PlaneSource};
 use paperust_epd::{Panel, RefreshMode, SpiPanelBus, X4ProDriver};
 use paperust_fonts::builtin;
 use paperust_gfx::Renderer;
@@ -51,6 +52,26 @@ fn running_partition() -> String {
     let partition = unsafe { &*partition };
     let label = unsafe { std::ffi::CStr::from_ptr(partition.label.as_ptr()) };
     format!("{} @ {:#x}", label.to_string_lossy(), partition.address)
+}
+
+/// Draws the planes of a page with anti-aliased text into the one framebuffer, each when the
+/// panel needs it.
+struct AppPlanes<'a, 'f> {
+    app: &'a mut Shell,
+    renderer: &'a mut Renderer<'f>,
+}
+
+impl PlaneSource for AppPlanes<'_, '_> {
+    fn plane(&mut self, plane: gray::Plane) -> &[u8] {
+        let plane = match plane {
+            gray::Plane::Bw => Plane::Bw,
+            gray::Plane::BwWithoutImages => Plane::BwWithoutImages,
+            gray::Plane::GrayLsb => Plane::GrayLsb,
+            gray::Plane::GrayMsb => Plane::GrayMsb,
+        };
+        self.app.draw_plane(self.renderer, plane);
+        self.renderer.framebuffer().as_bytes()
+    }
 }
 
 /// True while the power button is down; kept current by the input thread.
@@ -281,12 +302,26 @@ fn main() -> Result<(), sys::EspError> {
     let mut app = Shell::new(SD_ROOT, footer);
 
     // The same application runs in the simulator; here its actions drive the panel and power.
-    let mut apply = |action: Action, renderer: &Renderer| {
+    let mut apply = |action: Action, app: &mut Shell, renderer: &mut Renderer<'static>| {
+        let refresh_mode = |mode| match mode {
+            paperust_platform::RefreshMode::Full => RefreshMode::Full,
+            paperust_platform::RefreshMode::Half => RefreshMode::Half,
+            paperust_platform::RefreshMode::Fast => RefreshMode::Fast,
+        };
         let mode = match action {
             Action::None => return,
-            Action::Refresh(paperust_platform::RefreshMode::Full) | Action::Sleep => RefreshMode::Full,
-            Action::Refresh(paperust_platform::RefreshMode::Half) => RefreshMode::Half,
-            Action::Refresh(paperust_platform::RefreshMode::Fast) => RefreshMode::Fast,
+            Action::Refresh(mode) => refresh_mode(mode),
+            Action::Sleep => RefreshMode::Full,
+            Action::RefreshGray { mode, pictures } if panel.supports_grayscale() => {
+                let start = Instant::now();
+                let start_with =
+                    if pictures { GrayStart::PicturesInTwoSteps } else { GrayStart::Refresh(refresh_mode(mode)) };
+                let mut planes = AppPlanes { app, renderer };
+                let ok = gray::show_gray_frame(&mut panel, &mut bus, &mut planes, start_with, true);
+                log::info!("gray refresh {start_with:?}: ok={ok}, {} ms", start.elapsed().as_millis());
+                return;
+            }
+            Action::RefreshGray { mode, .. } => refresh_mode(mode),
         };
         let start = Instant::now();
         let ok = panel.display(&mut bus, renderer.framebuffer().as_bytes(), mode, true);
@@ -305,7 +340,7 @@ fn main() -> Result<(), sys::EspError> {
         }
     };
     let action = app.start(&mut renderer);
-    apply(action, &renderer);
+    apply(action, &mut app, &mut renderer);
 
     let mut last_report = Instant::now();
     loop {
@@ -314,10 +349,10 @@ fn main() -> Result<(), sys::EspError> {
             log::info!("{event:?}");
             TOUCH_IGNORED.store(true, Ordering::Relaxed);
             let action = app.handle(&mut renderer, event);
-            apply(action, &renderer);
+            apply(action, &mut app, &mut renderer);
             // Long work that the screen just announced.
             let action = app.settle(&mut renderer);
-            apply(action, &renderer);
+            apply(action, &mut app, &mut renderer);
             TOUCH_IGNORED.store(false, Ordering::Relaxed);
             if matches!(event, InputEvent::Repeat(_)) {
                 REPEAT_WAITING.store(false, Ordering::Relaxed);

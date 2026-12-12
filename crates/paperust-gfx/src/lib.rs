@@ -24,8 +24,8 @@ pub enum Orientation {
     LandscapeCounterClockwise,
 }
 
-/// Which plane a draw call produces. Anti-aliased glyphs have four levels: 0 is background,
-/// 3 is full ink, 1 and 2 are the gray levels.
+/// Which plane a draw call produces. Anti-aliased glyphs and bitmaps have four levels: 3 is
+/// background, 0 is full ink, 1 and 2 are the gray levels (1 the darker), as in the C++ renderer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RenderMode {
     /// Black-and-white frame: every non-background level is drawn.

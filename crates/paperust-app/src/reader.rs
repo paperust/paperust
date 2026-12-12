@@ -11,11 +11,12 @@ use std::path::Path;
 
 use paperust_fonts::{FontFamily, Style, builtin};
 use paperust_formats::BookSource;
-use paperust_gfx::Renderer;
+use paperust_gfx::{RenderMode, Renderer};
 use paperust_image::BmpReader;
 use paperust_layout::{ContentParser, FontMeasure, PageElement, PageStore, RenderConfig, Section, WidthMode};
 use paperust_platform::Color;
 
+use crate::Plane;
 use crate::library::{BookFiles, Bookmark, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, Position, bookmark_label};
 use crate::settings::Settings;
 
@@ -74,6 +75,8 @@ pub struct Reader {
     sections: Vec<Section>,
     /// The bookmarks of the book, in the order of the book.
     bookmarks: Vec<Bookmark>,
+    /// The area of the pictures on the page drawn last, on the screen: x, y, width, height.
+    pictures: Option<(i32, i32, i32, i32)>,
 }
 
 impl Reader {
@@ -128,6 +131,7 @@ impl Reader {
             current: saved.page,
             sections,
             bookmarks: Vec::new(),
+            pictures: None,
         };
         reader.bookmarks = reader.files.bookmarks();
         if rebuilt && let Some((chapter, permille)) = saved.chapter {
@@ -532,9 +536,49 @@ impl Reader {
         Ok(true)
     }
 
+    /// Whether the reader font has gray levels; a gray frame of a 1-bit font would be wasted.
+    pub fn font_is_antialiased(&self) -> bool {
+        font_family(self.config.font_id).is_some_and(|family| family.regular.is_two_bit())
+    }
+
+    /// Whether the page drawn last has pictures.
+    pub fn page_has_pictures(&self) -> bool {
+        self.pictures.is_some()
+    }
+
+    /// Draws one picture of the current page for a grayscale frame, as `ReaderState` of the C++
+    /// firmware does: a grayscale plane starts black (no bits set) and gets the page drawn in
+    /// that plane's mode.
+    pub fn draw_plane(&mut self, renderer: &mut Renderer, plane: Plane) -> Result<(), String> {
+        match plane {
+            Plane::Bw => self.draw(renderer),
+            Plane::BwWithoutImages => {
+                // The pictures are not decoded only to be covered.
+                self.draw_on(renderer, Color::White, false)?;
+                if let Some((x, y, width, height)) = self.pictures {
+                    renderer.fill_rect(x, y, width, height, Color::White);
+                }
+                Ok(())
+            }
+            Plane::GrayLsb | Plane::GrayMsb => {
+                let mode = if plane == Plane::GrayLsb { RenderMode::GrayscaleLsb } else { RenderMode::GrayscaleMsb };
+                renderer.set_render_mode(mode);
+                let drawn = self.draw_on(renderer, Color::Black, true);
+                renderer.set_render_mode(RenderMode::Bw);
+                drawn
+            }
+        }
+    }
+
     pub fn draw(&mut self, renderer: &mut Renderer) -> Result<(), String> {
+        self.draw_on(renderer, Color::White, true)
+    }
+
+    /// Draws the current page and the status bar on a cleared screen.
+    fn draw_on(&mut self, renderer: &mut Renderer, background: Color, with_pictures: bool) -> Result<(), String> {
         let page = self.store.load(self.current).map_err(|error| format!("cache: {error}"))?;
-        renderer.clear_screen(Color::White);
+        renderer.clear_screen(background);
+        self.pictures = None;
         for element in &page.elements {
             match element {
                 PageElement::Line { line, x, y } => {
@@ -553,6 +597,18 @@ impl Reader {
                 PageElement::Image { path, x, y, width, height } => {
                     let (x, y) = (self.margin_side + i32::from(*x), MARGIN_TOP + i32::from(*y));
                     let (width, height) = (i32::from(*width), i32::from(*height));
+                    // The bounding box of all pictures, as `Page::getImageBoundingBox` gives it.
+                    self.pictures = Some(match self.pictures {
+                        None => (x, y, width, height),
+                        Some((left, top, w, h)) => {
+                            let (right, bottom) = ((left + w).max(x + width), (top + h).max(y + height));
+                            let (left, top) = (left.min(x), top.min(y));
+                            (left, top, right - left, bottom - top)
+                        }
+                    });
+                    if !with_pictures {
+                        continue;
+                    }
                     let bitmap = File::open(path).ok().and_then(|file| BmpReader::new(BufReader::new(file), true).ok());
                     match bitmap {
                         Some(mut bitmap) => renderer.draw_bitmap(&mut bitmap, x, y, width, height),

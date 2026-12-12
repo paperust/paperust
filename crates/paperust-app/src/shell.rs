@@ -19,13 +19,13 @@ use std::path::PathBuf;
 use paperust_gfx::Renderer;
 use paperust_platform::{Button, InputEvent, RefreshMode};
 
-use crate::Action;
 use crate::browser::{Browser, Opened};
 use crate::library::LastBook;
 use crate::list::{ListState, Row};
 use crate::reader::Reader;
 use crate::screens::draw_message;
 use crate::settings::Settings;
+use crate::{Action, Plane};
 
 /// A half refresh replaces the fast one after this many page turns, to clear ghosting.
 const TURNS_PER_CLEAN_REFRESH: u32 = 10;
@@ -40,6 +40,14 @@ const MENU_FIRST_BOOKMARK: usize = 5;
 /// Rows of the "Go to" screen: 0 % to 100 % in steps of this many percent.
 const GO_TO_STEP_PERCENT: usize = 5;
 const GO_TO_ROWS: usize = 100 / GO_TO_STEP_PERCENT + 1;
+
+/// A plane without anything on it: white, or no gray pixels.
+fn empty_plane(plane: Plane) -> paperust_platform::Color {
+    match plane {
+        Plane::Bw | Plane::BwWithoutImages => paperust_platform::Color::White,
+        Plane::GrayLsb | Plane::GrayMsb => paperust_platform::Color::Black,
+    }
+}
 
 /// First row of the chapters in the book menu.
 fn first_chapter_row(reader: &Reader) -> usize {
@@ -79,6 +87,8 @@ pub struct Shell {
     browser: Browser,
     state: State,
     turns: u32,
+    /// The framebuffer holds the black-and-white frame of the open page, as drawn last.
+    bw_drawn: bool,
 }
 
 impl Shell {
@@ -94,6 +104,7 @@ impl Shell {
             browser: Browser::new(&sd_root),
             state: State::Browser,
             turns: 0,
+            bw_drawn: false,
         }
     }
 
@@ -125,6 +136,7 @@ impl Shell {
     }
 
     fn redraw(&mut self, renderer: &mut Renderer, mode: RefreshMode) -> Action {
+        self.bw_drawn = false;
         let drawn = match &mut self.state {
             State::Browser => {
                 self.browser.draw(renderer, &self.footer);
@@ -186,7 +198,14 @@ impl Shell {
             State::Message | State::Working(_) => Ok(()),
         };
         match drawn {
-            Ok(()) => Action::Refresh(mode),
+            Ok(()) => match &self.state {
+                State::Reader(reader) if self.settings.text_smoothing() && reader.font_is_antialiased() => {
+                    // The framebuffer holds the black-and-white plane the panel asks for first.
+                    self.bw_drawn = true;
+                    Action::RefreshGray { mode, pictures: reader.page_has_pictures() }
+                }
+                _ => Action::Refresh(mode),
+            },
             Err(message) => self.show_error(renderer, &message),
         }
     }
@@ -227,7 +246,13 @@ impl Shell {
                 reader.save_position();
                 // A chapter start is a new scene: clean the panel.
                 let clean = chapter || self.turns.is_multiple_of(TURNS_PER_CLEAN_REFRESH);
-                self.redraw(renderer, if clean { RefreshMode::Half } else { RefreshMode::Fast })
+                let action = self.redraw(renderer, if clean { RefreshMode::Half } else { RefreshMode::Fast });
+                if let Action::RefreshGray { pictures: true, .. } = action {
+                    // Shown in two fast steps whatever the mode, a page with pictures does not
+                    // count towards the clean refresh, as in the C++ firmware.
+                    self.turns -= 1;
+                }
+                action
             }
             Err(message) => self.show_error(renderer, &message),
         }
@@ -566,6 +591,13 @@ impl Shell {
             self.state = State::BookMenu(reader, ListState::at(MENU_SETTINGS));
             return self.redraw(renderer, RefreshMode::Half);
         }
+        if !edited.changes_layout(&self.settings) {
+            // Only how the page is drawn changed: the pages stay.
+            self.settings = edited;
+            let _ = self.settings.save(&self.data_root);
+            self.state = State::Reader(reader);
+            return self.redraw(renderer, RefreshMode::Half);
+        }
         // The place is saved with its position in the chapter, which survives the new layout.
         reader.save_position();
         let source = reader.source().clone();
@@ -600,6 +632,27 @@ impl Shell {
             }
             Err(message) => self.show_error(renderer, &message),
         }
+    }
+
+    /// Draws a picture of the open page for [`Action::RefreshGray`]. The platform calls this
+    /// only right after that action, for the planes the panel needs, in its order.
+    pub fn draw_plane(&mut self, renderer: &mut Renderer, plane: Plane) {
+        // The first plane is often the frame that is already in the buffer.
+        let drawn = std::mem::take(&mut self.bw_drawn);
+        if plane == Plane::Bw && drawn {
+            self.bw_drawn = true;
+            return;
+        }
+        let State::Reader(reader) = &mut self.state else {
+            renderer.clear_screen(empty_plane(plane));
+            return;
+        };
+        if reader.draw_plane(renderer, plane).is_err() {
+            // The page was just drawn from the same file and is gone now: an empty plane
+            // keeps the panel readable, and the page shows the error at the next turn.
+            renderer.clear_screen(empty_plane(plane));
+        }
+        self.bw_drawn = plane == Plane::Bw;
     }
 
     /// The selected row of the book menu.
@@ -1461,6 +1514,79 @@ mod tests {
         press(&mut shell, &mut renderer, POWER);
         tap_row(&mut shell, &mut renderer, MENU_BOOKMARK);
         assert!(shell.page_and_bookmarks().1.is_empty(), "the bookmark is removed, not doubled");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn text_smoothing_asks_for_gray_planes_without_a_new_layout() {
+        let root = card("smoothing");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Fast));
+        let (page, total) = shell.reading_position().unwrap();
+
+        // Text smoothing is the seventh setting; it changes no page, so the book is not laid
+        // out again and no message is shown.
+        assert_eq!(
+            change_settings(&mut shell, &mut renderer, &[7]),
+            Action::RefreshGray { mode: RefreshMode::Half, pictures: false }
+        );
+        assert!(!shell.in_book_menu());
+        assert_eq!(shell.reading_position().unwrap(), (page, total));
+        assert_eq!(
+            press(&mut shell, &mut renderer, DOWN),
+            Action::RefreshGray { mode: RefreshMode::Fast, pictures: false }
+        );
+
+        // The planes: gray edges are marked in the most significant one, fewer in the least
+        // significant one; the black-and-white frame comes back unchanged.
+        let bw = renderer.framebuffer().clone();
+        let marked =
+            |renderer: &Renderer| renderer.framebuffer().as_bytes().iter().map(|byte| byte.count_ones()).sum::<u32>();
+        shell.draw_plane(&mut renderer, Plane::GrayMsb);
+        let msb = marked(&renderer);
+        shell.draw_plane(&mut renderer, Plane::GrayLsb);
+        let lsb = marked(&renderer);
+        assert!(msb > 0 && lsb > 0 && lsb < msb, "gray pixels: msb {msb}, lsb {lsb}");
+        shell.draw_plane(&mut renderer, Plane::Bw);
+        assert!(renderer.framebuffer() == &bw);
+
+        // Lists stay black and white.
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_page_with_a_picture_is_shown_in_two_steps() {
+        let root = card("smoothpicture");
+        let books = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/books");
+        for entry in std::fs::read_dir(&root).unwrap() {
+            std::fs::remove_file(entry.unwrap().path()).unwrap();
+        }
+        std::fs::copy(books.join("images.fb2"), root.join("images.fb2")).unwrap();
+        std::fs::create_dir_all(root.join(".paperust")).unwrap();
+        std::fs::write(root.join(".paperust/settings.txt"), "text_smoothing=On\n").unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        let mut action = press(&mut shell, &mut renderer, POWER);
+        let mut turns = 0;
+        while action != (Action::RefreshGray { mode: RefreshMode::Fast, pictures: true }) {
+            assert!(matches!(action, Action::RefreshGray { .. }), "the book is shown in gray: {action:?}");
+            action = press(&mut shell, &mut renderer, DOWN);
+            turns += 1;
+            assert!(turns < 20, "a page with a picture comes");
+        }
+        // Without the pictures the frame has fewer black pixels, and only that.
+        let bw = renderer.framebuffer().clone();
+        shell.draw_plane(&mut renderer, Plane::BwWithoutImages);
+        let blanked = renderer.framebuffer().clone();
+        let white =
+            |frame: &paperust_platform::Framebuffer| frame.as_bytes().iter().map(|byte| byte.count_ones()).sum::<u32>();
+        assert!(white(&blanked) > white(&bw));
+        assert!(bw.as_bytes().iter().zip(blanked.as_bytes()).all(|(bw, blanked)| bw & !blanked == 0));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
