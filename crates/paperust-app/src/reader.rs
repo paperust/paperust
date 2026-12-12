@@ -323,6 +323,31 @@ impl Reader {
         self.sections.iter().rposition(|section| section.page as usize <= self.current)
     }
 
+    /// The page at a percent of the pages laid out.
+    pub fn page_at_percent(&self, percent: usize) -> usize {
+        let last = self.store.len().saturating_sub(1);
+        (last * percent.min(100) + 50) / 100
+    }
+
+    /// How far into the pages laid out the current page is, in percent.
+    pub fn percent(&self) -> usize {
+        let last = self.store.len().saturating_sub(1);
+        (self.current * 100 + last / 2).checked_div(last).unwrap_or(0)
+    }
+
+    /// Lays out the book to its end.
+    pub fn lay_out_all(&mut self) -> Result<(), String> {
+        while self.extend_step(BATCH_PAGES)? {}
+        Ok(())
+    }
+
+    /// Lays out the whole book and goes to a percent of its pages.
+    pub fn go_to_percent(&mut self, percent: usize) -> Result<(), String> {
+        self.lay_out_all()?;
+        self.current = self.page_at_percent(percent);
+        self.extend_to_lookahead()
+    }
+
     /// Goes to a page that is laid out. Returns `Ok(false)` for a page that is not.
     pub fn go_to(&mut self, page: usize) -> Result<bool, String> {
         if page >= self.store.len() {

@@ -152,8 +152,8 @@
 <script>
 "use strict";
 const NAMES = { sleep: "Сон", library: "Библиотека", folder: "Папка / архив", reader: "Книга", menu: "Меню книги",
-  settings: "Настройки чтения", applying: "Применение настроек", error: "Ошибка" };
-const TREE = [["sleep", [["library", [["folder", []], ["reader", [["menu", [["settings", [["applying", []]]]]]]]]]]], ["error", []]];
+  settings: "Настройки чтения", applying: "Применение настроек", goto: "Переход (Go to)", going: "Переход: вёрстка", error: "Ошибка" };
+const TREE = [["sleep", [["library", [["folder", []], ["reader", [["menu", [["settings", [["applying", []]]], ["goto", [["going", []]]]]]]]]]]], ["error", []]];
 const KEYS = { up: "Up", down: "Down", power: "Power", upHold: "Up⏵", downHold: "Down⏵", powerHold: "Power⏵", back: "Back",
   tap: "Tap", swipeLeft: "Swipe ←", swipeRight: "Swipe →", swipeUp: "Swipe ↑", swipeDown: "Swipe ↓" };
 const TOUCH = new Set(["back", "tap", "swipeLeft", "swipeRight", "swipeUp", "swipeDown"]);
@@ -200,7 +200,7 @@ const SCREENS = {
   menu: { desc: "Continue reading, Library, Settings, Add/Remove bookmark, закладки и оглавление с номерами страниц. Открывается на текущей главе, поставленной в середину экрана.", rows: [
     ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
     ["power", "на Continue reading — та же страница", "reader", "средняя"], ["power", "на Library — книга больше не «последняя»", "library", "средняя"],
-    ["power", "на Settings", "settings", "средняя"], ["power", "на главе — её первая страница", "reader", "средняя"],
+    ["power", "на Settings", "settings", "средняя"], ["power", "на Go to — шкала процентов", "goto", "средняя"], ["power", "на главе — её первая страница", "reader", "средняя"],
     ["power", "на Add bookmark — закладка на текущей странице", "reader", "средняя"], ["power", "на Remove bookmark — закладка снята", "reader", "средняя"],
     ["power", "на закладке — её страница", "reader", "средняя"],
     ["back", "вернуться на страницу", "reader", "средняя"], ["tap", "по строке — то же, что Power на ней", "reader", "средняя"], ["tap", "мимо строк — ничего", null, "—"],
@@ -218,6 +218,16 @@ const SCREENS = {
   applying: { desc: "Сообщение «Applying settings». Книга раскладывается заново и открывается на том же месте главы; в большой книге до минуты.", rows: [
     ["power", "ввод не обрабатывается; нажатия кнопок ждут в очереди", null, "—"], ["tap", "касания отбрасываются", null, "—"] ],
     notes: ["Исход: книга (средняя перерисовка) или ошибка.", "Место находится по главе и доле её длины, а не по номеру страницы."] },
+  goto: { desc: "Шкала 0–100 % шагом 5 %, справа номер страницы. Открывается на строке, ближайшей к текущей странице.", rows: [
+    ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
+    ["power", "на страницу этой строки", "reader", "средняя"],
+    ["back", "в меню, выделено Go to", "menu", "средняя"], ["tap", "по строке — то же, что Power на ней", "reader", "средняя"],
+    ["swipeUp", "список на экран вниз", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
+    ["powerHold", "сон; проснётся в книге", "sleep", "полная"] ],
+    notes: ["Процент считается от числа страниц всей книги, поэтому перед экраном книга раскладывается до конца.", "Строка текущего места ведёт на свою страницу: она может отличаться от текущей на 2,5 % книги."] },
+  going: { desc: "Сообщение «Go to / Laying out the book to its end». Книга раскладывается до конца, затем открывается экран Go to.", rows: [
+    ["power", "ввод не обрабатывается; нажатия кнопок ждут в очереди", null, "—"], ["tap", "касания отбрасываются", null, "—"] ],
+    notes: ["Исход: экран Go to (средняя перерисовка) или ошибка."] },
   error: { desc: "Сообщение «Cannot read» и причина. Появляется, когда книга или архив не открываются.", rows: [
     ["up", "в библиотеку", "library", "средняя"], ["down", "в библиотеку", "library", "средняя"], ["power", "в библиотеку", "library", "средняя"],
     ["back", "в библиотеку", "library", "средняя"], ["tap", "в библиотеку", "library", "средняя"], ["swipeLeft", "ничего", null, "—"], ["powerHold", "сон", "sleep", "полная"] ],
@@ -227,17 +237,19 @@ const SCREENS = {
 // ----- The mock: the same state machine as crates/paperust-app/src/shell.rs ---
 const START = "Устройство спит. Удерживайте Power (кнопка Power⏵).";
 const fresh = () => ({ screen: "sleep", sel: 0, page: 0, book: "Псионик 2.fb2", lastBook: false, turns: 0,
-  values: SETTINGS.map(s => s[2]), edited: null, marks: [], trail: ["Сон"] });
+  values: SETTINGS.map(s => s[2]), edited: null, marks: [], complete: false, trail: ["Сон"] });
 let S = fresh(), filter = "all", said = [START, true];
 const $ = id => document.getElementById(id);
 
 const chapterOf = page => { let c = -1; CHAPTERS.forEach((ch, i) => { if (ch[1] <= page) c = i; }); return c; };
-const FIRST_MARK = 4;
+const FIRST_MARK = 5;
+const goToRows = () => Array.from({ length: 21 }, (_, i) => [`${i * 5} %`, Math.round((PAGES - 1) * i / 20) + 1]);
+function openGoTo(text) { S.complete = true; S.sel = Math.round(S.page * 20 / (PAGES - 1)); go("goto", text, "средняя"); }
 const firstChapterRow = () => FIRST_MARK + S.marks.length;
 const markRow = () => S.marks.includes(S.page) ? "Remove bookmark" : S.marks.length >= 50 ? "Bookmarks are full" : "Add bookmark";
-const menuRows = () => [["Continue reading", S.page + 1], ["Library", ""], ["Settings", ""], [markRow(), ""],
+const menuRows = () => [["Continue reading", S.page + 1], ["Library", ""], ["Settings", ""], ["Go to...", ""], [markRow(), ""],
   ...S.marks.map(p => [`* Слова страницы ${p + 1}`, p + 1]), ...CHAPTERS.map(c => [c[0], c[1] + 1])];
-const listOf = () => S.screen === "library" ? ROOT : S.screen === "folder" ? INNER : S.screen === "menu" ? menuRows()
+const listOf = () => S.screen === "library" ? ROOT : S.screen === "folder" ? INNER : S.screen === "menu" ? menuRows() : S.screen === "goto" ? goToRows()
   : S.screen === "settings" ? [0, ...SETTINGS] : [];
 const changed = () => !!S.edited && S.edited.some((v, i) => v !== S.values[i]);
 
@@ -248,7 +260,7 @@ function go(screen, text, refresh) {
 const stay = (text, refresh) => { said = [text + (refresh ? ` Перерисовка: ${refresh}.` : ""), !refresh]; };
 
 function openBook(name) {
-  S.book = name; S.lastBook = true; S.page = 0; S.turns = 0;
+  S.book = name; S.lastBook = true; S.page = 0; S.turns = 0; S.complete = false;
   go("reader", `Открыта книга «${name}»; она запомнена как последняя.`, "средняя");
 }
 function turn(forward) {
@@ -269,7 +281,7 @@ function openMenu() {
 }
 function leaveSettings() {
   if (!changed()) { S.edited = null; S.sel = 2; return go("menu", "Изменений нет: назад в меню, выделено Settings.", "средняя"); }
-  S.values = S.edited; S.edited = null;
+  S.values = S.edited; S.edited = null; S.complete = false;
   go("applying", "Настройки сохранены. Книга раскладывается заново…", "быстрая");
   setTimeout(() => { if (S.screen === "applying") { go("reader", "Книга разложена заново и открыта на том же месте главы.", "средняя"); render(); } }, 1400);
 }
@@ -287,6 +299,12 @@ function activate(i) {
     if (i === 1) { S.lastBook = false; S.sel = 0; return go("library", "Позиция сохранена; книга больше не «последняя».", "средняя"); }
     if (i === 2) { S.edited = [...S.values]; S.sel = 1; return go("settings", "Настройки чтения, выделен Font size.", "средняя"); }
     if (i === 3) {
+      if (S.complete) return openGoTo("Шкала процентов, выделено текущее место.");
+      go("going", "Книга раскладывается до конца…", "быстрая");
+      setTimeout(() => { if (S.screen === "going") { openGoTo("Книга разложена: шкала процентов, выделено текущее место."); render(); } }, 1400);
+      return;
+    }
+    if (i === 4) {
       if (S.marks.includes(S.page)) { S.marks = S.marks.filter(p => p !== S.page); return go("reader", "Закладка снята.", "средняя"); }
       if (S.marks.length >= 50) return stay("Закладок уже 50: новая не ставится.");
       S.marks = [...S.marks, S.page].sort((a, b) => a - b);
@@ -295,6 +313,9 @@ function activate(i) {
     if (i < firstChapterRow()) { S.page = S.marks[i - FIRST_MARK]; return go("reader", `Страница закладки: ${S.page + 1}.`, "средняя"); }
     S.page = CHAPTERS[i - firstChapterRow()][1]; return go("reader", `Первая страница главы: ${S.page + 1}.`, "средняя");
   }
+  if (sc === "goto") {
+    S.page = Math.round((PAGES - 1) * i / 20); return go("reader", `${i * 5} %: страница ${S.page + 1}.`, "средняя");
+  }
   if (sc === "settings") {
     if (i === 0) return leaveSettings();
     const s = SETTINGS[i - 1]; S.edited[i - 1] = (S.edited[i - 1] + 1) % s[1].length;
@@ -302,7 +323,7 @@ function activate(i) {
   }
 }
 function sleep() {
-  const inBook = ["reader", "menu", "settings"].includes(S.screen);
+  const inBook = ["reader", "menu", "settings", "goto"].includes(S.screen);
   go("sleep", inBook ? "Позиция сохранена. Экран «Sleeping», глубокий сон." : "Экран «Sleeping», глубокий сон.", "полная");
   S.edited = null;
 }
@@ -315,7 +336,7 @@ function input(key, arg) {
     S.sel = 0; return go("library", "Запуск: последней книги нет, показан корень карты.", "полная");
   }
   if (key === "powerHold") return sleep();
-  if (sc === "applying") return stay(TOUCH.has(key) ? "Идёт вёрстка: касания отбрасываются." : "Идёт вёрстка: нажатие ждёт в очереди.");
+  if (sc === "applying" || sc === "going") return stay(TOUCH.has(key) ? "Идёт вёрстка: касания отбрасываются." : "Идёт вёрстка: нажатие ждёт в очереди.");
   if (sc === "error") {
     if (key.startsWith("swipe") || key.endsWith("Hold")) return stay("Ничего.");
     S.sel = 0; return go("library", "Сообщение закрыто.", "средняя");
@@ -340,8 +361,11 @@ function input(key, arg) {
       if (sc === "library") return stay("Корень карты: выше некуда.");
       if (sc === "folder") { S.sel = 0; return go("library", "На уровень выше.", "быстрая"); }
       if (sc === "menu") return go("reader", "Возврат на ту же страницу.", "средняя");
+      if (sc === "goto") { S.sel = 3; return go("menu", "Назад в меню, выделено Go to.", "средняя"); }
       return leaveSettings();
-    case "swipeUp": case "swipeDown": return stay("Список помещается на экран: листать нечего.");
+    case "swipeUp": case "swipeDown":
+      if (sc === "goto") return stay("Список на экран вниз / вверх.", "быстрая");
+      return stay("Список помещается на экран: листать нечего.");
     case "upHold": S.sel = (S.sel + n - 1) % n; return stay("Шаг вверх при нажатии; пока кнопка удерживается, после 0,4 с шаг повторяется каждые 0,15 с.", "быстрая");
     case "downHold": S.sel = (S.sel + 1) % n; return stay("Шаг вниз при нажатии; пока кнопка удерживается, после 0,4 с шаг повторяется каждые 0,15 с.", "быстрая");
     default: return stay("Горизонтальный свайп в списке ничего не делает.");
@@ -357,6 +381,8 @@ function screenHtml() {
   switch (S.screen) {
     case "sleep": return `<div class="msg"><b>Sleeping</b><span>Hold Power to wake</span></div>`;
     case "applying": return `<div class="msg"><b>Applying settings</b><span>Laying out the book again</span></div>`;
+    case "going": return `<div class="msg"><b>Go to</b><span>Laying out the book to its end</span></div>`;
+    case "goto": return `<div class="title">Go to</div>${rowsHtml(goToRows())}<div class="foot"><span>Up/Down: move, Power: go, hold: sleep</span></div>`;
     case "error": return `<div class="msg"><b>Cannot read</b><span>cannot open the archive</span></div>`;
     case "library": return `<div class="title">SD card</div>${rowsHtml(ROOT.map(r => [r[0], ""]))}${HINT}`;
     case "folder": return `<div class="title">Фантастика</div>${rowsHtml(INNER.map(r => [r[0], ""]))}${HINT}`;
@@ -393,7 +419,7 @@ function render() {
 function show(id) {
   // Jump straight to a screen to study it.
   S.sel = id === "settings" ? 1 : 0; S.edited = id === "settings" ? [...S.values] : null;
-  if (["reader", "menu", "settings", "applying"].includes(id)) S.lastBook = true;
+  if (["reader", "menu", "settings", "applying", "goto", "going"].includes(id)) S.lastBook = true;
   go(id, `Показан экран «${NAMES[id]}».`); said[1] = true;
 }
 
