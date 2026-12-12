@@ -367,6 +367,10 @@ def write_hostile(out):
         * TOC_NESTING
         + "</navMap></ncx>",
     )
+    # Nesting with long element names: the names of open elements add up, not only their count.
+    files["long-names.fb2.zip"] = zip_bytes(
+        [("long-names.fb2", "<FictionBook><body>" + ("<" + "n" * 1000 + ">") * 5000 + "<p>deep</p></body></FictionBook>")]
+    )
     files["nested.md.zip"] = zip_bytes(
         [("nested.md", "> " * NESTING + "deep\n" + "- " * NESTING + "list\n")]
     )
