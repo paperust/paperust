@@ -197,10 +197,12 @@ const SCREENS = {
     ["swipeLeft", "следующая страница", null, "быстрая"], ["swipeRight", "предыдущая страница", null, "быстрая"],
     ["swipeUp", "ничего", null, "—"], ["swipeDown", "ничего", null, "—"], ["powerHold", "позиция сохраняется, сон", "sleep", "полная"] ],
     notes: ["Позиция сохраняется при каждом перелистывании.", "Если следующая глава ещё не разложена, вёрстка продолжается до 60 страниц вперёд; не нашлась — страница не меняется.", "В книге без глав удержание Up/Down ничего не делает."] },
-  menu: { desc: "Continue reading, Library, Settings и оглавление с номерами страниц. Открывается на текущей главе, поставленной в середину экрана.", rows: [
+  menu: { desc: "Continue reading, Library, Settings, Add/Remove bookmark, закладки и оглавление с номерами страниц. Открывается на текущей главе, поставленной в середину экрана.", rows: [
     ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
     ["power", "на Continue reading — та же страница", "reader", "средняя"], ["power", "на Library — книга больше не «последняя»", "library", "средняя"],
     ["power", "на Settings", "settings", "средняя"], ["power", "на главе — её первая страница", "reader", "средняя"],
+    ["power", "на Add bookmark — закладка на текущей странице", "reader", "средняя"], ["power", "на Remove bookmark — закладка снята", "reader", "средняя"],
+    ["power", "на закладке — её страница", "reader", "средняя"],
     ["back", "вернуться на страницу", "reader", "средняя"], ["tap", "по строке — то же, что Power на ней", "reader", "средняя"], ["tap", "мимо строк — ничего", null, "—"],
     ["swipeUp", "список на экран вниз", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
     ["swipeLeft", "ничего", null, "—"], ["swipeRight", "ничего", null, "—"], ["powerHold", "сон; проснётся в книге", "sleep", "полная"] ],
@@ -225,12 +227,16 @@ const SCREENS = {
 // ----- The mock: the same state machine as crates/paperust-app/src/shell.rs ---
 const START = "Устройство спит. Удерживайте Power (кнопка Power⏵).";
 const fresh = () => ({ screen: "sleep", sel: 0, page: 0, book: "Псионик 2.fb2", lastBook: false, turns: 0,
-  values: SETTINGS.map(s => s[2]), edited: null, trail: ["Сон"] });
+  values: SETTINGS.map(s => s[2]), edited: null, marks: [], trail: ["Сон"] });
 let S = fresh(), filter = "all", said = [START, true];
 const $ = id => document.getElementById(id);
 
 const chapterOf = page => { let c = -1; CHAPTERS.forEach((ch, i) => { if (ch[1] <= page) c = i; }); return c; };
-const menuRows = () => [["Continue reading", S.page + 1], ["Library", ""], ["Settings", ""], ...CHAPTERS.map(c => [c[0], c[1] + 1])];
+const FIRST_MARK = 4;
+const firstChapterRow = () => FIRST_MARK + S.marks.length;
+const markRow = () => S.marks.includes(S.page) ? "Remove bookmark" : S.marks.length >= 50 ? "Bookmarks are full" : "Add bookmark";
+const menuRows = () => [["Continue reading", S.page + 1], ["Library", ""], ["Settings", ""], [markRow(), ""],
+  ...S.marks.map(p => [`* Слова страницы ${p + 1}`, p + 1]), ...CHAPTERS.map(c => [c[0], c[1] + 1])];
 const listOf = () => S.screen === "library" ? ROOT : S.screen === "folder" ? INNER : S.screen === "menu" ? menuRows()
   : S.screen === "settings" ? [0, ...SETTINGS] : [];
 const changed = () => !!S.edited && S.edited.some((v, i) => v !== S.values[i]);
@@ -258,7 +264,7 @@ function jump(forward) {
   S.page = target; stay(`Начало главы, страница ${target + 1}.`, "средняя");
 }
 function openMenu() {
-  const c = chapterOf(S.page); S.sel = c < 0 ? 0 : 3 + c;
+  const c = chapterOf(S.page); S.sel = c < 0 ? 0 : firstChapterRow() + c;
   go("menu", "Меню книги открыто на текущей главе.", "средняя");
 }
 function leaveSettings() {
@@ -280,7 +286,14 @@ function activate(i) {
     if (i === 0) return go("reader", "Возврат на ту же страницу.", "средняя");
     if (i === 1) { S.lastBook = false; S.sel = 0; return go("library", "Позиция сохранена; книга больше не «последняя».", "средняя"); }
     if (i === 2) { S.edited = [...S.values]; S.sel = 1; return go("settings", "Настройки чтения, выделен Font size.", "средняя"); }
-    S.page = CHAPTERS[i - 3][1]; return go("reader", `Первая страница главы: ${S.page + 1}.`, "средняя");
+    if (i === 3) {
+      if (S.marks.includes(S.page)) { S.marks = S.marks.filter(p => p !== S.page); return go("reader", "Закладка снята.", "средняя"); }
+      if (S.marks.length >= 50) return stay("Закладок уже 50: новая не ставится.");
+      S.marks = [...S.marks, S.page].sort((a, b) => a - b);
+      return go("reader", "Закладка поставлена: подпись — первые слова страницы.", "средняя");
+    }
+    if (i < firstChapterRow()) { S.page = S.marks[i - FIRST_MARK]; return go("reader", `Страница закладки: ${S.page + 1}.`, "средняя"); }
+    S.page = CHAPTERS[i - firstChapterRow()][1]; return go("reader", `Первая страница главы: ${S.page + 1}.`, "средняя");
   }
   if (sc === "settings") {
     if (i === 0) return leaveSettings();

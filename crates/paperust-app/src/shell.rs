@@ -30,11 +30,17 @@ use crate::settings::Settings;
 /// A half refresh replaces the fast one after this many page turns, to clear ghosting.
 const TURNS_PER_CLEAN_REFRESH: u32 = 10;
 
-/// Rows of the book menu before the chapters.
+/// Rows of the book menu before the bookmarks, which come before the chapters.
 const MENU_CONTINUE: usize = 0;
 const MENU_LIBRARY: usize = 1;
 const MENU_SETTINGS: usize = 2;
-const MENU_FIRST_CHAPTER: usize = 3;
+const MENU_BOOKMARK: usize = 3;
+const MENU_FIRST_BOOKMARK: usize = 4;
+
+/// First row of the chapters in the book menu.
+fn first_chapter_row(reader: &Reader) -> usize {
+    MENU_FIRST_BOOKMARK + reader.bookmarks().len()
+}
 /// First row of the settings screen; the settings follow it.
 const SETTINGS_BACK: usize = 0;
 
@@ -116,7 +122,19 @@ impl Shell {
                     Row::with_note("Continue reading", format!("{}", reader.page_index() + 1)),
                     Row::new("Library"),
                     Row::new("Settings"),
+                    Row::new(if reader.bookmark_here().is_some() {
+                        "Remove bookmark"
+                    } else if reader.bookmarks_full() {
+                        "Bookmarks are full"
+                    } else {
+                        "Add bookmark"
+                    }),
                 ];
+                rows.extend(reader.bookmarks().iter().map(|bookmark| {
+                    // A page counted in another layout is only known once the bookmark is used.
+                    let page = if bookmark.exact { format!("{}", bookmark.page + 1) } else { String::new() };
+                    Row::with_note(format!("* {}", bookmark.label), page)
+                }));
                 rows.extend(reader.sections().iter().enumerate().map(|(index, section)| {
                     let title =
                         if section.title.is_empty() { format!("Section {}", index + 1) } else { section.title.clone() };
@@ -244,7 +262,7 @@ impl Shell {
             State::BookMenu(reader, list) => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    let rows = MENU_FIRST_CHAPTER + reader.sections().len();
+                    let rows = first_chapter_row(reader) + reader.sections().len();
                     if list.step(button == Button::Down, rows) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
@@ -369,7 +387,7 @@ impl Shell {
     fn open_menu_of_book(&mut self, renderer: &mut Renderer) -> Action {
         let State::Reader(reader) = &self.state else { return Action::None };
         reader.save_position();
-        let selected = reader.current_section().map_or(MENU_CONTINUE, |index| MENU_FIRST_CHAPTER + index);
+        let selected = reader.current_section().map_or(MENU_CONTINUE, |index| first_chapter_row(reader) + index);
         self.open_book_menu(renderer, ListState::at(selected))
     }
 
@@ -409,8 +427,24 @@ impl Shell {
             self.state = State::Settings(reader, ListState::at(SETTINGS_BACK + 1), self.settings.clone());
             return self.redraw(renderer, RefreshMode::Half);
         }
-        if selected >= MENU_FIRST_CHAPTER {
-            let page = reader.sections().get(selected - MENU_FIRST_CHAPTER).map(|section| section.page as usize);
+        if selected == MENU_BOOKMARK {
+            match reader.toggle_bookmark() {
+                Ok(true) => {}
+                Err(message) => return self.show_error(renderer, &message),
+                // Full: stay in the menu.
+                Ok(false) => {
+                    self.state = State::BookMenu(reader, list);
+                    return Action::None;
+                }
+            }
+        } else if (MENU_FIRST_BOOKMARK..first_chapter_row(&reader)).contains(&selected) {
+            match reader.go_to_bookmark(selected - MENU_FIRST_BOOKMARK) {
+                Ok(_) => reader.save_position(),
+                Err(message) => return self.show_error(renderer, &message),
+            }
+        } else if selected >= first_chapter_row(&reader) {
+            let page =
+                reader.sections().get(selected - first_chapter_row(&reader)).map(|section| section.page as usize);
             match page.map(|page| reader.go_to(page)) {
                 Some(Ok(true)) => reader.save_position(),
                 Some(Err(message)) => return self.show_error(renderer, &message),
@@ -476,6 +510,17 @@ impl Shell {
         }
     }
 
+    /// The words of the page shown, and the labels of the bookmarks.
+    #[cfg(test)]
+    fn page_and_bookmarks(&mut self) -> (String, Vec<String>) {
+        match &mut self.state {
+            State::Reader(reader) | State::BookMenu(reader, _) => {
+                (reader.page_text(), reader.bookmarks().iter().map(|bookmark| bookmark.label.clone()).collect())
+            }
+            _ => panic!("no book is open"),
+        }
+    }
+
     /// True while the menu of the open book or its settings screen is on screen.
     pub fn in_book_menu(&self) -> bool {
         matches!(self.state, State::BookMenu(..) | State::Settings(..))
@@ -513,6 +558,9 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// First chapter row of a book without bookmarks.
+    const FIRST_CHAPTER: usize = MENU_FIRST_BOOKMARK;
     use paperust_fonts::builtin;
     use paperust_platform::Framebuffer;
 
@@ -977,8 +1025,9 @@ mod tests {
 
         // The menu opens on the current chapter; "Continue reading" returns to the same page.
         assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
-        assert_eq!(shell.menu_selection(), Some(MENU_FIRST_CHAPTER));
+        assert_eq!(shell.menu_selection(), Some(FIRST_CHAPTER));
         assert_eq!(press(&mut shell, &mut renderer, UP), Action::Refresh(RefreshMode::Fast));
+        press(&mut shell, &mut renderer, UP);
         press(&mut shell, &mut renderer, UP);
         press(&mut shell, &mut renderer, UP);
         assert_eq!(shell.menu_selection(), Some(MENU_CONTINUE));
@@ -991,13 +1040,13 @@ mod tests {
         press(&mut shell, &mut renderer, POWER);
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, DOWN);
-        assert_eq!(shell.menu_selection(), Some(MENU_FIRST_CHAPTER + 2));
+        assert_eq!(shell.menu_selection(), Some(FIRST_CHAPTER + 2));
         press(&mut shell, &mut renderer, POWER);
         let third = shell.reading_position().unwrap().0;
         assert!(third > 8 && !shell.in_book_menu());
         // From there the menu opens on the third chapter, and wraps to "Continue reading".
         press(&mut shell, &mut renderer, POWER);
-        assert_eq!(shell.menu_selection(), Some(MENU_FIRST_CHAPTER + 2));
+        assert_eq!(shell.menu_selection(), Some(FIRST_CHAPTER + 2));
         press(&mut shell, &mut renderer, DOWN);
         assert_eq!(shell.menu_selection(), Some(MENU_CONTINUE));
 
@@ -1155,7 +1204,102 @@ mod tests {
     }
 
     #[test]
-    fn a_book_without_chapters_has_a_menu_of_three_rows() {
+    fn a_bookmark_finds_its_words_again_after_the_font_changes() {
+        let root = card("bookmarks");
+        // Every word is different, so that a page is known by its words.
+        let chapter = |number: usize| {
+            let paragraphs: String = (0..60)
+                .map(|paragraph| {
+                    let words: Vec<String> = (0..14).map(|word| format!("w{number}p{paragraph}w{word}")).collect();
+                    format!("<p>{}</p>", words.join(" "))
+                })
+                .collect();
+            format!("<section><title><p>Chapter {number}</p></title>{paragraphs}</section>")
+        };
+        let fb2 = format!(
+            "<?xml version=\"1.0\"?><FictionBook><description><title-info><lang>en</lang></title-info></description><body>{}{}{}</body></FictionBook>",
+            chapter(1),
+            chapter(2),
+            chapter(3)
+        );
+        std::fs::write(root.join("novel.fb2"), fb2).unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        hold(&mut shell, &mut renderer, DOWN);
+        let chapter_start = shell.reading_position().unwrap().0;
+        for _ in 0..chapter_start / 2 {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        let (marked, _) = shell.reading_position().unwrap();
+        let (text, bookmarks) = shell.page_and_bookmarks();
+        assert!(bookmarks.is_empty());
+
+        // Add a bookmark: back on the page, with its first words as the label.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(tap_row(&mut shell, &mut renderer, MENU_BOOKMARK), Action::Refresh(RefreshMode::Half));
+        assert!(!shell.in_book_menu());
+        let (_, bookmarks) = shell.page_and_bookmarks();
+        assert_eq!(bookmarks.len(), 1);
+        assert!(text.starts_with(&bookmarks[0]), "{} is the start of {text}", bookmarks[0]);
+        let first_word = bookmarks[0].split(' ').next().unwrap().to_string();
+
+        // Leave the book and come back to it: the bookmark is kept, and leads to its page.
+        press(&mut shell, &mut renderer, POWER);
+        tap_row(&mut shell, &mut renderer, MENU_LIBRARY);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.reading_position().unwrap().0, marked);
+        hold(&mut shell, &mut renderer, DOWN);
+        assert_ne!(shell.reading_position().unwrap().0, marked);
+        press(&mut shell, &mut renderer, POWER);
+        tap_row(&mut shell, &mut renderer, MENU_FIRST_BOOKMARK);
+        assert_eq!(shell.reading_position().unwrap().0, marked);
+
+        // A larger font: the bookmark finds the same words by its chapter and its distance
+        // into it.
+        hold(&mut shell, &mut renderer, DOWN);
+        change_settings(&mut shell, &mut renderer, &[1]);
+        press(&mut shell, &mut renderer, POWER);
+        tap_row(&mut shell, &mut renderer, MENU_FIRST_BOOKMARK);
+        let (text, _) = shell.page_and_bookmarks();
+        assert!(text.split(' ').any(|word| word == first_word), "{first_word} is on the page: {text}");
+        assert_eq!(shell.current_chapter(), Some(1));
+
+        // On the bookmarked page the row removes it.
+        press(&mut shell, &mut renderer, POWER);
+        tap_row(&mut shell, &mut renderer, MENU_BOOKMARK);
+        assert!(shell.page_and_bookmarks().1.is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_bookmark_without_a_chapter_is_found_again_and_can_be_removed() {
+        let root = card("plainbookmark");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        for _ in 0..5 {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        tap_row(&mut shell, &mut renderer, MENU_BOOKMARK);
+        // Another layout: the page is a guess until the bookmark is used, then it is exact
+        // again and the menu offers to remove it.
+        change_settings(&mut shell, &mut renderer, &[1]);
+        press(&mut shell, &mut renderer, POWER);
+        tap_row(&mut shell, &mut renderer, MENU_FIRST_BOOKMARK);
+        press(&mut shell, &mut renderer, POWER);
+        tap_row(&mut shell, &mut renderer, MENU_BOOKMARK);
+        assert!(shell.page_and_bookmarks().1.is_empty(), "the bookmark is removed, not doubled");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_book_without_chapters_has_a_menu_of_four_rows() {
         let root = card("plainmenu");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
@@ -1163,10 +1307,10 @@ mod tests {
         press(&mut shell, &mut renderer, POWER);
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.menu_selection(), Some(MENU_CONTINUE));
-        for _ in 0..3 {
+        for _ in 0..4 {
             press(&mut shell, &mut renderer, DOWN);
         }
-        assert_eq!(shell.menu_selection(), Some(MENU_CONTINUE), "three rows wrap around");
+        assert_eq!(shell.menu_selection(), Some(MENU_CONTINUE), "four rows wrap around");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
