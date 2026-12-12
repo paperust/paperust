@@ -139,6 +139,29 @@ impl Browser {
         self.list.step(down, self.entries.len())
     }
 
+    /// Selects the row drawn at a height of the screen. Returns false if there is none.
+    pub fn select_at(&mut self, y: i32) -> bool {
+        let row = self.list.row_at(y);
+        if let Some(row) = row {
+            self.list.selected = row;
+        }
+        row.is_some()
+    }
+
+    /// Scrolls by one screenful. Returns false at the end of the list.
+    pub fn page(&mut self, down: bool) -> bool {
+        self.list.page(down)
+    }
+
+    /// Goes one level up, if there is one. Returns false at the top of the card.
+    pub fn go_up(&mut self) -> bool {
+        let below_top = self.entries.iter().any(|entry| entry.kind == EntryKind::Parent);
+        if below_top {
+            self.open_parent();
+        }
+        below_top
+    }
+
     /// Goes one level up and selects the place the browser came from.
     fn open_parent(&mut self) {
         let came_from = match &mut self.location {

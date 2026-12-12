@@ -56,6 +56,22 @@ impl Device {
         self.apply(action) || changed
     }
 
+    /// A touch-screen event for points given in screen coordinates; the application gets
+    /// panel coordinates, as from a touch controller. `None` if a point is off the screen.
+    pub fn touch_event(&self, from: (i32, i32), to: Option<(i32, i32)>) -> Option<InputEvent> {
+        let panel = |(x, y): (i32, i32)| self.renderer.to_panel(x, y).map(|(x, y)| (x as i16, y as i16));
+        let from = panel(from)?;
+        Some(match to {
+            Some(to) => InputEvent::Swipe { from, to: panel(to)? },
+            None => InputEvent::Tap { x: from.0, y: from.1 },
+        })
+    }
+
+    /// Size of the screen as the application sees it.
+    pub fn screen_size(&self) -> (i32, i32) {
+        (self.renderer.screen_width(), self.renderer.screen_height())
+    }
+
     fn apply(&mut self, action: Action) -> bool {
         let mode = match action {
             Action::None => return false,

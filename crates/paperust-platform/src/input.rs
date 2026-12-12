@@ -29,6 +29,11 @@ pub enum InputEvent {
     LongPress(Button),
     /// The button went up. `long` tells whether a long press was reported for this press.
     Release { button: Button, long: bool },
+    /// A finger tapped the touch screen at this point, in panel coordinates.
+    Tap { x: i16, y: i16 },
+    /// A finger slid quickly across the touch screen, between these points in panel
+    /// coordinates.
+    Swipe { from: (i16, i16), to: (i16, i16) },
 }
 
 /// Turns sampled button states into events. The firmware feeds it GPIO levels, the simulator

@@ -1,8 +1,9 @@
 //! PC simulator: runs the application of the firmware against a directory that stands in for
 //! the SD card.
 //!
-//! Headless by default: applies a script of button events and writes every shown frame as PGM.
-//! With the `window` feature and `--window` it opens a window and maps keys to buttons.
+//! Headless by default: applies a script of button and touch events and writes every shown
+//! frame as PGM. With the `window` feature and `--window` it opens a window, maps keys to
+//! buttons and the mouse to the touch screen.
 
 mod device;
 #[cfg(feature = "window")]
@@ -19,6 +20,10 @@ use crate::device::Device;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Step {
     Input(InputEvent),
+    /// A tap at a point of the screen, in screen coordinates.
+    Tap(i32, i32),
+    /// A swipe across the middle of the screen in a direction: (1, 0) is to the right.
+    Swipe(i32, i32),
     /// Give the application idle time until it has no background work left.
     Idle,
     /// Restart the device, as a wake from deep sleep does.
@@ -36,10 +41,11 @@ struct Args {
 const USAGE: &str = "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--window]
   --sd DIR         directory used as the SD card (default: out/sdcard)
   --script STEPS   comma-separated steps: up, down, power (short presses), up-hold, down-hold,
-                   power-hold (long presses),
+                   power-hold (long presses), tap:X:Y (a tap at a point of the screen),
+                   swipe-left, swipe-right, swipe-up, swipe-down,
                    idle (run background work to the end), restart (as after deep sleep)
   --window         interactive window (needs the `window` feature): arrows = Up/Down, P = Power, Esc = quit;
-                   in a book hold an arrow to jump a chapter";
+                   in a book hold an arrow to jump a chapter; the mouse is the finger on the touch screen";
 
 fn parse_script(script: &str) -> Result<Vec<Step>, String> {
     let mut events = Vec::new();
@@ -51,6 +57,30 @@ fn parse_script(script: &str) -> Result<Vec<Step>, String> {
             }
             "restart" => {
                 events.push(Step::Restart);
+                continue;
+            }
+            "swipe-left" => {
+                events.push(Step::Swipe(-1, 0));
+                continue;
+            }
+            "swipe-right" => {
+                events.push(Step::Swipe(1, 0));
+                continue;
+            }
+            "swipe-up" => {
+                events.push(Step::Swipe(0, -1));
+                continue;
+            }
+            "swipe-down" => {
+                events.push(Step::Swipe(0, 1));
+                continue;
+            }
+            tap if tap.starts_with("tap:") => {
+                let mut numbers = tap[4..].split(':').map(str::parse::<i32>);
+                match (numbers.next(), numbers.next(), numbers.next()) {
+                    (Some(Ok(x)), Some(Ok(y)), None) => events.push(Step::Tap(x, y)),
+                    _ => return Err(format!("a tap is written tap:X:Y, not {tap}")),
+                }
                 continue;
             }
             "up" => (Button::Up, false),
@@ -112,6 +142,18 @@ fn run_headless(args: &Args) -> Result<(), String> {
     for step in &args.script {
         let changed = match *step {
             Step::Input(event) => device.handle(event),
+            Step::Tap(x, y) => match device.touch_event((x, y), None) {
+                Some(event) => device.handle(event),
+                None => return Err(format!("tap:{x}:{y} is off the screen")),
+            },
+            Step::Swipe(dx, dy) => {
+                // A third of the screen, through its middle.
+                let (width, height) = device.screen_size();
+                let (reach_x, reach_y) = (dx * width / 6, dy * height / 6);
+                let from = (width / 2 - reach_x, height / 2 - reach_y);
+                let to = (width / 2 + reach_x, height / 2 + reach_y);
+                device.touch_event(from, Some(to)).is_some_and(|event| device.handle(event))
+            }
             Step::Idle => {
                 while device.idle() {}
                 false
@@ -179,5 +221,12 @@ mod tests {
             ]
         );
         assert!(parse_script("jump").is_err());
+        assert_eq!(
+            parse_script("tap:10:700, swipe-left, swipe-down").unwrap(),
+            [Step::Tap(10, 700), Step::Swipe(-1, 0), Step::Swipe(0, 1)]
+        );
+        assert!(parse_script("tap:10").is_err());
+        assert!(parse_script("tap:10:x").is_err());
+        assert!(parse_script("tap:1:2:3").is_err());
     }
 }

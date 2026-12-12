@@ -2,6 +2,7 @@
 
 mod power;
 mod probe_io;
+mod touch;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -10,6 +11,7 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::fs::fatfs::Fatfs;
 use esp_idf_svc::hal::delay::Delay;
 use esp_idf_svc::hal::gpio::{AnyIOPin, PinDriver, Pull};
+use esp_idf_svc::hal::i2c::{I2cConfig, I2cDriver};
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::sd::mmc::{SdMmcHostConfiguration, SdMmcHostDriver};
 use esp_idf_svc::hal::sd::{SdCardConfiguration, SdCardDriver};
@@ -23,6 +25,7 @@ use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{Panel, RefreshMode, SpiPanelBus, X4ProDriver};
 use paperust_fonts::builtin;
 use paperust_gfx::Renderer;
+use paperust_platform::touch::{TouchConfig, TouchTracker};
 use paperust_platform::{Board, Button, ButtonTracker, Framebuffer, InputEvent};
 use probe_io::{GpioProbeIo, ProbePins};
 
@@ -52,6 +55,9 @@ fn running_partition() -> String {
 
 /// True while the power button is down; kept current by the input thread.
 static POWER_HELD: AtomicBool = AtomicBool::new(false);
+/// True while the main thread acts on an event: the screen is about to change, so a touch now
+/// is aimed at what is no longer there.
+static TOUCH_IGNORED: AtomicBool = AtomicBool::new(false);
 /// How often the input thread samples the buttons.
 const BUTTON_SAMPLE_MS: u64 = 10;
 
@@ -148,14 +154,20 @@ fn main() -> Result<(), sys::EspError> {
         power::deep_sleep();
     }
 
-    // The buttons are sampled on their own thread, so that no press is lost while the main
-    // thread refreshes the panel or lays out pages. Events wait in the channel.
+    // Touch controller: GT911 on I2C, SDA GPIO39, SCL GPIO38.
+    let i2c_config = I2cConfig::new().baudrate(Hertz(100_000));
+    let mut touch = touch::start(I2cDriver::new(peripherals.i2c0, pins.gpio39, pins.gpio38, &i2c_config)?);
+
+    // The buttons and the touch screen are sampled on their own thread, so that no press is
+    // lost while the main thread refreshes the panel or lays out pages. Events wait in the
+    // channel.
     let (events_out, events) = mpsc::channel::<InputEvent>();
     std::thread::Builder::new()
-        .name("buttons".into())
-        .stack_size(4096)
+        .name("input".into())
+        .stack_size(8192)
         .spawn(move || {
             let mut tracker = ButtonTracker::new(power::HOLD_TO_TOGGLE.as_millis() as u64);
+            let mut taps = TouchTracker::new(TouchConfig::X4PRO, width, height);
             let sample = |button| match button {
                 Button::Up => up.is_low(),
                 Button::Down => down.is_low(),
@@ -176,6 +188,14 @@ fn main() -> Result<(), sys::EspError> {
                     }
                 }
                 POWER_HELD.store(sample(Button::Power), Ordering::Relaxed);
+                if let Some(touch) = touch.as_mut() {
+                    let enabled = !TOUCH_IGNORED.load(Ordering::Relaxed);
+                    if let Some(event) = taps.update(touch.poll(), now_ms, enabled)
+                        && events_out.send(event).is_err()
+                    {
+                        return;
+                    }
+                }
                 std::thread::sleep(Duration::from_millis(BUTTON_SAMPLE_MS));
             }
         })
@@ -286,11 +306,13 @@ fn main() -> Result<(), sys::EspError> {
         let mut handled = false;
         while let Ok(event) = events.try_recv() {
             log::info!("{event:?}");
+            TOUCH_IGNORED.store(true, Ordering::Relaxed);
             let action = app.handle(&mut renderer, event);
             apply(action, &renderer);
             // Long work that the screen just announced.
             let action = app.settle(&mut renderer);
             apply(action, &renderer);
+            TOUCH_IGNORED.store(false, Ordering::Relaxed);
             handled = true;
         }
 

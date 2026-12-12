@@ -8,6 +8,7 @@ pub mod display;
 pub mod framebuffer;
 pub mod input;
 pub mod testcard;
+pub mod touch;
 
 pub use board::Board;
 pub use display::{Display, RefreshMode};

@@ -31,13 +31,19 @@ pub struct ListState {
     top: usize,
     /// Put the selected row in the middle of the screen at the next draw.
     centre: bool,
+    /// Where the rows were drawn last: top of the first one, height of each, how many fit on
+    /// the screen and how many there are.
+    rows_y: i32,
+    row_height: i32,
+    visible: usize,
+    count: usize,
 }
 
 impl ListState {
     /// A list opened on a row. The row is shown in the middle of the screen, so that its
     /// neighbours on both sides are visible.
     pub fn at(selected: usize) -> Self {
-        Self { selected, top: 0, centre: true }
+        Self { selected, centre: true, ..Self::default() }
     }
 
     /// First row to show among `count` rows when `visible` rows fit on the screen.
@@ -66,6 +72,30 @@ impl ListState {
         true
     }
 
+    /// The row drawn at a height of the screen, if there is one.
+    pub fn row_at(&self, y: i32) -> Option<usize> {
+        if self.row_height <= 0 || y < self.rows_y {
+            return None;
+        }
+        let row = self.top + ((y - self.rows_y) / self.row_height) as usize;
+        (row < self.count.min(self.top + self.visible)).then_some(row)
+    }
+
+    /// Scrolls by one screenful of the list as it was drawn last, moving the selection with
+    /// it. Returns false at the end of the list.
+    pub fn page(&mut self, down: bool) -> bool {
+        let last_top = self.count.saturating_sub(self.visible);
+        let top = if down { (self.top + self.visible).min(last_top) } else { self.top.saturating_sub(self.visible) };
+        if top == self.top {
+            return false;
+        }
+        // The selection keeps its place on the screen.
+        let offset = self.selected.saturating_sub(self.top);
+        self.top = top;
+        self.selected = (top + offset).min(self.count.saturating_sub(1));
+        true
+    }
+
     /// Draws the list. `empty` is shown when there are no rows.
     pub fn draw(&mut self, renderer: &mut Renderer, title: &str, rows: &[Row], empty: &str, footer: &str) {
         renderer.clear_screen(Color::White);
@@ -81,6 +111,7 @@ impl ListState {
         let row_height = renderer.line_height(builtin::UI) + ROW_PADDING;
         let visible = (((height - footer_height - y) / row_height).max(1)) as usize;
         let top = self.scroll(rows.len(), visible);
+        (self.rows_y, self.row_height, self.visible, self.count) = (y, row_height, visible, rows.len());
 
         if rows.is_empty() {
             renderer.draw_text(builtin::UI, MARGIN, y, empty, true, Style::Regular);
@@ -138,6 +169,33 @@ mod tests {
         let mut list = ListState::default();
         list.step(false, 37);
         assert_eq!((list.selected, list.scroll(37, 19)), (36, 18));
+    }
+
+    #[test]
+    fn rows_are_found_by_height_and_paged() {
+        // As drawn: 37 rows of 30 pixels from y = 50, 19 on screen, scrolled to row 16.
+        let mut list =
+            ListState { selected: 25, top: 16, rows_y: 50, row_height: 30, visible: 19, count: 37, centre: false };
+        assert_eq!(list.row_at(49), None, "above the rows");
+        assert_eq!(list.row_at(50), Some(16));
+        assert_eq!(list.row_at(50 + 30 * 18 + 29), Some(34));
+        assert_eq!(list.row_at(50 + 30 * 19), None, "below the last visible row");
+
+        // A page down stops at the end of the list; the selection keeps its place on screen.
+        assert!(list.page(true));
+        assert_eq!((list.top, list.selected), (18, 27));
+        assert!(!list.page(true));
+        assert!(list.page(false));
+        assert_eq!((list.top, list.selected), (0, 9));
+        assert!(!list.page(false));
+
+        // A short list has no rows below its last one and does not page.
+        let mut short = ListState { rows_y: 50, row_height: 30, visible: 19, count: 3, ..ListState::default() };
+        assert_eq!(short.row_at(50 + 30 * 2), Some(2));
+        assert_eq!(short.row_at(50 + 30 * 3), None);
+        assert!(!short.page(true));
+        // A list that was never drawn has no rows to touch.
+        assert_eq!(ListState::default().row_at(100), None);
     }
 
     #[test]

@@ -1,8 +1,9 @@
-//! Interactive window: shows the panel and maps keys to buttons.
+//! Interactive window: shows the panel, maps keys to buttons and the mouse to the touch screen.
 
 use std::time::{Duration, Instant};
 
-use minifb::{Key, Window, WindowOptions};
+use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
+use paperust_platform::touch::{Point, TapClassifier, TouchSample};
 use paperust_platform::{Button, ButtonTracker, Color};
 
 use crate::device::Device;
@@ -32,6 +33,9 @@ pub fn run(mut device: Device) -> Result<(), String> {
 
     let start = Instant::now();
     let mut tracker = ButtonTracker::new(LONG_PRESS_MS);
+    // The mouse with its left button down is a finger; the firmware's classifier tells taps
+    // from swipes.
+    let mut finger = TapClassifier::default();
     let mut buffer = pixels(&device);
     println!("arrows = Up/Down, P = Power (hold to sleep or wake), Esc = quit");
     while window.is_open() && !window.is_key_down(Key::Escape) {
@@ -41,6 +45,25 @@ pub fn run(mut device: Device) -> Result<(), String> {
             if let Some(event) = tracker.update(button, window.is_key_down(key), now_ms) {
                 changed |= device.handle(event);
             }
+        }
+        let position = window.get_mouse_pos(MouseMode::Discard).filter(|_| window.get_mouse_down(MouseButton::Left));
+        let sample = TouchSample {
+            fresh: true,
+            controller_ok: true,
+            contacts: u8::from(position.is_some()),
+            position: position.map_or(Point::default(), |(x, y)| Point { x: x as i16, y: y as i16 }),
+        };
+        let frame = finger.update(sample, now_ms, true);
+        let point = |point: Point| (i32::from(point.x), i32::from(point.y));
+        let touch = if frame.tap {
+            device.touch_event(point(frame.position), None)
+        } else if frame.swipe {
+            device.touch_event(point(frame.start), Some(point(frame.end)))
+        } else {
+            None
+        };
+        if let Some(event) = touch {
+            changed |= device.handle(event);
         }
         // As in the firmware: idle time goes to the application when no button is held.
         if !KEYS.iter().any(|(_, button)| tracker.is_down(*button)) {

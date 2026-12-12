@@ -4,7 +4,14 @@
 //! or Down press turns the page, holding Up or Down jumps to the previous or next chapter, a
 //! short Power press opens the book menu: back to reading, to the library, to the reading
 //! settings, or to a chapter of the table of contents. Holding Power sends the device to sleep
-//! from anywhere. The open book and the page are remembered, so the device wakes up where
+//! from anywhere.
+//!
+//! Touch screen: in a book, a tap on the left third of the screen turns back, on the right
+//! third forward, in the middle opens the book menu; a swipe to the left turns forward, to
+//! the right back. In a list a tap opens the row under the finger and a swipe up or down
+//! scrolls by a screenful. The touch key below the screen is Back: it opens the menu of a
+//! book, returns from the menu to the page and from the settings to the menu (applying
+//! changes), and goes up a folder in the browser. The open book and the page are remembered, so the device wakes up where
 //! the reader stopped.
 
 use std::path::PathBuf;
@@ -191,6 +198,26 @@ impl Shell {
             draw_message(renderer, "Sleeping", "Hold Power to wake");
             return Action::Sleep;
         }
+        match event {
+            InputEvent::Tap { x, y } => {
+                return match renderer.from_panel(i32::from(x), i32::from(y)) {
+                    Some((x, y)) => self.tap(renderer, x, y),
+                    None => Action::None,
+                };
+            }
+            InputEvent::Swipe { from, to } => {
+                let from = renderer.from_panel(i32::from(from.0), i32::from(from.1));
+                let to = renderer.from_panel(i32::from(to.0), i32::from(to.1));
+                return match from.zip(to) {
+                    Some((from, to)) => self.swipe(renderer, to.0 - from.0, to.1 - from.1),
+                    None => Action::None,
+                };
+            }
+            _ => {}
+        }
+        if event == (InputEvent::Release { button: Button::Back, long: false }) {
+            return self.back(renderer);
+        }
         let short_power = event == InputEvent::Release { button: Button::Power, long: false };
         match &mut self.state {
             State::Browser => match event {
@@ -205,17 +232,12 @@ impl Shell {
                 _ => Action::None,
             },
             // Pages turn on release, so that holding a button can mean something else.
-            State::Reader(reader) => match event {
+            State::Reader(_) => match event {
                 InputEvent::Release { button: Button::Down, long: false } => self.turn_page(renderer, true, false),
                 InputEvent::Release { button: Button::Up, long: false } => self.turn_page(renderer, false, false),
                 InputEvent::LongPress(Button::Down) => self.turn_page(renderer, true, true),
                 InputEvent::LongPress(Button::Up) => self.turn_page(renderer, false, true),
-                _ if short_power => {
-                    reader.save_position();
-                    // The menu opens on the current chapter, or on "Continue reading".
-                    let selected = reader.current_section().map_or(MENU_CONTINUE, |index| MENU_FIRST_CHAPTER + index);
-                    self.open_book_menu(renderer, ListState::at(selected))
-                }
+                _ if short_power => self.open_menu_of_book(renderer),
                 _ => Action::None,
             },
             State::BookMenu(reader, list) => match event {
@@ -241,10 +263,9 @@ impl Shell {
                         Action::None
                     }
                 }
-                _ if short_power && list.selected == SETTINGS_BACK => self.leave_settings(renderer),
                 _ if short_power => {
-                    edited.cycle(list.selected - 1);
-                    self.redraw(renderer, RefreshMode::Fast)
+                    let selected = list.selected;
+                    self.choose_in_settings(renderer, selected)
                 }
                 _ => Action::None,
             },
@@ -262,6 +283,106 @@ impl Shell {
             // The platform settles this state before it reads the next event.
             State::Reopening(_) => Action::None,
         }
+    }
+
+    /// A tap at a point of the screen, in logical coordinates.
+    fn tap(&mut self, renderer: &mut Renderer, x: i32, y: i32) -> Action {
+        match &mut self.state {
+            State::Browser => {
+                if self.browser.select_at(y) {
+                    self.open_selected(renderer)
+                } else {
+                    Action::None
+                }
+            }
+            State::Reader(_) => {
+                let third = renderer.screen_width() / 3;
+                if x < third {
+                    self.turn_page(renderer, false, false)
+                } else if x >= renderer.screen_width() - third {
+                    self.turn_page(renderer, true, false)
+                } else {
+                    self.open_menu_of_book(renderer)
+                }
+            }
+            State::BookMenu(_, list) => match list.row_at(y) {
+                Some(row) => {
+                    list.selected = row;
+                    self.choose_in_book_menu(renderer, row)
+                }
+                None => Action::None,
+            },
+            State::Settings(_, list, _) => match list.row_at(y) {
+                Some(row) => {
+                    list.selected = row;
+                    self.choose_in_settings(renderer, row)
+                }
+                None => Action::None,
+            },
+            State::Message => {
+                self.state = State::Browser;
+                self.redraw(renderer, RefreshMode::Half)
+            }
+            State::Reopening(_) => Action::None,
+        }
+    }
+
+    /// The Back key.
+    fn back(&mut self, renderer: &mut Renderer) -> Action {
+        match &self.state {
+            State::Browser => {
+                if self.browser.go_up() {
+                    self.redraw(renderer, RefreshMode::Fast)
+                } else {
+                    Action::None
+                }
+            }
+            State::Reader(_) => self.open_menu_of_book(renderer),
+            State::BookMenu(..) => self.choose_in_book_menu(renderer, MENU_CONTINUE),
+            State::Settings(..) => self.leave_settings(renderer),
+            State::Message => {
+                self.state = State::Browser;
+                self.redraw(renderer, RefreshMode::Half)
+            }
+            State::Reopening(_) => Action::None,
+        }
+    }
+
+    /// A swipe by this much, in logical coordinates.
+    fn swipe(&mut self, renderer: &mut Renderer, dx: i32, dy: i32) -> Action {
+        let horizontal = dx.abs() > dy.abs();
+        let scrolled = match &mut self.state {
+            // Sliding the page to the left brings the next one.
+            State::Reader(_) if horizontal => return self.turn_page(renderer, dx < 0, false),
+            // Sliding a list up brings the rows below.
+            State::Browser if !horizontal => self.browser.page(dy < 0),
+            State::BookMenu(_, list) | State::Settings(_, list, _) if !horizontal => list.page(dy < 0),
+            _ => false,
+        };
+        if scrolled { self.redraw(renderer, RefreshMode::Fast) } else { Action::None }
+    }
+
+    /// Opens the menu of the open book on the current chapter, or on "Continue reading".
+    fn open_menu_of_book(&mut self, renderer: &mut Renderer) -> Action {
+        let State::Reader(reader) = &self.state else { return Action::None };
+        reader.save_position();
+        let selected = reader.current_section().map_or(MENU_CONTINUE, |index| MENU_FIRST_CHAPTER + index);
+        self.open_book_menu(renderer, ListState::at(selected))
+    }
+
+    /// Acts on a row of the settings screen: leaves it, or switches a setting to its next
+    /// value.
+    fn choose_in_settings(&mut self, renderer: &mut Renderer, selected: usize) -> Action {
+        if selected == SETTINGS_BACK {
+            return self.leave_settings(renderer);
+        }
+        if let State::Settings(_, _, edited) = &mut self.state
+            && selected <= edited.len()
+        {
+            edited.cycle(selected - 1);
+            return self.redraw(renderer, RefreshMode::Fast);
+        }
+        Action::None
     }
 
     fn open_book_menu(&mut self, renderer: &mut Renderer, list: ListState) -> Action {
@@ -434,6 +555,158 @@ mod tests {
                 settled
             }
         }
+    }
+
+    /// A tap at a point of the screen; the shell gets panel coordinates.
+    fn tap(shell: &mut Shell, renderer: &mut Renderer, x: i32, y: i32) -> Action {
+        let (x, y) = renderer.to_panel(x, y).unwrap();
+        let shown = shell.handle(renderer, InputEvent::Tap { x: x as i16, y: y as i16 });
+        match shell.settle(renderer) {
+            Action::None => shown,
+            settled => settled,
+        }
+    }
+
+    /// A swipe between two points of the screen.
+    fn swipe(shell: &mut Shell, renderer: &mut Renderer, from: (i32, i32), to: (i32, i32)) -> Action {
+        let panel = |renderer: &Renderer, (x, y): (i32, i32)| {
+            let (x, y) = renderer.to_panel(x, y).unwrap();
+            (x as i16, y as i16)
+        };
+        let event = InputEvent::Swipe { from: panel(renderer, from), to: panel(renderer, to) };
+        shell.handle(renderer, event)
+    }
+
+    /// Height of the middle of a list row on screen, counted from the first row.
+    fn row_y(renderer: &Renderer, row: usize) -> i32 {
+        // As `ListState::draw` lays the rows out.
+        let first = 12 + renderer.line_height(builtin::UI) + 4 + 8;
+        let height = renderer.line_height(builtin::UI) + 6;
+        first + height * row as i32 + height / 2
+    }
+
+    /// A tap on a row of the list on screen.
+    fn tap_row(shell: &mut Shell, renderer: &mut Renderer, row: usize) -> Action {
+        let y = row_y(renderer, row);
+        tap(shell, renderer, 200, y)
+    }
+
+    #[test]
+    fn the_touch_screen_turns_pages_and_opens_rows() {
+        let root = card("touch");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        let (width, height) = (renderer.screen_width(), renderer.screen_height());
+
+        // The browser lists book.txt, empty.txt, novel.fb2: a tap on the first row opens it.
+        assert_eq!(tap_row(&mut shell, &mut renderer, 5), Action::None, "no row there");
+        assert_eq!(tap_row(&mut shell, &mut renderer, 0), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.reading_position().unwrap().0, 0);
+
+        // Right third: forward. Left third: back. Swipes: to the left forward, to the right back.
+        tap(&mut shell, &mut renderer, width - 10, height / 2);
+        tap(&mut shell, &mut renderer, width * 2 / 3 + 1, 20);
+        assert_eq!(shell.reading_position().unwrap().0, 2);
+        tap(&mut shell, &mut renderer, 10, height - 10);
+        assert_eq!(shell.reading_position().unwrap().0, 1);
+        swipe(&mut shell, &mut renderer, (400, 300), (100, 320));
+        assert_eq!(shell.reading_position().unwrap().0, 2);
+        swipe(&mut shell, &mut renderer, (100, 300), (400, 280));
+        assert_eq!(shell.reading_position().unwrap().0, 1);
+        // A vertical swipe does nothing in a book.
+        assert_eq!(swipe(&mut shell, &mut renderer, (200, 600), (220, 200)), Action::None);
+        assert_eq!(shell.reading_position().unwrap().0, 1);
+
+        // The middle opens the menu; a tap on "Settings" and then on "Font size" changes it.
+        assert_eq!(tap(&mut shell, &mut renderer, width / 2, height / 2), Action::Refresh(RefreshMode::Half));
+        assert!(shell.in_book_menu());
+        tap_row(&mut shell, &mut renderer, MENU_SETTINGS);
+        assert_eq!(tap_row(&mut shell, &mut renderer, 1), Action::Refresh(RefreshMode::Fast));
+        // "Apply" lays the book out again and returns to it.
+        assert_eq!(tap_row(&mut shell, &mut renderer, SETTINGS_BACK), Action::Refresh(RefreshMode::Half));
+        assert!(!shell.in_book_menu());
+        assert_eq!(shell.settings.row(0).1, "Medium");
+
+        // Menu again, "Library": back in the browser.
+        tap(&mut shell, &mut renderer, width / 2, height / 2);
+        tap_row(&mut shell, &mut renderer, MENU_LIBRARY);
+        assert_eq!(shell.reading_position(), None);
+        // A tap above the rows does nothing.
+        assert_eq!(tap(&mut shell, &mut renderer, 200, 5), Action::None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_back_key_opens_the_menu_and_returns() {
+        let root = card("back");
+        std::fs::create_dir_all(root.join("shelf")).unwrap();
+        std::fs::write(root.join("shelf/inner.txt"), "Text of a book in a folder. ".repeat(200)).unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        let back = |shell: &mut Shell, renderer: &mut Renderer| {
+            let shown = shell.handle(renderer, InputEvent::Release { button: Button::Back, long: false });
+            match shell.settle(renderer) {
+                Action::None => shown,
+                settled => settled,
+            }
+        };
+        let top = renderer.framebuffer().clone();
+        assert_eq!(back(&mut shell, &mut renderer), Action::None, "nothing above the top of the card");
+
+        // Into the folder (the first row) and back up.
+        press(&mut shell, &mut renderer, POWER);
+        assert!(renderer.framebuffer() != &top);
+        assert_eq!(back(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Fast));
+        assert!(renderer.framebuffer() == &top);
+
+        // Into the folder, open the book (after the ".." row): Back opens the menu, Back
+        // again returns to the page.
+        press(&mut shell, &mut renderer, POWER);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        press(&mut shell, &mut renderer, DOWN);
+        let page = renderer.framebuffer().clone();
+        assert_eq!(shell.reading_position().unwrap().0, 1);
+        assert_eq!(back(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half));
+        assert!(shell.in_book_menu());
+        assert_eq!(back(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half));
+        assert!(!shell.in_book_menu());
+        assert!(renderer.framebuffer() == &page);
+
+        // From the settings Back returns to the menu when nothing changed, and applies a change.
+        back(&mut shell, &mut renderer);
+        tap_row(&mut shell, &mut renderer, MENU_SETTINGS);
+        back(&mut shell, &mut renderer);
+        assert_eq!(shell.menu_selection(), Some(MENU_SETTINGS));
+        tap_row(&mut shell, &mut renderer, MENU_SETTINGS);
+        tap_row(&mut shell, &mut renderer, 1);
+        assert_eq!(back(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half));
+        assert!(!shell.in_book_menu());
+        assert_eq!(shell.settings.row(0).1, "Medium");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_swipe_scrolls_a_long_list() {
+        let root = card("scroll");
+        for index in 0..60 {
+            std::fs::write(root.join(format!("note-{index:02}.txt")), "text").unwrap();
+        }
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer);
+        let first_screen = renderer.framebuffer().clone();
+        assert_eq!(swipe(&mut shell, &mut renderer, (200, 600), (210, 200)), Action::Refresh(RefreshMode::Fast));
+        assert!(renderer.framebuffer() != &first_screen);
+        // Sliding down returns to the top; there is nothing above it.
+        assert_eq!(swipe(&mut shell, &mut renderer, (200, 200), (210, 600)), Action::Refresh(RefreshMode::Fast));
+        assert!(renderer.framebuffer() == &first_screen);
+        assert_eq!(swipe(&mut shell, &mut renderer, (200, 200), (210, 600)), Action::None);
+        // A horizontal swipe does nothing in a list.
+        assert_eq!(swipe(&mut shell, &mut renderer, (100, 300), (400, 300)), Action::None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     /// Leaves the open book through its menu: Power, down to "Library", Power.

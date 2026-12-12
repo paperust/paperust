@@ -103,7 +103,7 @@ impl<'f> Renderer<'f> {
     }
 
     /// Maps logical coordinates to panel coordinates; `None` outside the screen.
-    fn to_panel(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+    pub fn to_panel(&self, x: i32, y: i32) -> Option<(i32, i32)> {
         if x < 0 || y < 0 || x >= self.screen_width() || y >= self.screen_height() {
             return None;
         }
@@ -113,6 +113,21 @@ impl<'f> Renderer<'f> {
             Orientation::Portrait => (y, panel_height - 1 - x),
             Orientation::LandscapeClockwise => (panel_width - 1 - x, panel_height - 1 - y),
             Orientation::PortraitInverted => (panel_width - 1 - y, x),
+        })
+    }
+
+    /// Maps panel coordinates, as a touch screen reports them, to logical coordinates; `None`
+    /// outside the panel.
+    pub fn from_panel(&self, panel_x: i32, panel_y: i32) -> Option<(i32, i32)> {
+        let (panel_width, panel_height) = (i32::from(self.framebuffer.width()), i32::from(self.framebuffer.height()));
+        if panel_x < 0 || panel_y < 0 || panel_x >= panel_width || panel_y >= panel_height {
+            return None;
+        }
+        Some(match self.orientation {
+            Orientation::LandscapeCounterClockwise => (panel_x, panel_y),
+            Orientation::Portrait => (panel_height - 1 - panel_y, panel_x),
+            Orientation::LandscapeClockwise => (panel_width - 1 - panel_x, panel_height - 1 - panel_y),
+            Orientation::PortraitInverted => (panel_y, panel_width - 1 - panel_x),
         })
     }
 
