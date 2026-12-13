@@ -14,6 +14,11 @@ pub enum Board {
 impl Board {
     pub const ALL: [Board; 3] = [Board::X4Pro, Board::X4, Board::X3];
 
+    /// The board has a touch screen.
+    pub const fn has_touch(self) -> bool {
+        matches!(self, Board::X4Pro)
+    }
+
     /// Name used on the command line and in the firmware board tag.
     pub const fn name(self) -> &'static str {
         match self {
