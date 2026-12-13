@@ -319,6 +319,8 @@ mod tests {
             "page",
             "chapter",
             "permille",
+            "percent",
+            "percent={}_",
             "page={}_",
             "chapter={chapter}_permille={permille}_",
             "path",

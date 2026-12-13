@@ -158,10 +158,22 @@ impl Reader {
             reader.current = reader.find_in_chapter(chapter, permille)?.unwrap_or(saved.page);
         }
         reader.extend_to_lookahead()?;
+        // A book moved from the C++ firmware: only how far it was read is known.
+        let moved = reader.files.position().is_none() && reader.files.start_percent().is_some();
+        if moved && let Some(percent) = reader.files.start_percent() {
+            // A book that cannot be laid out to its end still opens, on its first page.
+            if reader.go_to_percent(percent).is_err() {
+                reader.current = 0;
+            }
+        }
         if reader.store.is_empty() {
             return Err(Text::EmptyBook.get(settings.language()).to_string());
         }
         reader.current = reader.current.min(reader.store.len() - 1);
+        if moved {
+            // The percent is used once: from now on the book opens on the page found.
+            reader.save_position();
+        }
         Ok(reader)
     }
 

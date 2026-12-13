@@ -2279,6 +2279,29 @@ mod tests {
     }
 
     #[test]
+    fn a_book_moved_from_the_cpp_firmware_opens_where_it_was_read_to() {
+        let root = card("moved");
+        let data_root = root.join(crate::DATA_DIR);
+        let source = paperust_formats::BookSource::file(root.join("book.txt"));
+        assert!(crate::library::write_start_percent(&data_root, &source, 50).unwrap());
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        let (page, total) = shell.reading_position().unwrap();
+        assert!(shell.book_is_complete());
+        assert_eq!(page, ((total - 1) * 50 + 50) / 100, "page {page} of {total}");
+
+        // The place read to from then on is kept, not the percent.
+        press(&mut shell, &mut renderer, DOWN);
+        assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(Button::Power), clock()), Action::Sleep);
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        assert_eq!(shell.reading_position().unwrap().0, page + 1);
+        assert!(!crate::library::write_start_percent(&data_root, &source, 10).unwrap(), "a saved place is kept");
+    }
+
+    #[test]
     fn remembers_the_book_and_the_page_across_restarts() {
         let root = card("resume");
         let mut renderer = renderer();

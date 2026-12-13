@@ -399,7 +399,7 @@ pub fn migrate(sd_root: &Path, dry_run: bool) -> Vec<Step> {
         for (path, title, _author) in parse_recent(data)?.into_iter().take(MAX_CPP_RECENT) {
             let Some(source) = book(sd_root, &path) else { continue };
             if books.iter().all(|known| known.source != source) {
-                // C++ keeps no page; the book opens where its progress says.
+                // C++ keeps no page here; the book opens where its progress says.
                 let title = String::from_utf8_lossy(&title).into_owned();
                 books.push(RecentBook { source, title, page: 1, total: 0 });
             }
@@ -421,7 +421,23 @@ pub fn migrate(sd_root: &Path, dry_run: bool) -> Vec<Step> {
             }
         }
         let store = stats::Store::new(&data_root, sd_root);
-        Some((records.len(), Box::new(move || store.save(&records).is_ok())))
+        let root = data_root.clone();
+        Some((
+            records.len(),
+            Box::new(move || {
+                // A book opens where its progress says; the C++ place itself is not moved.
+                // Every place is tried, and the statistics come last: their file marks the
+                // step done, so a rerun retries what failed.
+                let mut placed = true;
+                for (source, record) in &records {
+                    let percent = record.progress.filter(|percent| *percent > 0);
+                    if let Some(percent) = percent.filter(|_| source.path.is_file()) {
+                        placed &= crate::library::write_start_percent(&root, source, percent).is_ok();
+                    }
+                }
+                placed && store.save(&records).is_ok()
+            }),
+        ))
     }));
 
     let source = cpp.join("apps").join("2048.bin");
@@ -505,6 +521,10 @@ mod tests {
         assert_eq!(outcomes(&steps), outcomes(&dry));
         assert_eq!(std::fs::read(root.join(".papyrix/recent.bin")).unwrap(), before, "the C++ files stay");
 
+        // No place is kept for a book that is not on the card.
+        let alice = BookSource::file(root.join("books/Alice.epub"));
+        assert!(!crate::library::book_dir(&data_root, &alice).exists());
+
         let settings = crate::settings::Settings::load(&data_root);
         let expected = "font_size=Large\nalignment=Left\nline_spacing=Wide\nindent=Large\nhyphenation=Off\n\
                         margins=Normal\ntext_smoothing=On\norientation=Landscape CCW\nlanguage=English\n\
@@ -545,6 +565,10 @@ mod tests {
         assert_eq!(migrate(&root, false)[1].outcome, Outcome::Moved(1));
         let last = crate::library::LastBook::new(&root.join(crate::DATA_DIR), &root);
         assert_eq!(last.load(), Some(BookSource::file(root.join("books/Alice.epub"))));
+        // Only the progress of the C++ book is known: it opens at that percent.
+        let alice = BookSource::file(root.join("books/Alice.epub"));
+        let position = crate::library::book_dir(&root.join(crate::DATA_DIR), &alice).join("position.txt");
+        assert_eq!(std::fs::read_to_string(position).unwrap(), "percent=47\n");
     }
 
     #[test]
