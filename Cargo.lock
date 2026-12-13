@@ -472,6 +472,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "paperust-net"
+version = "0.0.0"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "paperust-formats",
+ "paperust-text",
+]
+
+[[package]]
 name = "paperust-platform"
 version = "0.0.0"
 
@@ -483,6 +492,7 @@ dependencies = [
  "paperust-app",
  "paperust-fonts",
  "paperust-gfx",
+ "paperust-net",
  "paperust-platform",
 ]
 

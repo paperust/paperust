@@ -1049,6 +1049,7 @@ dependencies = [
  "paperust-image",
  "paperust-layout",
  "paperust-platform",
+ "paperust-ui",
 ]
 
 [[package]]
@@ -1133,6 +1134,16 @@ version = "0.0.0"
 [[package]]
 name = "paperust-text"
 version = "0.0.0"
+
+[[package]]
+name = "paperust-ui"
+version = "0.0.0"
+dependencies = [
+ "paperust-fonts",
+ "paperust-gfx",
+ "paperust-image",
+ "paperust-platform",
+]
 
 [[package]]
 name = "pin-project-lite"

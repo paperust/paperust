@@ -6,6 +6,7 @@
 //! buttons and the mouse to the touch screen.
 
 mod device;
+mod web;
 #[cfg(feature = "window")]
 mod window;
 
@@ -41,9 +42,11 @@ struct Args {
     sd: PathBuf,
     script: Vec<Step>,
     window: bool,
+    web: Option<u16>,
 }
 
-const USAGE: &str = "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--window]
+const USAGE: &str =
+    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--window] [--web PORT]
   --sd DIR         directory used as the SD card (default: out/sdcard)
   --script STEPS   comma-separated steps: up, down, power (short presses), up-hold, down-hold,
                    power-hold (long presses), up-repeat:N, down-repeat:N (held for N repeats),
@@ -52,7 +55,8 @@ const USAGE: &str = "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out
                    idle (run background work to the end), restart (as after deep sleep),
                    wait:S (S seconds pass; every other step takes one second)
   --window         interactive window (needs the `window` feature): arrows = Up/Down, P = Power, Esc = quit;
-                   in a book hold an arrow to jump a chapter; the mouse is the finger on the touch screen";
+                   in a book hold an arrow to jump a chapter; the mouse is the finger on the touch screen
+  --web PORT       after the script, serve the card over HTTP on 127.0.0.1:PORT until stopped";
 
 fn parse_script(script: &str) -> Result<Vec<Step>, String> {
     let mut events = Vec::new();
@@ -132,6 +136,7 @@ fn parse_args() -> Result<Args, String> {
         sd: PathBuf::from("out/sdcard"),
         script: Vec::new(),
         window: false,
+        web: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -145,6 +150,10 @@ fn parse_args() -> Result<Args, String> {
             "--sd" => parsed.sd = PathBuf::from(value("--sd")?),
             "--script" => parsed.script = parse_script(&value("--script")?)?,
             "--window" => parsed.window = true,
+            "--web" => {
+                let port = value("--web")?;
+                parsed.web = Some(port.parse().map_err(|_| format!("not a port: {port}"))?);
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
     }
@@ -216,7 +225,10 @@ fn main() -> ExitCode {
             Err("this build has no window support; rebuild with `--features window`".to_string())
         }
     } else {
-        run_headless(&args)
+        run_headless(&args).and_then(|()| match args.web {
+            Some(port) => web::run(&args.sd, port),
+            None => Ok(()),
+        })
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

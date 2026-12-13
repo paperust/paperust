@@ -16,6 +16,7 @@ paperust-gfx = { path = "../crates/paperust-gfx" }
 paperust-hyphen = { path = "../crates/paperust-hyphen" }
 paperust-image = { path = "../crates/paperust-image" }
 paperust-layout = { path = "../crates/paperust-layout" }
+paperust-net = { path = "../crates/paperust-net" }
 paperust-platform = { path = "../crates/paperust-platform" }
 
 # Its own workspace: the fuzz build needs instrumentation flags the host workspace must not get.
@@ -116,6 +117,13 @@ bench = false
 [[bin]]
 name = "epdfont"
 path = "fuzz_targets/epdfont.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http"
+path = "fuzz_targets/http.rs"
 test = false
 doc = false
 bench = false

@@ -26,6 +26,7 @@ paperust-gfx = { path = "crates/paperust-gfx" }
 paperust-hyphen = { path = "crates/paperust-hyphen" }
 paperust-image = { path = "crates/paperust-image" }
 paperust-layout = { path = "crates/paperust-layout" }
+paperust-net = { path = "crates/paperust-net" }
 paperust-platform = { path = "crates/paperust-platform" }
 paperust-text = { path = "crates/paperust-text" }
 paperust-ui = { path = "crates/paperust-ui" }
