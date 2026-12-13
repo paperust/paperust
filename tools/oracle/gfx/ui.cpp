@@ -1,0 +1,204 @@
+// Reference scenes of the C++ UI elements (src/ui/Elements.cpp) for crates/paperust-ui.
+//
+//   ui_oracle DIR    draw every scene to DIR/<scene>.pbm (panel-native bits, portrait screen)
+//
+// The scenes are repeated in crates/paperust-ui/tests/elements.rs; keep both in step.
+#include <GfxRenderer.h>
+
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <string>
+
+#include "Host.h"
+#include "Theme.h"
+#include "ui/Elements.h"
+
+namespace {
+
+bool writePbm(const std::string& path, const papyrix::hal::Display& display) {
+  std::ofstream file(path, std::ios::binary);
+  file << "P4\n" << display.getDisplayWidth() << ' ' << display.getDisplayHeight() << '\n';
+  const size_t size = static_cast<size_t>(display.getDisplayWidthBytes()) * display.getDisplayHeight();
+  for (size_t i = 0; i < size; ++i) file.put(static_cast<char>(~display.getFrameBuffer()[i]));
+  return static_cast<bool>(file);
+}
+
+using Draw = void (*)(GfxRenderer&, const Theme&);
+
+struct Scene {
+  const char* name;
+  bool dark;
+  Draw draw;
+};
+
+const Scene SCENES[] = {
+    {"title", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::title(r, t, 20, "Library");
+       ui::brandTitle(r, t, 60, "PapyriX");
+     }},
+    {"menu", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::menuItem(r, t, 100, "Continue reading", false);
+       ui::menuItem(r, t, 130, "Settings", true);
+     }},
+    {"menu_dark", true,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::menuItem(r, t, 100, "Continue reading", false);
+       ui::menuItem(r, t, 130, "Settings", true);
+     }},
+    {"toggle", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::toggle(r, t, 100, "Hyphenation", true, false);
+       ui::toggle(r, t, 130, "Text smoothing", false, true);
+     }},
+    {"enum", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::enumValue(r, t, 100, "Font size", "Medium", false, 30);
+       ui::enumValue(r, t, 130, "Размер шрифта", "Крупный", true, 40);
+     }},
+    {"progress", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::progress(r, t, 100, 3, 7);
+       ui::progress(r, t, 200, 0, 0);
+       ui::progress(r, t, 300, 7, 7);
+     }},
+    {"text", false, [](GfxRenderer& r, const Theme& t) { ui::text(r, t, 100, "A plain line of text"); }},
+    {"battery", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::battery(r, t, 20, 50, 75, false);
+       ui::battery(r, t, 20, 100, -1, false);
+       ui::battery(r, t, 20, 150, 100, true);
+       ui::batteryIcon(r, t, 200, 50, 60, false);
+       ui::batteryIcon(r, t, 200, 100, 5, true);
+       ui::batteryIcon(r, t, 200, 150, 140, false);
+     }},
+    {"battery_dark", true, [](GfxRenderer& r, const Theme& t) { ui::battery(r, t, 20, 150, 40, true); }},
+    {"status_bar", false, [](GfxRenderer& r, const Theme& t) { ui::statusBar(r, t, 12, 340, 4); }},
+    {"files", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::fileEntry(r, t, 100, "Фантастика", true, false);
+       ui::fileEntry(r, t, 130,
+                     "A very long file name that does not fit into the row of the list at all, really.epub",
+                     false, true);
+       ui::fileEntry(r, t, 160, "short.txt", false, false);
+     }},
+    {"chapters", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::chapterItem(r, t, t.uiFontId, 100, "Chapter One", 0, false, true);
+       ui::chapterItem(r, t, t.readerFontId, 130,
+                       "Глава вторая, в которой название длиннее строки и обрезается многоточием", 2, true,
+                       false);
+       ui::chapterItem(r, t, t.uiFontId, 160, "Deep", 34, true, true);
+     }},
+    {"wifi", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::wifiEntry(r, t, 100, "HomeNet", 80, true, false);
+       ui::wifiEntry(r, t, 130, "A network with a name much longer than the row", 30, false, true);
+     }},
+    {"placeholder", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::bookPlaceholder(r, t, 40, 100, 400, 500);
+       ui::bookPlaceholder(r, t, 40, 650, 120, 140);
+       ui::bookPlaceholder(r, t, 300, 650, 30, 30);
+     }},
+    {"overlay", false, [](GfxRenderer& r, const Theme& t) { ui::overlayBox(r, t, t.uiFontId, 300, "Saved"); }},
+    {"two_columns", false, [](GfxRenderer& r, const Theme& t) { ui::twoColumnRow(r, t, 100, "Battery", "84%"); }},
+    {"reader_status", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::ReaderStatusBarData data{12, 340, "The Count of Monte Cristo, volume one of five", 75, 1, false};
+       ui::readerStatusBar(r, t, 10, 10, 40, data);
+     }},
+    {"reader_status_partial", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::ReaderStatusBarData data{3, 0, "Short", -1, 1, true};
+       ui::readerStatusBar(r, t, 10, 10, 30, data);
+       ui::ReaderStatusBarData partial{3, 90, "\xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7 \xD8\xA8\xD8\xA7\xD9\x84\xD8\xB9"
+                                              "\xD8\xA7\xD9\x84\xD9\x85 \xD9\x85\xD8\xB1\xD8\xAD\xD8\xA8\xD8\xA7 "
+                                              "\xD8\xA8\xD8\xA7\xD9\x84\xD8\xB9\xD8\xA7\xD9\x84\xD9\x85 x",
+                                     100, 1, true};
+       ui::readerStatusBar(r, t, 200, 10, 60, partial);
+       ui::ReaderStatusBarData hidden{1, 1, "Hidden", 50, 0, false};
+       ui::readerStatusBar(r, t, 10, 10, 100, hidden);
+     }},
+    {"dark_rows", true,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::toggle(r, t, 100, "Hyphenation", true, false);
+       ui::fileEntry(r, t, 130, "Folder", true, false);
+       ui::fileEntry(r, t, 160, "book.epub", false, true);
+       ui::wifiEntry(r, t, 190, "Net", 100, true, true);
+       ui::wifiEntry(r, t, 220, "Weak", 0, false, false);
+       ui::overlayBox(r, t, t.uiFontId, 300, "Saved");
+       ui::bookPlaceholder(r, t, 40, 400, 200, 250);
+     }},
+    {"progress_edges", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::progress(r, t, 100, 9, 7);
+       ui::progress(r, t, 200, -3, 7);
+       ui::progress(r, t, 300, 3, -7);
+     }},
+    {"battery_levels", false,
+     [](GfxRenderer& r, const Theme& t) {
+       const int levels[] = {0, 12, 13, 37, 38, 62, 63, 87, 88};
+       for (int i = 0; i < 9; ++i) ui::batteryIcon(r, t, 10 + (i % 5) * 50, 50 + (i / 5) * 40, levels[i], i % 2 == 1);
+     }},
+    {"placeholder_sweep", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::bookPlaceholder(r, t, 10, 10, 50, 50);
+       ui::bookPlaceholder(r, t, 70, 10, 57, 73);
+       ui::bookPlaceholder(r, t, 140, 10, 333, 333);
+       ui::bookPlaceholder(r, t, 10, 360, 401, 90);
+       ui::bookPlaceholder(r, t, 10, 460, 460, 300);
+     }},
+    {"wide", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::enumValue(r, t, 100, "Label",
+                     "A value far wider than the row could ever hold, so it starts left of the screen", false, 30);
+       ui::overlayBox(r, t, t.uiFontId, 300,
+                      "A message much wider than the screen of the reader, so the box starts off screen");
+     }},
+    {"bytes", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::fileEntry(r, t, 100, "bad \xE2\x82 utf8 \xFF name", false, false);
+       ui::fileEntry(r, t, 130, "abc\0def", true, false);
+       ui::wifiEntry(r, t, 160, "ss\xFFid\0hidden", 50, false, false);
+       ui::fileEntry(r, t, 190, "\xD0\x9E\xD1\x87\xD0\xB5\xD0\xBD\xD1\x8C \xD0\xB4\xD0\xBB\xD0\xB8\xD0\xBD\xD0\xBD\xD0\xBE\xD0\xB5 \xD0\xBD\xD0\xB0\xD0\xB7\xD0\xB2\xD0\xB0\xD0\xBD\xD0\xB8\xD0\xB5 \xD0\xBF\xD0\xB0\xD0\xBF\xD0\xBA\xD0\xB8, \xD0\xBA\xD0\xBE\xD1\x82\xD0\xBE\xD1\x80\xD0\xBE\xD0\xB5 \xD0\xB7\xD0\xB0\xD0\xB2\xD0\xB5\xD0\xB4\xD0\xBE\xD0\xBC\xD0\xBE \xD0\xB4\xD0\xBB\xD0\xB8\xD0\xBD\xD0\xBD\xD0\xB5\xD0\xB5 \xD1\x81\xD1\x82\xD0\xB0 \xD1\x82\xD1\x80\xD0\xB8\xD0\xB4\xD1\x86\xD0\xB0\xD1\x82\xD0\xB8 \xD0\xBE\xD0\xB4\xD0\xBD\xD0\xBE\xD0\xB3\xD0\xBE \xD0\xB1\xD0\xB0\xD0\xB9\xD1\x82\xD0\xB0 \xD0\xB2 UTF-8", true, false);
+     }},
+    {"thai_status", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::ReaderStatusBarData data{5, 50, "\xE0\xB8\xA0\xE0\xB8\xB2\xE0\xB8\xA9\xE0\xB8\xB2\xE0\xB9\x84\xE0\xB8\x97\xE0\xB8\xA2 \xE0\xB9\x80\xE0\xB8\x81\xE0\xB8\xB5\xE0\xB9\x88\xE0\xB8\xA2\xE0\xB8\xA7 \xE0\xB8\x9B\xE0\xB8\xB4\xE0\xB9\x88\xE0\xB8\x99 \xE0\xB8\x81\xE0\xB8\xB8\xE0\xB9\x89\xE0\xB8\x87 \xE0\xB8\xA0\xE0\xB8\xB2\xE0\xB8\xA9\xE0\xB8\xB2\xE0\xB9\x84\xE0\xB8\x97\xE0\xB8\xA2 \xE0\xB9\x80\xE0\xB8\x81\xE0\xB8\xB5\xE0\xB9\x88\xE0\xB8\xA2\xE0\xB8\xA7 \xE0\xB8\x9B\xE0\xB8\xB4\xE0\xB9\x88\xE0\xB8\x99 \xE0\xB8\x81\xE0\xB8\xB8\xE0\xB9\x89\xE0\xB8\x87", 33, 1, false};
+       ui::readerStatusBar(r, t, 10, 10, 40, data);
+     }},
+    {"landscape", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::title(r, t, 20, "Library");
+       ui::progress(r, t, 100, 2, 5);
+       ui::overlayBox(r, t, t.uiFontId, 200, "Saved");
+       ui::fileEntry(r, t, 300, "A long name that is cut at the right edge of the landscape row of the list.epub", false,
+                     true);
+     }},
+};
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc != 2) {
+    std::fprintf(stderr, "usage: ui_oracle DIR\n");
+    return 2;
+  }
+  papyrix::hal::Display display;
+  GfxRenderer renderer(display);
+  renderer.begin();
+  screens::initializeFonts(renderer);
+  for (const auto& scene : SCENES) {
+    const bool landscape = std::strncmp(scene.name, "landscape", 9) == 0;
+    renderer.setOrientation(landscape ? GfxRenderer::LandscapeClockwise : GfxRenderer::Portrait);
+    const Theme theme = scene.dark ? getBuiltinDarkTheme() : getBuiltinLightTheme();
+    renderer.clearScreen(theme.backgroundColor);
+    scene.draw(renderer, theme);
+    if (!writePbm(std::string(argv[1]) + "/" + scene.name + ".pbm", display)) return 1;
+    std::printf("%s\n", scene.name);
+  }
+  return 0;
+}

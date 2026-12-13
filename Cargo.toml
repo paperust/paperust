@@ -28,6 +28,7 @@ paperust-image = { path = "crates/paperust-image" }
 paperust-layout = { path = "crates/paperust-layout" }
 paperust-platform = { path = "crates/paperust-platform" }
 paperust-text = { path = "crates/paperust-text" }
+paperust-ui = { path = "crates/paperust-ui" }
 
 [profile.release]
 opt-level = "s"

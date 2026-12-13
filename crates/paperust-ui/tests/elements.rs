@@ -1,0 +1,245 @@
+//! The UI elements against the C++ ones: the scenes of `tools/oracle/gfx/ui.cpp`, compared
+//! pixel by pixel with `testdata/golden/ui/*.pbm` (`just oracle gfx`).
+
+use paperust_fonts::builtin;
+use paperust_gfx::{Orientation, Renderer};
+use paperust_platform::Framebuffer;
+use paperust_ui::*;
+
+type Draw = fn(&mut Renderer, &Theme);
+
+const ARABIC_TITLE: &str = "مرحبا بالعالم مرحبا بالعالم x";
+
+const SCENES: &[(&str, bool, Draw)] = &[
+    ("title", false, |r, t| {
+        draw_title(r, t, 20, "Library");
+        draw_brand_title(r, t, 60, "PapyriX");
+    }),
+    ("menu", false, |r, t| {
+        draw_menu_item(r, t, 100, "Continue reading", false);
+        draw_menu_item(r, t, 130, "Settings", true);
+    }),
+    ("menu_dark", true, |r, t| {
+        draw_menu_item(r, t, 100, "Continue reading", false);
+        draw_menu_item(r, t, 130, "Settings", true);
+    }),
+    ("toggle", false, |r, t| {
+        draw_toggle(r, t, 100, "Hyphenation", "ON", false);
+        draw_toggle(r, t, 130, "Text smoothing", "OFF", true);
+    }),
+    ("enum", false, |r, t| {
+        draw_enum_value(r, t, 100, "Font size", "Medium", false, 30);
+        draw_enum_value(r, t, 130, "Размер шрифта", "Крупный", true, 40);
+    }),
+    ("progress", false, |r, t| {
+        draw_progress(r, t, 100, 3, 7);
+        draw_progress(r, t, 200, 0, 0);
+        draw_progress(r, t, 300, 7, 7);
+    }),
+    ("text", false, |r, t| draw_text_line(r, t, 100, "A plain line of text")),
+    ("battery", false, |r, t| {
+        draw_battery(r, t, 20, 50, 75, false);
+        draw_battery(r, t, 20, 100, -1, false);
+        draw_battery(r, t, 20, 150, 100, true);
+        draw_battery_icon(r, t, 200, 50, 60, false);
+        draw_battery_icon(r, t, 200, 100, 5, true);
+        draw_battery_icon(r, t, 200, 150, 140, false);
+    }),
+    ("battery_dark", true, |r, t| draw_battery(r, t, 20, 150, 40, true)),
+    ("status_bar", false, |r, t| draw_status_bar(r, t, 12, 340, 4)),
+    ("files", false, |r, t| {
+        draw_file_entry(r, t, 100, "Фантастика", true, false);
+        draw_file_entry(
+            r,
+            t,
+            130,
+            "A very long file name that does not fit into the row of the list at all, really.epub",
+            false,
+            true,
+        );
+        draw_file_entry(r, t, 160, "short.txt", false, false);
+    }),
+    ("chapters", false, |r, t| {
+        draw_chapter_item(r, t, t.ui_font_id, 100, "Chapter One", 0, false, true);
+        draw_chapter_item(
+            r,
+            t,
+            t.reader_font_id,
+            130,
+            "Глава вторая, в которой название длиннее строки и обрезается многоточием",
+            2,
+            true,
+            false,
+        );
+        draw_chapter_item(r, t, t.ui_font_id, 160, "Deep", 34, true, true);
+    }),
+    ("wifi", false, |r, t| {
+        draw_wifi_entry(r, t, 100, "HomeNet", 80, true, false);
+        draw_wifi_entry(r, t, 130, "A network with a name much longer than the row", 30, false, true);
+    }),
+    ("placeholder", false, |r, t| {
+        draw_book_placeholder(r, t, 40, 100, 400, 500, "No Cover");
+        draw_book_placeholder(r, t, 40, 650, 120, 140, "No Cover");
+        draw_book_placeholder(r, t, 300, 650, 30, 30, "No Cover");
+    }),
+    ("overlay", false, |r, t| draw_overlay_box(r, t, t.ui_font_id, 300, "Saved")),
+    ("two_columns", false, |r, t| draw_two_column_row(r, t, 100, "Battery", "84%")),
+    ("reader_status", false, |r, t| {
+        let data = ReaderStatus {
+            mode: 1,
+            battery_percent: 75,
+            current_page: 12,
+            total_pages: 340,
+            is_partial: false,
+            title: "The Count of Monte Cristo, volume one of five".as_bytes(),
+        };
+        draw_reader_status_bar(r, t, 10, 10, 40, &data);
+    }),
+    ("reader_status_partial", false, |r, t| {
+        let unknown = ReaderStatus {
+            mode: 1,
+            battery_percent: -1,
+            current_page: 3,
+            total_pages: 0,
+            is_partial: true,
+            title: "Short".as_bytes(),
+        };
+        draw_reader_status_bar(r, t, 10, 10, 30, &unknown);
+        let partial = ReaderStatus {
+            mode: 1,
+            battery_percent: 100,
+            current_page: 3,
+            total_pages: 90,
+            is_partial: true,
+            title: ARABIC_TITLE.as_bytes(),
+        };
+        draw_reader_status_bar(r, t, 200, 10, 60, &partial);
+        let hidden = ReaderStatus {
+            mode: 0,
+            battery_percent: 50,
+            current_page: 1,
+            total_pages: 1,
+            is_partial: false,
+            title: "Hidden".as_bytes(),
+        };
+        draw_reader_status_bar(r, t, 10, 10, 100, &hidden);
+    }),
+    ("dark_rows", true, |r, t| {
+        draw_toggle(r, t, 100, "Hyphenation", "ON", false);
+        draw_file_entry(r, t, 130, "Folder", true, false);
+        draw_file_entry(r, t, 160, "book.epub", false, true);
+        draw_wifi_entry(r, t, 190, "Net", 100, true, true);
+        draw_wifi_entry(r, t, 220, "Weak", 0, false, false);
+        draw_overlay_box(r, t, t.ui_font_id, 300, "Saved");
+        draw_book_placeholder(r, t, 40, 400, 200, 250, "No Cover");
+    }),
+    ("progress_edges", false, |r, t| {
+        draw_progress(r, t, 100, 9, 7);
+        draw_progress(r, t, 200, -3, 7);
+        draw_progress(r, t, 300, 3, -7);
+    }),
+    ("battery_levels", false, |r, t| {
+        for (i, level) in [0, 12, 13, 37, 38, 62, 63, 87, 88].into_iter().enumerate() {
+            let i = i as i32;
+            draw_battery_icon(r, t, 10 + (i % 5) * 50, 50 + (i / 5) * 40, level, i % 2 == 1);
+        }
+    }),
+    ("placeholder_sweep", false, |r, t| {
+        for (x, y, w, h) in
+            [(10, 10, 50, 50), (70, 10, 57, 73), (140, 10, 333, 333), (10, 360, 401, 90), (10, 460, 460, 300)]
+        {
+            draw_book_placeholder(r, t, x, y, w, h, "No Cover");
+        }
+    }),
+    ("wide", false, |r, t| {
+        draw_enum_value(
+            r,
+            t,
+            100,
+            "Label",
+            "A value far wider than the row could ever hold, so it starts left of the screen",
+            false,
+            30,
+        );
+        draw_overlay_box(
+            r,
+            t,
+            t.ui_font_id,
+            300,
+            "A message much wider than the screen of the reader, so the box starts off screen",
+        );
+    }),
+    ("bytes", false, |r, t| {
+        draw_file_entry(r, t, 100, b"bad \xE2\x82 utf8 \xFF name", false, false);
+        draw_file_entry(r, t, 130, b"abc\0def", true, false);
+        draw_wifi_entry(r, t, 160, b"ss\xFFid\0hidden", 50, false, false);
+        draw_file_entry(
+            r,
+            t,
+            190,
+            "Очень длинное название папки, которое заведомо длиннее ста тридцати одного байта в UTF-8",
+            true,
+            false,
+        );
+    }),
+    ("thai_status", false, |r, t| {
+        let data = ReaderStatus {
+            mode: 1,
+            battery_percent: 33,
+            current_page: 5,
+            total_pages: 50,
+            is_partial: false,
+            title: "ภาษาไทย เกี่ยว ปิ่น กุ้ง ภาษาไทย เกี่ยว ปิ่น กุ้ง".as_bytes(),
+        };
+        draw_reader_status_bar(r, t, 10, 10, 40, &data);
+    }),
+    ("landscape", false, |r, t| {
+        draw_title(r, t, 20, "Library");
+        draw_progress(r, t, 100, 2, 5);
+        draw_overlay_box(r, t, t.ui_font_id, 200, "Saved");
+        draw_file_entry(
+            r,
+            t,
+            300,
+            "A long name that is cut at the right edge of the landscape row of the list.epub",
+            false,
+            true,
+        );
+    }),
+];
+
+fn golden(name: &str) -> Vec<u8> {
+    let path = format!("{}/../../testdata/golden/ui/{name}.pbm", env!("CARGO_MANIFEST_DIR"));
+    let data = std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
+    let header = b"P4\n800 480\n";
+    assert!(data.starts_with(header), "{name}: unexpected PBM header");
+    // PBM stores 1 as black, the framebuffer 0.
+    data[header.len()..].iter().map(|byte| !byte).collect()
+}
+
+#[test]
+fn elements_match_cpp() {
+    let mut mismatched = Vec::new();
+    for (name, dark, draw) in SCENES {
+        let mut renderer = Renderer::new(Framebuffer::new(800, 480));
+        for (id, family) in builtin::families() {
+            renderer.insert_font(*id, family.clone());
+        }
+        renderer.set_orientation(if name.starts_with("landscape") {
+            Orientation::LandscapeClockwise
+        } else {
+            Orientation::Portrait
+        });
+        let theme = if *dark { Theme::dark() } else { Theme::light() };
+        renderer.clear_screen(theme.background());
+        draw(&mut renderer, &theme);
+        let expected = golden(name);
+        let actual = renderer.framebuffer().as_bytes();
+        let differing = expected.iter().zip(actual).map(|(a, b)| (a ^ b).count_ones()).sum::<u32>();
+        if differing != 0 {
+            std::fs::write(std::env::temp_dir().join(format!("paperust-ui-{name}.pgm")), renderer.to_pgm()).ok();
+            mismatched.push(format!("{name}: {differing} pixels"));
+        }
+    }
+    assert!(mismatched.is_empty(), "scenes differ from C++ (Rust frames in the temp folder): {mismatched:?}");
+}

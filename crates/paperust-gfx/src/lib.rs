@@ -146,6 +146,106 @@ impl<'f> Renderer<'f> {
         }
     }
 
+    /// Draws a line with Bresenham's algorithm, both ends included (`drawLine`).
+    pub fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, color: Color) {
+        // A line wholly off the screen draws nothing; skipping it keeps the cost bounded.
+        if x1.max(x2) < 0 || y1.max(y2) < 0 || x1.min(x2) >= self.screen_width() || y1.min(y2) >= self.screen_height() {
+            return;
+        }
+        // Wide enough that no coordinate overflows.
+        let (mut x1, mut y1, x2, y2) = (i64::from(x1), i64::from(y1), i64::from(x2), i64::from(y2));
+        let dx = (x2 - x1).abs();
+        let dy = (y2 - y1).abs();
+        let sx = if x1 < x2 { 1 } else { -1 };
+        let sy = if y1 < y2 { 1 } else { -1 };
+        let mut err = dx - dy;
+        loop {
+            self.draw_pixel(x1 as i32, y1 as i32, color);
+            if x1 == x2 && y1 == y2 {
+                break;
+            }
+            let e2 = 2 * err;
+            if e2 > -dy {
+                err -= dy;
+                x1 += sx;
+            }
+            if e2 < dx {
+                err += dx;
+                y1 += sy;
+            }
+        }
+    }
+
+    /// Draws the outline of a rectangle (`drawRect`).
+    pub fn draw_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
+        let right = x.saturating_add(width).saturating_sub(1);
+        let bottom = y.saturating_add(height).saturating_sub(1);
+        self.draw_line(x, y, right, y, color);
+        self.draw_line(right, y, right, bottom, color);
+        self.draw_line(right, bottom, x, bottom, color);
+        self.draw_line(x, y, x, bottom, color);
+    }
+
+    /// Draws a line of text centred across the screen (`drawCenteredText`).
+    pub fn draw_centered_text(&mut self, font_id: i32, y: i32, text: impl AsRef<[u8]>, black: bool, style: Style) {
+        let text = text.as_ref();
+        let x = (self.screen_width() - self.text_width(font_id, text, style)) / 2;
+        self.draw_text(font_id, x, y, text, black, style);
+    }
+
+    /// The longest prefix of `text` that fits `max_width` with `...` after it, or the whole
+    /// text if it fits (`truncatedText`). Arabic and Thai shaping make the width of a prefix
+    /// not grow with its length, so for them every prefix is tried from the longest.
+    ///
+    /// Bytes, as in C++: invalid UTF-8 is measured and cut as the decoder of `draw_text` reads
+    /// it, and the text ends at a NUL byte.
+    pub fn truncated_text(&self, font_id: i32, text: impl AsRef<[u8]>, max_width: i32, style: Style) -> Vec<u8> {
+        let full = text.as_ref();
+        if max_width <= 0 {
+            return Vec::new();
+        }
+        // `std::string item = text` stops at a NUL.
+        let text = full.split(|byte| *byte == 0).next().unwrap_or_default();
+        if self.text_width(font_id, text, style) <= max_width {
+            return text.to_vec();
+        }
+        if self.text_width(font_id, "...", style) > max_width {
+            return Vec::new();
+        }
+        // Byte offsets after each code point, as the decoder of `draw_text` reads them.
+        let mut boundaries = vec![0];
+        let mut codepoints = Codepoints::new(text);
+        while codepoints.next().is_some() {
+            boundaries.push(text.len() - codepoints.rest().len());
+        }
+        let candidate = |end: usize| {
+            let mut candidate = text.get(..end).unwrap_or_default().to_vec();
+            candidate.extend_from_slice(b"...");
+            candidate
+        };
+        let fits = |end: usize| self.text_width(font_id, candidate(end), style) <= max_width;
+        let scripts = Scripts::detect(text);
+        let mut best = 0;
+        if scripts.arabic || scripts.thai {
+            best = (1..boundaries.len()).rev().find(|&i| fits(boundaries[i])).unwrap_or(0);
+        } else {
+            let (mut left, mut right) = (0usize, boundaries.len() - 1);
+            while left <= right {
+                let mid = left + (right - left) / 2;
+                if fits(boundaries[mid]) {
+                    best = mid;
+                    left = mid + 1;
+                } else {
+                    if mid == 0 {
+                        break;
+                    }
+                    right = mid - 1;
+                }
+            }
+        }
+        if best == 0 { b"...".to_vec() } else { candidate(boundaries[best]) }
+    }
+
     /// Fills a rectangle; the part outside the screen is ignored.
     pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
         for row in y.max(0)..(y + height).min(self.screen_height()) {

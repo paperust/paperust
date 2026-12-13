@@ -490,6 +490,15 @@ name = "paperust-text"
 version = "0.0.0"
 
 [[package]]
+name = "paperust-ui"
+version = "0.0.0"
+dependencies = [
+ "paperust-fonts",
+ "paperust-gfx",
+ "paperust-platform",
+]
+
+[[package]]
 name = "pin-project-lite"
 version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
