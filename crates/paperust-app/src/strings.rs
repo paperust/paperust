@@ -393,9 +393,9 @@ mod tests {
                     }
                     let words =
                         text.split(|c: char| !c.is_alphabetic()).filter(|word| word.chars().count() >= 2).count();
-                    // The stored names of the settings' values, and the file format of the Wi-Fi
-                    // networks (no interface text).
-                    let stored_value = name == "settings.rs" || name == "wifi.rs";
+                    // The stored names of the settings' values, the file format of the Wi-Fi
+                    // networks and the C++ files read by the migration (no interface text).
+                    let stored_value = name == "settings.rs" || name == "wifi.rs" || name == "migrate.rs";
                     if words > 0 && !TECHNICAL.contains(&literal.as_str()) && !stored_value {
                         found.push(format!("{name}: {literal:?}"));
                     }

@@ -180,7 +180,7 @@ Claude Opus и Claude Sonnet. Общая картина и обосновани�
 | A2 | Часы | X | A1, D3 | |
 | C1 | Платы ESP32-C3: драйверы панелей | O | — | |
 | C2 | Образ `xteink-c3` и замеры памяти | X | C1 | |
-| M1 | Конвертер `paperust-migrate` | O | D1, D2, R3 | |
+| M1 | Конвертер `paperust-migrate` | O | D1, D2, R3 | ◐ |
 
 ## 5. Карточки задач
 

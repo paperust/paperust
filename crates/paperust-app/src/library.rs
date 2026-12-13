@@ -362,7 +362,8 @@ impl RecentBooks {
         books
     }
 
-    fn save(&self, books: &[RecentBook]) -> io::Result<()> {
+    /// Writes the list as it is, newest first.
+    pub fn save(&self, books: &[RecentBook]) -> io::Result<()> {
         let content: String = books
             .iter()
             .map(|book| {

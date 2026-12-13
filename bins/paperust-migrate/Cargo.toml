@@ -1,0 +1,13 @@
+[package]
+name = "paperust-migrate"
+description = "Moves the data of the C++ PapyriX firmware on an SD card to Paperust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+paperust-app.workspace = true
+
+[lints]
+workspace = true
