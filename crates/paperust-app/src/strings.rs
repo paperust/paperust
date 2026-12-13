@@ -72,6 +72,24 @@ texts! {
     // Reading settings.
     ReadingSettings => "Reading settings", "Настройки чтения";
     Back => "Back", "Назад";
+    // Applications and games.
+    Apps => "Apps", "Приложения";
+    Open => "Open", "Открыть";
+    Menu => "Menu", "Меню";
+    Retry => "Retry", "Повторить";
+    Cancel => "Cancel", "Отмена";
+    Score => "Score", "Счёт";
+    GameTouchHint => "Swipe or tap an arrow", "Проведите или коснитесь стрелки";
+    GameButtonHint => "Use direction buttons", "Двигайте кнопками";
+    GameResume => "Resume", "Продолжить";
+    NewGame => "New game", "Новая игра";
+    GameRestart => "Start a new game?", "Начать новую игру?";
+    GameContinue => "Continue", "Играть дальше";
+    GameOver => "Game over", "Игра окончена";
+    GameLoadError => "Cannot load game", "Не удалось загрузить игру";
+    GameClearError => "Cannot clear save", "Не удалось стереть сохранение";
+    GameDiscard => "Discard changes", "Не сохранять";
+    GameKeepSave => "Old save may remain", "Может остаться старое сохранение";
     // Saved Wi-Fi networks.
     WifiNetworks => "Wi-Fi networks", "Сети Wi-Fi";
     AddNetwork => "Add", "Добавить";
@@ -285,6 +303,14 @@ mod tests {
     fn no_interface_literals_outside_the_table() {
         const TECHNICAL: &[&str] = &[
             "__MACOSX",
+            // Saves of the applications.
+            "apps",
+            "bak",
+            "2048.txt",
+            "cells",
+            "score",
+            "won",
+            "# Paperust 2048: tiles as powers of two, 0 empty_cells={}_score={}_won={}_",
             "fingerprint",
             "complete",
             "fingerprint={}_complete={}_",

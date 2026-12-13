@@ -3,6 +3,7 @@
 //! [`Shell`] is the application: a file browser and a reader for the supported book formats. The platform feeds
 //! it button events and carries out the [`Action`] it returns.
 
+pub mod apps;
 mod browser;
 mod fonts;
 mod library;

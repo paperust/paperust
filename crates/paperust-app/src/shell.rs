@@ -1,9 +1,10 @@
 //! The application: a home screen, a file browser and a book reader, driven by three buttons.
 //!
 //! Home (the first screen without a book left open): the card of the last book with its cover,
-//! and four buttons: Read, Library, Recent, Settings. A short Power press reads the book (opens
-//! the library without one), Down opens the library, Up the settings, Back reads the book; a
-//! tap works on the buttons and on the card. Back at the top of the library returns home.
+//! and four buttons: Read, Library, Apps, Settings. A short Power press reads the book (opens
+//! the library without one), Down opens the library, Up the settings, holding Down the
+//! applications, Back reads the book; a tap works on the buttons and on the card. Back at the
+//! top of the library returns home.
 //!
 //! Browser: Up and Down move the selection, a short Power press opens it. Reader: a short Up
 //! or Down press turns the page, holding Up or Down jumps to the previous or next chapter, a
@@ -160,6 +161,10 @@ enum State {
     GoTo(Box<Reader>, ListState),
     /// The reading statistics of the open book.
     Statistics(Box<Reader>, ListState),
+    /// The list of applications, from home.
+    Apps(ListState),
+    /// An application on the screen; the number is its row in the list.
+    App(Box<dyn crate::apps::MiniApp>, usize),
     /// A message on screen announces long work; [`Shell::settle`] does it.
     Working(Work),
     /// An error message; any button returns to the browser, or home if the book was opened
@@ -201,6 +206,8 @@ pub struct Shell {
     turns: u32,
     /// The framebuffer holds the black-and-white frame of the open page, as drawn last.
     bw_drawn: bool,
+    /// The board has a touch screen: games show their touch arrows.
+    has_touch: bool,
 }
 
 impl Shell {
@@ -232,6 +239,20 @@ impl Shell {
             state: State::Home,
             turns: 0,
             bw_drawn: false,
+            has_touch: false,
+        }
+    }
+
+    /// Tells whether the board has a touch screen.
+    pub fn set_touch_screen(&mut self, present: bool) {
+        self.has_touch = present;
+    }
+
+    fn app_context(&self) -> crate::apps::Context<'_> {
+        crate::apps::Context {
+            data_root: &self.data_root,
+            language: self.settings.language(),
+            has_touch: self.has_touch,
         }
     }
 
@@ -308,6 +329,8 @@ impl Shell {
         let language = self.settings.language();
         let t = |text: Text| text.get(language);
         let battery = self.battery;
+        let mut mode = mode;
+        let context = crate::apps::Context { data_root: &self.data_root, language, has_touch: self.has_touch };
         let drawn = match &mut self.state {
             State::Home => {
                 self.draw_home(renderer);
@@ -409,6 +432,20 @@ impl Shell {
                     Row::with_note(t(Text::PagesTurned), format!("{}", record.pages)),
                 ];
                 list.draw(renderer, &reader.source().name(), &rows, "", t(Text::HintReturn));
+                Ok(())
+            }
+            State::Apps(list) => {
+                let mut rows = vec![Row::new(t(Text::Back))];
+                rows.extend(crate::apps::APPS.iter().map(|name| Row::new(*name)));
+                list.draw(renderer, t(Text::Apps), &rows, "", t(Text::HintOpen));
+                Ok(())
+            }
+            State::App(app, _) => {
+                // The application chooses the refresh: full when it opens, fast for moves.
+                let wanted = app.draw(renderer, &context);
+                if wanted == RefreshMode::Full {
+                    mode = wanted;
+                }
                 Ok(())
             }
             State::Message { .. } | State::Working(_) => Ok(()),
@@ -570,34 +607,19 @@ impl Shell {
     pub fn handle(&mut self, renderer: &mut Renderer, event: InputEvent, now_ms: u64) -> Action {
         self.now_ms = now_ms;
         if event == InputEvent::LongPress(Button::Power) {
-            let mut state = std::mem::replace(&mut self.state, State::Browser);
-            if let State::Reader(reader)
-            | State::BookMenu(reader, _)
-            | State::Settings(Some(reader), ..)
-            | State::Networks(_, Some(reader), _)
-            | State::GoTo(reader, _)
-            | State::Statistics(reader, _) = &mut state
-            {
-                reader.save_position();
-                self.end_session(Some(reader));
-            }
-            let sleeping_book = match &state {
-                State::Reader(reader)
-                | State::BookMenu(reader, _)
-                | State::Settings(Some(reader), ..)
-                | State::Networks(_, Some(reader), _)
-                | State::GoTo(reader, _)
-                | State::Statistics(reader, _) => Some(reader.source().clone()),
-                _ => self.home.as_ref().map(|book| book.source.clone()),
+            // An application saves first; when it cannot, it asks what to do and the device
+            // stays awake (`requestSleep` in C++).
+            let context = crate::apps::Context {
+                data_root: &self.data_root,
+                language: self.settings.language(),
+                has_touch: self.has_touch,
             };
-            self.state = state;
-            if !(self.settings.sleep_cover()
-                && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book)))
+            if let State::App(app, _) = &mut self.state
+                && !app.prepare_sleep(&context)
             {
-                let language = self.settings.language();
-                draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
+                return self.redraw(renderer, RefreshMode::Fast);
             }
-            return Action::Sleep;
+            return self.fall_asleep(renderer);
         }
         match event {
             InputEvent::Tap { x, y } => {
@@ -610,6 +632,17 @@ impl Shell {
                 let from = renderer.from_panel(i32::from(from.0), i32::from(from.1));
                 let to = renderer.from_panel(i32::from(to.0), i32::from(to.1));
                 return match from.zip(to) {
+                    // An application gets where the swipe started, as in C++.
+                    Some((from, to)) if matches!(self.state, State::App(..)) => {
+                        let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+                        let direction = match (dx.abs() > dy.abs(), dx < 0, dy < 0) {
+                            (true, true, _) => crate::apps::AppDirection::Left,
+                            (true, false, _) => crate::apps::AppDirection::Right,
+                            (false, _, true) => crate::apps::AppDirection::Up,
+                            (false, _, false) => crate::apps::AppDirection::Down,
+                        };
+                        self.app_input(renderer, crate::apps::AppInput::Swipe { direction, x: from.0, y: from.1 })
+                    }
                     Some((from, to)) => self.swipe(renderer, to.0 - from.0, to.1 - from.1),
                     None => Action::None,
                 };
@@ -633,8 +666,38 @@ impl Shell {
                 InputEvent::Release { button: Button::Up, long: false } => {
                     self.home_choice(renderer, paperust_ui::HomeHit::Settings)
                 }
+                // Three buttons have no key of their own for Apps: holding Down opens them.
+                InputEvent::LongPress(Button::Down) => self.home_choice(renderer, paperust_ui::HomeHit::Apps),
                 _ => Action::None,
             },
+            // Only presses: the repeats of the Down held on the home screen would move the list.
+            State::Apps(list) => match event {
+                InputEvent::Press(button @ (Button::Up | Button::Down)) => {
+                    if list.step(button == Button::Down, crate::apps::APPS.len() + 1) {
+                        self.redraw(renderer, RefreshMode::Fast)
+                    } else {
+                        Action::None
+                    }
+                }
+                _ if short_power || event == (InputEvent::Release { button: Button::Confirm, long: false }) => {
+                    let row = list.selected;
+                    self.choose_app(renderer, row)
+                }
+                _ => Action::None,
+            },
+            State::App(..) => {
+                let input = match event {
+                    InputEvent::Press(Button::Up) => crate::apps::AppInput::Up,
+                    InputEvent::Press(Button::Down) => crate::apps::AppInput::Down,
+                    InputEvent::Press(Button::Left) => crate::apps::AppInput::Left,
+                    InputEvent::Press(Button::Right) => crate::apps::AppInput::Right,
+                    _ if short_power || event == (InputEvent::Release { button: Button::Confirm, long: false }) => {
+                        crate::apps::AppInput::Center
+                    }
+                    _ => return Action::None,
+                };
+                self.app_input(renderer, input)
+            }
             State::Browser => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
@@ -771,8 +834,81 @@ impl Shell {
                 self.after_networks(renderer, outcome)
             }
             State::Statistics(..) => self.leave_statistics(renderer),
+            State::Apps(list) => match list.row_at(y) {
+                Some(row) => {
+                    list.selected = row;
+                    self.choose_app(renderer, row)
+                }
+                None => Action::None,
+            },
+            State::App(..) => self.app_input(renderer, crate::apps::AppInput::Tap { x, y }),
             State::Message { .. } => self.leave_message(renderer),
             State::Working(_) => Action::None,
+        }
+    }
+
+    /// A row of the list of applications: Back goes home, the others start.
+    fn choose_app(&mut self, renderer: &mut Renderer, row: usize) -> Action {
+        if row == 0 {
+            return self.go_home(renderer);
+        }
+        let seed = self.now_ms;
+        match crate::apps::start(row - 1, &self.app_context(), seed) {
+            Some(app) => {
+                self.state = State::App(app, row);
+                self.redraw(renderer, RefreshMode::Full)
+            }
+            None => Action::None,
+        }
+    }
+
+    /// Saves the open book and shows the sleep screen.
+    fn fall_asleep(&mut self, renderer: &mut Renderer) -> Action {
+        let mut state = std::mem::replace(&mut self.state, State::Browser);
+        if let State::Reader(reader)
+        | State::BookMenu(reader, _)
+        | State::Settings(Some(reader), ..)
+        | State::Networks(_, Some(reader), _)
+        | State::GoTo(reader, _)
+        | State::Statistics(reader, _) = &mut state
+        {
+            reader.save_position();
+            self.end_session(Some(reader));
+        }
+        let sleeping_book = match &state {
+            State::Reader(reader)
+            | State::BookMenu(reader, _)
+            | State::Settings(Some(reader), ..)
+            | State::Networks(_, Some(reader), _)
+            | State::GoTo(reader, _)
+            | State::Statistics(reader, _) => Some(reader.source().clone()),
+            _ => self.home.as_ref().map(|book| book.source.clone()),
+        };
+        self.state = state;
+        if !(self.settings.sleep_cover() && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book))) {
+            let language = self.settings.language();
+            draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
+        }
+        Action::Sleep
+    }
+
+    /// Gives an input to the application on the screen.
+    fn app_input(&mut self, renderer: &mut Renderer, input: crate::apps::AppInput) -> Action {
+        let context = crate::apps::Context {
+            data_root: &self.data_root,
+            language: self.settings.language(),
+            has_touch: self.has_touch,
+        };
+        let State::App(app, row) = &mut self.state else { return Action::None };
+        match app.handle(input, renderer, &context) {
+            crate::apps::AppAction::Nothing => Action::None,
+            crate::apps::AppAction::Redraw => self.redraw(renderer, RefreshMode::Fast),
+            crate::apps::AppAction::Exit => {
+                self.state = State::Apps(ListState::at(*row));
+                self.redraw(renderer, RefreshMode::Half)
+            }
+            // Saved (or given up) after sleep was refused: sleep now, as asked.
+            crate::apps::AppAction::Sleep => self.fall_asleep(renderer),
         }
     }
 
@@ -826,6 +962,8 @@ impl Shell {
                 }
             }
             State::Reader(_) => self.open_menu_of_book(renderer),
+            State::Apps(_) => self.go_home(renderer),
+            State::App(..) => self.app_input(renderer, crate::apps::AppInput::Back),
             State::BookMenu(..) => self.choose_in_book_menu(renderer, MENU_CONTINUE),
             State::Settings(..) => self.leave_settings(renderer),
             State::Networks(..) => {
@@ -938,7 +1076,7 @@ impl Shell {
             // Unknown or without a gauge: "--%", as C++ shows an unknown charge.
             battery_percent: self.battery.flatten().map_or(-1, i32::from),
             battery_charging: false,
-            labels: [t(Text::Read), t(Text::Library), t(Text::Recent), t(Text::Settings)],
+            labels: [t(Text::Read), t(Text::Library), t(Text::Apps), t(Text::Settings)],
             no_book: t(Text::NoBookOpen),
             no_cover: t(Text::NoCover),
             hint: t(Text::PressLibraryToExplore),
@@ -998,10 +1136,8 @@ impl Shell {
                 action
             }
             paperust_ui::HomeHit::Browse => self.open_library(renderer),
-            // The third button, Apps in C++: the recent books until there are applications.
             paperust_ui::HomeHit::Apps => {
-                self.browser.show_recent();
-                self.state = State::Browser;
+                self.state = State::Apps(ListState::at(1));
                 self.redraw(renderer, RefreshMode::Half)
             }
             paperust_ui::HomeHit::Settings => {
@@ -1699,6 +1835,48 @@ mod tests {
     }
 
     #[test]
+    fn games_open_from_home_and_keep_the_device_awake_until_saved() {
+        let root = card("apps");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.set_touch_screen(true);
+        shell.start(&mut renderer, clock());
+        // Holding Down on the home screen opens the applications, on the first one.
+        shell.handle(&mut renderer, InputEvent::LongPress(DOWN), clock());
+        shell.handle(&mut renderer, InputEvent::Release { button: DOWN, long: true }, clock());
+        assert!(matches!(shell.state, State::Apps(_)));
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
+        assert!(matches!(shell.state, State::App(..)));
+        // Moves by buttons and by swipes; Power opens the game's menu, Back closes it.
+        press(&mut shell, &mut renderer, UP);
+        press(&mut shell, &mut renderer, DOWN);
+        swipe(&mut shell, &mut renderer, (300, 400), (100, 400));
+        press(&mut shell, &mut renderer, POWER);
+        press(&mut shell, &mut renderer, Button::Back);
+        assert!(matches!(shell.state, State::App(..)));
+        // Sleep saves the game.
+        assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock()), Action::Sleep);
+        let saved = crate::apps::game2048::save_path(&shell.data_root);
+        assert!(saved.exists());
+        // Back leaves for the list, and the list for home.
+        press(&mut shell, &mut renderer, Button::Back);
+        assert!(matches!(shell.state, State::Apps(_)));
+        press(&mut shell, &mut renderer, Button::Back);
+        assert!(matches!(shell.state, State::Home));
+
+        // When the save cannot be written the device stays awake, asking.
+        shell.handle(&mut renderer, InputEvent::LongPress(DOWN), clock());
+        tap_row(&mut shell, &mut renderer, 1);
+        assert!(matches!(shell.state, State::App(..)));
+        press(&mut shell, &mut renderer, UP);
+        press(&mut shell, &mut renderer, DOWN);
+        std::fs::remove_dir_all(shell.data_root.join("apps")).unwrap();
+        std::fs::write(shell.data_root.join("apps"), "").unwrap();
+        let action = shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock());
+        assert_eq!(action, Action::Refresh(RefreshMode::Fast));
+    }
+
+    #[test]
     fn the_settings_open_the_saved_networks_and_return() {
         let root = card("networks");
         let mut renderer = renderer();
@@ -1758,7 +1936,7 @@ mod tests {
         press(&mut shell, &mut renderer, POWER);
         assert!(shell.reading_position().is_some());
 
-        // The card under the finger, and the third button: the recent books.
+        // The card under the finger, and the third button: the applications.
         let card = paperust_ui::CardDimensions::calculate(480, 800);
         let home = |shell: &mut Shell, renderer: &mut Renderer| {
             shell.handle(renderer, InputEvent::LongPress(POWER), clock());
@@ -1770,10 +1948,11 @@ mod tests {
         tap(&mut shell, &mut renderer, card.x + card.width / 2, card.y + card.height / 2);
         assert!(shell.reading_position().is_some());
         home(&mut shell, &mut renderer);
-        let recent = paperust_ui::button_bar_button_rect(2, 480, 800, paperust_ui::BUTTON_HINT_WIDTH);
-        tap(&mut shell, &mut renderer, recent.x + 10, recent.y + 10);
-        assert!(matches!(shell.state, State::Browser));
-        assert_eq!(shell.browser.selected(), 1, "on the newest recent book");
+        let apps = paperust_ui::button_bar_button_rect(2, 480, 800, paperust_ui::BUTTON_HINT_WIDTH);
+        tap(&mut shell, &mut renderer, apps.x + 10, apps.y + 10);
+        assert!(matches!(shell.state, State::Apps(_)));
+        press(&mut shell, &mut renderer, Button::Back);
+        assert!(matches!(shell.state, State::Home));
 
         // A book that no longer opens: the error, then home again, without it.
         home(&mut shell, &mut renderer);

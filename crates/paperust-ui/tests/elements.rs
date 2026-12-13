@@ -307,6 +307,9 @@ const SCENES: &[(&str, bool, Draw)] = &[
     ("home_no_author", false, |r, t| {
         draw_home(r, t, &home_view(b"The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card", b"", true, 100, true))
     }),
+    ("game2048", false, |r, t| game2048(r, t, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0, 17], 123456, false)),
+    ("game2048_touch", false, |r, t| game2048(r, t, [0, 1, 0, 1, 2, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 16], 4, true)),
+    ("game2048_dark", true, |r, t| game2048(r, t, [6, 5, 0, 0, 0, 7, 0, 0, 0, 0, 11, 0, 1, 0, 0, 0], 9000, false)),
 ];
 
 /// The home view of the C++ scenes, with its English texts.
@@ -323,6 +326,12 @@ fn home_view(title: &[u8], author: &[u8], has_book: bool, battery: i32, recents:
         hint: if recents { b"Press \"Books\" to explore" } else { b"Press \"Files\" to explore" },
         ..HomeView::default()
     }
+}
+
+fn game2048(r: &mut Renderer, t: &Theme, cells: [u8; 16], score: u32, touch: bool) {
+    let hint: &[u8] = if touch { b"Swipe or tap an arrow" } else { b"Use direction buttons" };
+    let arrows: [&[u8]; 2] = if touch { [b"", b""] } else { [b"<", b">"] };
+    draw_game2048(r, t, &cells, score, touch, b"Score", hint, [b"Back", b"Menu", arrows[0], arrows[1]]);
 }
 
 fn golden(name: &str) -> Vec<u8> {

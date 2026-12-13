@@ -51,6 +51,7 @@ impl Device {
             asleep: false,
             clock_ms: now_ms,
         };
+        device.app.set_touch_screen(board.has_touch());
         let action = device.app.start(&mut device.renderer, now_ms);
         device.apply(action);
         device

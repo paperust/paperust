@@ -283,16 +283,6 @@ impl Browser {
         self.reload();
     }
 
-    /// Shows the recent books, on the newest; the top of the library when there are none.
-    pub fn show_recent(&mut self) {
-        if self.recent_books.present().is_empty() {
-            return self.show_root();
-        }
-        self.location = Location::Recent;
-        self.reload();
-        self.list.selected = usize::from(self.entries.len() > 1);
-    }
-
     pub fn open_selected(&mut self) -> Opened {
         let Some(entry) = self.entries.get(self.list.selected).cloned() else { return Opened::Nothing };
         if entry.kind == EntryKind::Parent {

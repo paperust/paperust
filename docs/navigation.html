@@ -154,8 +154,9 @@
 <script>
 "use strict";
 const NAMES = { sleep: "Сон", home: "Домашний экран", library: "Библиотека", recent: "Недавние", folder: "Папка / архив", reader: "Книга", menu: "Меню книги",
-  settings: "Настройки чтения", applying: "Применение настроек", goto: "Переход (Go to)", stats: "Статистика", going: "Переход: вёрстка", error: "Ошибка" };
-const TREE = [["sleep", [["home", [["library", [["recent", []], ["folder", []], ["reader", [["menu", [["settings", [["applying", []]]], ["goto", [["going", []]]], ["stats", []]]]]]]]]]]], ["error", []]];
+  settings: "Настройки чтения", applying: "Применение настроек", goto: "Переход (Go to)", stats: "Статистика", going: "Переход: вёрстка", error: "Ошибка",
+  apps: "Приложения", game: "2048" };
+const TREE = [["sleep", [["home", [["apps", [["game", []]]], ["library", [["recent", []], ["folder", []], ["reader", [["menu", [["settings", [["applying", []]]], ["goto", [["going", []]]], ["stats", []]]]]]]]]]]], ["error", []]];
 const KEYS = { up: "Up", down: "Down", power: "Power", upHold: "Up⏵", downHold: "Down⏵", powerHold: "Power⏵", back: "Back",
   tap: "Tap", swipeLeft: "Swipe ←", swipeRight: "Swipe →", swipeUp: "Swipe ↑", swipeDown: "Swipe ↓" };
 const TOUCH = new Set(["back", "tap", "swipeLeft", "swipeRight", "swipeUp", "swipeDown"]);
@@ -177,14 +178,25 @@ const SCREENS = {
     ["powerHold", "запуск: домашний экран", "home", "полная", "если последней книги нет"],
     ["power", "нажатие короче 0,4 с — устройство остаётся спать", null, "—"] ],
     notes: ["Последней книга становится при открытии и перестаёт ею быть при выходе через Library.", "После потери питания запуск такой же: книга и страница сохранены."] },
-  home: { desc: "Название Paperust, заряд, карточка последней прочитанной книги (обложка или заглушка, название и автор) и четыре кнопки внизу: Read, Library, Recent, Settings. Без книги — рамка «No book open» и подсказка, кнопки Read нет.", rows: [
+  home: { desc: "Название Paperust, заряд, карточка последней прочитанной книги (обложка или заглушка, название и автор) и четыре кнопки внизу: Read, Library, Apps, Settings. Без книги — рамка «No book open» и подсказка, кнопки Read нет.", rows: [
     ["power", "есть книга — открыть её", "reader", "средняя"], ["power", "книги нет — библиотека", "library", "средняя"],
     ["back", "есть книга — открыть её; нет — ничего", "reader", "средняя"],
     ["down", "библиотека", "library", "средняя"], ["up", "настройки чтения", "settings", "средняя"],
     ["tap", "по Read или карточке — открыть книгу", "reader", "средняя"], ["tap", "по Library — библиотека", "library", "средняя"],
-    ["tap", "по Recent — недавние книги (нет их — корень библиотеки)", "recent", "средняя"], ["tap", "по Settings — настройки", "settings", "средняя"],
+    ["downHold", "приложения", "apps", "средняя"],
+    ["tap", "по Apps — приложения", "apps", "средняя"], ["tap", "по Settings — настройки", "settings", "средняя"],
     ["swipeUp", "ничего", null, "—"], ["powerHold", "сон", "sleep", "полная"] ],
     notes: ["Обложка — миниатюра thumb.bmp в папке книги; делается в простое открытой книги, домашний экран берёт готовую.", "Книга не открылась — ошибка, затем снова домашний экран.", "Название и автор — из книги (EPUB, FB2), у других форматов — имя файла."] },
+  apps: { desc: "Список приложений: Back и игры (пока 2048).", rows: [
+    ["up", "выделение выше", null, "быстрая"], ["down", "выделение ниже", null, "быстрая"],
+    ["power", "на Back — домой; на игре — открыть её", "game", "полная"], ["back", "домой", "home", "средняя"],
+    ["tap", "по строке — то же, что Power на ней", "game", "полная"], ["powerHold", "сон", "sleep", "полная"] ] },
+  game: { desc: "2048: поле 4 × 4, счёт, подсказка, на сенсорном экране — четыре стрелки. Игра сохраняется при выходе и перед сном в /.config/paperust/apps/2048.txt.", rows: [
+    ["up", "плитки вверх", null, "быстрая"], ["down", "плитки вниз", null, "быстрая"],
+    ["swipeLeft", "плитки влево (свайп по полю; так же стрелки касанием)", null, "быстрая"], ["swipeRight", "плитки вправо", null, "быстрая"],
+    ["power", "меню игры: Resume, New game (с вопросом)", null, "быстрая"], ["back", "сохранить и выйти к списку (из меню — закрыть меню)", "apps", "средняя"],
+    ["powerHold", "сохранить и уснуть; не сохранилось — вопрос Retry / Cancel / Discard, устройство не спит", "sleep", "полная"] ],
+    notes: ["Собрали 2048 — вопрос «Continue / New game»; ходов нет — «Game over», сохранение стирается."] },
   library: { desc: "Папка книг (по умолчанию /books, меняется в настройках; если её нет — вся карта): папки, архивы и книги. Заголовок — путь от корня карты.", rows: [
     ["up", "выделение на строку выше, по кругу", null, "быстрая"], ["down", "выделение на строку ниже, по кругу", null, "быстрая"],
     ["power", "на Recent/ — недавние книги", "recent", "быстрая"], ["power", "на папке или архиве .zip — войти", "folder", "быстрая"], ["power", "на книге — открыть; книга запоминается как последняя", "reader", "средняя"],
@@ -278,7 +290,7 @@ const menuRows = () => [["Continue reading", S.page + 1], ["Library", ""], ["Set
 const rootRows = () => S.recent.length ? [["Recent/", "recent"], ...ROOT] : ROOT;
 const recentRows = () => [["..", "up"], ...S.recent.map(r => [r[0], "book"])];
 const listOf = () => S.screen === "library" ? rootRows() : S.screen === "recent" ? recentRows() : S.screen === "folder" ? INNER : S.screen === "menu" ? menuRows() : S.screen === "goto" ? goToRows()
-  : S.screen === "settings" ? [0, ...SETTINGS] : [];
+  : S.screen === "settings" ? [0, ...SETTINGS] : S.screen === "apps" ? [["Back"], ["2048"]] : [];
 const changed = () => !!S.edited && S.edited.some((v, i) => v !== S.values[i]);
 
 function go(screen, text, refresh) {
@@ -337,6 +349,10 @@ function activate(i) {
     if (kind === "bad") return go("error", "Архив повреждён: книга не открылась.", "средняя");
     return openBook(name);
   }
+  if (sc === "apps") {
+    if (i === 0) return go("home", "Домой.", "средняя");
+    return go("game", "2048: сохранённая игра или новая.", "полная");
+  }
   if (sc === "menu") {
     if (i === 0) return go("reader", "Возврат на ту же страницу.", "средняя");
     if (i === 1) {
@@ -394,7 +410,9 @@ function input(key, arg) {
     if (key === "back") return read();
     if (key === "down") return library();
     if (key === "up") return settings();
-    if (key === "tap") return [read, library, () => { if (!S.recent.length) return library(); S.sel = 1; return go("recent", "Недавние книги, выделена самая новая.", "средняя"); }, settings][arg]();
+    const apps = () => { S.sel = 1; return go("apps", "Список приложений, выделена 2048.", "средняя"); };
+    if (key === "downHold") return apps();
+    if (key === "tap") return [read, library, apps, settings][arg]();
     return stay("Ничего.");
   }
   if (key === "powerHold") return sleep();
@@ -402,6 +420,12 @@ function input(key, arg) {
   if (sc === "stats") {
     if (["power", "back", "tap"].includes(key)) { S.sel = 4; return go("menu", "Назад в меню, выделено Statistics.", "средняя"); }
     return stay("На экране статистики ничего.");
+  }
+  if (sc === "game") {
+    if (key === "back") { S.sel = 1; return go("apps", "Игра сохранена; список приложений.", "средняя"); }
+    if (key === "power") return stay("Меню игры: Resume, New game.", "быстрая");
+    if (["up", "down", "swipeLeft", "swipeRight", "swipeUp", "swipeDown"].includes(key)) return stay("Плитки сдвинулись, появилась новая.", "быстрая");
+    return stay("Ничего.");
   }
   if (sc === "error") {
     if (key.startsWith("swipe") || key.endsWith("Hold")) return stay("Ничего.");
@@ -425,6 +449,7 @@ function input(key, arg) {
     case "tap": S.sel = arg; return activate(arg);
     case "back":
       if (sc === "library") return go("home", "Из корня библиотеки — домашний экран.", "средняя");
+      if (sc === "apps") return go("home", "Домой.", "средняя");
       if (sc === "folder" || sc === "recent") { S.sel = 0; return go("library", "На уровень выше.", "быстрая"); }
       if (sc === "menu") return go("reader", "Возврат на ту же страницу.", "средняя");
       if (sc === "goto") { S.sel = 3; return go("menu", "Назад в меню, выделено Go to.", "средняя"); }
@@ -448,11 +473,13 @@ function screenHtml() {
     case "sleep": return `<div class="msg"><b>Sleeping</b><span>Hold Power to wake</span></div>`;
     case "home": {
       const book = S.recent.length ? S.recent[0][0] : null;
-      const labels = [book ? "Read" : "", "Library", "Recent", "Settings"];
+      const labels = [book ? "Read" : "", "Library", "Apps", "Settings"];
       return `<div class="title">Paperust <span style="float:right">--%</span></div>
         <div class="msg"><b>${book ? esc(book.replace(/\.[^.]*$/, "")) : "No book open"}</b><span>${book ? "обложка или заглушка" : "Press \"Library\" to explore"}</span></div>
         <div class="homebar">${labels.map((l, i) => `<button data-row="${i}">${esc(l)}</button>`).join("")}</div>`;
     }
+    case "apps": return `<div class="title">Apps</div>${rowsHtml([["Back", ""], ["2048", ""]])}${HINT}`;
+    case "game": return `<div class="title">2048</div><div class="msg"><b>Score: 4</b><span>поле 4 × 4 и стрелки</span></div>`;
     case "applying": return `<div class="msg"><b>Applying settings</b><span>Laying out the book again</span></div>`;
     case "going": return `<div class="msg"><b>Go to</b><span>Laying out the book to its end</span></div>`;
     case "stats": {

@@ -13,6 +13,7 @@
 #include "Host.h"
 #include "Theme.h"
 #include "ui/Elements.h"
+#include "ui/views/Game2048View.h"
 #include "ui/views/HomeView.h"
 #include "ui/views/UtilityViews.h"
 
@@ -311,6 +312,21 @@ const Scene SCENES[] = {
        v.keyboard.cursorY = 9;
        v.keyboard.cursorX = 9;
        ui::render(r, t, v);
+     }},
+    {"game2048", false,
+     [](GfxRenderer& r, const Theme& t) {
+       papyrix::game2048::Game g{{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0, 17}, 123456, false};
+       ui::renderGame2048(r, t, g, false);
+     }},
+    {"game2048_touch", false,
+     [](GfxRenderer& r, const Theme& t) {
+       papyrix::game2048::Game g{{0, 1, 0, 1, 2, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 16}, 4, false};
+       ui::renderGame2048(r, t, g, true);
+     }},
+    {"game2048_dark", true,
+     [](GfxRenderer& r, const Theme& t) {
+       papyrix::game2048::Game g{{6, 5, 0, 0, 0, 7, 0, 0, 0, 0, 11, 0, 1, 0, 0, 0}, 9000, true};
+       ui::renderGame2048(r, t, g, false);
      }},
 };
 

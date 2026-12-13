@@ -190,6 +190,7 @@ fn main() -> Result<(), sys::EspError> {
     let i2c_config = I2cConfig::new().baudrate(Hertz(100_000));
     let i2c = Arc::new(Mutex::new(I2cDriver::new(peripherals.i2c0, pins.gpio39, pins.gpio38, &i2c_config)?));
     let mut touch = touch::start(i2c.clone());
+    let has_touch = touch.is_some();
     let mut gauge = battery::gauge(i2c);
     // The gauge has its own thread: setting it up again can wait about a second, which must
     // not hold up the buttons. The bus is locked per transfer, never across a wait.
@@ -320,6 +321,7 @@ fn main() -> Result<(), sys::EspError> {
     }
     let footer = format!("Paperust {} {}", env!("CARGO_PKG_VERSION"), BOARD.name());
     let mut app = Shell::new(SD_ROOT, footer);
+    app.set_touch_screen(has_touch);
     // After `Shell::new`, which moves the data folder of earlier versions.
     if sd.is_some() {
         report_reader_state();
