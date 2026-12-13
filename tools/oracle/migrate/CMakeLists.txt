@@ -16,10 +16,13 @@ include_directories(
   ${ROOT}/lib/Utf8/src
   ${ROOT}/lib/FsHelpers/src
   ${ROOT}/lib/BoardSupport/include
+  ${ROOT}/lib/RenderTypes/src
+  ${ROOT}/lib/EpdFont/src
 )
 add_executable(migrate_oracle
   main.cpp
   ${ROOT}/src/content/ReadingStatsStore.cpp
+  ${ROOT}/src/core/SettingsSerialization.cpp
   ${ROOT}/src/apps/Game2048.cpp
   ${ROOT}/src/apps/Game2048Store.cpp
 )

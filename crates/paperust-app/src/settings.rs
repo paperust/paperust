@@ -154,8 +154,12 @@ impl Settings {
 
     /// Reads the settings; anything missing or unknown keeps its default.
     pub fn load(data_root: &Path) -> Self {
+        Self::parse(&std::fs::read_to_string(Self::path(data_root)).unwrap_or_default())
+    }
+
+    /// The settings of the text of `settings.txt`.
+    pub fn parse(text: &str) -> Self {
         let mut settings = Self::default();
-        let text = std::fs::read_to_string(Self::path(data_root)).unwrap_or_default();
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
             if key.trim() == BOOKS_FOLDER_KEY {

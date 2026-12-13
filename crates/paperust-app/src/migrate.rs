@@ -2,7 +2,8 @@
 //! for `paperust-migrate`. The C++ files are only read; a Paperust file that already exists is
 //! kept, so running it twice changes nothing.
 //!
-//! Formats read, as the C++ stores write them: `recent.bin` (`RecentBooksStore`),
+//! Formats read, as the C++ stores write them: `settings.bin` (`readSettingsFile`, versions 3 to
+//! 19), `recent.bin` (`RecentBooksStore`),
 //! `reading-stats.bin` (`ReadingStatsStore`), `apps/2048.bin` (`Game2048Store`) and `wifi.bin`.
 
 use std::path::{Path, PathBuf};
@@ -142,6 +143,168 @@ pub fn parse_2048(data: &[u8]) -> Option<game2048::Game> {
     (occupied >= 2 && game.valid()).then_some(game)
 }
 
+/// What of `settings.bin` Paperust has a use for; the values are the C++ enums.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CppSettings {
+    pub sleep_screen: u8,
+    pub text_layout: u8,
+    pub orientation: u8,
+    pub font_size: u8,
+    pub alignment: u8,
+    pub hyphenation: u8,
+    pub anti_aliasing: u8,
+    pub startup: u8,
+    pub line_spacing: u8,
+    /// The book last read, `/books/a.epub`; empty without one.
+    pub last_book: Vec<u8>,
+    /// The book the firmware was restarting into (`pendingTransition` 2): it opens at start
+    /// whatever `startupBehavior` says (`BootMode.cpp`).
+    pub pending_book: Vec<u8>,
+}
+
+impl Default for CppSettings {
+    /// The defaults of `Settings` in `PapyrixSettings.h`.
+    fn default() -> Self {
+        Self {
+            sleep_screen: 0,
+            text_layout: 1,
+            orientation: 0,
+            font_size: 2,
+            alignment: 0,
+            hyphenation: 1,
+            anti_aliasing: 0,
+            startup: 0,
+            line_spacing: 1,
+            last_book: Vec::new(),
+            pending_book: Vec::new(),
+        }
+    }
+}
+
+/// `readSettingsFile`: a magic, a version (3 to 19) and how many fields follow (up to 34); a
+/// field out of its range keeps the default, as `readPodValidated` does. The paths grew with
+/// the versions. Only the fields up to the last book are read: the rest are of no use here.
+pub fn parse_settings(data: &[u8]) -> Option<CppSettings> {
+    const FILE_PATH: usize = 1024;
+    let mut at = 0;
+    let magic = u32_at(data, &mut at)?;
+    let header = take(data, &mut at, 2)?;
+    let (version, count) = (header[0], header[1]);
+    if magic != 0x5358_5050 || !(3..=19).contains(&version) || count > 34 {
+        return None;
+    }
+    let path_size = match version {
+        ..=10 => 256,
+        11 | 12 => 512,
+        _ => FILE_PATH,
+    };
+    // Size of each field and the limit of its value; 0 for text.
+    let fields: [(usize, u8); 17] = [
+        (1, 5),  // sleepScreen
+        (1, 3),  // textLayout
+        (1, 4),  // shortPwrBtn
+        (1, 4),  // statusBar
+        (1, 4),  // orientation
+        (1, 4),  // fontSize
+        (1, 6),  // pagesPerRefresh
+        (1, 2),  // sideButtonLayout
+        (1, 5),  // autoSleepMinutes
+        (1, 4),  // paragraphAlignment
+        (1, 2),  // hyphenation
+        (1, 2),  // textAntiAliasing
+        (1, 2),  // showImages
+        (1, 2),  // startupBehavior
+        (1, 2),  // _reserved
+        (1, 4),  // lineSpacing
+        (32, 0), // themeName
+    ];
+    let mut values = [None; 16];
+    let mut read = 0;
+    for (index, (size, limit)) in fields.into_iter().enumerate() {
+        if read == count {
+            break;
+        }
+        read += 1;
+        let bytes = take(data, &mut at, size)?;
+        if limit > 0 && bytes[0] < limit {
+            values[index] = Some(bytes[0]);
+        }
+    }
+    let mut settings = CppSettings::default();
+    // A C string of `size` bytes whose last byte is always cleared.
+    let text = |bytes: &[u8]| {
+        let bytes = &bytes[..bytes.len().min(FILE_PATH - 1)];
+        bytes[..bytes.iter().position(|byte| *byte == 0).unwrap_or(bytes.len())].to_vec()
+    };
+    // The fields after the theme, as far as the pending book: (size, what).
+    let (dir_size, name_size) = match version {
+        ..=10 => (256, 128),
+        11 | 12 => (512, 256),
+        _ => (FILE_PATH + 6 + 7, 256),
+    };
+    let mut transition = 0;
+    let rest = [path_size, 1, 1, 1, dir_size, name_size, 2, 1, 1, 1, 1, 1, FILE_PATH];
+    for (index, size) in rest.into_iter().enumerate() {
+        if read == count {
+            break;
+        }
+        read += 1;
+        let bytes = take(data, &mut at, size)?;
+        match index {
+            0 => settings.last_book = text(bytes),
+            // `pendingTransition`, read when below 3.
+            1 if bytes[0] < 3 => transition = bytes[0],
+            12 => settings.pending_book = text(bytes),
+            _ => {}
+        }
+    }
+    if transition != 2 {
+        settings.pending_book.clear();
+    } else if version < 16 {
+        // Before version 16 the last book stood for the pending one.
+        settings.pending_book = std::mem::take(&mut settings.last_book);
+    }
+    let set = |value: Option<u8>, field: &mut u8| {
+        if let Some(value) = value {
+            *field = value;
+        }
+    };
+    set(values[0], &mut settings.sleep_screen);
+    set(values[1], &mut settings.text_layout);
+    set(values[4], &mut settings.orientation);
+    set(values[5], &mut settings.font_size);
+    set(values[9], &mut settings.alignment);
+    set(values[10], &mut settings.hyphenation);
+    set(values[11], &mut settings.anti_aliasing);
+    set(values[13], &mut settings.startup);
+    set(values[15], &mut settings.line_spacing);
+    // Before version 8 the font sizes started one lower.
+    if version < 8 {
+        settings.font_size = settings.font_size.saturating_add(1);
+    }
+    Some(settings)
+}
+
+/// `settings.txt` for the C++ settings. Paperust has fewer choices: centred and right-aligned
+/// text becomes left-aligned, the widest line spacing wide, every sleep screen but the cover
+/// the text one; the margins, the language and the books folder keep Paperust's defaults.
+pub fn settings_text(cpp: &CppSettings) -> String {
+    let font_size = ["Extra small", "Small", "Medium", "Large"][usize::from(cpp.font_size.min(3))];
+    let alignment = if cpp.alignment == 0 { "Justified" } else { "Left" };
+    let line_spacing = ["Tight", "Normal", "Wide", "Wide"][usize::from(cpp.line_spacing.min(3))];
+    // `getIndentLevel`: compact 0, standard 2, large 3.
+    let indent = ["None", "Normal", "Large"][usize::from(cpp.text_layout.min(2))];
+    let hyphenation = if cpp.hyphenation == 0 { "Off" } else { "On" };
+    let smoothing = if cpp.anti_aliasing == 0 { "Off" } else { "On" };
+    let orientation = ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"][usize::from(cpp.orientation.min(3))];
+    let sleep_screen = if cpp.sleep_screen == 3 { "Cover" } else { "Text" };
+    format!(
+        "font_size={font_size}\nalignment={alignment}\nline_spacing={line_spacing}\nindent={indent}\n\
+         hyphenation={hyphenation}\ntext_smoothing={smoothing}\norientation={orientation}\n\
+         sleep_screen={sleep_screen}\n"
+    )
+}
+
 fn relative(sd_root: &Path, path: &Path) -> String {
     path.strip_prefix(sd_root).unwrap_or(path).to_string_lossy().into_owned()
 }
@@ -206,6 +369,26 @@ pub fn migrate(sd_root: &Path, dry_run: bool) -> Vec<Step> {
     let cpp = sd_root.join(CPP_DIR);
     let data_root = sd_root.join(crate::DATA_DIR);
     let mut steps = Vec::new();
+
+    // `Settings::load` reads no backup either.
+    let source = cpp.join("settings.bin");
+    let target = data_root.join("settings.txt");
+    steps.push(step(sd_root, source.clone(), None, target, None, dry_run, |data| {
+        let text = settings_text(&parse_settings(data)?);
+        let root = data_root.clone();
+        Some((1, Box::new(move || crate::settings::Settings::parse(&text).save(&root).is_ok())))
+    }));
+    // The book read last opens at start, as `StartupLastDocument` does in C++.
+    let target = data_root.join("last-book.txt");
+    steps.push(step(sd_root, source, None, target, None, dry_run, |data| {
+        let settings = parse_settings(data)?;
+        let pending = book(sd_root, &settings.pending_book).filter(|book| book.path.is_file());
+        let last = || book(sd_root, &settings.last_book).filter(|book| settings.startup == 0 && book.path.is_file());
+        let book = pending.or_else(last);
+        let Some(book) = book else { return Some((0, Box::new(|| true))) };
+        let last = crate::library::LastBook::new(&data_root, sd_root);
+        Some((1, Box::new(move || last.save(&book).is_ok())))
+    }));
 
     let source = cpp.join("recent.bin");
     let target = data_root.join("recent.txt");
@@ -307,6 +490,9 @@ mod tests {
         assert_eq!(
             outcomes(&dry),
             [
+                (".papyrix/settings.bin", Outcome::Moved(1)),
+                // The last book is not on this card.
+                (".papyrix/settings.bin", Outcome::Moved(0)),
                 (".papyrix/recent.bin", Outcome::Moved(3)),
                 (".papyrix/reading-stats.bin", Outcome::Moved(2)),
                 (".papyrix/apps/2048.bin", Outcome::Moved(1)),
@@ -318,6 +504,13 @@ mod tests {
         let steps = migrate(&root, false);
         assert_eq!(outcomes(&steps), outcomes(&dry));
         assert_eq!(std::fs::read(root.join(".papyrix/recent.bin")).unwrap(), before, "the C++ files stay");
+
+        let settings = crate::settings::Settings::load(&data_root);
+        let expected = "font_size=Large\nalignment=Left\nline_spacing=Wide\nindent=Large\nhyphenation=Off\n\
+                        margins=Normal\ntext_smoothing=On\norientation=Landscape CCW\nlanguage=English\n\
+                        sleep_screen=Cover\nbooks_folder=/books\n";
+        assert_eq!(settings, crate::settings::Settings::parse(expected));
+        assert_eq!(std::fs::read_to_string(data_root.join("settings.txt")).unwrap(), expected);
 
         let recent = RecentBooks::new(&data_root, &root).load();
         let titles: Vec<&str> = recent.iter().map(|book| book.title.as_str()).collect();
@@ -338,7 +531,64 @@ mod tests {
 
         // Again: everything is there already and stays.
         let again = migrate(&root, false);
-        assert!(again[..3].iter().all(|step| step.outcome == Outcome::Kept), "{again:?}");
+        assert!(
+            again.iter().all(|step| matches!(step.outcome, Outcome::Kept | Outcome::Absent | Outcome::Moved(0))),
+            "{again:?}"
+        );
+    }
+
+    #[test]
+    fn the_book_read_last_opens_at_start() {
+        let root = card("last");
+        std::fs::create_dir_all(root.join("books")).unwrap();
+        std::fs::write(root.join("books/Alice.epub"), "").unwrap();
+        assert_eq!(migrate(&root, false)[1].outcome, Outcome::Moved(1));
+        let last = crate::library::LastBook::new(&root.join(crate::DATA_DIR), &root);
+        assert_eq!(last.load(), Some(BookSource::file(root.join("books/Alice.epub"))));
+    }
+
+    #[test]
+    fn old_settings_files_read_as_cpp_reads_them() {
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/golden/migrate");
+        let old = std::fs::read(golden.join("old-settings/.papyrix/settings.bin")).unwrap();
+        let settings = parse_settings(&old).unwrap();
+        // Version 7: Small then is Medium now; the later fields keep their defaults.
+        assert_eq!(settings.font_size, 2);
+        assert_eq!((settings.alignment, settings.line_spacing, settings.text_layout), (2, 0, 0));
+        assert!(settings.last_book.is_empty());
+        assert_eq!(settings.sleep_screen, 0);
+        let text = settings_text(&settings);
+        assert!(text.contains("font_size=Medium\nalignment=Left\nline_spacing=Tight\nindent=None\n"), "{text}");
+
+        let current = std::fs::read(golden.join("card/.papyrix/settings.bin")).unwrap();
+        assert_eq!(parse_settings(&current).unwrap().last_book, b"/books/Alice.epub");
+        // Out-of-range values keep the defaults; cuts and other versions are refused or read.
+        let mut wild = current.clone();
+        wild[6..22].fill(0xEE);
+        assert_eq!(
+            parse_settings(&wild).unwrap(),
+            CppSettings { last_book: b"/books/Alice.epub".to_vec(), ..CppSettings::default() }
+        );
+        for cut in 0..current.len() {
+            let _ = parse_settings(&current[..cut]);
+        }
+        let mut future = current.clone();
+        future[4] = 20;
+        assert!(parse_settings(&future).is_none());
+        let mut pending = current.clone();
+        pending[4] = 15;
+        let transition = 6 + 16 + 32 + 1024;
+        pending[transition] = 2;
+        let moved = parse_settings(&pending).unwrap();
+        assert!(moved.last_book.is_empty());
+        assert_eq!(moved.pending_book, b"/books/Alice.epub", "moved to the pending book");
+        // The path as the last field read: nothing after it is needed.
+        let mut short = pending[..transition].to_vec();
+        short[5] = 18;
+        assert_eq!(parse_settings(&short).unwrap().last_book, b"/books/Alice.epub");
+        let mut many = current;
+        many[5] = 35;
+        assert!(parse_settings(&many).is_none());
     }
 
     #[test]
@@ -369,18 +619,18 @@ mod tests {
         std::fs::write(cpp.join("apps/2048.bin"), b"PX48").unwrap();
         std::fs::write(cpp.join("reading-stats.bin"), vec![1; 70 * 1024]).unwrap();
         let steps = migrate(&root, false);
-        assert!(steps[..3].iter().all(|step| step.outcome == Outcome::Unreadable), "{steps:?}");
+        assert!(steps[2..5].iter().all(|step| step.outcome == Outcome::Unreadable), "{steps:?}");
         assert!(!root.join(crate::DATA_DIR).join("recent.txt").exists());
 
         // The backup of a C++ file stands in for it, as the C++ stores load.
         let good_2048 = std::fs::read(card("backup").join(".papyrix/apps/2048.bin")).unwrap();
         std::fs::remove_file(cpp.join("apps/2048.bin")).unwrap();
         std::fs::write(cpp.join("apps/2048.bin.bak"), &good_2048).unwrap();
-        assert_eq!(migrate(&root, true)[2].outcome, Outcome::Moved(1));
+        assert_eq!(migrate(&root, true)[4].outcome, Outcome::Moved(1));
         // A Paperust backup counts as Paperust's file.
         std::fs::create_dir_all(root.join(crate::DATA_DIR).join("apps")).unwrap();
         std::fs::write(root.join(crate::DATA_DIR).join("apps/2048.bak"), "").unwrap();
-        assert_eq!(migrate(&root, false)[2].outcome, Outcome::Kept);
+        assert_eq!(migrate(&root, false)[4].outcome, Outcome::Kept);
 
         // Paths that leave the card, or that a line cannot hold, and repeats are dropped.
         let mut escaping = vec![1u8, 4];
@@ -391,6 +641,6 @@ mod tests {
             }
         }
         std::fs::write(cpp.join("recent.bin"), &escaping).unwrap();
-        assert_eq!(migrate(&root, true)[0].outcome, Outcome::Moved(1));
+        assert_eq!(migrate(&root, true)[2].outcome, Outcome::Moved(1));
     }
 }

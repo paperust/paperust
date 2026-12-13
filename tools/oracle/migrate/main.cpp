@@ -5,13 +5,18 @@
 //
 // Built against the mocks of the C++ unit tests (test/mocks, test/common), as its store tests.
 #include <cstdio>
+#include <cstring>
+#include <memory>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
 
 #include "RecentBooksStore.h"
+#include "PapyrixSettings.h"
 #include "ReadingStatsStore.h"
+#include "Serialization.h"
+#include "SettingsSerialization.h"
 #include "apps/Game2048Store.h"
 #include "game2048_storage.h"
 
@@ -26,6 +31,17 @@ bool write(const std::filesystem::path& path, const void* data, size_t size) {
 
 bool write(const std::filesystem::path& path, const std::vector<uint8_t>& data) {
   return write(path, data.data(), data.size());
+}
+
+// The bytes `write` puts into an in-memory file of the test mocks.
+template <typename Write>
+std::string written(Write write) {
+  auto buffer = std::make_shared<std::string>();
+  FsFile file;
+  file.setSharedBuffer(buffer);
+  write(file);
+  file.close();
+  return *buffer;
 }
 
 }  // namespace
@@ -62,6 +78,33 @@ int main(int argc, char** argv) {
   const auto record = game2048_test::files.find(game2048_test::finalPath);
   ok &= record != game2048_test::files.end() &&
         write(papyrix / "apps" / "2048.bin", record->second->data(), record->second->size());
+
+  // Settings as the current firmware writes them (version 19), changed from the defaults.
+  papyrix::Settings settings;
+  settings.sleepScreen = papyrix::Settings::SleepCover;
+  settings.textLayout = papyrix::Settings::LayoutLarge;
+  settings.orientation = papyrix::Settings::LandscapeCCW;
+  settings.fontSize = papyrix::Settings::FontLarge;
+  settings.paragraphAlignment = papyrix::Settings::AlignLeft;
+  settings.hyphenation = 0;
+  settings.textAntiAliasing = 1;
+  settings.lineSpacing = papyrix::Settings::SpacingRelaxed;
+  std::strncpy(settings.lastBookPath, "/books/Alice.epub", sizeof(settings.lastBookPath));
+  std::strncpy(settings.fileListDir, "/books", sizeof(settings.fileListDir));
+  const auto current = written([&](FsFile& file) { papyrix::writeSettingsFile(file, settings); });
+  ok &= write(papyrix / "settings.bin", current.data(), current.size());
+
+  // An old file (version 7): sixteen fields, before the font sizes moved up by one.
+  const auto old = written([&](FsFile& file) {
+    serialization::writePod(file, papyrix::kSettingsMagic);
+    serialization::writePod(file, uint8_t{7});
+    serialization::writePod(file, uint8_t{16});
+    const uint8_t fields[16] = {papyrix::Settings::SleepDark, papyrix::Settings::LayoutCompact, 0, 1, 0,
+                                papyrix::Settings::FontSmall, 5, 0, 1, papyrix::Settings::AlignCenter, 1, 0, 1, 0, 0,
+                                papyrix::Settings::SpacingCompact};
+    for (const auto field : fields) serialization::writePod(file, field);
+  });
+  ok &= write(out / "old-settings" / ".papyrix" / "settings.bin", old.data(), old.size());
 
   std::printf("%s\n", ok ? "written" : "FAILED");
   return ok ? 0 : 1;
