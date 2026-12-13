@@ -13,6 +13,7 @@ mod settings;
 mod shell;
 mod stats;
 mod strings;
+pub mod wifi;
 
 use paperust_platform::RefreshMode;
 

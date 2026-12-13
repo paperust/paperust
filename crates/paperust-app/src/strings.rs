@@ -351,7 +351,9 @@ mod tests {
                     }
                     let words =
                         text.split(|c: char| !c.is_alphabetic()).filter(|word| word.chars().count() >= 2).count();
-                    let stored_value = name == "settings.rs";
+                    // The stored names of the settings' values, and the file format of the Wi-Fi
+                    // networks (no interface text).
+                    let stored_value = name == "settings.rs" || name == "wifi.rs";
                     if words > 0 && !TECHNICAL.contains(&literal.as_str()) && !stored_value {
                         found.push(format!("{name}: {literal:?}"));
                     }

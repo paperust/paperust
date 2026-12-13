@@ -202,6 +202,7 @@ impl Shell {
         let sd_root = sd_root.into();
         crate::migrate_old_data(&sd_root);
         let data_root = sd_root.join(crate::DATA_DIR);
+        crate::wifi::migrate_cpp(&sd_root, &data_root);
         let settings = Settings::load(&data_root);
         Self {
             last_book: LastBook::new(&data_root, &sd_root),
