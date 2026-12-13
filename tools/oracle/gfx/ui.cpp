@@ -178,6 +178,54 @@ const Scene SCENES[] = {
        ui::fileEntry(r, t, 300, "A long name that is cut at the right edge of the landscape row of the list.epub", false,
                      true);
      }},
+    {"wrapped", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::textWrapped(r, t, 100, "Laying out a book takes a while: supercalifragilisticexpialidociousextraordinarilylongwordthatneverends and then the rest of the sentence goes on for quite a few more words than fit", 4);
+       ui::centeredText(r, t, 300, "Centered text that wraps onto a second line because it is quite long indeed and more");
+       ui::textWrapped(r, t, 400, "\xD0\x9F\xD0\xBE\xD0\xB6\xD0\xB0\xD0\xBB\xD1\x83\xD0\xB9\xD1\x81\xD1\x82\xD0\xB0, \xD0\xBF\xD0\xBE\xD0\xB4\xD0\xBE\xD0\xB6\xD0\xB4\xD0\xB8\xD1\x82\xD0\xB5: \xD0\xBA\xD0\xBD\xD0\xB8\xD0\xB3\xD0\xB0 \xD1\x80\xD0\xB0\xD1\x81\xD0\xBA\xD0\xBB\xD0\xB0\xD0\xB4\xD1\x8B\xD0\xB2\xD0\xB0\xD0\xB5\xD1\x82\xD1\x81\xD1\x8F \xD0\xB7\xD0\xB0\xD0\xBD\xD0\xBE\xD0\xB2\xD0\xBE, \xD0\xB0 \xD0\xBE\xD1\x87\xD0\xB5\xD0\xBD\xD1\x8C-\xD0\xBE\xD1\x87\xD0\xB5\xD0\xBD\xD1\x8C-\xD0\xB4\xD0\xBB\xD0\xB8\xD0\xBD\xD0\xBD\xD0\xBE\xD0\xB5\xD1\x81\xD0\xBB\xD0\xBE\xD0\xB2\xD0\xBE\xD0\xB1\xD0\xB5\xD0\xB7\xD0\xBF\xD1\x80\xD0\xBE\xD0\xB1\xD0\xB5\xD0\xBB\xD0\xBE\xD0\xB2\xD0\xBA\xD0\xBE\xD1\x82\xD0\xBE\xD1\x80\xD0\xBE\xD0\xB5\xD0\xBD\xD0\xB5\xD0\xBF\xD0\xBE\xD0\xBC\xD0\xB5\xD1\x89\xD0\xB0\xD0\xB5\xD1\x82\xD1\x81\xD1\x8F \xD0\xBF\xD0\xB5\xD1\x80\xD0\xB5\xD0\xBD\xD0\xBE\xD1\x81\xD0\xB8\xD1\x82\xD1\x81\xD1\x8F \xD0\xBF\xD0\xBE \xD1\x87\xD0\xB0\xD1\x81\xD1\x82\xD1\x8F\xD0\xBC", 3);
+     }},
+    {"wrap_edges", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::textWrapped(r, t, 100, "   leading spaces and  double  spaces between the words of this line of text", 2);
+       ui::textWrapped(r, t, 200, "\xE0\xB8\xA0\xE0\xB8\xB2\xE0\xB8\xA9\xE0\xB8\xB2\xE0\xB9\x84\xE0\xB8\x97\xE0\xB8\xA2 \xE0\xB9\x80\xE0\xB8\x81\xE0\xB8\xB5\xE0\xB9\x88\xE0\xB8\xA2\xE0\xB8\xA7 \xE0\xB8\x9B\xE0\xB8\xB4\xE0\xB9\x88\xE0\xB8\x99 \xE0\xB8\x81\xE0\xB8\xB8\xE0\xB9\x89\xE0\xB8\x87 \xE0\xB8\xA0\xE0\xB8\xB2\xE0\xB8\xA9\xE0\xB8\xB2\xE0\xB9\x84\xE0\xB8\x97\xE0\xB8\xA2 \xE0\xB9\x80\xE0\xB8\x81\xE0\xB8\xB5\xE0\xB9\x88\xE0\xB8\xA2\xE0\xB8\xA7 \xE0\xB8\x9B\xE0\xB8\xB4\xE0\xB9\x88\xE0\xB8\x99 \xE0\xB8\x81\xE0\xB8\xB8\xE0\xB9\x89\xE0\xB8\x87 \xE0\xB8\xA0\xE0\xB8\xB2\xE0\xB8\xA9\xE0\xB8\xB2\xE0\xB9\x84\xE0\xB8\x97\xE0\xB8\xA2 \xE0\xB9\x80\xE0\xB8\x81\xE0\xB8\xB5\xE0\xB9\x88\xE0\xB8\xA2\xE0\xB8\xA7 \xE0\xB8\x9B\xE0\xB8\xB4\xE0\xB9\x88\xE0\xB8\x99 \xE0\xB8\x81\xE0\xB8\xB8\xE0\xB9\x89\xE0\xB8\x87 \xE0\xB8\xA0\xE0\xB8\xB2\xE0\xB8\xA9\xE0\xB8\xB2\xE0\xB9\x84\xE0\xB8\x97\xE0\xB8\xA2 \xE0\xB9\x80\xE0\xB8\x81\xE0\xB8\xB5\xE0\xB9\x88\xE0\xB8\xA2\xE0\xB8\xA7", 2);
+       ui::textWrapped(r, t, 300, "Laying out a book takes a while: supercalifragilisticexpialidociousextraordinarilylongwordthatneverends and then the rest of the sentence goes on for quite a few more words than fit", 1);
+       ui::textWrapped(r, t, 350, "word", 0);
+       ui::textWrapped(r, t, 400, "bad \xE2\x82 utf8 \xFF in a line long enough to wrap onto the next line of text", 2);
+     }},
+    {"message", false, [](GfxRenderer& r, const Theme& t) { ui::centeredMessage(r, t, t.uiFontId, "Applying settings: the book is laid out again, which can take a minute in a long book"); }},
+    {"dialog", false, [](GfxRenderer& r, const Theme& t) { ui::dialog(r, t, "Delete book?", "Remove it?", 0); }},
+    {"dialog_long", false, [](GfxRenderer& r, const Theme& t) { ui::dialog(r, t, "Delete book?", "The book and its page cache will be removed from the card, and this cannot be undone at all", 1); }},
+    {"dialog_dark", true, [](GfxRenderer& r, const Theme& t) { ui::dialog(r, t, "Delete book?", "Remove it?", 1); }},
+    {"buttons", false, [](GfxRenderer& r, const Theme& t) { ui::buttonBar(r, t, "Back", "Open", "Up", "Down"); }},
+    {"buttons_lrbc", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::setFrontButtonLayout(1);
+       ui::buttonBar(r, t, "Back", "", "Previous page of the book", "Down");
+       ui::setFrontButtonLayout(0);
+     }},
+    {"landscape_buttons", false, [](GfxRenderer& r, const Theme& t) { ui::buttonBar(r, t, "Back", "Open", "", "Down"); }},
+    {"popup", false,
+     [](GfxRenderer& r, const Theme& t) {
+       const char* items[] = {"Name", "Date", "A size label"};
+       ui::popupMenu(r, t, "Sort", items, 3, 1);
+     }},
+    {"popup_over", false,
+     [](GfxRenderer& r, const Theme& t) {
+       r.fillRect(0, 0, r.getScreenWidth(), r.getScreenHeight(), true);
+       const char* items[] = {"Name", "Date", "A size label"};
+       ui::popupMenu(r, t, "Sort", items, 3, 1);
+     }},
+    {"dialog_over", false,
+     [](GfxRenderer& r, const Theme& t) {
+       r.fillRect(0, 0, r.getScreenWidth(), r.getScreenHeight(), true);
+       ui::dialog(r, t, "Delete book?", "The book and its page cache will be removed from the card, and this cannot be undone at all", 0);
+     }},
+    {"landscape_popup_over", false,
+     [](GfxRenderer& r, const Theme& t) {
+       r.fillRect(0, 0, r.getScreenWidth(), r.getScreenHeight(), true);
+       const char* items[] = {"One", "Two"};
+       ui::popupMenu(r, t, "Menu", items, 2, 0);
+     }},
 };
 
 }  // namespace

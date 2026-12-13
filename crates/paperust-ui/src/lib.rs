@@ -1,9 +1,9 @@
 //! UI elements of the reader: free functions `draw_*(renderer, theme, ...)` ported from
 //! `src/ui/Elements.cpp` of the C++ firmware, and its themes (`Theme.h`).
 //!
-//! Elements that need text wrapping with hyphenation, touch layouts, the keyboard or images
-//! (`textWrapped`, `dialog`, `centeredMessage`, `keyboard`, `buttonBar`, `bookCard`, the logos,
-//! `popupMenu`) are not ported yet. Texts the C++ elements take from `I18n` are parameters here.
+//! Not ported yet: `keyboard` (with the on-screen keyboard, U4), `bookCard` (with covers) and
+//! the logos of the network screens. Texts the C++ elements take from `I18n` are parameters
+//! here; text is bytes, as in C++.
 
 use paperust_fonts::{Style, builtin};
 use paperust_gfx::Renderer;
@@ -500,4 +500,200 @@ pub fn draw_reader_status_bar(
         t.primary_text_black,
         Style::Regular,
     );
+}
+
+/// `centeredTextWrapped`: text wrapped to `max_width`, each line centred; returns the lines.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_centered_text_wrapped(
+    r: &mut Renderer,
+    font_id: i32,
+    y: i32,
+    text: impl AsRef<[u8]>,
+    max_width: i32,
+    max_lines: i32,
+    black: bool,
+    style: Style,
+) -> i32 {
+    let text = text.as_ref();
+    if text.first().is_none_or(|byte| *byte == 0) || max_width <= 0 || max_lines <= 0 {
+        return 0;
+    }
+    let lines = r.wrap_text_with_hyphenation(font_id, text, max_width, max_lines as usize, style);
+    let line_height = r.line_height(font_id);
+    let mut line_y = y;
+    for line in &lines {
+        r.draw_centered_text(font_id, line_y, line, black, style);
+        line_y += line_height;
+    }
+    lines.len() as i32
+}
+
+/// `centeredText`: UI text in at most two centred lines.
+pub fn draw_centered_text(r: &mut Renderer, t: &Theme, y: i32, text: impl AsRef<[u8]>) -> i32 {
+    let max_width = r.screen_width() - 2 * (i32::from(t.screen_margin_side) + i32::from(t.item_padding_x));
+    draw_centered_text_wrapped(r, t.ui_font_id, y, text, max_width, 2, t.primary_text_black, Style::Regular)
+}
+
+/// `textWrapped`: UI text wrapped from the left margin; returns the lines.
+pub fn draw_text_wrapped(r: &mut Renderer, t: &Theme, y: i32, text: impl AsRef<[u8]>, max_lines: i32) -> i32 {
+    let left = i32::from(t.screen_margin_side) + i32::from(t.item_padding_x);
+    let max_width = r.screen_width() - 2 * left;
+    let lines = r.wrap_text_with_hyphenation(t.ui_font_id, text, max_width, max_lines.max(0) as usize, Style::Regular);
+    let line_height = r.line_height(t.ui_font_id);
+    let mut line_y = y;
+    for line in &lines {
+        r.draw_text(t.ui_font_id, left, line_y, line, t.primary_text_black, Style::Regular);
+        line_y += line_height;
+    }
+    lines.len() as i32
+}
+
+/// `centeredMessage`: a cleared screen with a bold message in its middle. The platform shows
+/// the frame (C++ calls `displayBuffer` here).
+pub fn draw_centered_message(r: &mut Renderer, t: &Theme, font_id: i32, message: impl AsRef<[u8]>) {
+    r.clear_screen(t.background());
+    let y = r.screen_height() / 2 - r.line_height(font_id) / 2;
+    let max_width = r.screen_width() - 2 * (i32::from(t.screen_margin_side) + i32::from(t.item_padding_x));
+    draw_centered_text_wrapped(r, font_id, y, message, max_width, 3, t.primary_text_black, Style::Bold);
+}
+
+/// A rectangle of the screen (`touch::Rect`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// The box of a confirmation dialog and its two buttons (`touch::DialogLayout`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DialogLayout {
+    pub bounds: Rect,
+    pub choices: [Rect; 2],
+}
+
+/// `confirmationDialogLayout`, with the `int16_t` arithmetic of C++.
+pub fn confirmation_dialog_layout(screen_width: i32, screen_height: i32, dialog_height: i32) -> DialogLayout {
+    let width = (screen_width - 60) as i16 as i32;
+    let y = ((screen_height - dialog_height) / 2) as i16 as i32;
+    let button_y = (y + dialog_height - 50) as i16 as i32;
+    DialogLayout {
+        bounds: Rect { x: 30, y, width, height: dialog_height },
+        choices: [
+            Rect { x: (30 + width / 2 - 100) as i16 as i32, y: button_y, width: 80, height: 30 },
+            Rect { x: (30 + width / 2 + 20) as i16 as i32, y: button_y, width: 80, height: 30 },
+        ],
+    }
+}
+
+/// `confirmationDialogBounds`: one line taller when the message wraps.
+pub fn confirmation_dialog_bounds(r: &Renderer, t: &Theme, message: impl AsRef<[u8]>) -> DialogLayout {
+    let dialog_width = r.screen_width() - 60;
+    let wraps = r.text_width(t.ui_font_id, message, Style::Regular) > dialog_width - 40;
+    let height = 160 + if wraps { r.line_height(t.ui_font_id) } else { 0 };
+    confirmation_dialog_layout(r.screen_width(), r.screen_height(), height)
+}
+
+/// `dialog`: a title, a message and two buttons, `yes` and `no` (`YES` and `NO` in C++);
+/// `selected` 0 or 1 marks one.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_dialog(
+    r: &mut Renderer,
+    t: &Theme,
+    title: impl AsRef<[u8]>,
+    message: impl AsRef<[u8]>,
+    selected: i32,
+    yes: impl AsRef<[u8]>,
+    no: impl AsRef<[u8]>,
+) {
+    let (message, yes, no) = (message.as_ref(), yes.as_ref(), no.as_ref());
+    let layout = confirmation_dialog_bounds(r, t, message);
+    let Rect { x, y, width, height } = layout.bounds;
+    r.clear_area(x, y, width, height, t.background_color);
+    r.draw_rect(x, y, width, height, ink(t.primary_text_black));
+    r.draw_centered_text(t.reader_font_id, y + 20, title, t.primary_text_black, Style::Bold);
+    draw_centered_text_wrapped(r, t.ui_font_id, y + 60, message, width - 40, 2, t.primary_text_black, Style::Regular);
+
+    let [yes_box, no_box] = layout.choices;
+    let text_y = yes_box.y + (yes_box.height - r.line_height(t.ui_font_id)) / 2;
+    if selected == 0 {
+        r.fill_rect(yes_box.x, yes_box.y, yes_box.width, yes_box.height, ink(t.selection_fill_black));
+        // C++ also draws the word across the whole screen here.
+        r.draw_centered_text(t.ui_font_id, text_y, yes, t.selection_text_black, Style::Regular);
+    } else {
+        r.draw_rect(yes_box.x, yes_box.y, yes_box.width, yes_box.height, ink(t.primary_text_black));
+    }
+    let yes_x = yes_box.x + (yes_box.width - r.text_width(t.ui_font_id, yes, Style::Regular)) / 2;
+    let yes_black = if selected == 0 { t.selection_text_black } else { t.primary_text_black };
+    r.draw_text(t.ui_font_id, yes_x, text_y, yes, yes_black, Style::Regular);
+
+    if selected == 1 {
+        r.fill_rect(no_box.x, no_box.y, no_box.width, no_box.height, ink(t.selection_fill_black));
+    } else {
+        r.draw_rect(no_box.x, no_box.y, no_box.width, no_box.height, ink(t.primary_text_black));
+    }
+    let no_x = no_box.x + (no_box.width - r.text_width(t.ui_font_id, no, Style::Regular)) / 2;
+    let no_black = if selected == 1 { t.selection_text_black } else { t.primary_text_black };
+    r.draw_text(t.ui_font_id, no_x, text_y, no, no_black, Style::Regular);
+}
+
+/// Width of a button of the button bar (`GfxRenderer::BUTTON_HINT_WIDTH`).
+pub const BUTTON_HINT_WIDTH: i32 = 106;
+/// Widest label of a button (`BUTTON_HINT_MAX_TEXT_WIDTH`).
+pub const BUTTON_HINT_MAX_TEXT_WIDTH: i32 = BUTTON_HINT_WIDTH - 2 * 6;
+
+/// `buttonBarButtonRect`: the button `index` of four, along the bottom of the screen.
+pub fn button_bar_button_rect(index: i32, screen_width: i32, screen_height: i32, button_width: i32) -> Rect {
+    if !(0..4).contains(&index) || screen_width <= 0 || screen_height <= 0 || button_width <= 0 {
+        return Rect::default();
+    }
+    let total_gap = if screen_width > 4 * button_width { screen_width - 4 * button_width } else { 0 };
+    let x = total_gap * (index + 1) / 5 + index * button_width;
+    Rect { x: x as i16 as i32, y: (screen_height - 50) as i16 as i32, width: button_width, height: 46 }
+}
+
+/// `buttonBar`: four framed labels; an empty one is left out. With the front buttons in the
+/// order left, right, back, confirm (`FrontLRBC`) the halves swap.
+pub fn draw_button_bar(r: &mut Renderer, t: &Theme, labels: [&[u8]; 4], front_lrbc: bool) {
+    let labels = if front_lrbc { [labels[2], labels[3], labels[0], labels[1]] } else { labels };
+    for (index, label) in (0..).zip(labels) {
+        if label.first().is_none_or(|byte| *byte == 0) {
+            continue;
+        }
+        let bounds = button_bar_button_rect(index, r.screen_width(), r.screen_height(), BUTTON_HINT_WIDTH);
+        r.draw_rect(bounds.x, bounds.y, bounds.width, bounds.height, ink(t.primary_text_black));
+        let label = r.truncated_text(t.ui_font_id, label, BUTTON_HINT_MAX_TEXT_WIDTH, Style::Regular);
+        let text_x = bounds.x + (bounds.width - 1 - r.text_width(t.ui_font_id, &label, Style::Regular)) / 2;
+        r.draw_text(t.ui_font_id, text_x, bounds.y + 10, label, t.primary_text_black, Style::Regular);
+    }
+}
+
+/// `popupMenu`: a framed menu of `items` with a bold title in the middle of the screen.
+pub fn draw_popup_menu(r: &mut Renderer, t: &Theme, title: impl AsRef<[u8]>, items: &[&[u8]], selected: i32) {
+    let title = title.as_ref();
+    let item_height = i32::from(t.item_height);
+    let menu_w = 200;
+    let count = i32::try_from(items.len()).unwrap_or(i32::MAX);
+    let menu_h = count.saturating_mul(item_height + 8).saturating_add(50);
+    let menu_x = (r.screen_width() - menu_w) / 2;
+    let menu_y = (r.screen_height() - menu_h) / 2;
+    r.clear_area(menu_x, menu_y, menu_w, menu_h, t.background_color);
+    r.draw_rect(menu_x, menu_y, menu_w, menu_h, ink(t.primary_text_black));
+    let title_x = menu_x + (menu_w - r.text_width(t.ui_font_id, title, Style::Bold)) / 2;
+    r.draw_text(t.ui_font_id, title_x, menu_y + 10, title, t.primary_text_black, Style::Bold);
+    r.draw_line(menu_x + 10, menu_y + 35, menu_x + menu_w - 10, menu_y + 35, ink(t.primary_text_black));
+    let mut item_y = menu_y + 45;
+    for (index, item) in (0..).zip(items) {
+        let (item_x, item_w) = (menu_x + 10, menu_w - 20);
+        let text_x = item_x + (item_w - r.text_width(t.ui_font_id, item, Style::Regular)) / 2;
+        let text_y = item_y + (item_height - r.line_height(t.ui_font_id)) / 2;
+        if index == selected {
+            r.fill_rect(item_x, item_y, item_w, item_height, ink(t.selection_fill_black));
+            r.draw_text(t.ui_font_id, text_x, text_y, item, t.selection_text_black, Style::Regular);
+        } else {
+            r.draw_text(t.ui_font_id, text_x, text_y, item, t.primary_text_black, Style::Regular);
+        }
+        item_y = item_y.saturating_add(item_height + 8);
+    }
 }

@@ -3,7 +3,7 @@
 
 use paperust_fonts::builtin;
 use paperust_gfx::{Orientation, Renderer};
-use paperust_platform::Framebuffer;
+use paperust_platform::{Color, Framebuffer};
 use paperust_ui::*;
 
 type Draw = fn(&mut Renderer, &Theme);
@@ -205,6 +205,94 @@ const SCENES: &[(&str, bool, Draw)] = &[
             false,
             true,
         );
+    }),
+    ("wrapped", false, |r, t| {
+        draw_text_wrapped(
+            r,
+            t,
+            100,
+            "Laying out a book takes a while: supercalifragilisticexpialidociousextraordinarilylongwordthatneverends and then the rest of the sentence goes on for quite a few more words than fit",
+            4,
+        );
+        draw_centered_text(
+            r,
+            t,
+            300,
+            "Centered text that wraps onto a second line because it is quite long indeed and more",
+        );
+        draw_text_wrapped(
+            r,
+            t,
+            400,
+            "Пожалуйста, подождите: книга раскладывается заново, а очень-очень-длинноесловобезпробеловкотороенепомещается переносится по частям",
+            3,
+        );
+    }),
+    ("wrap_edges", false, |r, t| {
+        draw_text_wrapped(r, t, 100, "   leading spaces and  double  spaces between the words of this line of text", 2);
+        draw_text_wrapped(r, t, 200, "ภาษาไทย เกี่ยว ปิ่น กุ้ง ภาษาไทย เกี่ยว ปิ่น กุ้ง ภาษาไทย เกี่ยว ปิ่น กุ้ง ภาษาไทย เกี่ยว", 2);
+        draw_text_wrapped(
+            r,
+            t,
+            300,
+            "Laying out a book takes a while: supercalifragilisticexpialidociousextraordinarilylongwordthatneverends and then the rest of the sentence goes on for quite a few more words than fit",
+            1,
+        );
+        draw_text_wrapped(r, t, 350, "word", 0);
+        draw_text_wrapped(
+            r,
+            t,
+            400,
+            b"bad \xE2\x82 utf8 \xFF in a line long enough to wrap onto the next line of text",
+            2,
+        );
+    }),
+    ("message", false, |r, t| {
+        draw_centered_message(
+            r,
+            t,
+            t.ui_font_id,
+            "Applying settings: the book is laid out again, which can take a minute in a long book",
+        )
+    }),
+    ("dialog", false, |r, t| draw_dialog(r, t, "Delete book?", "Remove it?", 0, "Yes", "No")),
+    ("dialog_long", false, |r, t| {
+        draw_dialog(
+            r,
+            t,
+            "Delete book?",
+            "The book and its page cache will be removed from the card, and this cannot be undone at all",
+            1,
+            "Yes",
+            "No",
+        )
+    }),
+    ("dialog_dark", true, |r, t| draw_dialog(r, t, "Delete book?", "Remove it?", 1, "Yes", "No")),
+    ("buttons", false, |r, t| draw_button_bar(r, t, [b"Back", b"Open", b"Up", b"Down"], false)),
+    ("buttons_lrbc", false, |r, t| {
+        draw_button_bar(r, t, [b"Back", b"", "Previous page of the book".as_bytes(), b"Down"], true)
+    }),
+    ("landscape_buttons", false, |r, t| draw_button_bar(r, t, [b"Back", b"Open", b"", b"Down"], false)),
+    ("popup", false, |r, t| draw_popup_menu(r, t, "Sort", &[b"Name", b"Date", b"A size label"], 1)),
+    ("popup_over", false, |r, t| {
+        r.fill_rect(0, 0, r.screen_width(), r.screen_height(), Color::Black);
+        draw_popup_menu(r, t, "Sort", &[b"Name", b"Date", b"A size label"], 1);
+    }),
+    ("dialog_over", false, |r, t| {
+        r.fill_rect(0, 0, r.screen_width(), r.screen_height(), Color::Black);
+        draw_dialog(
+            r,
+            t,
+            "Delete book?",
+            "The book and its page cache will be removed from the card, and this cannot be undone at all",
+            0,
+            "Yes",
+            "No",
+        );
+    }),
+    ("landscape_popup_over", false, |r, t| {
+        r.fill_rect(0, 0, r.screen_width(), r.screen_height(), Color::Black);
+        draw_popup_menu(r, t, "Menu", &[b"One", b"Two"], 0);
     }),
 ];
 
