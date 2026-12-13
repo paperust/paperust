@@ -422,10 +422,12 @@ fn main() -> Result<(), sys::EspError> {
             };
             let charge = battery::last();
             log::info!(
-                "alive {}s, free internal RAM {heap} B, free PSRAM {psram} B (largest block {psram_block} B), battery {:?}% {:?} mV",
+                "alive {}s, free internal RAM {heap} B, free PSRAM {psram} B (largest block {psram_block} B), battery {:?}% {:?} mV, utc {:?}, charging and USB host {:?}",
                 boot.elapsed().as_secs(),
                 charge.percentage,
-                charge.millivolts
+                charge.millivolts,
+                wall_clock.now(),
+                external_power.signals()
             );
         }
         // Time without input goes to laying out the open book, one short step at a time.

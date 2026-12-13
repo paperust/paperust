@@ -102,6 +102,12 @@ impl<'d> ExternalPower<'d> {
         Self { charge_status, seen: None }
     }
 
+    /// The raw signs of power, for the log: charging, USB host.
+    pub fn signals(&self) -> (bool, bool) {
+        // SAFETY: a plain query of the USB Serial/JTAG controller.
+        (self.charge_status.is_high(), unsafe { sys::usb_serial_jtag_is_connected() })
+    }
+
     /// `battery`: the charge in percent, if known; `clock_shown`: the clock is on the screen.
     pub fn connected(&mut self, battery: Option<u16>, clock_shown: bool) -> bool {
         // SAFETY: a plain query of the USB Serial/JTAG controller.
