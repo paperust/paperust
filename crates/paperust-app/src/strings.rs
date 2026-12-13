@@ -122,6 +122,9 @@ texts! {
     // Messages.
     CannotRead => "Cannot read", "Не удалось прочитать";
     Sleeping => "Sleeping", "Сон";
+    SleepScreen => "Sleep screen", "Экран сна";
+    SleepCover => "Cover", "Обложка";
+    SleepMessage => "Text", "Текст";
     HoldPowerToWake => "Hold Power to wake", "Держите Power, чтобы проснуться";
     ApplyingSettings => "Applying settings", "Применение настроек";
     LayingOutAgain => "Laying out the book again", "Книга раскладывается заново";

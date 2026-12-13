@@ -562,6 +562,28 @@ pub fn draw_centered_message(r: &mut Renderer, t: &Theme, font_id: i32, message:
     draw_centered_text_wrapped(r, font_id, y, message, max_width, 3, t.primary_text_black, Style::Bold);
 }
 
+/// `CoverHelpers::calculateCenteredRect`: where an image goes in a viewport. A smaller image
+/// is centred as it is; a larger one keeps its ratio and touches two sides, its size given by
+/// the viewport as C++ passes it to `drawBitmap`, which scales it down.
+pub fn centered_rect(image_width: i32, image_height: i32, x: i32, y: i32, width: i32, height: i32) -> Rect {
+    let mut rect = Rect { x: 0, y: 0, width, height };
+    if image_width > width || image_height > height {
+        let image_ratio = image_width as f32 / image_height.max(1) as f32;
+        let viewport_ratio = width as f32 / height.max(1) as f32;
+        if image_ratio > viewport_ratio {
+            rect.x = x;
+            rect.y = y + (height - (width as f32 / image_ratio) as i32) / 2;
+        } else {
+            rect.x = x + (width - (height as f32 * image_ratio) as i32) / 2;
+            rect.y = y;
+        }
+    } else {
+        rect.x = x + (width - image_width) / 2;
+        rect.y = y + (height - image_height) / 2;
+    }
+    rect
+}
+
 /// A rectangle of the screen (`touch::Rect`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Rect {

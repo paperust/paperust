@@ -564,9 +564,21 @@ impl Shell {
                 reader.save_position();
                 self.end_session(Some(reader));
             }
+            let sleeping_book = match &state {
+                State::Reader(reader)
+                | State::BookMenu(reader, _)
+                | State::Settings(Some(reader), ..)
+                | State::GoTo(reader, _)
+                | State::Statistics(reader, _) => Some(reader.source().clone()),
+                _ => self.home.as_ref().map(|book| book.source.clone()),
+            };
             self.state = state;
-            let language = self.settings.language();
-            draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
+            if !(self.settings.sleep_cover()
+                && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book)))
+            {
+                let language = self.settings.language();
+                draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
+            }
             return Action::Sleep;
         }
         match event {
@@ -788,6 +800,30 @@ impl Shell {
             _ => false,
         };
         if scrolled { self.redraw(renderer, RefreshMode::Fast) } else { Action::None }
+    }
+
+    /// The sleep screen of `SleepCover`: the cover of the book on the whole screen, made from
+    /// the book if it has none yet (`generateCoverBmp`). False, drawing nothing, without one.
+    fn draw_sleep_cover(&self, renderer: &mut Renderer, book: &paperust_formats::BookSource) -> bool {
+        renderer.set_orientation(Orientation::Portrait);
+        let (width, height) = (renderer.screen_width(), renderer.screen_height());
+        let request = paperust_formats::cover::CoverRequest { max_width: width, max_height: height };
+        let dir = book_dir(&self.data_root, book);
+        let paperust_formats::cover::CoverOutcome::Ready(path) =
+            paperust_formats::cover::book_cover(book, &dir, request, &mut || false)
+        else {
+            return false;
+        };
+        let Some(mut bitmap) = std::fs::File::open(&path)
+            .ok()
+            .and_then(|file| paperust_image::BmpReader::new(std::io::BufReader::new(file), false).ok())
+        else {
+            return false;
+        };
+        let rect = paperust_ui::centered_rect(bitmap.width(), bitmap.height(), 0, 0, width, height);
+        renderer.clear_screen(paperust_platform::Color::White);
+        renderer.draw_bitmap(&mut bitmap, rect.x, rect.y, rect.width, rect.height);
+        true
     }
 
     /// Lists the fonts and folders the settings screen offers.
@@ -1662,6 +1698,40 @@ mod tests {
         assert!(shell.home.is_none(), "forgotten among the recent books");
         std::fs::remove_dir_all(&root).unwrap();
     }
+
+    #[test]
+    fn the_sleep_screen_shows_the_cover() {
+        let root = card("sleep-cover");
+        let images = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/images");
+        std::fs::copy(images.join("jpeg_progressive.jpg"), root.join("book.jpg")).unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        let sleep = |shell: &mut Shell, renderer: &mut Renderer| {
+            assert_eq!(shell.handle(renderer, InputEvent::LongPress(POWER), clock()), Action::Sleep);
+            renderer.framebuffer().clone()
+        };
+        // Nothing read yet: the text.
+        start(&mut shell, &mut renderer);
+        let text = sleep(&mut shell, &mut renderer);
+        // In the book with a cover: the cover, and the same from home once the book is left.
+        shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")));
+        let cover = sleep(&mut shell, &mut renderer);
+        assert!(cover != text);
+        shell.last_book.clear();
+        shell.go_home(&mut renderer);
+        assert!(sleep(&mut shell, &mut renderer) == cover);
+        // A book without a cover, or the setting on Text: the text.
+        shell.settings.cycle(SLEEP_SCREEN_ROW);
+        assert!(!shell.settings.sleep_cover());
+        assert!(sleep(&mut shell, &mut renderer) == text);
+        shell.settings.cycle(SLEEP_SCREEN_ROW);
+        shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("novel.fb2")));
+        assert!(sleep(&mut shell, &mut renderer) == text);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Index of the sleep screen among the settings.
+    const SLEEP_SCREEN_ROW: usize = 9;
 
     #[test]
     fn home_shows_the_cover_of_the_last_book() {
