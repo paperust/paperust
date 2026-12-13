@@ -185,15 +185,21 @@ impl Store {
 
     /// Adds a session of a book and saves. A book whose path cannot be a field is not kept.
     pub fn record(&self, book: &BookSource, session: &Snapshot) -> io::Result<()> {
-        let Some(relative) = self.relative(book) else { return Ok(()) };
+        if self.relative(book).is_none() {
+            return Ok(());
+        }
         let mut records = self.load();
         if !apply_session(&mut records, book, session) {
             return Ok(());
         }
+        self.save(&records)
+    }
+
+    /// Writes the records, newest first; a book whose path cannot be a field is left out.
+    pub fn save(&self, records: &[(BookSource, Record)]) -> io::Result<()> {
         let mut content = String::new();
-        for (source, record) in &records {
-            let path = if source == book { Some(relative.clone()) } else { self.relative(source) };
-            let Some(path) = path else { continue };
+        for (source, record) in records {
+            let Some(path) = self.relative(source) else { continue };
             let progress = record.progress.map_or_else(|| "-".to_string(), |percent| percent.to_string());
             content.push_str(&format!(
                 "{path}\t{}\t{}\t{}\t{progress}\t{}\n",

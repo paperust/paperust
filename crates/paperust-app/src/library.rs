@@ -199,6 +199,12 @@ impl BookFiles {
         Some(Position { page, chapter: chapter.zip(permille) })
     }
 
+    /// Where a book moved from the C++ firmware opens the first time, in percent of its pages:
+    /// C++ kept its place in its own chapters, which Paperust does not count the same way.
+    pub fn start_percent(&self) -> Option<usize> {
+        read_value(&self.position_path(), "percent")?.parse().ok().filter(|percent| *percent <= 100)
+    }
+
     pub fn write_position(&self, position: &Position) -> io::Result<()> {
         let mut content = format!("page={}\n", position.page);
         if let Some((chapter, permille)) = position.chapter {
@@ -206,6 +212,17 @@ impl BookFiles {
         }
         write_atomically(&self.position_path(), &content)
     }
+}
+
+/// Makes a book with no saved place open at `percent` of its pages (see
+/// [`BookFiles::start_percent`]). A saved place is kept.
+pub fn write_start_percent(data_root: &Path, source: &BookSource, percent: u8) -> io::Result<bool> {
+    let path = book_dir(data_root, source).join("position.txt");
+    if path.try_exists().unwrap_or(true) {
+        return Ok(false);
+    }
+    write_atomically(&path, &format!("percent={}\n", percent.min(100)))?;
+    Ok(true)
 }
 
 /// Bookmarks kept per book, as in the C++ firmware.
@@ -362,7 +379,8 @@ impl RecentBooks {
         books
     }
 
-    fn save(&self, books: &[RecentBook]) -> io::Result<()> {
+    /// Writes the list as it is, newest first.
+    pub fn save(&self, books: &[RecentBook]) -> io::Result<()> {
         let content: String = books
             .iter()
             .map(|book| {

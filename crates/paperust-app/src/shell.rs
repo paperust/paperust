@@ -30,7 +30,7 @@ use crate::fonts::{self, ReaderFont};
 use crate::library::{LastBook, RecentBook, RecentBooks, book_dir};
 use crate::list::{ListState, Row};
 use crate::reader::Reader;
-use crate::screens::draw_message;
+use crate::screens::{draw_message, draw_working};
 use crate::settings::Settings;
 use crate::stats::{self, Session};
 use crate::strings::Text;
@@ -79,9 +79,14 @@ fn settings_books_row(settings: &Settings) -> usize {
     settings_font_row(settings) + 1
 }
 
+/// Row of the time zone of the clock, after the books folder.
+fn settings_time_zone_row(settings: &Settings) -> usize {
+    settings_books_row(settings) + 1
+}
+
 /// Row of the saved Wi-Fi networks, the last one of the settings screen.
 fn settings_wifi_row(settings: &Settings) -> usize {
-    settings_books_row(settings) + 1
+    settings_time_zone_row(settings) + 1
 }
 
 /// Rows of the settings screen.
@@ -127,9 +132,47 @@ fn note_progress(session: &mut Session, reader: &Reader) {
 enum Work {
     /// Lay out the book again after the settings changed, and open it on the same place.
     Reopen(paperust_formats::BookSource),
+    /// Find the place in a book being opened, which can mean laying out much of it.
+    Open(Box<Reader>, Opening),
     /// Lay out the whole book and show the "Go to" screen, whose percents need all the pages.
     LayOut(Box<Reader>),
 }
+
+/// Why a book is being opened, which decides what follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Opening {
+    /// Chosen to read; from the home screen, an error returns there.
+    Book { from_home: bool },
+    /// The last book, at start.
+    Start,
+    /// Again, after the settings changed.
+    Settings,
+}
+
+impl Work {
+    /// Title and hint of the screen shown while the work goes on.
+    fn texts(&self) -> (Text, Text) {
+        match self {
+            Work::Reopen(_) | Work::Open(_, Opening::Settings) => (Text::ApplyingSettings, Text::LayingOutAgain),
+            Work::Open(..) => (Text::OpeningBook, Text::FindingThePlace),
+            Work::LayOut(_) => (Text::GoTo, Text::LayingOutToEnd),
+        }
+    }
+
+    /// How far the work got, as parts of a whole.
+    fn progress(&self) -> (u64, u64) {
+        match self {
+            Work::Reopen(_) => (0, 1),
+            Work::Open(reader, _) | Work::LayOut(reader) => reader.layout_progress(),
+        }
+    }
+}
+
+/// Least progress, in thousandths, worth showing on the panel during long work: each refresh
+/// costs time of its own.
+const PROGRESS_STEP: u64 = 50;
+/// Most batches of layout between two refreshes of the progress bar.
+const PROGRESS_BATCHES: usize = 64;
 
 /// The book on the home screen: the last one read.
 struct HomeBook {
@@ -184,6 +227,8 @@ pub struct Shell {
     session: Session,
     /// The platform's clock at the event being handled, in milliseconds.
     now_ms: u64,
+    /// A book is being opened from the home screen: an error about it returns there.
+    home_opening: bool,
     settings: Settings,
     /// The reader font family from the card by name: in the renderer, or `None` if it did not
     /// load, so that it is not read again until the settings screen lists the fonts.
@@ -195,6 +240,12 @@ pub struct Shell {
     footer: String,
     /// Battery charge from the platform: `None` without a gauge, `Some(None)` while unknown.
     battery: Option<Option<u16>>,
+    /// UTC seconds of the platform's clock, `None` without one, and whether external power is
+    /// connected: with both, the clock shows instead of the sleep screen.
+    wall_clock: Option<i64>,
+    external_power: bool,
+    /// The clock is on the screen, showing this minute (UTC seconds / 60); the device stays awake.
+    standby: Option<i64>,
     browser: Browser,
     /// The book of the home screen, read when it is entered.
     home: Option<HomeBook>,
@@ -226,6 +277,7 @@ impl Shell {
             stats: stats::Store::new(&data_root, &sd_root),
             session: Session::default(),
             now_ms: 0,
+            home_opening: false,
             card_font: None,
             fonts_available: Vec::new(),
             folders_available: Vec::new(),
@@ -233,6 +285,9 @@ impl Shell {
             data_root,
             footer: footer.into(),
             battery: None,
+            wall_clock: None,
+            external_power: false,
+            standby: None,
             home: None,
             thumbnail_tried: None,
             screen: (480, 800),
@@ -264,8 +319,14 @@ impl Shell {
         self.screen = (i32::min(width, height), i32::max(width, height));
         if matches!(self.state, State::Home) {
             if let Some(source) = self.last_book.load() {
-                match self.open_reader(&source, renderer) {
-                    Ok(reader) => self.state = State::Reader(Box::new(reader)),
+                match self.begin_reader(&source, renderer) {
+                    Ok(reader) if reader.is_opening() => {
+                        return self.show_work(renderer, Work::Open(Box::new(reader), Opening::Start));
+                    }
+                    Ok(mut reader) => match reader.open_step() {
+                        Ok(_) => self.state = State::Reader(Box::new(reader)),
+                        Err(_) => self.last_book.clear(),
+                    },
                     // A book that no longer opens is forgotten; home shows instead.
                     Err(_) => self.last_book.clear(),
                 }
@@ -395,6 +456,8 @@ impl Shell {
                 rows.push(Row::with_note(label, value));
                 let (label, value) = edited.books_row();
                 rows.push(Row::with_note(t(label), value));
+                let (label, value) = edited.time_zone_row();
+                rows.push(Row::with_note(t(label), value));
                 let saved = crate::wifi::saved_count(&self.data_root);
                 rows.push(Row::with_note(t(Text::WifiNetworks), format!("{saved}")));
                 list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
@@ -496,14 +559,23 @@ impl Shell {
         ReaderFont { id, key: String::new(), family }
     }
 
-    /// Opens a book with the reader font of the settings.
-    fn open_reader(
+    /// Starts opening a book; the rest is [`Reader::open_step`].
+    fn begin_reader(
         &mut self,
         source: &paperust_formats::BookSource,
         renderer: &mut Renderer,
     ) -> Result<Reader, String> {
         let font = self.reader_font(renderer);
-        Reader::open(source, &self.data_root, renderer, &self.settings, &font)
+        Reader::begin(source, &self.data_root, renderer, &self.settings, &font)
+    }
+
+    /// Shows the screen of long work, which [`Shell::settle`] then does.
+    fn show_work(&mut self, renderer: &mut Renderer, work: Work) -> Action {
+        let (title, hint) = work.texts();
+        let language = self.settings.language();
+        draw_working(renderer, title.get(language), hint.get(language), work.progress());
+        self.state = State::Working(work);
+        Action::Refresh(RefreshMode::Fast)
     }
 
     /// Puts the book first in the recent list, with the page it is on.
@@ -531,7 +603,7 @@ impl Shell {
     fn show_error(&mut self, renderer: &mut Renderer, message: &str) -> Action {
         self.end_session(None);
         draw_message(renderer, Text::CannotRead.get(self.settings.language()), message);
-        self.state = State::Message { home: false };
+        self.state = State::Message { home: self.home_opening };
         Action::Refresh(RefreshMode::Half)
     }
 
@@ -555,25 +627,84 @@ impl Shell {
 
     /// Opens a book chosen in the library or at home.
     fn open_book(&mut self, renderer: &mut Renderer, source: paperust_formats::BookSource) -> Action {
-        {
-            match self.open_reader(&source, renderer) {
-                Ok(reader) => {
-                    // Remember the book first, so that even a power loss returns to it.
-                    let _ = self.last_book.save(reader.source());
-                    self.record_recent(&reader);
-                    self.session.begin(reader.source(), self.now_ms);
-                    self.state = State::Reader(Box::new(reader));
-                    self.turns = 0;
-                    self.redraw(renderer, RefreshMode::Half)
-                }
-                Err(message) => {
-                    // A book that does not open is not offered again among the recent ones.
-                    let _ = self.recent.forget(&source);
-                    self.browser.refresh();
-                    self.show_error(renderer, &message)
-                }
+        match self.begin_reader(&source, renderer) {
+            Ok(reader) if reader.is_opening() => {
+                let opening = Opening::Book { from_home: self.home_opening };
+                self.show_work(renderer, Work::Open(Box::new(reader), opening))
             }
+            Ok(reader) => {
+                let opening = Opening::Book { from_home: self.home_opening };
+                self.finish_opening(renderer, Box::new(reader), opening)
+            }
+            Err(message) => self.not_opened(renderer, &source, &message),
         }
+    }
+
+    /// A book that does not open is not offered again among the recent ones.
+    fn not_opened(&mut self, renderer: &mut Renderer, source: &paperust_formats::BookSource, message: &str) -> Action {
+        let _ = self.recent.forget(source);
+        self.browser.refresh();
+        self.show_error(renderer, message)
+    }
+
+    /// Ends the work of opening a book and shows its page.
+    fn finish_opening(&mut self, renderer: &mut Renderer, mut reader: Box<Reader>, opening: Opening) -> Action {
+        let opened = loop {
+            match reader.open_step() {
+                Ok(true) => {}
+                Ok(false) => break Ok(()),
+                Err(message) => break Err(message),
+            }
+        };
+        match opened {
+            Ok(()) => self.opened(renderer, reader, opening),
+            Err(message) => self.failed_opening(renderer, &reader, opening, &message),
+        }
+    }
+
+    /// A book that did not open.
+    fn failed_opening(&mut self, renderer: &mut Renderer, reader: &Reader, opening: Opening, message: &str) -> Action {
+        match opening {
+            Opening::Book { from_home } => {
+                let source = reader.source().clone();
+                self.home_opening = from_home;
+                let action = self.not_opened(renderer, &source, message);
+                self.home_opening = false;
+                action
+            }
+            // A book that no longer opens is forgotten; home shows instead.
+            Opening::Start => {
+                self.last_book.clear();
+                self.load_home();
+                self.state = State::Home;
+                self.redraw(renderer, RefreshMode::Full)
+            }
+            Opening::Settings => self.show_error(renderer, message),
+        }
+    }
+
+    /// Shows the page of a book that opened.
+    fn opened(&mut self, renderer: &mut Renderer, reader: Box<Reader>, opening: Opening) -> Action {
+        let mut mode = RefreshMode::Half;
+        match opening {
+            Opening::Book { .. } => {
+                // Remember the book first, so that even a power loss returns to it.
+                let _ = self.last_book.save(reader.source());
+                self.record_recent(&reader);
+                self.session.begin(reader.source(), self.now_ms);
+                self.turns = 0;
+            }
+            Opening::Start => {
+                if !self.session.is_active() {
+                    self.session.begin(reader.source(), self.now_ms);
+                }
+                // As every start: a clean panel.
+                mode = RefreshMode::Full;
+            }
+            Opening::Settings => reader.save_position(),
+        }
+        self.state = State::Reader(reader);
+        self.redraw(renderer, mode)
     }
 
     /// Turns the page, or with `chapter` jumps to the neighbouring chapter.
@@ -606,6 +737,14 @@ impl Shell {
     /// start, which times the reading.
     pub fn handle(&mut self, renderer: &mut Renderer, event: InputEvent, now_ms: u64) -> Action {
         self.now_ms = now_ms;
+        if self.standby.is_some() {
+            // Only holding Power wakes, as from sleep.
+            if event != InputEvent::LongPress(Button::Power) {
+                return Action::None;
+            }
+            self.standby = None;
+            return self.start(renderer, now_ms);
+        }
         if event == InputEvent::LongPress(Button::Power) {
             // An application saves first; when it cannot, it asks what to do and the device
             // stays awake (`requestSleep` in C++).
@@ -885,6 +1024,13 @@ impl Shell {
             _ => self.home.as_ref().map(|book| book.source.clone()),
         };
         self.state = state;
+        if self.external_power
+            && let Some(utc) = self.wall_clock.filter(|utc| *utc >= paperust_platform::rtc::EARLIEST_VALID_UTC)
+        {
+            self.standby = Some(utc.div_euclid(60));
+            self.draw_clock(renderer, utc);
+            return Action::Refresh(RefreshMode::Full);
+        }
         if !(self.settings.sleep_cover() && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book))) {
             let language = self.settings.language();
             draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
@@ -1129,10 +1275,9 @@ impl Shell {
         match hit {
             paperust_ui::HomeHit::Read => {
                 let Some(source) = self.home.as_ref().map(|book| book.source.clone()) else { return Action::None };
+                self.home_opening = true;
                 let action = self.open_book(renderer, source);
-                if let State::Message { home } = &mut self.state {
-                    *home = true;
-                }
+                self.home_opening = false;
                 action
             }
             paperust_ui::HomeHit::Browse => self.open_library(renderer),
@@ -1177,6 +1322,8 @@ impl Shell {
                 edited.cycle_font(&self.fonts_available);
             } else if selected == settings_books_row(edited) {
                 edited.cycle_books_folder(&self.folders_available);
+            } else if selected == settings_time_zone_row(edited) {
+                edited.cycle_time_zone();
             } else if selected == settings_wifi_row(edited) {
                 return self.open_networks(renderer);
             } else {
@@ -1254,10 +1401,7 @@ impl Shell {
         }
         if selected == MENU_GO_TO {
             if !reader.is_complete() {
-                let language = self.settings.language();
-                draw_message(renderer, Text::GoTo.get(language), Text::LayingOutToEnd.get(language));
-                self.state = State::Working(Work::LayOut(reader));
-                return Action::Refresh(RefreshMode::Fast);
+                return self.show_work(renderer, Work::LayOut(reader));
             }
             return self.open_go_to(renderer, reader);
         }
@@ -1340,32 +1484,58 @@ impl Shell {
         // A failed write keeps the settings for this session only.
         let _ = self.settings.save(&self.data_root);
         // Finding the place again can take a minute deep in a large book: say so first.
-        let language = self.settings.language();
-        draw_message(renderer, Text::ApplyingSettings.get(language), Text::LayingOutAgain.get(language));
-        self.state = State::Working(Work::Reopen(source));
-        Action::Refresh(RefreshMode::Fast)
+        self.show_work(renderer, Work::Reopen(source))
     }
 
-    /// Finishes work that the screen drawn by the last action announced. The platform calls
-    /// this after showing every action; it returns [`Action::None`] when nothing was pending.
+    /// Goes on with work that the screen drawn by the last action announced. The platform
+    /// calls this after showing every action, and again after showing what it returns, until
+    /// it returns [`Action::None`]: long work comes back now and then with the progress bar.
     pub fn settle(&mut self, renderer: &mut Renderer) -> Action {
         if !matches!(self.state, State::Working(_)) {
             return Action::None;
         }
-        let State::Working(work) = std::mem::replace(&mut self.state, State::Browser) else {
+        let State::Working(mut work) = std::mem::replace(&mut self.state, State::Browser) else {
             return Action::None;
         };
-        let source = match work {
-            Work::Reopen(source) => source,
-            Work::LayOut(reader) => return self.open_go_to(renderer, reader),
-        };
-        match self.open_reader(&source, renderer) {
-            Ok(reader) => {
-                reader.save_position();
-                self.state = State::Reader(Box::new(reader));
-                self.redraw(renderer, RefreshMode::Half)
+        if let Work::Reopen(source) = &work {
+            let source = source.clone();
+            work = match self.begin_reader(&source, renderer) {
+                Ok(reader) => Work::Open(Box::new(reader), Opening::Settings),
+                Err(message) => return self.show_error(renderer, &message),
+            };
+        }
+        let thousandths =
+            |(done, total): (u64, u64)| done.min(total).saturating_mul(1000).checked_div(total).unwrap_or(0);
+        let shown = thousandths(work.progress());
+        for _ in 0..PROGRESS_BATCHES {
+            let step = match &mut work {
+                Work::Open(reader, _) => reader.open_step(),
+                Work::LayOut(reader) => reader.lay_out_step(),
+                Work::Reopen(_) => Ok(false),
+            };
+            match step {
+                Ok(true) if thousandths(work.progress()) >= shown + PROGRESS_STEP => {
+                    return self.show_work(renderer, work);
+                }
+                Ok(true) => {}
+                Ok(false) => return self.finish_work(renderer, work),
+                Err(message) => {
+                    return match work {
+                        Work::Open(reader, opening) => self.failed_opening(renderer, &reader, opening, &message),
+                        _ => self.show_error(renderer, &message),
+                    };
+                }
             }
-            Err(message) => self.show_error(renderer, &message),
+        }
+        self.show_work(renderer, work)
+    }
+
+    /// Ends long work: the book on its place, or the "Go to" screen.
+    fn finish_work(&mut self, renderer: &mut Renderer, work: Work) -> Action {
+        match work {
+            Work::Open(reader, opening) => self.finish_opening(renderer, reader, opening),
+            Work::LayOut(reader) => self.open_go_to(renderer, reader),
+            Work::Reopen(_) => self.go_home(renderer),
         }
     }
 
@@ -1441,6 +1611,66 @@ impl Shell {
             | State::GoTo(reader, _) => reader.is_complete(),
             _ => false,
         }
+    }
+
+    /// The time and the power supply, from the platform: UTC seconds (`None` without a set
+    /// clock) and whether external power is connected. With both, sleep shows a clock instead of
+    /// the sleep screen and the device stays awake: see [`Shell::tick`].
+    pub fn set_clock(&mut self, utc_seconds: Option<i64>, external_power: bool) {
+        self.wall_clock = utc_seconds;
+        self.external_power = external_power;
+    }
+
+    /// The clock is on the screen instead of sleep: the platform calls [`Shell::tick`] every
+    /// second or so, and passes input to [`Shell::handle`], which wakes on holding Power.
+    pub fn shows_clock(&self) -> bool {
+        self.standby.is_some()
+    }
+
+    /// Keeps the clock current after [`Shell::set_clock`]: a new minute redraws it; without
+    /// external power the device goes to sleep as usual.
+    pub fn tick(&mut self, renderer: &mut Renderer) -> Action {
+        let Some(shown) = self.standby else { return Action::None };
+        if !self.external_power {
+            self.standby = None;
+            return self.fall_asleep(renderer);
+        }
+        match self.wall_clock {
+            Some(utc) if utc.div_euclid(60) != shown => {
+                self.standby = Some(utc.div_euclid(60));
+                self.draw_clock(renderer, utc);
+                Action::Refresh(RefreshMode::Fast)
+            }
+            _ => Action::None,
+        }
+    }
+
+    /// The clock of the C++ clock app in its standby form, in the time zone of the settings.
+    fn draw_clock(&self, renderer: &mut Renderer, utc: i64) {
+        let language = self.settings.language();
+        let t = |text: Text| text.get(language).as_bytes();
+        let view = paperust_ui::ClockView {
+            utc_seconds: utc,
+            utc_offset: self.settings.utc_offset(),
+            use_24h: self.settings.use_24h(),
+            date_format: self.settings.date_format(),
+            battery_percent: self.battery.flatten().map_or(-1, i32::from),
+            external_power: self.external_power,
+            weekdays: [
+                Text::Sunday,
+                Text::Monday,
+                Text::Tuesday,
+                Text::Wednesday,
+                Text::Thursday,
+                Text::Friday,
+                Text::Saturday,
+            ]
+            .map(t),
+            not_set: t(Text::TimeNotSet),
+            hint: t(Text::HoldPowerToWake),
+        };
+        renderer.set_orientation(Orientation::Portrait);
+        paperust_ui::draw_clock(renderer, &paperust_ui::Theme::light(), &view);
     }
 
     /// The battery charge the status bar of a book shows from its next drawing; `None` while
@@ -1521,6 +1751,7 @@ mod tests {
     /// tests begin.
     fn start(shell: &mut Shell, renderer: &mut Renderer) -> Action {
         let shown = shell.start(renderer, clock());
+        let shown = settle(shell, renderer, shown);
         if matches!(shell.state, State::Home) {
             shell.open_library(renderer);
         }
@@ -1532,13 +1763,24 @@ mod tests {
         let pressed = shell.handle(renderer, InputEvent::Press(button), clock());
         let released = shell.handle(renderer, InputEvent::Release { button, long: false }, clock());
         let shown = if pressed == Action::None { released } else { pressed };
-        // As the platform does: work announced by the screen is finished after showing it.
-        match shell.settle(renderer) {
-            Action::None => shown,
-            settled => {
-                assert_eq!(shown, Action::Refresh(RefreshMode::Fast), "a message is shown before long work");
-                settled
+        settle(shell, renderer, shown)
+    }
+
+    /// As the platform does: work announced by the screen is done after showing it, with the
+    /// progress shown on the way. Returns the last action.
+    fn settle(shell: &mut Shell, renderer: &mut Renderer, shown: Action) -> Action {
+        let mut last = shown;
+        let mut steps = 0;
+        loop {
+            match shell.settle(renderer) {
+                Action::None => return last,
+                settled => {
+                    assert_eq!(last, Action::Refresh(RefreshMode::Fast), "a message is shown before long work");
+                    last = settled;
+                }
             }
+            steps += 1;
+            assert!(steps < 10_000);
         }
     }
 
@@ -1546,10 +1788,7 @@ mod tests {
     fn tap(shell: &mut Shell, renderer: &mut Renderer, x: i32, y: i32) -> Action {
         let (x, y) = renderer.to_panel(x, y).unwrap();
         let shown = shell.handle(renderer, InputEvent::Tap { x: x as i16, y: y as i16 }, clock());
-        match shell.settle(renderer) {
-            Action::None => shown,
-            settled => settled,
-        }
+        settle(shell, renderer, shown)
     }
 
     /// A swipe between two points of the screen.
@@ -2279,6 +2518,77 @@ mod tests {
     }
 
     #[test]
+    fn a_book_moved_from_the_cpp_firmware_opens_where_it_was_read_to() {
+        let root = card("moved");
+        let data_root = root.join(crate::DATA_DIR);
+        let source = paperust_formats::BookSource::file(root.join("book.txt"));
+        assert!(crate::library::write_start_percent(&data_root, &source, 50).unwrap());
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        let (page, total) = shell.reading_position().unwrap();
+        assert!(shell.book_is_complete());
+        assert_eq!(page, ((total - 1) * 50 + 50) / 100, "page {page} of {total}");
+
+        // The place read to from then on is kept, not the percent.
+        press(&mut shell, &mut renderer, DOWN);
+        assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(Button::Power), clock()), Action::Sleep);
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        assert_eq!(shell.reading_position().unwrap().0, page + 1);
+        assert!(!crate::library::write_start_percent(&data_root, &source, 10).unwrap(), "a saved place is kept");
+    }
+
+    #[test]
+    fn long_work_shows_how_far_it_got() {
+        let root = card("progress");
+        let data_root = root.join(crate::DATA_DIR);
+        let source = paperust_formats::BookSource::file(root.join("book.txt"));
+        crate::library::write_start_percent(&data_root, &source, 90).unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        // The book is laid out to its end with the bar on the screen, which fills up.
+        shell.handle(&mut renderer, InputEvent::Press(POWER), clock());
+        let shown = shell.handle(&mut renderer, InputEvent::Release { button: POWER, long: false }, clock());
+        assert_eq!(shown, Action::Refresh(RefreshMode::Fast));
+        // Black pixels across the middle of the bar, which `draw_working` puts below the hint.
+        let filled = |renderer: &Renderer| {
+            let y = renderer.screen_height() / 2 + renderer.line_height(paperust_fonts::builtin::UI) + 24 + 10;
+            (0..renderer.screen_width())
+                .filter(|x| renderer.pixel(*x, y) == Some(paperust_platform::Color::Black))
+                .count()
+        };
+        let mut bars = vec![filled(&renderer)];
+        loop {
+            match shell.settle(&mut renderer) {
+                Action::Refresh(RefreshMode::Fast) => bars.push(filled(&renderer)),
+                Action::Refresh(RefreshMode::Half) => break,
+                other => panic!("{other:?}"),
+            }
+            assert!(bars.len() < 1000);
+        }
+        assert!(bars.len() >= 3, "{bars:?}");
+        assert!(bars.windows(2).all(|pair| pair[0] < pair[1]), "{bars:?}");
+        assert!(shell.book_is_complete());
+    }
+
+    #[test]
+    fn an_error_found_during_long_work_is_shown() {
+        let root = card("work-error");
+        let source = paperust_formats::BookSource::file(root.join("empty.txt"));
+        crate::library::write_start_percent(&root.join(crate::DATA_DIR), &source, 50).unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        let shown = shell.open_book(&mut renderer, source);
+        settle(&mut shell, &mut renderer, shown);
+        assert!(matches!(shell.state, State::Message { home: false }));
+        assert!(shell.last_book.load().is_none(), "an empty book is not the last one");
+    }
+
+    #[test]
     fn remembers_the_book_and_the_page_across_restarts() {
         let root = card("resume");
         let mut renderer = renderer();
@@ -2971,6 +3281,98 @@ mod tests {
         start(&mut reference, &mut renderer);
         assert!(renderer.framebuffer() == &restored, "a restart shows the same page");
         assert!(restored != page_thirty || shell.book_is_complete());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn asleep_on_external_power_the_clock_shows() {
+        let root = card("clock");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(shell.reading_position().is_some());
+
+        // A clock that was never set, or a battery alone: the usual sleep.
+        shell.set_clock(Some(946_684_799), true);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        start(&mut shell, &mut renderer);
+        shell.set_clock(Some(1_772_892_309), false);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        start(&mut shell, &mut renderer);
+
+        // 2026-03-07 14:05:09 UTC: the session ends as with sleep, and the clock shows.
+        shell.set_clock(Some(1_772_892_309), true);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
+        assert!(shell.shows_clock());
+        assert!(!shell.session.is_active());
+        let mut expected = super::tests::renderer();
+        let view = paperust_ui::ClockView {
+            utc_seconds: 1_772_892_309,
+            utc_offset: 0,
+            use_24h: true,
+            date_format: 0,
+            battery_percent: -1,
+            external_power: true,
+            weekdays: [b"SUN", b"MON", b"TUE", b"WED", b"THU", b"FRI", b"SAT"],
+            not_set: b"Time not synced",
+            hint: b"Hold Power to wake",
+        };
+        paperust_ui::draw_clock(&mut expected, &paperust_ui::Theme::light(), &view);
+        assert!(renderer.framebuffer() == expected.framebuffer());
+
+        // The same minute draws nothing, the next one redraws; buttons other than holding
+        // Power do nothing.
+        shell.set_clock(Some(1_772_892_359), true);
+        assert_eq!(shell.tick(&mut renderer), Action::None);
+        shell.set_clock(Some(1_772_892_360), true);
+        assert_eq!(shell.tick(&mut renderer), Action::Refresh(RefreshMode::Fast));
+        assert!(renderer.framebuffer() != expected.framebuffer());
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::None);
+        assert_eq!(shell.handle(&mut renderer, InputEvent::Tap { x: 10, y: 10 }, clock()), Action::None);
+        assert!(shell.shows_clock());
+
+        // Holding Power wakes on the book, with a new session.
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
+        assert!(!shell.shows_clock());
+        assert!(shell.session.is_active());
+        assert!(shell.reading_position().is_some());
+
+        // Unplugged while the clock shows: the usual sleep.
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
+        shell.set_clock(Some(1_772_892_400), false);
+        assert_eq!(shell.tick(&mut renderer), Action::Sleep);
+        assert!(!shell.shows_clock());
+        assert_eq!(shell.tick(&mut renderer), Action::None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_time_zone_is_a_setting() {
+        let root = card("time-zone");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        // In the settings of the open book.
+        press(&mut shell, &mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(MENU_SETTINGS) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        let row = settings_time_zone_row(&shell.settings);
+        while shell.menu_selection() != Some(row) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        for _ in 0..3 {
+            press(&mut shell, &mut renderer, POWER);
+        }
+        while shell.menu_selection() != Some(SETTINGS_BACK) {
+            press(&mut shell, &mut renderer, UP);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.settings.utc_offset(), 3);
+        assert_eq!(Settings::load(&shell.data_root).utc_offset(), 3);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

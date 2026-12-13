@@ -8,6 +8,7 @@ mod browser;
 mod fonts;
 mod library;
 mod list;
+pub mod migrate;
 mod networks;
 mod reader;
 mod screens;

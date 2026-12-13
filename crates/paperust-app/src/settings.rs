@@ -17,7 +17,7 @@ struct Choice {
     default: usize,
 }
 
-const CHOICES: [Choice; 10] = [
+const CHOICES: [Choice; 12] = [
     Choice {
         key: "font_size",
         label: Text::FontSize,
@@ -96,6 +96,24 @@ const CHOICES: [Choice; 10] = [
         values: &[("Cover", Text::SleepCover), ("Text", Text::SleepMessage)],
         default: 0,
     },
+    // The clock shown asleep on external power, as `use24h` and `dateFmt` of the C++ clock.
+    Choice {
+        key: "clock",
+        label: Text::ClockFormat,
+        values: &[("24h", Text::Hours24), ("12h", Text::Hours12)],
+        default: 0,
+    },
+    Choice {
+        key: "date_format",
+        label: Text::DateFormat,
+        values: &[
+            ("YYYY/MM/DD", Text::DateYmd),
+            ("DD/MM/YYYY", Text::DateDmy),
+            ("MM/DD/YYYY", Text::DateMdy),
+            ("DD.MM.YYYY", Text::DateDmyDots),
+        ],
+        default: 0,
+    },
 ];
 
 const FONT_SIZE: usize = 0;
@@ -108,6 +126,8 @@ const TEXT_SMOOTHING: usize = 6;
 const ORIENTATION: usize = 7;
 const LANGUAGE: usize = 8;
 const SLEEP_SCREEN: usize = 9;
+const CLOCK: usize = 10;
+const DATE_FORMAT: usize = 11;
 
 /// Keys of the reader font family of each font size, as the `[fonts]` section of a C++ theme.
 const FAMILY_KEYS: [&str; 4] = ["reader_font_xsmall", "reader_font_small", "reader_font_medium", "reader_font_large"];
@@ -120,7 +140,14 @@ pub struct Settings {
     families: [String; 4],
     /// Folder of the books, relative to the card; empty for the whole card.
     books_folder: String,
+    /// Hours east of UTC of the clock, from [`MIN_UTC_OFFSET`] to [`MAX_UTC_OFFSET`].
+    utc_offset: i8,
 }
+
+/// Key of the time zone of the clock, `utcOffset` of the C++ clock.
+const UTC_OFFSET_KEY: &str = "utc_offset";
+pub const MIN_UTC_OFFSET: i8 = -12;
+pub const MAX_UTC_OFFSET: i8 = 14;
 
 /// Key of the books folder in the file; `/` stands for the whole card.
 const BOOKS_FOLDER_KEY: &str = "books_folder";
@@ -137,12 +164,22 @@ pub fn valid_books_folder(folder: &str) -> bool {
         })
 }
 
+/// `UTC+3`, `UTC-5`, `UTC`.
+pub fn utc_offset_text(hours: i8) -> String {
+    match hours {
+        0 => "UTC".to_string(),
+        hours if hours > 0 => format!("UTC+{hours}"),
+        hours => format!("UTC{hours}"),
+    }
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             chosen: CHOICES.each_ref().map(|choice| choice.default),
             families: Default::default(),
             books_folder: DEFAULT_BOOKS_FOLDER.to_string(),
+            utc_offset: 0,
         }
     }
 }
@@ -154,8 +191,12 @@ impl Settings {
 
     /// Reads the settings; anything missing or unknown keeps its default.
     pub fn load(data_root: &Path) -> Self {
+        Self::parse(&std::fs::read_to_string(Self::path(data_root)).unwrap_or_default())
+    }
+
+    /// The settings of the text of `settings.txt`.
+    pub fn parse(text: &str) -> Self {
         let mut settings = Self::default();
-        let text = std::fs::read_to_string(Self::path(data_root)).unwrap_or_default();
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
             if key.trim() == BOOKS_FOLDER_KEY {
@@ -164,6 +205,16 @@ impl Settings {
                     // `a//b` and `a/./b` are kept as `a/b`.
                     let parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty() && *part != ".").collect();
                     settings.books_folder = parts.join("/");
+                }
+                continue;
+            }
+            if key.trim() == UTC_OFFSET_KEY {
+                // Clamped, as the C++ clock reads it: an `int` without a plus sign.
+                let value = value.trim();
+                if let Ok(hours) = value.parse::<i32>()
+                    && !value.starts_with('+')
+                {
+                    settings.utc_offset = hours.clamp(MIN_UTC_OFFSET.into(), MAX_UTC_OFFSET.into()) as i8;
                 }
                 continue;
             }
@@ -186,18 +237,25 @@ impl Settings {
         settings
     }
 
-    pub fn save(&self, data_root: &Path) -> std::io::Result<()> {
+    /// The text of `settings.txt`.
+    pub fn text(&self) -> String {
         let mut content: String = CHOICES
             .iter()
             .zip(self.chosen)
             .map(|(choice, value)| format!("{}={}\n", choice.key, choice.values[value].0))
             .collect();
         content.push_str(&format!("{BOOKS_FOLDER_KEY}=/{}\n", self.books_folder));
+        content.push_str(&format!("{UTC_OFFSET_KEY}={}\n", self.utc_offset));
         for (key, name) in FAMILY_KEYS.iter().zip(&self.families) {
             if !name.is_empty() {
                 content.push_str(&format!("{key}={name}\n"));
             }
         }
+        content
+    }
+
+    pub fn save(&self, data_root: &Path) -> std::io::Result<()> {
+        let content = self.text();
         std::fs::create_dir_all(data_root)?;
         let path = Self::path(data_root);
         let temporary = path.with_extension("tmp");
@@ -262,6 +320,31 @@ impl Settings {
         (Text::BooksFolder, format!("/{}", self.books_folder))
     }
 
+    /// The time zone row of the settings screen.
+    pub fn time_zone_row(&self) -> (Text, String) {
+        (Text::TimeZone, utc_offset_text(self.utc_offset))
+    }
+
+    /// Moves the time zone an hour east, from the last one back to the first.
+    pub fn cycle_time_zone(&mut self) {
+        self.utc_offset = if self.utc_offset >= MAX_UTC_OFFSET { MIN_UTC_OFFSET } else { self.utc_offset + 1 };
+    }
+
+    /// Hours east of UTC of the clock.
+    pub fn utc_offset(&self) -> i8 {
+        self.utc_offset
+    }
+
+    /// The clock shows 24 hours rather than AM and PM.
+    pub fn use_24h(&self) -> bool {
+        self.chosen[CLOCK] == 0
+    }
+
+    /// `dateFmt` of the C++ clock: 0 `YYYY/MM/DD`, 1 `DD/MM/YYYY`, 2 `MM/DD/YYYY`, 3 `DD.MM.YYYY`.
+    pub fn date_format(&self) -> u8 {
+        self.chosen[DATE_FORMAT] as u8
+    }
+
     /// Switches the books folder to the next of `available` (folders at the top of the card),
     /// after them to the whole card.
     pub fn cycle_books_folder(&mut self, available: &[String]) {
@@ -321,7 +404,7 @@ impl Settings {
         landscape(self) != landscape(other)
             || self.font_family() != other.font_family()
             || (0..CHOICES.len()).any(|index| {
-                ![TEXT_SMOOTHING, ORIENTATION, LANGUAGE, SLEEP_SCREEN].contains(&index)
+                ![TEXT_SMOOTHING, ORIENTATION, LANGUAGE, SLEEP_SCREEN, CLOCK, DATE_FORMAT].contains(&index)
                     && self.chosen[index] != other.chosen[index]
             })
     }
@@ -538,5 +621,34 @@ mod tests {
         assert_eq!(loaded.font_id(), builtin::READER_MEDIUM);
         assert_eq!(loaded.alignment(), BlockStyle::Justified);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_clock_settings_read_as_the_cpp_clock_does() {
+        let settings = Settings::default();
+        assert_eq!((settings.utc_offset(), settings.use_24h(), settings.date_format()), (0, true, 0));
+        assert_eq!(settings.time_zone_row().1, "UTC");
+        let settings = Settings::parse("utc_offset=3\nclock=12h\ndate_format=DD.MM.YYYY\n");
+        assert_eq!((settings.utc_offset(), settings.use_24h(), settings.date_format()), (3, false, 3));
+        assert_eq!(Settings::parse(&settings.text()), settings);
+        // Out of range clamps, as `decodeSettings`; anything else keeps the default.
+        assert_eq!(Settings::parse("utc_offset=-30").utc_offset(), MIN_UTC_OFFSET);
+        assert_eq!(Settings::parse("utc_offset=99999999999999999999").utc_offset(), 0);
+        assert_eq!(Settings::parse("utc_offset=15").utc_offset(), MAX_UTC_OFFSET);
+        assert_eq!(Settings::parse("utc_offset=+5").utc_offset(), 0);
+        assert_eq!(Settings::parse("utc_offset=3000000000").utc_offset(), 0);
+        assert_eq!(Settings::parse("utc_offset=3h").utc_offset(), 0);
+
+        let mut settings = Settings::parse("utc_offset=13");
+        settings.cycle_time_zone();
+        assert_eq!(settings.time_zone_row().1, "UTC+14");
+        settings.cycle_time_zone();
+        assert_eq!(settings.time_zone_row().1, "UTC-12");
+        // The clock does not change the pages.
+        let mut changed = settings.clone();
+        changed.cycle(CLOCK);
+        changed.cycle(DATE_FORMAT);
+        changed.cycle_time_zone();
+        assert!(!changed.changes_layout(&settings));
     }
 }
