@@ -1,0 +1,15 @@
+[package]
+name = "paperust-ui"
+description = "UI elements and themes of the reader, ported from Elements.cpp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+paperust-fonts.workspace = true
+paperust-gfx.workspace = true
+paperust-platform.workspace = true
+
+[lints]
+workspace = true
