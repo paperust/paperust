@@ -364,6 +364,55 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
+/// Longest `apps/clock.txt` read; `loadSettings` of the C++ clock reads 320 bytes.
+const MAX_CLOCK_SETTINGS: u64 = 4096;
+
+/// The lines of `settings.txt` for the clock settings of the C++ clock app (`decodeSettings`):
+/// the time zone clamped to -12..14, the 24-hour clock and the date format; anything else is
+/// skipped.
+pub fn clock_settings_text(text: &[u8]) -> String {
+    let mut out = String::new();
+    for line in text.split(|byte| *byte == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Some(separator) = line.iter().position(|byte| *byte == b'=') else { continue };
+        let (key, value) = (&line[..separator], &line[separator + 1..]);
+        // `std::from_chars` into an `int`: the whole value, an optional minus, no plus.
+        let Some(number) = std::str::from_utf8(value)
+            .ok()
+            .filter(|value| !value.starts_with('+'))
+            .and_then(|value| value.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        match (key, number) {
+            (b"utcOffset", hours) => out.push_str(&format!("utc_offset={}\n", hours.clamp(-12, 14))),
+            (b"use24h", 0) => out.push_str("clock=12h\n"),
+            (b"use24h", 1) => out.push_str("clock=24h\n"),
+            (b"dateFmt", 0..=3) => {
+                let format = ["YYYY/MM/DD", "DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY"][number as usize];
+                out.push_str(&format!("date_format={format}\n"));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// `apps/clock.txt` of the C++ clock, or its backup, as `settings.txt` lines; empty without one.
+fn read_clock_settings(cpp: &Path) -> String {
+    use std::io::Read as _;
+    let path = cpp.join("apps/clock.txt");
+    for path in [path.clone(), with_suffix(&path, ".bak")] {
+        let mut text = Vec::new();
+        if let Ok(file) = std::fs::File::open(&path)
+            && file.take(MAX_CLOCK_SETTINGS).read_to_end(&mut text).is_ok()
+        {
+            return clock_settings_text(&text);
+        }
+    }
+    String::new()
+}
+
 /// Moves everything it knows; `dry_run` only tells what would be moved.
 pub fn migrate(sd_root: &Path, dry_run: bool) -> Vec<Step> {
     let cpp = sd_root.join(CPP_DIR);
@@ -374,7 +423,7 @@ pub fn migrate(sd_root: &Path, dry_run: bool) -> Vec<Step> {
     let source = cpp.join("settings.bin");
     let target = data_root.join("settings.txt");
     steps.push(step(sd_root, source.clone(), None, target, None, dry_run, |data| {
-        let text = settings_text(&parse_settings(data)?);
+        let text = settings_text(&parse_settings(data)?) + &read_clock_settings(&cpp);
         let root = data_root.clone();
         Some((1, Box::new(move || crate::settings::Settings::parse(&text).save(&root).is_ok())))
     }));
@@ -496,6 +545,14 @@ mod tests {
     }
 
     #[test]
+    fn clock_settings_read_as_decode_settings() {
+        let text = clock_settings_text(b"utcOffset=-20\r\nuse24h=1\ndateFmt=2\nface=9\n");
+        assert_eq!(text, "utc_offset=-12\nclock=24h\ndate_format=MM/DD/YYYY\n");
+        let skipped = b"utcOffset=+3\nutcOffset= 3\nutcOffset=3000000000\nuse24h=2\ndateFmt=4\nnonsense\n=\n\xff=1";
+        assert_eq!(clock_settings_text(skipped), "");
+        assert_eq!(clock_settings_text(b"utcOffset=99"), "utc_offset=14\n");
+    }
+    #[test]
     fn the_files_of_the_cpp_firmware_move_over() {
         let root = card("full");
         let data_root = root.join(crate::DATA_DIR);
@@ -528,7 +585,7 @@ mod tests {
         let settings = crate::settings::Settings::load(&data_root);
         let expected = "font_size=Large\nalignment=Left\nline_spacing=Wide\nindent=Large\nhyphenation=Off\n\
                         margins=Normal\ntext_smoothing=On\norientation=Landscape CCW\nlanguage=English\n\
-                        sleep_screen=Cover\nbooks_folder=/books\n";
+                        sleep_screen=Cover\nclock=12h\ndate_format=DD.MM.YYYY\nbooks_folder=/books\nutc_offset=3\n";
         assert_eq!(settings, crate::settings::Settings::parse(expected));
         assert_eq!(std::fs::read_to_string(data_root.join("settings.txt")).unwrap(), expected);
 

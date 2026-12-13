@@ -1,6 +1,7 @@
 //! Paperust firmware. Phase 1 bring-up for Xteink X4 Pro: power latch, SD card, panel, buttons.
 
 mod battery;
+mod clock;
 mod heap;
 mod power;
 mod probe_io;
@@ -191,6 +192,8 @@ fn main() -> Result<(), sys::EspError> {
     let i2c = Arc::new(Mutex::new(I2cDriver::new(peripherals.i2c0, pins.gpio39, pins.gpio38, &i2c_config)?));
     let mut touch = touch::start(i2c.clone());
     let has_touch = touch.is_some();
+    let mut wall_clock = clock::WallClock::new(i2c.clone());
+    let mut external_power = clock::ExternalPower::new(PinDriver::input(pins.gpio21, Pull::Floating)?);
     let mut gauge = battery::gauge(i2c);
     // The gauge has its own thread: setting it up again can wait about a second, which must
     // not hold up the buttons. The bus is locked per transfer, never across a wait.
@@ -381,6 +384,12 @@ fn main() -> Result<(), sys::EspError> {
         let mut handled = false;
         // Shown from the next drawing of a page.
         app.set_battery(battery::last().percentage);
+        // Asleep on external power, the clock shows and keeps the time.
+        app.set_clock(wall_clock.now(), external_power.connected());
+        if app.shows_clock() {
+            let action = app.tick(&mut renderer);
+            apply(action, &mut app, &mut renderer);
+        }
         while let Ok(event) = events.try_recv() {
             log::info!("{event:?}");
             TOUCH_IGNORED.store(true, Ordering::Relaxed);

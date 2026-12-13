@@ -79,9 +79,14 @@ fn settings_books_row(settings: &Settings) -> usize {
     settings_font_row(settings) + 1
 }
 
+/// Row of the time zone of the clock, after the books folder.
+fn settings_time_zone_row(settings: &Settings) -> usize {
+    settings_books_row(settings) + 1
+}
+
 /// Row of the saved Wi-Fi networks, the last one of the settings screen.
 fn settings_wifi_row(settings: &Settings) -> usize {
-    settings_books_row(settings) + 1
+    settings_time_zone_row(settings) + 1
 }
 
 /// Rows of the settings screen.
@@ -235,6 +240,12 @@ pub struct Shell {
     footer: String,
     /// Battery charge from the platform: `None` without a gauge, `Some(None)` while unknown.
     battery: Option<Option<u16>>,
+    /// UTC seconds of the platform's clock, `None` without one, and whether external power is
+    /// connected: with both, the clock shows instead of the sleep screen.
+    wall_clock: Option<i64>,
+    external_power: bool,
+    /// The clock is on the screen, showing this minute (UTC seconds / 60); the device stays awake.
+    standby: Option<i64>,
     browser: Browser,
     /// The book of the home screen, read when it is entered.
     home: Option<HomeBook>,
@@ -274,6 +285,9 @@ impl Shell {
             data_root,
             footer: footer.into(),
             battery: None,
+            wall_clock: None,
+            external_power: false,
+            standby: None,
             home: None,
             thumbnail_tried: None,
             screen: (480, 800),
@@ -441,6 +455,8 @@ impl Shell {
                 let (label, value) = edited.font_row(language);
                 rows.push(Row::with_note(label, value));
                 let (label, value) = edited.books_row();
+                rows.push(Row::with_note(t(label), value));
+                let (label, value) = edited.time_zone_row();
                 rows.push(Row::with_note(t(label), value));
                 let saved = crate::wifi::saved_count(&self.data_root);
                 rows.push(Row::with_note(t(Text::WifiNetworks), format!("{saved}")));
@@ -721,6 +737,14 @@ impl Shell {
     /// start, which times the reading.
     pub fn handle(&mut self, renderer: &mut Renderer, event: InputEvent, now_ms: u64) -> Action {
         self.now_ms = now_ms;
+        if self.standby.is_some() {
+            // Only holding Power wakes, as from sleep.
+            if event != InputEvent::LongPress(Button::Power) {
+                return Action::None;
+            }
+            self.standby = None;
+            return self.start(renderer, now_ms);
+        }
         if event == InputEvent::LongPress(Button::Power) {
             // An application saves first; when it cannot, it asks what to do and the device
             // stays awake (`requestSleep` in C++).
@@ -1000,6 +1024,13 @@ impl Shell {
             _ => self.home.as_ref().map(|book| book.source.clone()),
         };
         self.state = state;
+        if self.external_power
+            && let Some(utc) = self.wall_clock.filter(|utc| *utc >= paperust_platform::rtc::EARLIEST_VALID_UTC)
+        {
+            self.standby = Some(utc.div_euclid(60));
+            self.draw_clock(renderer, utc);
+            return Action::Refresh(RefreshMode::Full);
+        }
         if !(self.settings.sleep_cover() && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book))) {
             let language = self.settings.language();
             draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
@@ -1291,6 +1322,8 @@ impl Shell {
                 edited.cycle_font(&self.fonts_available);
             } else if selected == settings_books_row(edited) {
                 edited.cycle_books_folder(&self.folders_available);
+            } else if selected == settings_time_zone_row(edited) {
+                edited.cycle_time_zone();
             } else if selected == settings_wifi_row(edited) {
                 return self.open_networks(renderer);
             } else {
@@ -1578,6 +1611,66 @@ impl Shell {
             | State::GoTo(reader, _) => reader.is_complete(),
             _ => false,
         }
+    }
+
+    /// The time and the power supply, from the platform: UTC seconds (`None` without a set
+    /// clock) and whether external power is connected. With both, sleep shows a clock instead of
+    /// the sleep screen and the device stays awake: see [`Shell::tick`].
+    pub fn set_clock(&mut self, utc_seconds: Option<i64>, external_power: bool) {
+        self.wall_clock = utc_seconds;
+        self.external_power = external_power;
+    }
+
+    /// The clock is on the screen instead of sleep: the platform calls [`Shell::tick`] every
+    /// second or so, and passes input to [`Shell::handle`], which wakes on holding Power.
+    pub fn shows_clock(&self) -> bool {
+        self.standby.is_some()
+    }
+
+    /// Keeps the clock current after [`Shell::set_clock`]: a new minute redraws it; without
+    /// external power the device goes to sleep as usual.
+    pub fn tick(&mut self, renderer: &mut Renderer) -> Action {
+        let Some(shown) = self.standby else { return Action::None };
+        if !self.external_power {
+            self.standby = None;
+            return self.fall_asleep(renderer);
+        }
+        match self.wall_clock {
+            Some(utc) if utc.div_euclid(60) != shown => {
+                self.standby = Some(utc.div_euclid(60));
+                self.draw_clock(renderer, utc);
+                Action::Refresh(RefreshMode::Fast)
+            }
+            _ => Action::None,
+        }
+    }
+
+    /// The clock of the C++ clock app in its standby form, in the time zone of the settings.
+    fn draw_clock(&self, renderer: &mut Renderer, utc: i64) {
+        let language = self.settings.language();
+        let t = |text: Text| text.get(language).as_bytes();
+        let view = paperust_ui::ClockView {
+            utc_seconds: utc,
+            utc_offset: self.settings.utc_offset(),
+            use_24h: self.settings.use_24h(),
+            date_format: self.settings.date_format(),
+            battery_percent: self.battery.flatten().map_or(-1, i32::from),
+            external_power: self.external_power,
+            weekdays: [
+                Text::Sunday,
+                Text::Monday,
+                Text::Tuesday,
+                Text::Wednesday,
+                Text::Thursday,
+                Text::Friday,
+                Text::Saturday,
+            ]
+            .map(t),
+            not_set: t(Text::TimeNotSet),
+            hint: t(Text::HoldPowerToWake),
+        };
+        renderer.set_orientation(Orientation::Portrait);
+        paperust_ui::draw_clock(renderer, &paperust_ui::Theme::light(), &view);
     }
 
     /// The battery charge the status bar of a book shows from its next drawing; `None` while
@@ -3188,6 +3281,98 @@ mod tests {
         start(&mut reference, &mut renderer);
         assert!(renderer.framebuffer() == &restored, "a restart shows the same page");
         assert!(restored != page_thirty || shell.book_is_complete());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn asleep_on_external_power_the_clock_shows() {
+        let root = card("clock");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(shell.reading_position().is_some());
+
+        // A clock that was never set, or a battery alone: the usual sleep.
+        shell.set_clock(Some(946_684_799), true);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        start(&mut shell, &mut renderer);
+        shell.set_clock(Some(1_772_892_309), false);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        start(&mut shell, &mut renderer);
+
+        // 2026-03-07 14:05:09 UTC: the session ends as with sleep, and the clock shows.
+        shell.set_clock(Some(1_772_892_309), true);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
+        assert!(shell.shows_clock());
+        assert!(!shell.session.is_active());
+        let mut expected = super::tests::renderer();
+        let view = paperust_ui::ClockView {
+            utc_seconds: 1_772_892_309,
+            utc_offset: 0,
+            use_24h: true,
+            date_format: 0,
+            battery_percent: -1,
+            external_power: true,
+            weekdays: [b"SUN", b"MON", b"TUE", b"WED", b"THU", b"FRI", b"SAT"],
+            not_set: b"Time not synced",
+            hint: b"Hold Power to wake",
+        };
+        paperust_ui::draw_clock(&mut expected, &paperust_ui::Theme::light(), &view);
+        assert!(renderer.framebuffer() == expected.framebuffer());
+
+        // The same minute draws nothing, the next one redraws; buttons other than holding
+        // Power do nothing.
+        shell.set_clock(Some(1_772_892_359), true);
+        assert_eq!(shell.tick(&mut renderer), Action::None);
+        shell.set_clock(Some(1_772_892_360), true);
+        assert_eq!(shell.tick(&mut renderer), Action::Refresh(RefreshMode::Fast));
+        assert!(renderer.framebuffer() != expected.framebuffer());
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::None);
+        assert_eq!(shell.handle(&mut renderer, InputEvent::Tap { x: 10, y: 10 }, clock()), Action::None);
+        assert!(shell.shows_clock());
+
+        // Holding Power wakes on the book, with a new session.
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
+        assert!(!shell.shows_clock());
+        assert!(shell.session.is_active());
+        assert!(shell.reading_position().is_some());
+
+        // Unplugged while the clock shows: the usual sleep.
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
+        shell.set_clock(Some(1_772_892_400), false);
+        assert_eq!(shell.tick(&mut renderer), Action::Sleep);
+        assert!(!shell.shows_clock());
+        assert_eq!(shell.tick(&mut renderer), Action::None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_time_zone_is_a_setting() {
+        let root = card("time-zone");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        // In the settings of the open book.
+        press(&mut shell, &mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(MENU_SETTINGS) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        let row = settings_time_zone_row(&shell.settings);
+        while shell.menu_selection() != Some(row) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        for _ in 0..3 {
+            press(&mut shell, &mut renderer, POWER);
+        }
+        while shell.menu_selection() != Some(SETTINGS_BACK) {
+            press(&mut shell, &mut renderer, UP);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.settings.utc_offset(), 3);
+        assert_eq!(Settings::load(&shell.data_root).utc_offset(), 3);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

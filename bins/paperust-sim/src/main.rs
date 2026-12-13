@@ -31,6 +31,8 @@ enum Step {
     Restart,
     /// Let this many seconds pass.
     Wait(u64),
+    /// Disconnect external power.
+    Unplug,
 }
 
 /// Simulated time between two steps of a script, so that reading takes time.
@@ -43,17 +45,22 @@ struct Args {
     script: Vec<Step>,
     window: bool,
     web: Option<u16>,
+    /// UTC seconds at the start, with external power connected.
+    plugged: Option<i64>,
 }
 
 const USAGE: &str =
-    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--window] [--web PORT]
+    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--window] [--web PORT]
   --sd DIR         directory used as the SD card (default: out/sdcard)
   --script STEPS   comma-separated steps: up, down, power (short presses), up-hold, down-hold,
                    power-hold (long presses), up-repeat:N, down-repeat:N (held for N repeats),
                    tap:X:Y (a tap at a point of the screen),
                    swipe-left, swipe-right, swipe-up, swipe-down,
                    idle (run background work to the end), restart (as after deep sleep),
-                   wait:S (S seconds pass; every other step takes one second)
+                   wait:S (S seconds pass; every other step takes one second),
+                   unplug (external power goes away)
+  --plugged UTC    external power connected, the time of day UTC seconds at the start:
+                   sleep shows the clock
   --window         interactive window (needs the `window` feature): arrows = Up/Down, P = Power, Esc = quit;
                    in a book hold an arrow to jump a chapter; the mouse is the finger on the touch screen
   --web PORT       after the script, serve the card over HTTP on 127.0.0.1:PORT until stopped";
@@ -118,6 +125,10 @@ fn parse_script(script: &str) -> Result<Vec<Step>, String> {
             "down-hold" => (Button::Down, true),
             "power" => (Button::Power, false),
             "power-hold" => (Button::Power, true),
+            "unplug" => {
+                events.push(Step::Unplug);
+                continue;
+            }
             other => return Err(format!("unknown script step: {other}")),
         };
         events.push(Step::Input(InputEvent::Press(button)));
@@ -137,6 +148,7 @@ fn parse_args() -> Result<Args, String> {
         script: Vec::new(),
         window: false,
         web: None,
+        plugged: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -149,6 +161,10 @@ fn parse_args() -> Result<Args, String> {
             "--out" => parsed.out = PathBuf::from(value("--out")?),
             "--sd" => parsed.sd = PathBuf::from(value("--sd")?),
             "--script" => parsed.script = parse_script(&value("--script")?)?,
+            "--plugged" => {
+                let utc = value("--plugged")?;
+                parsed.plugged = Some(utc.parse().map_err(|_| format!("--plugged needs UTC seconds, not {utc}"))?);
+            }
             "--window" => parsed.window = true,
             "--web" => {
                 let port = value("--web")?;
@@ -162,6 +178,9 @@ fn parse_args() -> Result<Args, String> {
 
 fn run_headless(args: &Args) -> Result<(), String> {
     let mut device = Device::new(args.board, &args.sd);
+    if let Some(utc) = args.plugged {
+        device.set_wall_clock(utc, true);
+    }
     std::fs::create_dir_all(&args.out).map_err(|error| format!("cannot create {}: {error}", args.out.display()))?;
     let write = |status: &str, pgm: &[u8], index: usize| -> Result<(), String> {
         let path = args.out.join(format!("{}-{index:02}.pgm", args.board.name()));
@@ -191,24 +210,32 @@ fn run_headless(args: &Args) -> Result<(), String> {
             continue;
         }
         clock += STEP_MS;
-        device.set_clock(clock);
-        let changed = match *step {
-            Step::Wait(_) => false,
-            Step::Input(event) => device.handle(event),
-            Step::Tap(x, y) => match device.touch_event((x, y), None) {
-                Some(event) => device.handle(event),
-                None => return Err(format!("tap:{x}:{y} is off the screen")),
-            },
-            Step::Swipe(dx, dy) => device.swipe_event(dx, dy).is_some_and(|event| device.handle(event)),
-            Step::Idle => {
-                while device.idle() {}
-                false
-            }
-            Step::Restart => {
-                device = Device::new_at(args.board, &args.sd, clock);
-                true
-            }
-        };
+        let ticked = device.set_clock(clock);
+        let changed = ticked
+            | match *step {
+                Step::Wait(_) => false,
+                Step::Unplug => {
+                    device.unplug();
+                    device.set_clock(clock)
+                }
+                Step::Input(event) => device.handle(event),
+                Step::Tap(x, y) => match device.touch_event((x, y), None) {
+                    Some(event) => device.handle(event),
+                    None => return Err(format!("tap:{x}:{y} is off the screen")),
+                },
+                Step::Swipe(dx, dy) => device.swipe_event(dx, dy).is_some_and(|event| device.handle(event)),
+                Step::Idle => {
+                    while device.idle() {}
+                    false
+                }
+                Step::Restart => {
+                    device = Device::new_at(args.board, &args.sd, clock);
+                    if let Some(utc) = args.plugged {
+                        device.set_wall_clock(utc, true);
+                    }
+                    true
+                }
+            };
         save(&mut device, changed)?;
     }
     Ok(())

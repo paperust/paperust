@@ -4,10 +4,12 @@
 //! Not ported yet: `bookCard` (with covers) and the logos of the network screens. Texts the
 //! C++ elements take from `I18n` are parameters here; text is bytes, as in C++.
 
+mod clock;
 mod game2048;
 mod home;
 mod keyboard;
 
+pub use clock::{ClockView, draw_clock, format_date, local_time};
 pub use game2048::{Game2048Layout, draw_game2048, game2048_arrow_at, game2048_layout};
 pub use home::{
     CardDimensions, HomeHit, HomeView, MAX_AUTHOR_BYTES, MAX_TITLE_BYTES, copy_utf8_safe, draw_home, draw_home_battery,

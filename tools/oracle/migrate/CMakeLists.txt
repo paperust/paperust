@@ -25,4 +25,5 @@ add_executable(migrate_oracle
   ${ROOT}/src/core/SettingsSerialization.cpp
   ${ROOT}/src/apps/Game2048.cpp
   ${ROOT}/src/apps/Game2048Store.cpp
+  ${ROOT}/src/apps/ClockSettings.cpp
 )

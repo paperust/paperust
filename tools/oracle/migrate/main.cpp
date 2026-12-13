@@ -17,6 +17,7 @@
 #include "ReadingStatsStore.h"
 #include "Serialization.h"
 #include "SettingsSerialization.h"
+#include "apps/ClockSettings.h"
 #include "apps/Game2048Store.h"
 #include "game2048_storage.h"
 
@@ -78,6 +79,18 @@ int main(int argc, char** argv) {
   const auto record = game2048_test::files.find(game2048_test::finalPath);
   ok &= record != game2048_test::files.end() &&
         write(papyrix / "apps" / "2048.bin", record->second->data(), record->second->size());
+
+  // Settings of the clock app, through its own encoder (`saveSettings` writes them as they are).
+  papyrix::clock_app::ClockSettings clock;
+  clock.utcOffset = 3;
+  clock.use24h = false;
+  clock.dateFormat = 3;
+  clock.ntpSyncSetting = 1;
+  clock.face = papyrix::clock_faces::Face::Retro;
+  clock.powerMode = papyrix::clock_app::PowerMode::PowerSaving;
+  char clockText[320];
+  const size_t clockSize = papyrix::clock_app::encodeSettings(clock, clockText, sizeof(clockText));
+  ok &= clockSize > 0 && write(papyrix / "apps" / "clock.txt", clockText, clockSize);
 
   // Settings as the current firmware writes them (version 19), changed from the defaults.
   papyrix::Settings settings;

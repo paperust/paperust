@@ -164,6 +164,24 @@ texts! {
     OpeningBook => "Opening the book", "Открытие книги";
     FindingThePlace => "Finding the place where reading stopped", "Поиск места, где остановилось чтение";
     LayingOutAgain => "Laying out the book again", "Книга раскладывается заново";
+    // The clock shown asleep on external power, and its settings.
+    ClockFormat => "Clock", "Часы";
+    Hours24 => "24-hour", "24 часа";
+    Hours12 => "12-hour", "12 часов";
+    DateFormat => "Date format", "Формат даты";
+    DateYmd => "YYYY/MM/DD", "ГГГГ/ММ/ДД";
+    DateDmy => "DD/MM/YYYY", "ДД/ММ/ГГГГ";
+    DateMdy => "MM/DD/YYYY", "ММ/ДД/ГГГГ";
+    DateDmyDots => "DD.MM.YYYY", "ДД.ММ.ГГГГ";
+    TimeZone => "Time zone", "Часовой пояс";
+    TimeNotSet => "Time not synced", "Время не установлено";
+    Sunday => "SUN", "ВС";
+    Monday => "MON", "ПН";
+    Tuesday => "TUE", "ВТ";
+    Wednesday => "WED", "СР";
+    Thursday => "THU", "ЧТ";
+    Friday => "FRI", "ПТ";
+    Saturday => "SAT", "СБ";
 }
 
 #[cfg(test)]

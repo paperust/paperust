@@ -26,6 +26,8 @@ pub struct Device {
     /// Frames shown and replaced within one event, such as the progress of long work: the
     /// status and the PGM picture of each.
     passed: Vec<(String, Vec<u8>)>,
+    /// UTC seconds when the clock reads 0, and whether external power is connected.
+    wall_clock: Option<(i64, bool)>,
 }
 
 impl Device {
@@ -54,6 +56,7 @@ impl Device {
             asleep: false,
             clock_ms: now_ms,
             passed: Vec::new(),
+            wall_clock: None,
         };
         device.app.set_touch_screen(board.has_touch());
         let action = device.app.start(&mut device.renderer, now_ms);
@@ -62,12 +65,34 @@ impl Device {
         device
     }
 
-    /// Feeds a button event to the application. Returns true if the panel changed.
-    /// Sets the clock that times the reading, in milliseconds.
-    pub fn set_clock(&mut self, now_ms: u64) {
+    /// Sets the clock that times the reading, in milliseconds. With a wall clock, also the
+    /// time of day: the clock shown asleep on external power moves on. Returns true if the
+    /// panel changed.
+    pub fn set_clock(&mut self, now_ms: u64) -> bool {
         self.clock_ms = now_ms;
+        let Some((utc_at_zero, plugged)) = self.wall_clock else { return false };
+        self.app.set_clock(Some(utc_at_zero + (now_ms / 1000) as i64), plugged);
+        if !self.app.shows_clock() {
+            return false;
+        }
+        let action = self.app.tick(&mut self.renderer);
+        self.apply(action)
     }
 
+    /// Gives the device a wall clock reading `utc_at_zero` when the clock reads 0, and the
+    /// state of external power.
+    pub fn set_wall_clock(&mut self, utc_at_zero: i64, plugged: bool) {
+        self.wall_clock = Some((utc_at_zero, plugged));
+    }
+
+    /// Disconnects external power.
+    pub fn unplug(&mut self) {
+        if let Some((_, plugged)) = &mut self.wall_clock {
+            *plugged = false;
+        }
+    }
+
+    /// Feeds a button event to the application. Returns true if the panel changed.
     pub fn handle(&mut self, event: InputEvent) -> bool {
         if self.asleep {
             // Only a long press of Power wakes the device, as the firmware's wake check does.

@@ -12,6 +12,7 @@
 
 #include "Host.h"
 #include "Theme.h"
+#include "apps/ClockApp.h"
 #include "ui/Elements.h"
 #include "ui/views/Game2048View.h"
 #include "ui/views/HomeView.h"
@@ -327,6 +328,75 @@ const Scene SCENES[] = {
      [](GfxRenderer& r, const Theme& t) {
        papyrix::game2048::Game g{{6, 5, 0, 0, 0, 7, 0, 0, 0, 0, 11, 0, 1, 0, 0, 0}, 9000, true};
        ui::renderGame2048(r, t, g, false);
+     }},
+    // Clock standby frames (src/apps/ClockFrame.cpp): renderFrame clears the screen itself.
+    // 2026-03-07 14:05:09 UTC is a Saturday.
+    {"clock", false,
+     [](GfxRenderer& r, const Theme&) {
+       papyrix::clock_app::ClockFrame f;
+       f.utcSeconds = 1772892309;
+       f.batteryPercent = 87;
+       r.setOrientation(GfxRenderer::Portrait);
+       papyrix::clock_app::renderFrame(r, f);
+     }},
+    {"clock_12h", false,
+     [](GfxRenderer& r, const Theme&) {
+       papyrix::clock_app::ClockFrame f;
+       f.utcSeconds = 1772892309;
+       f.utcOffset = -14;
+       f.use24h = 0;
+       f.dateFormat = 1;
+       f.batteryPercent = 12;
+       f.usbConnected = 1;
+       papyrix::clock_app::renderFrame(r, f);
+     }},
+    {"clock_pm", false,
+     [](GfxRenderer& r, const Theme&) {
+       papyrix::clock_app::ClockFrame f;
+       f.utcSeconds = 1772892309;
+       f.utcOffset = 3;
+       f.use24h = 0;
+       f.dateFormat = 2;
+       f.usbConnected = 1;
+       papyrix::clock_app::renderFrame(r, f);
+     }},
+    {"clock_midnight", false,
+     [](GfxRenderer& r, const Theme&) {
+       papyrix::clock_app::ClockFrame f;
+       f.utcSeconds = 1772841600 - 3 * 3600;
+       f.utcOffset = 3;
+       f.use24h = 0;
+       f.dateFormat = 3;
+       f.batteryPercent = 100;
+       papyrix::clock_app::renderFrame(r, f);
+     }},
+    {"clock_dotted", false,
+     [](GfxRenderer& r, const Theme&) {
+       papyrix::clock_app::ClockFrame f;
+       f.utcSeconds = 4102444799;
+       f.utcOffset = 14;
+       f.dateFormat = 3;
+       f.batteryPercent = 50;
+       papyrix::clock_app::renderFrame(r, f);
+     }},
+    {"clock_dark", false,
+     [](GfxRenderer& r, const Theme&) {
+       papyrix::clock_app::ClockFrame f;
+       f.utcSeconds = 1772892309;
+       f.appearance.invertedMode = 1;
+       f.appearance.backgroundColor = 0x00;
+       f.appearance.primaryTextBlack = 0;
+       f.appearance.secondaryTextBlack = 0;
+       f.appearance.selectionFillBlack = 0;
+       f.appearance.selectionTextBlack = 1;
+       f.batteryPercent = 40;
+       papyrix::clock_app::renderFrame(r, f);
+     }},
+    {"clock_unsynced", false,
+     [](GfxRenderer& r, const Theme&) {
+       papyrix::clock_app::ClockFrame f;
+       f.utcSeconds = 946684799;
+       papyrix::clock_app::renderFrame(r, f);
      }},
 };
 

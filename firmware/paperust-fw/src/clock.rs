@@ -1,0 +1,106 @@
+//! Wall-clock time and external power of Xteink X4 Pro: the BM8563 real-time clock on the I2C
+//! bus shared with the touch controller and the battery gauge, which keeps UTC while the device
+//! is off, and the charge status of the charger on GPIO21 (`chargeStatusPin` of the C++ board
+//! profile), as `Usb::readStatus` of the C++ firmware combines them.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use esp_idf_svc::hal::delay::TickType;
+use esp_idf_svc::hal::gpio::{Input, PinDriver};
+use esp_idf_svc::hal::i2c::I2cDriver;
+use esp_idf_svc::sys;
+use paperust_platform::rtc::{BM8563_ADDRESS, Bm8563, RtcBus};
+
+const TIMEOUT_MS: u64 = 10;
+/// How often the clock is read again, against drift of the system timer (`RTC_POLL_MS` caches
+/// reads in C++ too).
+const RESYNC: Duration = Duration::from_secs(3600);
+/// How often a clock without a valid time is tried again (`RTC_POLL_MS` of C++).
+const RETRY: Duration = Duration::from_secs(10);
+/// External power counts as gone only after this long without a sign of it, so that a glitch
+/// of the charge status does not send the device to sleep.
+const POWER_GONE_AFTER: Duration = Duration::from_secs(10);
+
+pub struct RtcI2c<'d> {
+    i2c: Arc<Mutex<I2cDriver<'d>>>,
+}
+
+impl RtcBus for RtcI2c<'_> {
+    fn read(&mut self, register: u8, out: &mut [u8]) -> bool {
+        let Ok(mut i2c) = self.i2c.lock() else { return false };
+        let timeout = TickType::new_millis(TIMEOUT_MS).ticks();
+        i2c.write_read(BM8563_ADDRESS, &[register], out, timeout).is_ok()
+    }
+
+    fn write(&mut self, register: u8, data: &[u8]) -> bool {
+        let Ok(mut i2c) = self.i2c.lock() else { return false };
+        let mut frame = [0u8; 8];
+        let Some(body) = frame.get_mut(1..1 + data.len()) else { return false };
+        body.copy_from_slice(data);
+        frame[0] = register;
+        let timeout = TickType::new_millis(TIMEOUT_MS).ticks();
+        i2c.write(BM8563_ADDRESS, &frame[..1 + data.len()], timeout).is_ok()
+    }
+}
+
+/// UTC from the real-time clock, carried forward by the system timer between reads.
+pub struct WallClock<'d> {
+    rtc: Bm8563<RtcI2c<'d>>,
+    /// UTC seconds read last and when.
+    read: Option<(i64, Instant)>,
+    /// When the clock was tried last.
+    tried: Instant,
+}
+
+impl<'d> WallClock<'d> {
+    /// Reads the clock once, as `Clock::init`; a clock that lost its time gives none.
+    pub fn new(i2c: Arc<Mutex<I2cDriver<'d>>>) -> Self {
+        let mut rtc = Bm8563::new(RtcI2c { i2c });
+        let available = rtc.begin();
+        let mut clock = Self { rtc, read: None, tried: Instant::now() };
+        clock.resync();
+        log::info!("rtc: available {available}, utc {:?}", clock.read.map(|(utc, _)| utc));
+        clock
+    }
+
+    fn resync(&mut self) {
+        self.tried = Instant::now();
+        if let Some(utc) = self.rtc.read_unix_seconds() {
+            self.read = Some((utc, Instant::now()));
+        }
+    }
+
+    /// UTC seconds now; `None` while the clock has no valid time.
+    pub fn now(&mut self) -> Option<i64> {
+        let due = self.read.is_none_or(|(_, at)| at.elapsed() >= RESYNC);
+        if due && self.tried.elapsed() >= RETRY {
+            self.resync();
+        }
+        let (utc, at) = self.read?;
+        Some(utc + at.elapsed().as_secs() as i64)
+    }
+}
+
+/// External power: the charger reports charging (high on GPIO21), or a computer is connected
+/// to the USB port. As in C++, a charger that stopped at a full battery does not count.
+pub struct ExternalPower<'d> {
+    charge_status: PinDriver<'d, Input>,
+    /// When external power was seen last.
+    seen: Option<Instant>,
+}
+
+impl<'d> ExternalPower<'d> {
+    pub fn new(charge_status: PinDriver<'d, Input>) -> Self {
+        Self { charge_status, seen: None }
+    }
+
+    pub fn connected(&mut self) -> bool {
+        // SAFETY: a plain query of the USB Serial/JTAG controller.
+        let host = unsafe { sys::usb_serial_jtag_is_connected() };
+        if self.charge_status.is_high() || host {
+            self.seen = Some(Instant::now());
+        }
+        self.seen.is_some_and(|seen| seen.elapsed() < POWER_GONE_AFTER)
+    }
+}

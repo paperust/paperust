@@ -56,6 +56,9 @@ add_executable(ui_oracle
   ${ROOT}/src/ui/WrappedText.cpp
   ${ROOT}/src/ui/views/Game2048View.cpp
   ${ROOT}/src/apps/Game2048.cpp
+  ${ROOT}/src/apps/ClockFrame.cpp
+  ${ROOT}/src/apps/ClockFaces.cpp
+  ${ROOT}/src/apps/ClockFacePrimitives.cpp
   ${ROOT}/src/ui/views/HomeView.cpp
   ${ROOT}/src/ui/views/UtilityViews.cpp
   ${ROOT}/lib/I18n/src/I18n.cpp
