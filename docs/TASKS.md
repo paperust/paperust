@@ -175,7 +175,8 @@ Claude Opus и Claude Sonnet. Общая картина и обосновани�
 | N4 | Обновление прошивки | X | N3 | |
 | N5 | Calibre | O | N3 | |
 | N6 | LocalSend и принтер IPP | O | N3 | |
-| A1 | Каркас мини-приложений и игры | S | U1 | ◐ |
+| A1 | Каркас мини-приложений и 2048 | S | U1 | ✔ |
+| A3 | Игры Lights Out, Sokoban, Go (далёкий бэклог) | S | A1 | |
 | A2 | Часы | X | A1, D3 | |
 | C1 | Платы ESP32-C3: драйверы панелей | O | — | |
 | C2 | Образ `xteink-c3` и замеры памяти | X | C1 | |
@@ -762,14 +763,20 @@ GPIO 8 и 9, ШИМ; `src/hal/FrontLight.cpp`. Удержания пинов в�
 
 ---
 
-### A1. Каркас мини-приложений и игры — S
+### A1. Каркас мини-приложений и 2048 — S
 
 **Читать.** `src/apps/MiniApp.h`, `AppRegistry.cpp`, `Game2048*.cpp`, `LightsOut*.cpp`,
 `Sokoban*.cpp`, `lib/GoGame`, тесты `test/unit/go` и игр.
 
-**Сделать.** Трейт `MiniApp { handle(event) , draw(renderer) }` в `paperust-app`, экран запуска,
-игры по одной на коммит (2048, Lights Out, Sokoban, Go). Логика игр — чистая, тесты C++
-переносятся. Сохранения — в `/.config/paperust/apps/<имя>.txt`.
+**Сделать.** Трейт `MiniApp { handle(event) , draw(renderer) }` в `paperust-app`, экран запуска и
+2048 — демонстрация и образец для других приложений. Логика чистая, тесты C++ переносятся.
+Сохранения — в `/.config/paperust/apps/<имя>.txt`.
+
+### A3. Игры Lights Out, Sokoban, Go — S, далёкий бэклог
+
+Решение владельца (2026-12-13): остальные игры не переносить, пока не сделано всё остальное.
+Образец — 2048 (`crates/paperust-app/src/apps/game2048.rs`). Читать `LightsOut*.cpp`,
+`Sokoban*.cpp`, `lib/GoGame`, тесты `test/unit/go` и игр; по игре на коммит.
 
 ### A2. Часы — X
 
