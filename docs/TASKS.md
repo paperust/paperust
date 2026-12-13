@@ -174,7 +174,7 @@ Claude Opus и Claude Sonnet. Общая картина и обосновани�
 | N3 | Wi-Fi и веб-сервер на устройстве | X | N1, N2 | |
 | N4 | Обновление прошивки | X | N3 | |
 | N5 | Calibre | O | N3 | |
-| N6 | LocalSend и принтер IPP | O | N3 | |
+| N6 | LocalSend и принтер IPP | O | N3 | ◐ |
 | A1 | Каркас мини-приложений и 2048 | S | U1 | ✔ |
 | A3 | Игры Lights Out, Sokoban, Go (далёкий бэклог) | S | A1 | |
 | A2 | Часы | X | A1, D3 | |
@@ -759,7 +759,7 @@ GPIO 8 и 9, ШИМ; `src/hal/FrontLight.cpp`. Удержания пинов в�
 
 ### N6. LocalSend и принтер IPP — O
 
-Ядра `lib/Localsend`, `lib/Ipp` — чистые; перенос с тестами C++ (`test/unit/localsend`, `ipp`).
+Ядра `lib/Localsend`, `lib/Ipp` — чистые; перенос с тестами C++ (`test/unit/localsend`, `ipp`). Ядра перенесены (2026-12-13): `paperust_net::localsend`, `paperust_net::ipp`; осталось подключение к сети после N3.
 
 ---
 
