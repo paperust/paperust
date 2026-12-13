@@ -78,9 +78,14 @@ fn settings_books_row(settings: &Settings) -> usize {
     settings_font_row(settings) + 1
 }
 
+/// Row of the saved Wi-Fi networks, the last one of the settings screen.
+fn settings_wifi_row(settings: &Settings) -> usize {
+    settings_books_row(settings) + 1
+}
+
 /// Rows of the settings screen.
 fn settings_rows(settings: &Settings) -> usize {
-    settings_books_row(settings) + 1
+    settings_wifi_row(settings) + 1
 }
 
 /// The top of the library: the books folder of the settings if the card has it, otherwise
@@ -149,6 +154,8 @@ enum State {
     /// The reading settings being edited, from a book or from home; they apply when the
     /// screen is left.
     Settings(Option<Box<Reader>>, ListState, Settings),
+    /// The saved Wi-Fi networks, opened from the settings, which it returns to as they were.
+    Networks(Box<crate::networks::Networks>, Option<Box<Reader>>, Settings),
     /// The place in the book to go to, in percent of its pages.
     GoTo(Box<Reader>, ListState),
     /// The reading statistics of the open book.
@@ -250,6 +257,7 @@ impl Shell {
         if let State::Reader(reader)
         | State::BookMenu(reader, _)
         | State::Settings(Some(reader), ..)
+        | State::Networks(_, Some(reader), _)
         | State::GoTo(reader, _)
         | State::Statistics(reader, _) = &self.state
             && !self.session.is_active()
@@ -266,6 +274,7 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
+            | State::Networks(_, Some(reader), _)
             | State::GoTo(reader, _)
             | State::Statistics(reader, _) => {
                 if reader.idle().unwrap_or(false) {
@@ -363,7 +372,13 @@ impl Shell {
                 rows.push(Row::with_note(label, value));
                 let (label, value) = edited.books_row();
                 rows.push(Row::with_note(t(label), value));
+                let saved = crate::wifi::saved_count(&self.data_root);
+                rows.push(Row::with_note(t(Text::WifiNetworks), format!("{saved}")));
                 list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
+                Ok(())
+            }
+            State::Networks(networks, _, edited) => {
+                networks.draw(renderer, edited.language());
                 Ok(())
             }
             State::GoTo(reader, list) => {
@@ -559,6 +574,7 @@ impl Shell {
             if let State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
+            | State::Networks(_, Some(reader), _)
             | State::GoTo(reader, _)
             | State::Statistics(reader, _) = &mut state
             {
@@ -569,6 +585,7 @@ impl Shell {
                 State::Reader(reader)
                 | State::BookMenu(reader, _)
                 | State::Settings(Some(reader), ..)
+                | State::Networks(_, Some(reader), _)
                 | State::GoTo(reader, _)
                 | State::Statistics(reader, _) => Some(reader.source().clone()),
                 _ => self.home.as_ref().map(|book| book.source.clone()),
@@ -670,6 +687,10 @@ impl Shell {
                 }
                 _ => Action::None,
             },
+            State::Networks(networks, _, edited) => {
+                let outcome = networks.handle(event, edited.language());
+                self.after_networks(renderer, outcome)
+            }
             State::Statistics(..) => match event {
                 _ if short_power => self.leave_statistics(renderer),
                 _ => Action::None,
@@ -745,9 +766,42 @@ impl Shell {
                 }
                 None => Action::None,
             },
+            State::Networks(networks, _, edited) => {
+                let outcome = networks.tap(renderer, x, y, edited.language());
+                self.after_networks(renderer, outcome)
+            }
             State::Statistics(..) => self.leave_statistics(renderer),
             State::Message { .. } => self.leave_message(renderer),
             State::Working(_) => Action::None,
+        }
+    }
+
+    /// Opens the saved Wi-Fi networks from the settings.
+    fn open_networks(&mut self, renderer: &mut Renderer) -> Action {
+        self.state = match std::mem::replace(&mut self.state, State::Browser) {
+            State::Settings(reader, _, edited) => {
+                State::Networks(Box::new(crate::networks::Networks::new(&self.data_root)), reader, edited)
+            }
+            other => other,
+        };
+        self.redraw(renderer, RefreshMode::Half)
+    }
+
+    /// Carries out what the networks screen asked for.
+    fn after_networks(&mut self, renderer: &mut Renderer, outcome: crate::networks::Outcome) -> Action {
+        match outcome {
+            crate::networks::Outcome::Nothing => Action::None,
+            crate::networks::Outcome::Redraw => self.redraw(renderer, RefreshMode::Fast),
+            crate::networks::Outcome::Leave => {
+                self.state = match std::mem::replace(&mut self.state, State::Browser) {
+                    State::Networks(_, reader, edited) => {
+                        let row = settings_wifi_row(&edited);
+                        State::Settings(reader, ListState::at(row), edited)
+                    }
+                    other => other,
+                };
+                self.redraw(renderer, RefreshMode::Half)
+            }
         }
     }
 
@@ -774,6 +828,11 @@ impl Shell {
             State::Reader(_) => self.open_menu_of_book(renderer),
             State::BookMenu(..) => self.choose_in_book_menu(renderer, MENU_CONTINUE),
             State::Settings(..) => self.leave_settings(renderer),
+            State::Networks(..) => {
+                let State::Networks(networks, _, edited) = &mut self.state else { return Action::None };
+                let outcome = networks.back(edited.language());
+                self.after_networks(renderer, outcome)
+            }
             State::Statistics(..) => self.leave_statistics(renderer),
             State::GoTo(..) => {
                 self.state = match std::mem::replace(&mut self.state, State::Browser) {
@@ -982,6 +1041,8 @@ impl Shell {
                 edited.cycle_font(&self.fonts_available);
             } else if selected == settings_books_row(edited) {
                 edited.cycle_books_folder(&self.folders_available);
+            } else if selected == settings_wifi_row(edited) {
+                return self.open_networks(renderer);
             } else {
                 return Action::None;
             }
@@ -1216,7 +1277,10 @@ impl Shell {
 
     /// True while the menu of the open book or its settings screen is on screen.
     pub fn in_book_menu(&self) -> bool {
-        matches!(self.state, State::BookMenu(..) | State::Settings(Some(_), ..) | State::GoTo(..))
+        matches!(
+            self.state,
+            State::BookMenu(..) | State::Settings(Some(_), ..) | State::Networks(_, Some(_), _) | State::GoTo(..)
+        )
     }
 
     /// Index of the chapter the open book is in.
@@ -1225,6 +1289,7 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
+            | State::Networks(_, Some(reader), _)
             | State::GoTo(reader, _) => reader.current_section(),
             _ => None,
         }
@@ -1236,6 +1301,7 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
+            | State::Networks(_, Some(reader), _)
             | State::GoTo(reader, _) => reader.is_complete(),
             _ => false,
         }
@@ -1253,6 +1319,7 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
+            | State::Networks(_, Some(reader), _)
             | State::GoTo(reader, _) => Some((reader.page_index(), reader.pages_known())),
             _ => None,
         }
@@ -1629,6 +1696,25 @@ mod tests {
         assert!(shell.session.is_active());
         assert_eq!(shell.session.snapshot(shell.now_ms).seconds, 0);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_settings_open_the_saved_networks_and_return() {
+        let root = card("networks");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, UP);
+        let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+        let row = settings_wifi_row(edited);
+        while shell.menu_selection() != Some(row) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert!(matches!(shell.state, State::Networks(..)));
+        assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
+        assert!(matches!(shell.state, State::Settings(None, ..)));
+        assert_eq!(shell.menu_selection(), Some(row), "back on the row of the networks");
     }
 
     #[test]

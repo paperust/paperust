@@ -357,6 +357,13 @@ impl WifiStore {
     }
 }
 
+/// Networks saved in the data folder, for the settings screen.
+pub fn saved_count(data_root: &Path) -> usize {
+    let mut store = WifiStore::new(data_root);
+    store.load();
+    store.credentials().len()
+}
+
 /// Brings the networks of the C++ firmware over when there is no `wifi.txt` yet (nor its
 /// backup). `wifi.bin` itself stays. True when networks were written.
 pub fn migrate_cpp(sd_root: &Path, data_root: &Path) -> bool {

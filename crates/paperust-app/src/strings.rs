@@ -72,6 +72,22 @@ texts! {
     // Reading settings.
     ReadingSettings => "Reading settings", "Настройки чтения";
     Back => "Back", "Назад";
+    // Saved Wi-Fi networks.
+    WifiNetworks => "Wi-Fi networks", "Сети Wi-Fi";
+    AddNetwork => "Add", "Добавить";
+    EditNetwork => "Edit", "Изменить";
+    MoveUp => "Move up", "Выше";
+    MoveDown => "Move down", "Ниже";
+    ForgetNetwork => "Forget", "Забыть";
+    EnterSsid => "SSID", "Имя сети";
+    EnterPassword => "Enter Password", "Введите пароль";
+    InvalidSsid => "SSID: 1-32 characters", "Имя сети: 1–32 символа";
+    SsidAlreadySaved => "Already saved", "Уже сохранена";
+    SaveFailed => "Save failed", "Не удалось сохранить";
+    NetworkLimit => "Network limit reached", "Больше сетей не сохранить";
+    Select => "Select", "Выбрать";
+    Yes => "Yes", "Да";
+    No => "No", "Нет";
     ApplyAndReturn => "Apply and return to the book", "Применить и вернуться к книге";
     HintChange => "Up/Down: move, Power: change, hold: sleep", "Вверх/вниз: выбор, Power: изменить, удерж.: сон";
     FontSize => "Font size", "Размер шрифта";

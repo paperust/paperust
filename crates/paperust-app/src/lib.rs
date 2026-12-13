@@ -7,6 +7,7 @@ mod browser;
 mod fonts;
 mod library;
 mod list;
+mod networks;
 mod reader;
 mod screens;
 mod settings;
