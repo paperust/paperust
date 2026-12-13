@@ -72,9 +72,9 @@ def run(host, port):
     path = "/" + uuid.uuid4().hex + "-t" + ("/" + "я" * 123) * 4
     target = "/api/files?" + urllib.parse.urlencode({"path": path})
     cases = (
-        ("maximum-length UTF-8 path", f"GET {target} HTTP/1.1\r\nHost: reader\r\n\r\n".encode("ascii"), 404, 5, False, False),
+        ("maximum-length UTF-8 path", f"GET {target} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode("ascii"), 404, 5, False, False),
         ("oversized header", prefix + b"X-Test: " + b"x" * 8192 + b"\r\n\r\n", 431, 5, False, False),
-        ("oversized URI", b"GET /" + b"x" * 5000 + b" HTTP/1.1\r\nHost: reader\r\n\r\n", 414, 5, False, False),
+        ("oversized URI", b"GET /" + b"x" * 5000 + b" HTTP/1.1\r\nHost: " + host.encode("ascii") + b"\r\n\r\n", 414, 5, False, False),
         ("incomplete headers with EOF", prefix, 408, 7, True, False),
         ("continuously incomplete header", prefix + b"X-Test: ", 408, 7, False, True),
         ("bare CR without LF", prefix + b"X-Test: value\r", 408, 7, False, False),
@@ -119,7 +119,7 @@ def malformed_multipart(host, port, before):
         ("truncated multipart body", part + b"incomplete"),
     )
     for name, body in cases:
-        request = (b"POST /upload?path=/ HTTP/1.1\r\nHost: reader\r\n"
+        request = (b"POST /upload?path=/ HTTP/1.1\r\nHost: " + host.encode("ascii") + b"\r\n"
                    b"Content-Type: multipart/form-data; boundary=" + boundary +
                    b"\r\nContent-Length: " + str(len(body)).encode("ascii") +
                    b"\r\nConnection: close\r\n\r\n" + body)
@@ -146,7 +146,7 @@ def malformed_multipart(host, port, before):
     ):
         started = time.monotonic()
         deadline = started + 12
-        request = (b"POST /upload?path=/ HTTP/1.1\r\nHost: reader\r\n"
+        request = (b"POST /upload?path=/ HTTP/1.1\r\nHost: " + host.encode("ascii") + b"\r\n"
                    b"Content-Type: multipart/form-data; boundary=" + boundary +
                    b"\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n" + opening)
         with socket.create_connection((host, port), timeout=12) as client:

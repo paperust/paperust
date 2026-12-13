@@ -1,6 +1,6 @@
 //! The web server of the reader on the PC: serves the simulated card on 127.0.0.1 only, one
-//! connection at a time, as the device does. Requests from pages of other origins are
-//! refused. Links on the card are followed (FAT has none).
+//! connection at a time, as the device does. Requests from pages of other origins or
+//! addressed to other names (DNS rebinding) are refused. Links on the card are followed (FAT has none).
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::Path;
@@ -34,6 +34,12 @@ pub fn run(card: &Path, port: u16) -> Result<(), String> {
     let port = listener.local_addr().map_err(|error| error.to_string())?.port();
     let mut server = Server::new(card, Simulator { started: Instant::now() });
     server.restrict_origins(vec![format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}")]);
+    server.restrict_hosts(vec![
+        "127.0.0.1".into(),
+        format!("127.0.0.1:{port}"),
+        "localhost".into(),
+        format!("localhost:{port}"),
+    ]);
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else { continue };
         let _ = stream.set_nodelay(true);
