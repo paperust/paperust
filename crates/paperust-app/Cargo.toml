@@ -13,6 +13,7 @@ paperust-gfx.workspace = true
 paperust-image.workspace = true
 paperust-layout.workspace = true
 paperust-platform.workspace = true
+paperust-ui.workspace = true
 
 [lints]
 workspace = true

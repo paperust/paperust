@@ -277,6 +277,12 @@ impl Browser {
         Opened::Folder
     }
 
+    /// Shows the top of the library.
+    pub fn show_root(&mut self) {
+        self.location = Location::Folder(self.root.clone());
+        self.reload();
+    }
+
     pub fn open_selected(&mut self) -> Opened {
         let Some(entry) = self.entries.get(self.list.selected).cloned() else { return Opened::Nothing };
         if entry.kind == EntryKind::Parent {

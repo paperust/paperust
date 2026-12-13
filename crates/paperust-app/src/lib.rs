@@ -3,16 +3,19 @@
 //! [`Shell`] is the application: a file browser and a reader for the supported book formats. The platform feeds
 //! it button events and carries out the [`Action`] it returns.
 
+pub mod apps;
 mod browser;
 mod fonts;
 mod library;
 mod list;
+mod networks;
 mod reader;
 mod screens;
 mod settings;
 mod shell;
 mod stats;
 mod strings;
+pub mod wifi;
 
 use paperust_platform::RefreshMode;
 

@@ -17,7 +17,7 @@ struct Choice {
     default: usize,
 }
 
-const CHOICES: [Choice; 9] = [
+const CHOICES: [Choice; 10] = [
     Choice {
         key: "font_size",
         label: Text::FontSize,
@@ -89,6 +89,13 @@ const CHOICES: [Choice; 9] = [
         values: &[("English", Text::English), ("Russian", Text::Russian)],
         default: 0,
     },
+    // The cover of the last book, or the "Sleeping" text without one (`SleepCover`).
+    Choice {
+        key: "sleep_screen",
+        label: Text::SleepScreen,
+        values: &[("Cover", Text::SleepCover), ("Text", Text::SleepMessage)],
+        default: 0,
+    },
 ];
 
 const FONT_SIZE: usize = 0;
@@ -100,6 +107,7 @@ const MARGINS: usize = 5;
 const TEXT_SMOOTHING: usize = 6;
 const ORIENTATION: usize = 7;
 const LANGUAGE: usize = 8;
+const SLEEP_SCREEN: usize = 9;
 
 /// Keys of the reader font family of each font size, as the `[fonts]` section of a C++ theme.
 const FAMILY_KEYS: [&str; 4] = ["reader_font_xsmall", "reader_font_small", "reader_font_medium", "reader_font_large"];
@@ -313,8 +321,14 @@ impl Settings {
         landscape(self) != landscape(other)
             || self.font_family() != other.font_family()
             || (0..CHOICES.len()).any(|index| {
-                ![TEXT_SMOOTHING, ORIENTATION, LANGUAGE].contains(&index) && self.chosen[index] != other.chosen[index]
+                ![TEXT_SMOOTHING, ORIENTATION, LANGUAGE, SLEEP_SCREEN].contains(&index)
+                    && self.chosen[index] != other.chosen[index]
             })
+    }
+
+    /// True when the sleep screen shows the cover of the last book.
+    pub fn sleep_cover(&self) -> bool {
+        self.chosen[SLEEP_SCREEN] == 0
     }
 
     /// Left and right margin of the page in pixels; the top and bottom ones do not change.

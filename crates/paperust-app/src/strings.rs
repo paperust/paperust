@@ -52,6 +52,12 @@ texts! {
     MinutesUnit => "m", "мин";
     HoursUnit => "h", "ч";
     HintReturn => "Power: back, hold: sleep", "Power: назад, удерж.: сон";
+    // Home screen.
+    Read => "Read", "Читать";
+    NoBookOpen => "No book open", "Нет открытой книги";
+    PressLibraryToExplore => "Press \"Library\" to explore", "Нажмите «Библиотека», чтобы выбрать книгу";
+    NoCover => "No Cover", "Нет обложки";
+    ApplyAndReturnHome => "Apply and return", "Применить и вернуться";
     // Book menu.
     ContinueReading => "Continue reading", "Продолжить чтение";
     Library => "Library", "Библиотека";
@@ -66,6 +72,40 @@ texts! {
     // Reading settings.
     ReadingSettings => "Reading settings", "Настройки чтения";
     Back => "Back", "Назад";
+    // Applications and games.
+    Apps => "Apps", "Приложения";
+    Open => "Open", "Открыть";
+    Menu => "Menu", "Меню";
+    Retry => "Retry", "Повторить";
+    Cancel => "Cancel", "Отмена";
+    Score => "Score", "Счёт";
+    GameTouchHint => "Swipe or tap an arrow", "Проведите или коснитесь стрелки";
+    GameButtonHint => "Use direction buttons", "Двигайте кнопками";
+    GameResume => "Resume", "Продолжить";
+    NewGame => "New game", "Новая игра";
+    GameRestart => "Start a new game?", "Начать новую игру?";
+    GameContinue => "Continue", "Играть дальше";
+    GameOver => "Game over", "Игра окончена";
+    GameLoadError => "Cannot load game", "Не удалось загрузить игру";
+    GameClearError => "Cannot clear save", "Не удалось стереть сохранение";
+    GameDiscard => "Discard changes", "Не сохранять";
+    GameKeepSave => "Old save may remain", "Может остаться старое сохранение";
+    // Saved Wi-Fi networks.
+    WifiNetworks => "Wi-Fi networks", "Сети Wi-Fi";
+    AddNetwork => "Add", "Добавить";
+    EditNetwork => "Edit", "Изменить";
+    MoveUp => "Move up", "Выше";
+    MoveDown => "Move down", "Ниже";
+    ForgetNetwork => "Forget", "Забыть";
+    EnterSsid => "SSID", "Имя сети";
+    EnterPassword => "Enter Password", "Введите пароль";
+    InvalidSsid => "SSID: 1-32 characters", "Имя сети: 1–32 символа";
+    SsidAlreadySaved => "Already saved", "Уже сохранена";
+    SaveFailed => "Save failed", "Не удалось сохранить";
+    NetworkLimit => "Network limit reached", "Больше сетей не сохранить";
+    Select => "Select", "Выбрать";
+    Yes => "Yes", "Да";
+    No => "No", "Нет";
     ApplyAndReturn => "Apply and return to the book", "Применить и вернуться к книге";
     HintChange => "Up/Down: move, Power: change, hold: sleep", "Вверх/вниз: выбор, Power: изменить, удерж.: сон";
     FontSize => "Font size", "Размер шрифта";
@@ -116,6 +156,9 @@ texts! {
     // Messages.
     CannotRead => "Cannot read", "Не удалось прочитать";
     Sleeping => "Sleeping", "Сон";
+    SleepScreen => "Sleep screen", "Экран сна";
+    SleepCover => "Cover", "Обложка";
+    SleepMessage => "Text", "Текст";
     HoldPowerToWake => "Hold Power to wake", "Держите Power, чтобы проснуться";
     ApplyingSettings => "Applying settings", "Применение настроек";
     LayingOutAgain => "Laying out the book again", "Книга раскладывается заново";
@@ -260,6 +303,14 @@ mod tests {
     fn no_interface_literals_outside_the_table() {
         const TECHNICAL: &[&str] = &[
             "__MACOSX",
+            // Saves of the applications.
+            "apps",
+            "bak",
+            "2048.txt",
+            "cells",
+            "score",
+            "won",
+            "# Paperust 2048: tiles as powers of two, 0 empty_cells={}_score={}_won={}_",
             "fingerprint",
             "complete",
             "fingerprint={}_complete={}_",
@@ -287,6 +338,8 @@ mod tests {
             "last-book.txt",
             "recent.txt",
             ".paperust",
+            // The name of the reader on the home screen, the same in every language.
+            "Paperust",
             "books",
             "books_folder",
             "{BOOKS_FOLDER_KEY}=/{}_",
@@ -340,7 +393,9 @@ mod tests {
                     }
                     let words =
                         text.split(|c: char| !c.is_alphabetic()).filter(|word| word.chars().count() >= 2).count();
-                    let stored_value = name == "settings.rs";
+                    // The stored names of the settings' values, and the file format of the Wi-Fi
+                    // networks (no interface text).
+                    let stored_value = name == "settings.rs" || name == "wifi.rs";
                     if words > 0 && !TECHNICAL.contains(&literal.as_str()) && !stored_value {
                         found.push(format!("{name}: {literal:?}"));
                     }
