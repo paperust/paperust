@@ -163,16 +163,27 @@ fn parse_args() -> Result<Args, String> {
 fn run_headless(args: &Args) -> Result<(), String> {
     let mut device = Device::new(args.board, &args.sd);
     std::fs::create_dir_all(&args.out).map_err(|error| format!("cannot create {}: {error}", args.out.display()))?;
-    let save = |device: &Device, index: usize| -> Result<(), String> {
+    let write = |status: &str, pgm: &[u8], index: usize| -> Result<(), String> {
         let path = args.out.join(format!("{}-{index:02}.pgm", args.board.name()));
-        std::fs::write(&path, device.shown_pgm())
-            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
-        println!("frame {index}: {} -> {}", device.status(), path.display());
+        std::fs::write(&path, pgm).map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        println!("frame {index}: {status} -> {}", path.display());
+        Ok(())
+    };
+    // The frames an event showed on the way, such as the progress of long work, then the last.
+    let mut frames = 0;
+    let mut save = |device: &mut Device, last: bool| -> Result<(), String> {
+        for (status, pgm) in device.take_passed() {
+            write(&status, &pgm, frames)?;
+            frames += 1;
+        }
+        if last {
+            write(&device.status(), &device.shown_pgm(), frames)?;
+            frames += 1;
+        }
         Ok(())
     };
 
-    let mut frames = 0;
-    save(&device, frames)?;
+    save(&mut device, true)?;
     let mut clock = 0;
     for step in &args.script {
         if let Step::Wait(seconds) = *step {
@@ -198,10 +209,7 @@ fn run_headless(args: &Args) -> Result<(), String> {
                 true
             }
         };
-        if changed {
-            frames += 1;
-            save(&device, frames)?;
-        }
+        save(&mut device, changed)?;
     }
     Ok(())
 }

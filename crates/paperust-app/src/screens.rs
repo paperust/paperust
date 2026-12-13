@@ -18,3 +18,12 @@ pub fn draw_message(renderer: &mut Renderer, title: &str, hint: &str) {
     let x = centre(renderer, builtin::UI, hint, Style::Regular);
     renderer.draw_text(builtin::UI, x, y + renderer.line_height(builtin::READER_LARGE) + 8, hint, true, Style::Regular);
 }
+
+/// The message of long work with a bar of how far it got: `done` of `total` parts.
+pub fn draw_working(renderer: &mut Renderer, title: &str, hint: &str, (done, total): (u64, u64)) {
+    draw_message(renderer, title, hint);
+    let y = renderer.screen_height() / 2 + renderer.line_height(builtin::UI) + 24;
+    // The bar counts in thousandths, which any size of book fits.
+    let done = done.min(total).saturating_mul(1000).checked_div(total).unwrap_or(0) as i32;
+    paperust_ui::draw_progress(renderer, &paperust_ui::Theme::light(), y, done, 1000);
+}

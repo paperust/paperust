@@ -368,6 +368,13 @@ fn main() -> Result<(), sys::EspError> {
     app.set_battery(battery::last().percentage);
     let action = app.start(&mut renderer, boot.elapsed().as_millis() as u64);
     apply(action, &mut app, &mut renderer);
+    // Long work at start, such as finding the place in the last book, with its progress.
+    loop {
+        match app.settle(&mut renderer) {
+            Action::None => break,
+            action => apply(action, &mut app, &mut renderer),
+        }
+    }
 
     let mut last_report = Instant::now();
     loop {
@@ -379,9 +386,13 @@ fn main() -> Result<(), sys::EspError> {
             TOUCH_IGNORED.store(true, Ordering::Relaxed);
             let action = app.handle(&mut renderer, event, boot.elapsed().as_millis() as u64);
             apply(action, &mut app, &mut renderer);
-            // Long work that the screen just announced.
-            let action = app.settle(&mut renderer);
-            apply(action, &mut app, &mut renderer);
+            // Long work that the screen just announced, showing its progress as it goes.
+            loop {
+                match app.settle(&mut renderer) {
+                    Action::None => break,
+                    action => apply(action, &mut app, &mut renderer),
+                }
+            }
             TOUCH_IGNORED.store(false, Ordering::Relaxed);
             if matches!(event, InputEvent::Repeat(_)) {
                 REPEAT_WAITING.store(false, Ordering::Relaxed);

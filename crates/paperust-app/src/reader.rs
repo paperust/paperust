@@ -81,12 +81,34 @@ pub struct Reader {
     bookmarks: Vec<Bookmark>,
     /// The area of the pictures on the page drawn last, on the screen: x, y, width, height.
     pictures: Option<(i32, i32, i32, i32)>,
+    /// The work left before the book is open: `None` once it is.
+    opening: Option<Opening>,
+}
+
+/// What opening a book still has to do: find its place, which can mean laying out much of it.
+#[derive(Debug, Clone, Copy)]
+struct Opening {
+    target: Option<Target>,
+    /// The place found replaces the percent of a book moved from the C++ firmware.
+    save: bool,
+    /// Laying out failed on the way to a percent: the book opens on its first page.
+    failed: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Target {
+    /// The same place in a chapter after the pages were made again; the page number is the
+    /// best guess left if the book has fewer chapters now.
+    Chapter { chapter: usize, permille: u32, page: usize },
+    /// A percent of the whole book.
+    Percent(usize),
 }
 
 impl Reader {
-    /// Opens a book on the page where it was left. `data_root` is the folder for the reader's
-    /// working files on the card.
-    pub fn open(
+    /// Starts opening a book on the page where it was left; [`Reader::open_step`] does the
+    /// rest, a part at a time, so that the screen can show how far it got. `data_root` is the
+    /// folder for the reader's working files on the card.
+    pub fn begin(
         source: &BookSource,
         data_root: &Path,
         renderer: &Renderer,
@@ -147,34 +169,91 @@ impl Reader {
             sections,
             bookmarks: Vec::new(),
             pictures: None,
+            opening: None,
         };
         reader.bookmarks = reader.files.bookmarks();
+        let mut opening = Opening { target: None, save: false, failed: false };
         if rebuilt && let Some((chapter, permille)) = saved.chapter {
             // The pages are made again, for a changed book or changed settings. Page numbers
             // move with the layout; the chapter and the distance into it do not. Lay out to
             // the end of that chapter and find the same place.
             reader.current = 0;
-            // The book has fewer chapters now: the page number is the best guess left.
-            reader.current = reader.find_in_chapter(chapter, permille)?.unwrap_or(saved.page);
+            opening.target = Some(Target::Chapter { chapter, permille, page: saved.page });
+        } else if reader.files.position().is_none()
+            && let Some(percent) = reader.files.start_percent()
+        {
+            // A book moved from the C++ firmware: only how far it was read is known. The percent
+            // is used once: from then on the book opens on the page found.
+            opening = Opening { target: Some(Target::Percent(percent)), save: true, failed: false };
         }
-        reader.extend_to_lookahead()?;
-        // A book moved from the C++ firmware: only how far it was read is known.
-        let moved = reader.files.position().is_none() && reader.files.start_percent().is_some();
-        if moved && let Some(percent) = reader.files.start_percent() {
-            // A book that cannot be laid out to its end still opens, on its first page.
-            if reader.go_to_percent(percent).is_err() {
-                reader.current = 0;
-            }
-        }
-        if reader.store.is_empty() {
-            return Err(Text::EmptyBook.get(settings.language()).to_string());
-        }
-        reader.current = reader.current.min(reader.store.len() - 1);
-        if moved {
-            // The percent is used once: from now on the book opens on the page found.
-            reader.save_position();
-        }
+        reader.opening = Some(opening);
         Ok(reader)
+    }
+
+    /// Whether opening the book has long work left: laying out to the place it was left.
+    pub fn is_opening(&self) -> bool {
+        match self.opening.and_then(|opening| opening.target) {
+            // A book laid out to its end already finds a percent at once.
+            Some(Target::Percent(_)) => !self.complete,
+            target => target.is_some(),
+        }
+    }
+
+    /// Does a part of the work of opening the book. Returns whether more is left.
+    pub fn open_step(&mut self) -> Result<bool, String> {
+        let Some(mut opening) = self.opening else { return Ok(false) };
+        match opening.target {
+            Some(Target::Chapter { chapter, permille, page }) => {
+                if !self.complete && self.sections.len() <= chapter.saturating_add(1) {
+                    self.extend_step(BATCH_PAGES)?;
+                    return Ok(true);
+                }
+                self.current = self.find_in_chapter(chapter, permille)?.unwrap_or(page);
+            }
+            Some(Target::Percent(percent)) => match self.extend_step(BATCH_PAGES) {
+                Ok(true) => return Ok(true),
+                Ok(false) => self.current = self.page_at_percent(percent),
+                // A book that cannot be laid out to its end still opens, on its first page, if
+                // any of it could be.
+                Err(error) if self.store.is_empty() => {
+                    self.opening = None;
+                    return Err(error);
+                }
+                Err(_) => {
+                    self.current = 0;
+                    opening.failed = true;
+                }
+            },
+            None => {}
+        }
+        self.opening = None;
+        if let Err(error) = self.extend_to_lookahead()
+            && !opening.failed
+        {
+            return Err(error);
+        }
+        if self.store.is_empty() {
+            return Err(Text::EmptyBook.get(self.language).to_string());
+        }
+        self.current = self.current.min(self.store.len() - 1);
+        if opening.save {
+            self.save_position();
+        }
+        Ok(false)
+    }
+
+    /// How much of the book is laid out, as parts of a whole, for a progress bar.
+    pub fn layout_progress(&self) -> (u64, u64) {
+        match &self.parser {
+            _ if self.complete => (1, 1),
+            Some(parser) => parser.progress(),
+            None => (0, 1),
+        }
+    }
+
+    /// Lays out one batch of pages towards the end of the book. Returns whether more is left.
+    pub fn lay_out_step(&mut self) -> Result<bool, String> {
+        self.extend_step(BATCH_PAGES)
     }
 
     /// The page at `permille` thousandths into a chapter, laying out the book to the end of the

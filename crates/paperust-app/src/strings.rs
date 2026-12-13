@@ -161,6 +161,8 @@ texts! {
     SleepMessage => "Text", "Текст";
     HoldPowerToWake => "Hold Power to wake", "Держите Power, чтобы проснуться";
     ApplyingSettings => "Applying settings", "Применение настроек";
+    OpeningBook => "Opening the book", "Открытие книги";
+    FindingThePlace => "Finding the place where reading stopped", "Поиск места, где остановилось чтение";
     LayingOutAgain => "Laying out the book again", "Книга раскладывается заново";
 }
 

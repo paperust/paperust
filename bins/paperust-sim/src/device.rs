@@ -23,6 +23,9 @@ pub struct Device {
     asleep: bool,
     /// The clock given to the application, in milliseconds.
     clock_ms: u64,
+    /// Frames shown and replaced within one event, such as the progress of long work: the
+    /// status and the PGM picture of each.
+    passed: Vec<(String, Vec<u8>)>,
 }
 
 impl Device {
@@ -50,10 +53,12 @@ impl Device {
             last_gray: false,
             asleep: false,
             clock_ms: now_ms,
+            passed: Vec::new(),
         };
         device.app.set_touch_screen(board.has_touch());
         let action = device.app.start(&mut device.renderer, now_ms);
-        device.apply(action);
+        let changed = device.apply(action);
+        device.settle(changed);
         device
     }
 
@@ -71,13 +76,33 @@ impl Device {
             }
             self.asleep = false;
             let action = self.app.start(&mut self.renderer, self.clock_ms);
-            return self.apply(action);
+            let changed = self.apply(action);
+            return self.settle(changed);
         }
         let action = self.app.handle(&mut self.renderer, event, self.clock_ms);
         let changed = self.apply(action);
-        // Long work that the screen just announced.
-        let action = self.app.settle(&mut self.renderer);
-        self.apply(action) || changed
+        self.settle(changed)
+    }
+
+    /// Long work that the screen just announced, showing its progress as it goes. `changed`:
+    /// whether the event already showed a frame.
+    fn settle(&mut self, mut changed: bool) -> bool {
+        loop {
+            match self.app.settle(&mut self.renderer) {
+                Action::None => return changed,
+                action => {
+                    if changed {
+                        self.passed.push((self.status(), self.shown_pgm()));
+                    }
+                    changed |= self.apply(action);
+                }
+            }
+        }
+    }
+
+    /// The frames shown and replaced since the last call, oldest first.
+    pub fn take_passed(&mut self) -> Vec<(String, Vec<u8>)> {
+        std::mem::take(&mut self.passed)
     }
 
     /// A touch-screen event for points given in screen coordinates; the application gets
