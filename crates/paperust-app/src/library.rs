@@ -46,6 +46,13 @@ fn read_value(path: &Path, key: &str) -> Option<String> {
     text.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('=').map(str::to_string))
 }
 
+/// The working folder of a book, named after its location, including the archive entry. Its
+/// pages, bookmarks and place depend on the layout; its cover and thumbnail do not.
+pub fn book_dir(data_root: &Path, source: &BookSource) -> PathBuf {
+    let location = format!("{}\n{}", source.path.to_string_lossy(), source.entry.as_deref().unwrap_or(""));
+    data_root.join("cache").join(format!("{:016x}", fnv1a64(location.as_bytes())))
+}
+
 /// The working folder of one book and what is stored in it.
 pub struct BookFiles {
     dir: PathBuf,
@@ -56,9 +63,7 @@ pub struct BookFiles {
 impl BookFiles {
     /// `font_key` identifies a reader font from the card; empty for a built-in font.
     pub fn new(data_root: &Path, source: &BookSource, config: &RenderConfig, font_key: &str) -> Self {
-        // The folder is named after the book's location, including the archive entry.
-        let location = format!("{}\n{}", source.path.to_string_lossy(), source.entry.as_deref().unwrap_or(""));
-        let dir = data_root.join("cache").join(format!("{:016x}", fnv1a64(location.as_bytes())));
+        let dir = book_dir(data_root, source);
 
         // A changed file or changed layout settings make the cached pages useless.
         let (size, modified) = std::fs::metadata(&source.path)
@@ -398,6 +403,15 @@ impl RecentBooks {
         let before = books.len();
         books.retain(|book| book.source != *source);
         if books.len() == before { Ok(()) } else { self.save(&books) }
+    }
+
+    /// The newest book still on the card, without checking the others or rewriting the file.
+    pub fn first_present(&self) -> Option<RecentBook> {
+        self.load().into_iter().find(|book| match &book.source.entry {
+            None => book.source.path.is_file(),
+            Some(entry) => paperust_formats::ZipArchive::open(&book.source.path)
+                .is_ok_and(|archive| archive.entries().iter().any(|candidate| candidate.name == *entry)),
+        })
     }
 
     /// The list to show: books no longer on the card are dropped, from the file too. Each

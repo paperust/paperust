@@ -13,6 +13,7 @@
 #include "Host.h"
 #include "Theme.h"
 #include "ui/Elements.h"
+#include "ui/views/HomeView.h"
 
 namespace {
 
@@ -225,6 +226,40 @@ const Scene SCENES[] = {
        r.fillRect(0, 0, r.getScreenWidth(), r.getScreenHeight(), true);
        const char* items[] = {"One", "Two"};
        ui::popupMenu(r, t, "Menu", items, 2, 0);
+     }},
+    {"home", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::HomeView view;
+       view.setBook("The Secret Garden", "Frances Hodgson Burnett", "/Books/The Secret Garden.epub");
+       view.setBattery(87);
+       ui::render(r, t, view);
+     }},
+    {"home_empty", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::HomeView view;
+       view.setBattery(87);
+       ui::render(r, t, view);
+     }},
+    {"home_files", true,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::HomeView view;
+       view.showRecents = false;
+       view.setBattery(5);
+       ui::render(r, t, view);
+     }},
+    {"home_long", true,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::HomeView view;
+       view.setBook("The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card", "Somebody With A Very Long Name Indeed, And Another Coauthor", "/b.epub");
+       view.setBattery(42);
+       ui::render(r, t, view);
+       ui::renderBatteryOnly(r, t, view);
+     }},
+    {"home_no_author", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::HomeView view;
+       view.setBook("The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card", "", "/b.epub");
+       ui::render(r, t, view);
      }},
 };
 

@@ -54,6 +54,7 @@ add_executable(ui_oracle
   ${ROOT}/src/ui/Elements.cpp
   ${ROOT}/src/ui/TouchLayout.cpp
   ${ROOT}/src/ui/WrappedText.cpp
+  ${ROOT}/src/ui/views/HomeView.cpp
   ${ROOT}/lib/I18n/src/I18n.cpp
   ${ROOT}/tools/screens/Host.cpp
   ${ROOT}/lib/GfxRenderer/src/GfxRenderer.cpp

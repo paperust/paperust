@@ -294,7 +294,36 @@ const SCENES: &[(&str, bool, Draw)] = &[
         r.fill_rect(0, 0, r.screen_width(), r.screen_height(), Color::Black);
         draw_popup_menu(r, t, "Menu", &[b"One", b"Two"], 0);
     }),
+    ("home", false, |r, t| {
+        draw_home(r, t, &home_view(b"The Secret Garden", b"Frances Hodgson Burnett", true, 87, true))
+    }),
+    ("home_empty", false, |r, t| draw_home(r, t, &home_view(b"", b"", false, 87, true))),
+    ("home_files", true, |r, t| draw_home(r, t, &home_view(b"", b"", false, 5, false))),
+    ("home_long", true, |r, t| {
+        let view = home_view(b"The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card", b"Somebody With A Very Long Name Indeed, And Another Coauthor", true, 42, true);
+        draw_home(r, t, &view);
+        draw_home_battery(r, t, &view);
+    }),
+    ("home_no_author", false, |r, t| {
+        draw_home(r, t, &home_view(b"The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card", b"", true, 100, true))
+    }),
 ];
+
+/// The home view of the C++ scenes, with its English texts.
+fn home_view(title: &[u8], author: &[u8], has_book: bool, battery: i32, recents: bool) -> HomeView<'static> {
+    HomeView {
+        brand: b"PapyriX",
+        title: copy_utf8_safe(title, MAX_TITLE_BYTES),
+        author: copy_utf8_safe(author, MAX_AUTHOR_BYTES),
+        has_book,
+        battery_percent: battery,
+        labels: [b"Read", if recents { b"Books" } else { b"Files" }, b"Apps", b"Settings"],
+        no_book: b"No book open",
+        no_cover: b"No Cover",
+        hint: if recents { b"Press \"Books\" to explore" } else { b"Press \"Files\" to explore" },
+        ..HomeView::default()
+    }
+}
 
 fn golden(name: &str) -> Vec<u8> {
     let path = format!("{}/../../testdata/golden/ui/{name}.pbm", env!("CARGO_MANIFEST_DIR"));

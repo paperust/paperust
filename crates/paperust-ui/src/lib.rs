@@ -5,6 +5,11 @@
 //! the logos of the network screens. Texts the C++ elements take from `I18n` are parameters
 //! here; text is bytes, as in C++.
 
+mod home;
+
+pub use home::{
+    CardDimensions, HomeHit, HomeView, MAX_AUTHOR_BYTES, MAX_TITLE_BYTES, copy_utf8_safe, draw_home, draw_home_battery,
+};
 use paperust_fonts::{Style, builtin};
 use paperust_gfx::Renderer;
 use paperust_platform::Color;

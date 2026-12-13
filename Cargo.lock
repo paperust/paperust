@@ -407,6 +407,7 @@ dependencies = [
  "paperust-image",
  "paperust-layout",
  "paperust-platform",
+ "paperust-ui",
 ]
 
 [[package]]
@@ -495,6 +496,7 @@ version = "0.0.0"
 dependencies = [
  "paperust-fonts",
  "paperust-gfx",
+ "paperust-image",
  "paperust-platform",
 ]
 

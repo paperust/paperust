@@ -52,6 +52,12 @@ texts! {
     MinutesUnit => "m", "мин";
     HoursUnit => "h", "ч";
     HintReturn => "Power: back, hold: sleep", "Power: назад, удерж.: сон";
+    // Home screen.
+    Read => "Read", "Читать";
+    NoBookOpen => "No book open", "Нет открытой книги";
+    PressLibraryToExplore => "Press \"Library\" to explore", "Нажмите «Библиотека», чтобы выбрать книгу";
+    NoCover => "No Cover", "Нет обложки";
+    ApplyAndReturnHome => "Apply and return", "Применить и вернуться";
     // Book menu.
     ContinueReading => "Continue reading", "Продолжить чтение";
     Library => "Library", "Библиотека";
@@ -287,6 +293,8 @@ mod tests {
             "last-book.txt",
             "recent.txt",
             ".paperust",
+            // The name of the reader on the home screen, the same in every language.
+            "Paperust",
             "books",
             "books_folder",
             "{BOOKS_FOLDER_KEY}=/{}_",
