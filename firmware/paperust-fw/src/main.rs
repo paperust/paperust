@@ -385,7 +385,8 @@ fn main() -> Result<(), sys::EspError> {
         // Shown from the next drawing of a page.
         app.set_battery(battery::last().percentage);
         // Asleep on external power, the clock shows and keeps the time.
-        app.set_clock(wall_clock.now(), external_power.connected());
+        let powered = external_power.connected(battery::last().percentage, app.shows_clock());
+        app.set_clock(wall_clock.now(), powered);
         if app.shows_clock() {
             let action = app.tick(&mut renderer);
             apply(action, &mut app, &mut renderer);

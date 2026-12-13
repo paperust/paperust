@@ -21,6 +21,10 @@ const RETRY: Duration = Duration::from_secs(10);
 /// External power counts as gone only after this long without a sign of it, so that a glitch
 /// of the charge status does not send the device to sleep.
 const POWER_GONE_AFTER: Duration = Duration::from_secs(10);
+/// Charge from which a battery counts as kept full by a charger.
+pub const FULL_PERCENT: u16 = 99;
+/// Charge down to which the clock stays on a full battery without a sign of charging.
+pub const KEEP_PERCENT: u16 = 95;
 
 pub struct RtcI2c<'d> {
     i2c: Arc<Mutex<I2cDriver<'d>>>,
@@ -83,7 +87,10 @@ impl<'d> WallClock<'d> {
 }
 
 /// External power: the charger reports charging (high on GPIO21), or a computer is connected
-/// to the USB port. As in C++, a charger that stopped at a full battery does not count.
+/// to the USB port. X4 Pro has no pin that tells a charger that stopped at a full battery from
+/// none, so, unlike C++, a full battery counts too: from [`FULL_PERCENT`] to show the clock,
+/// down to [`KEEP_PERCENT`] to keep it, below which a connected charger starts again. A clock
+/// left on an unplugged full battery stays until then.
 pub struct ExternalPower<'d> {
     charge_status: PinDriver<'d, Input>,
     /// When external power was seen last.
@@ -95,10 +102,12 @@ impl<'d> ExternalPower<'d> {
         Self { charge_status, seen: None }
     }
 
-    pub fn connected(&mut self) -> bool {
+    /// `battery`: the charge in percent, if known; `clock_shown`: the clock is on the screen.
+    pub fn connected(&mut self, battery: Option<u16>, clock_shown: bool) -> bool {
         // SAFETY: a plain query of the USB Serial/JTAG controller.
         let host = unsafe { sys::usb_serial_jtag_is_connected() };
-        if self.charge_status.is_high() || host {
+        let full = battery.is_some_and(|percent| percent >= if clock_shown { KEEP_PERCENT } else { FULL_PERCENT });
+        if self.charge_status.is_high() || host || full {
             self.seen = Some(Instant::now());
         }
         self.seen.is_some_and(|seen| seen.elapsed() < POWER_GONE_AFTER)
