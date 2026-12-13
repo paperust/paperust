@@ -129,6 +129,9 @@ enum Work {
 struct HomeBook {
     source: paperust_formats::BookSource,
     title: String,
+    author: String,
+    /// Size and change time of the book file the title and author were read from.
+    stamp: Option<(u64, std::time::SystemTime)>,
     /// The thumbnail of its cover, if it has one.
     thumbnail: Option<PathBuf>,
 }
@@ -801,13 +804,23 @@ impl Shell {
     /// thumbnail of its cover if one was made while the book was read (as `HomeState` only
     /// picks a thumbnail; [`Self::idle`] makes it).
     fn load_home(&mut self) {
+        let previous = self.home.take();
         self.home = self.recent.first_present().map(|book| {
             let thumbnail = book_dir(&self.data_root, &book.source).join(paperust_formats::cover::THUMBNAIL_FILE);
-            // The library shows books by file name; C++ reads the title from the book.
-            let title = std::path::Path::new(&book.title)
-                .file_stem()
-                .map_or_else(|| book.title.clone(), |stem| stem.to_string_lossy().into_owned());
-            HomeBook { source: book.source, title, thumbnail: thumbnail.is_file().then_some(thumbnail) }
+            // The title and author are read from the book again only when it changed, as the C++
+            // metadata cache is checked against the file.
+            let stamp =
+                std::fs::metadata(&book.source.path).ok().and_then(|meta| Some((meta.len(), meta.modified().ok()?)));
+            let (title, author) = match previous {
+                Some(home) if home.source == book.source && home.stamp.is_some() && home.stamp == stamp => {
+                    (home.title, home.author)
+                }
+                _ => {
+                    let metadata = paperust_formats::cover::book_metadata(&book.source);
+                    (metadata.title, metadata.author)
+                }
+            };
+            HomeBook { source: book.source, title, author, stamp, thumbnail: thumbnail.is_file().then_some(thumbnail) }
         });
     }
 
@@ -820,7 +833,9 @@ impl Shell {
             title: book.map_or_else(Vec::new, |book| {
                 paperust_ui::copy_utf8_safe(book.title.as_bytes(), paperust_ui::MAX_TITLE_BYTES)
             }),
-            author: Vec::new(),
+            author: book.map_or_else(Vec::new, |book| {
+                paperust_ui::copy_utf8_safe(book.author.as_bytes(), paperust_ui::MAX_AUTHOR_BYTES)
+            }),
             has_book: book.is_some(),
             has_cover: false,
             title_font_id: None,
