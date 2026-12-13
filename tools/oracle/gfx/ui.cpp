@@ -14,6 +14,7 @@
 #include "Theme.h"
 #include "ui/Elements.h"
 #include "ui/views/HomeView.h"
+#include "ui/views/UtilityViews.h"
 
 namespace {
 
@@ -260,6 +261,56 @@ const Scene SCENES[] = {
        ui::HomeView view;
        view.setBook("The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card", "", "/b.epub");
        ui::render(r, t, view);
+     }},
+    {"keyboard", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::KeyboardView v;
+       v.setTitle("Enter Password");
+       v.setPassword(true);
+       for (const char c : std::string("booklover")) v.appendChar(c);
+       v.keyboard.cursorY = 1;
+       v.keyboard.cursorX = 0;
+       ui::render(r, t, v);
+     }},
+    {"keyboard_text", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::KeyboardView v;
+       v.setTitle("Server address");
+       v.setPassword(false);
+       for (const char c : std::string("https://example.org/a/very/long/path/that/must/scroll/left?x=1&y=2")) v.appendChar(c);
+       v.keyboard.cursorY = 0;
+       v.keyboard.cursorX = 4;
+       ui::render(r, t, v);
+     }},
+    {"keyboard_dark", true,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::KeyboardView v;
+       v.setTitle("Name");
+       v.setPassword(false);
+       for (const char c : std::string("")) v.appendChar(c);
+       v.keyboard.cursorY = 0;
+       v.keyboard.cursorX = 1;
+       ui::render(r, t, v);
+     }},
+    {"keyboard_confirm", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::KeyboardView v;
+       v.setTitle("A title that is far too long to fit within forty seven bytes");
+       v.setPassword(false);
+       for (const char c : std::string("x")) v.appendChar(c);
+       v.keyboard.cursorY = 0;
+       v.keyboard.cursorX = 8;
+       ui::render(r, t, v);
+     }},
+    {"keyboard_last", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::KeyboardView v;
+       v.setTitle("Symbols");
+       v.setPassword(false);
+       for (const char c : std::string("\\\"'<>")) v.appendChar(c);
+       v.keyboard.cursorY = 9;
+       v.keyboard.cursorX = 9;
+       ui::render(r, t, v);
      }},
 };
 
