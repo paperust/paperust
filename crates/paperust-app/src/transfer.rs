@@ -1,22 +1,33 @@
 //! The file transfer screen: `NetworkState` of C++ as the app launcher enters it. The mode
-//! list ("Recent" with saved networks, "Create Hotspot"), the connection under way, and the
-//! web server screen with its address.
+//! list ("Recent" with saved networks, "Join Network", "Create Hotspot"), the networks found
+//! by a scan with the password typed on the on-screen keyboard and the question whether to
+//! keep it, the connection under way, and the web server screen with its address.
 //!
 //! The screen does not touch the radio: it asks the platform for a [`NetRequest`] and hears
 //! back a [`NetEvent`]. The platform times a connection out (15 s in C++) with
 //! [`NetEvent::Failed`] and runs the web server while [`crate::Shell::serving`] is true.
 
+use std::collections::HashSet;
+
 use paperust_fonts::{Style, builtin};
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Button, Color, InputEvent, RefreshMode};
+use paperust_ui::{KeyboardView, Theme};
 
 use crate::list::{ListState, MARGIN, Row};
+use crate::networks::{KeyboardInput, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
 use crate::screens::draw_message;
 use crate::strings::{Language, Text};
-use crate::wifi::WifiStore;
+use crate::wifi::{MAX_SSID_BYTES, WifiStore};
 
 /// Name of the hotspot the reader creates (`AP_SSID` in C++).
 pub const HOTSPOT_SSID: &str = "Paperust";
+
+/// Networks listed after a scan (`WifiListView::MAX_NETWORKS`).
+pub const MAX_SCANNED: usize = 16;
+
+/// Empty scans asked again before "No networks found" (`MAX_SCAN_RETRIES`).
+const MAX_SCAN_RETRIES: u8 = 2;
 
 /// What the shell asks of the radio. A newer request replaces one the platform has not taken
 /// yet: it is the state the radio should be in.
@@ -24,6 +35,11 @@ pub const HOTSPOT_SSID: &str = "Paperust";
 pub enum NetRequest {
     /// Join a network, leaving any other mode of the radio.
     Connect { ssid: Vec<u8>, password: Vec<u8> },
+    /// Look for networks as a station, leaving any other mode of the radio, and answer with
+    /// [`NetEvent::ScanDone`] (an empty list if the scan failed). The radio stays on after the
+    /// answer until the next request. A scan asked for right after another one ended starts
+    /// half a second later, to let the radio settle, as the retry of C++ waits 500 ms.
+    Scan,
     /// Start the hotspot [`HOTSPOT_SSID`], leaving any other mode of the radio.
     StartHotspot,
     /// Turn the radio off.
@@ -37,9 +53,31 @@ impl std::fmt::Debug for NetRequest {
             NetRequest::Connect { ssid, .. } => {
                 f.debug_struct("Connect").field("ssid", &String::from_utf8_lossy(ssid)).finish_non_exhaustive()
             }
+            NetRequest::Scan => f.write_str("Scan"),
             NetRequest::StartHotspot => f.write_str("StartHotspot"),
             NetRequest::Stop => f.write_str("Stop"),
         }
+    }
+}
+
+/// A network heard by a scan (`hal::WifiNetwork`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct ScannedNetwork {
+    /// The name as broadcast: any bytes, shown lossily.
+    pub ssid: Vec<u8>,
+    /// Signal strength in dBm.
+    pub rssi: i8,
+    /// Not open: joining it takes a password.
+    pub secured: bool,
+}
+
+impl std::fmt::Debug for ScannedNetwork {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ScannedNetwork")
+            .field("ssid", &String::from_utf8_lossy(&self.ssid))
+            .field("rssi", &self.rssi)
+            .field("secured", &self.secured)
+            .finish()
     }
 }
 
@@ -59,6 +97,9 @@ pub enum NetEvent {
     HotspotFailed,
     /// The link went down while serving.
     Lost,
+    /// The networks heard by the last [`NetRequest::Scan`], in any order and with repeats;
+    /// empty if the scan failed.
+    ScanDone(Vec<ScannedNetwork>),
 }
 
 /// What the screen wants after an event.
@@ -76,7 +117,89 @@ enum Mode {
     Back,
     /// Try the saved networks in their order (`tryAutoConnect`).
     Saved,
+    /// Scan and choose a network (`startWifiScan`).
+    Join,
     Hotspot,
+}
+
+/// The percentage of signal shown for a strength in dBm: -100 dBm is 0 %, -30 dBm is 100 %
+/// (`constrain(map(rssi, -100, -30, 0, 100), 0, 100)`).
+fn signal_percent(rssi: i8) -> u8 {
+    // Truncates towards zero as Arduino's `map`; the clamp keeps it in 0..=100.
+    ((i32::from(rssi) + 100) * 100 / 70).clamp(0, 100) as u8
+}
+
+/// The list C++ makes of a scan (`getScanResults`): names cut at a NUL byte and at 32 bytes
+/// as the C string of the driver, blank names dropped, each name once with its strongest
+/// signal, strongest first, at most [`MAX_SCANNED`].
+fn scan_list(found: Vec<ScannedNetwork>) -> Vec<ScannedNetwork> {
+    let mut found: Vec<ScannedNetwork> = found
+        .into_iter()
+        .map(|mut network| {
+            let end = network.ssid.iter().position(|byte| *byte == 0).unwrap_or(network.ssid.len());
+            network.ssid.truncate(end.min(MAX_SSID_BYTES));
+            network
+        })
+        // `isspace` of C: space, \t, \n, \v, \f, \r.
+        .filter(|network| !network.ssid.iter().all(|byte| matches!(byte, b' ' | b'\t'..=b'\r')))
+        .collect();
+    // Stable: of equally strong repeats, the first heard stays, as in C++.
+    found.sort_by_key(|network| std::cmp::Reverse(network.rssi));
+    let mut seen = HashSet::new();
+    found.retain(|network| seen.insert(network.ssid.clone()));
+    found.truncate(MAX_SCANNED);
+    found
+}
+
+/// A network as listed: name, signal in percent, secured; for tests.
+#[cfg(test)]
+pub(crate) type ListedNetwork = (String, u8, bool);
+
+/// How the scan of "Join Network" goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ScanStatus {
+    /// "Scanning..."
+    Scanning,
+    /// An empty scan is asked again: "Initializing WiFi...".
+    Retrying,
+    Done,
+}
+
+/// The networks found and the scan that finds them (`wifiListView_`).
+#[derive(Debug)]
+struct Scan {
+    networks: Vec<ScannedNetwork>,
+    status: ScanStatus,
+    /// Empty scans asked again so far (`scanRetryCount_`).
+    retries: u8,
+}
+
+/// A password typed on the keyboard, kept to save it; never shown by `Debug`.
+#[derive(Clone, Default)]
+struct Secret(Vec<u8>);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret(..)")
+    }
+}
+
+/// The keyboard of a password; its `Debug` hides what is typed.
+struct PasswordEntry(Box<KeyboardView>);
+
+impl std::fmt::Debug for PasswordEntry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PasswordEntry(..)")
+    }
+}
+
+/// Where the network being joined came from.
+#[derive(Debug)]
+enum Joining {
+    /// The saved network `index`, tried in order.
+    Saved(usize),
+    /// Chosen in the scan list; `typed` is the password typed for it, if one was.
+    Scanned { typed: Option<Secret> },
 }
 
 #[derive(Debug)]
@@ -92,10 +215,29 @@ struct Serving {
 #[derive(Debug)]
 enum Phase {
     Modes(ListState),
-    /// Joining the saved network `index`.
-    Connecting {
-        index: usize,
+    /// The scan under way, or its networks: "Back", the networks, "Scan" (`WifiList`).
+    Networks(ListState),
+    /// The password of the network `ssid` being typed (`PasswordEntry`).
+    Password {
         ssid: Vec<u8>,
+        entry: PasswordEntry,
+    },
+    Connecting {
+        ssid: Vec<u8>,
+        from: Joining,
+    },
+    /// Joining a network of the scan list failed (`setFailed(CONNECTION_FAILED)`).
+    JoinFailed {
+        ssid: Vec<u8>,
+    },
+    /// Joined with a typed password: keep it? `yes` is marked (`SavePrompt`). The link is
+    /// followed meanwhile so that the server screen starts in the right state.
+    SavePrompt {
+        ssid: Vec<u8>,
+        password: Secret,
+        yes: bool,
+        ip: String,
+        running: bool,
     },
     StartingHotspot,
     HotspotFailed,
@@ -107,6 +249,7 @@ enum Phase {
 pub struct Transfer {
     store: WifiStore,
     phase: Phase,
+    scan: Scan,
     /// For the shell to pass on to the platform.
     request: Option<NetRequest>,
 }
@@ -116,7 +259,12 @@ impl Transfer {
     pub fn new(data_root: &std::path::Path) -> Self {
         let mut store = WifiStore::new(data_root);
         store.load();
-        Self { store, phase: Phase::Modes(ListState::at(1)), request: None }
+        Self {
+            store,
+            phase: Phase::Modes(ListState::at(1)),
+            scan: Scan { networks: Vec::new(), status: ScanStatus::Done, retries: 0 },
+            request: None,
+        }
     }
 
     /// The request made by the last call, if any.
@@ -134,6 +282,7 @@ impl Transfer {
         if !self.store.credentials().is_empty() {
             modes.push(Mode::Saved);
         }
+        modes.push(Mode::Join);
         modes.push(Mode::Hotspot);
         modes
     }
@@ -151,30 +300,111 @@ impl Transfer {
         let Some(credential) = self.store.credentials().get(index) else { return Outcome::Nothing };
         self.request =
             Some(NetRequest::Connect { ssid: credential.ssid.clone(), password: credential.password.clone() });
-        self.phase = Phase::Connecting { index, ssid: credential.ssid.clone() };
+        self.phase = Phase::Connecting { ssid: credential.ssid.clone(), from: Joining::Saved(index) };
         Outcome::Redraw(RefreshMode::Half)
     }
 
-    fn choose(&mut self, row: usize) -> Outcome {
-        match self.modes().get(row) {
-            Some(Mode::Back) => Outcome::Leave,
-            Some(Mode::Saved) => self.connect(0),
-            Some(Mode::Hotspot) => {
-                self.request = Some(NetRequest::StartHotspot);
-                self.phase = Phase::StartingHotspot;
-                Outcome::Redraw(RefreshMode::Half)
+    /// Asks to join a network of the scan list.
+    fn join(&mut self, ssid: Vec<u8>, password: Vec<u8>, typed: bool) -> Outcome {
+        let typed = typed.then(|| Secret(password.clone()));
+        self.request = Some(NetRequest::Connect { ssid: ssid.clone(), password });
+        self.phase = Phase::Connecting { ssid, from: Joining::Scanned { typed } };
+        Outcome::Redraw(RefreshMode::Half)
+    }
+
+    /// A fresh scan (`startWifiScan`).
+    fn start_scan(&mut self) -> Outcome {
+        self.scan = Scan { networks: Vec::new(), status: ScanStatus::Scanning, retries: 0 };
+        self.phase = Phase::Networks(ListState::at(1));
+        self.request = Some(NetRequest::Scan);
+        Outcome::Redraw(RefreshMode::Half)
+    }
+
+    /// The row of a network in the scan list, or the first network.
+    fn network_row(&self, ssid: &[u8]) -> usize {
+        self.scan.networks.iter().position(|network| network.ssid == ssid).map_or(1, |index| index + 1)
+    }
+
+    /// Back to the scan list on the network `ssid`, as it was.
+    fn back_to_networks(&mut self, ssid: &[u8]) -> Outcome {
+        self.phase = Phase::Networks(ListState::at(self.network_row(ssid)));
+        Outcome::Redraw(RefreshMode::Half)
+    }
+
+    fn choose(&mut self, row: usize, language: Language) -> Outcome {
+        match &self.phase {
+            Phase::Modes(_) => match self.modes().get(row) {
+                Some(Mode::Back) => Outcome::Leave,
+                Some(Mode::Saved) => self.connect(0),
+                Some(Mode::Join) => self.start_scan(),
+                Some(Mode::Hotspot) => {
+                    self.request = Some(NetRequest::StartHotspot);
+                    self.phase = Phase::StartingHotspot;
+                    Outcome::Redraw(RefreshMode::Half)
+                }
+                None => Outcome::Nothing,
+            },
+            Phase::Networks(_) => {
+                let count = self.scan.networks.len();
+                if row == 0 {
+                    return self.back_to_modes(Mode::Join);
+                }
+                if row == count + 1 {
+                    return self.start_scan();
+                }
+                let Some(network) = self.scan.networks.get(row - 1) else { return Outcome::Nothing };
+                let ssid = network.ssid.clone();
+                // A saved network joins with its password (`handleWifiList`).
+                if let Some(credential) = self.store.find(&ssid) {
+                    let password = credential.password.clone();
+                    self.join(ssid, password, false)
+                } else if network.secured {
+                    let entry = PasswordEntry(keyboard(Text::EnterPassword, language, b"", true));
+                    self.phase = Phase::Password { ssid, entry };
+                    Outcome::Redraw(RefreshMode::Half)
+                } else {
+                    self.join(ssid, Vec::new(), false)
+                }
             }
-            None => Outcome::Nothing,
+            _ => Outcome::Nothing,
         }
     }
 
+    /// The key under the cursor of the password keyboard: a character, Backspace or Confirm.
+    fn press_key(&mut self) -> Outcome {
+        let Phase::Password { ssid, entry } = &mut self.phase else { return Outcome::Nothing };
+        if !entry.0.confirm_key() {
+            return Outcome::Redraw(RefreshMode::Fast);
+        }
+        let (ssid, password) = (std::mem::take(ssid), entry.0.input().to_vec());
+        self.join(ssid, password, true)
+    }
+
+    /// The answer to "Save Password?" (`handleSavePrompt`); then the server screen.
+    fn answer_save(&mut self, save: bool) -> Outcome {
+        let Phase::SavePrompt { ssid, password, ip, running, .. } = &mut self.phase else { return Outcome::Nothing };
+        let (ssid, password, ip, running) =
+            (std::mem::take(ssid), std::mem::take(password), std::mem::take(ip), *running);
+        // When the store is full or cannot be written, the server starts anyway, as in C++.
+        if save && self.store.add(&ssid, &password.0) {
+            self.store.promote(&ssid);
+        }
+        let network = String::from_utf8_lossy(&ssid).into_owned();
+        self.phase = Phase::Serving(Serving { network, ip, hotspot: false, running });
+        Outcome::Redraw(RefreshMode::Half)
+    }
+
     /// A button event other than Back and holding Power.
-    pub fn handle(&mut self, event: InputEvent) -> Outcome {
+    pub fn handle(&mut self, event: InputEvent, language: Language) -> Outcome {
         let short_power = event == InputEvent::Release { button: Button::Power, long: false }
             || event == InputEvent::Release { button: Button::Confirm, long: false };
-        let count = self.modes().len();
+        let count = match &self.phase {
+            Phase::Networks(_) => self.scan.networks.len() + 2,
+            _ => self.modes().len(),
+        };
+        let listed = !matches!(self.phase, Phase::Networks(_)) || self.scan.status == ScanStatus::Done;
         match &mut self.phase {
-            Phase::Modes(list) => match event {
+            Phase::Modes(list) | Phase::Networks(list) if listed => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
                     if list.step(button == Button::Down, count) {
@@ -185,7 +415,28 @@ impl Transfer {
                 }
                 _ if short_power => {
                     let row = list.selected;
-                    self.choose(row)
+                    self.choose(row, language)
+                }
+                _ => Outcome::Nothing,
+            },
+            Phase::Password { entry, .. } => match keyboard_button(&mut entry.0, event) {
+                KeyboardInput::Moved => Outcome::Redraw(RefreshMode::Fast),
+                KeyboardInput::Press => self.press_key(),
+                KeyboardInput::Back => self.back(),
+                KeyboardInput::Nothing => Outcome::Nothing,
+            },
+            Phase::SavePrompt { yes, .. } => match event {
+                InputEvent::Press(Button::Up | Button::Left) => {
+                    *yes = true;
+                    Outcome::Redraw(RefreshMode::Fast)
+                }
+                InputEvent::Press(Button::Down | Button::Right) => {
+                    *yes = false;
+                    Outcome::Redraw(RefreshMode::Fast)
+                }
+                _ if short_power => {
+                    let save = *yes;
+                    self.answer_save(save)
                 }
                 _ => Outcome::Nothing,
             },
@@ -195,34 +446,85 @@ impl Transfer {
         }
     }
 
-    /// The Back key: cancel, or leave (`handleModeSelect`, `handleConnecting`,
-    /// `handleServerRunning`).
+    /// The Back key: cancel, or leave (`handleModeSelect`, `handleWifiList`,
+    /// `handlePasswordEntry`, `handleConnecting`, `handleSavePrompt`, `handleServerRunning`).
     pub fn back(&mut self) -> Outcome {
-        match self.phase {
+        match &mut self.phase {
             Phase::Modes(_) | Phase::Serving(_) => Outcome::Leave,
-            Phase::Connecting { .. } => self.back_to_modes(Mode::Saved),
+            Phase::Networks(_) => self.back_to_modes(Mode::Join),
+            Phase::Password { ssid, .. } | Phase::JoinFailed { ssid } => {
+                let ssid = std::mem::take(ssid);
+                self.back_to_networks(&ssid)
+            }
+            Phase::Connecting { from: Joining::Saved(_), .. } => self.back_to_modes(Mode::Saved),
+            Phase::Connecting { ssid, from: Joining::Scanned { .. } } => {
+                let ssid = std::mem::take(ssid);
+                self.request = Some(NetRequest::Stop);
+                self.back_to_networks(&ssid)
+            }
+            // Back keeps nothing and starts the server, as in C++.
+            Phase::SavePrompt { .. } => self.answer_save(false),
             Phase::StartingHotspot | Phase::HotspotFailed => self.back_to_modes(Mode::Hotspot),
         }
     }
 
-    /// A tap at a height of the screen: a row of the mode list.
-    pub fn tap(&mut self, y: i32) -> Outcome {
-        let Phase::Modes(list) = &mut self.phase else { return Outcome::Nothing };
-        match list.row_at(y) {
-            Some(row) => {
-                list.selected = row;
-                self.choose(row)
+    /// A tap at a point of the screen: a row of a list, a key, a button of the question.
+    pub fn tap(&mut self, renderer: &Renderer, x: i32, y: i32, language: Language) -> Outcome {
+        let listed = !matches!(self.phase, Phase::Networks(_)) || self.scan.status == ScanStatus::Done;
+        match &mut self.phase {
+            Phase::Modes(list) | Phase::Networks(list) if listed => match list.row_at(y) {
+                Some(row) => {
+                    list.selected = row;
+                    self.choose(row, language)
+                }
+                None => Outcome::Nothing,
+            },
+            Phase::Password { entry, .. } => match keyboard_tap(&mut entry.0, renderer, x, y) {
+                KeyboardInput::Moved => Outcome::Redraw(RefreshMode::Fast),
+                KeyboardInput::Press => self.press_key(),
+                KeyboardInput::Back => self.back(),
+                KeyboardInput::Nothing => Outcome::Nothing,
+            },
+            Phase::SavePrompt { .. } => {
+                let layout = paperust_ui::confirmation_dialog_bounds(
+                    renderer,
+                    &Theme::light(),
+                    Text::SavePasswordMsg.get(language),
+                );
+                let inside = |rect: paperust_ui::Rect| {
+                    x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height
+                };
+                if inside(layout.choices[0]) {
+                    self.answer_save(true)
+                } else if inside(layout.choices[1]) {
+                    self.answer_save(false)
+                } else {
+                    Outcome::Nothing
+                }
             }
-            None => Outcome::Nothing,
+            _ => Outcome::Nothing,
         }
     }
 
-    /// News from the radio (`updateConnection`, `startHotspot`, the link check of `update`).
-    /// Events that do not fit the screen, such as a late answer to a cancelled request, are
-    /// ignored.
+    /// News from the radio (`updateConnection`, `startHotspot`, the link check and the scan
+    /// check of `update`). Events that do not fit the screen, such as a late answer to a
+    /// cancelled request, are ignored.
     pub fn event(&mut self, event: NetEvent) -> Outcome {
         match (&mut self.phase, event) {
-            (Phase::Connecting { ssid, .. }, NetEvent::Connected { ip }) => {
+            (Phase::Networks(_), NetEvent::ScanDone(found)) if self.scan.status != ScanStatus::Done => {
+                let networks = scan_list(found);
+                // The radio may answer empty just after it starts: ask again, twice.
+                if networks.is_empty() && self.scan.retries < MAX_SCAN_RETRIES {
+                    self.scan.retries += 1;
+                    self.scan.status = ScanStatus::Retrying;
+                    self.request = Some(NetRequest::Scan);
+                    return Outcome::Redraw(RefreshMode::Half);
+                }
+                self.scan = Scan { networks, status: ScanStatus::Done, retries: 0 };
+                self.phase = Phase::Networks(ListState::at(1));
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            (Phase::Connecting { ssid, from: Joining::Saved(_) }, NetEvent::Connected { ip }) => {
                 // The network that answered is tried first next time.
                 let ssid = std::mem::take(ssid);
                 self.store.promote(&ssid);
@@ -230,7 +532,25 @@ impl Transfer {
                 self.phase = Phase::Serving(Serving { network, ip, hotspot: false, running: true });
                 Outcome::Redraw(RefreshMode::Half)
             }
-            (Phase::Connecting { index, .. }, NetEvent::Failed | NetEvent::HotspotFailed | NetEvent::Lost) => {
+            (Phase::Connecting { ssid, from: Joining::Scanned { typed } }, NetEvent::Connected { ip }) => {
+                let (ssid, typed) = (std::mem::take(ssid), typed.take());
+                match typed {
+                    // A new network joined with a typed password: keep it?
+                    Some(password) if self.store.find(&ssid).is_none() => {
+                        self.phase = Phase::SavePrompt { ssid, password, yes: true, ip, running: true };
+                    }
+                    _ => {
+                        self.store.promote(&ssid);
+                        let network = String::from_utf8_lossy(&ssid).into_owned();
+                        self.phase = Phase::Serving(Serving { network, ip, hotspot: false, running: true });
+                    }
+                }
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            (
+                Phase::Connecting { from: Joining::Saved(index), .. },
+                NetEvent::Failed | NetEvent::HotspotFailed | NetEvent::Lost,
+            ) => {
                 let next = *index + 1;
                 if next < self.store.credentials().len() {
                     self.connect(next)
@@ -238,6 +558,24 @@ impl Transfer {
                     // Every saved network failed: the modes again, as C++.
                     self.back_to_modes(Mode::Saved)
                 }
+            }
+            (
+                Phase::Connecting { ssid, from: Joining::Scanned { .. } },
+                NetEvent::Failed | NetEvent::HotspotFailed | NetEvent::Lost,
+            ) => {
+                let ssid = std::mem::take(ssid);
+                self.phase = Phase::JoinFailed { ssid };
+                self.request = Some(NetRequest::Stop);
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            (Phase::SavePrompt { running, .. }, NetEvent::Lost) => {
+                *running = false;
+                Outcome::Nothing
+            }
+            (Phase::SavePrompt { running, ip, .. }, NetEvent::Connected { ip: new_ip }) => {
+                *running = true;
+                *ip = new_ip;
+                Outcome::Nothing
             }
             (Phase::StartingHotspot, NetEvent::HotspotStarted { ssid, ip }) => {
                 self.phase = Phase::Serving(Serving { network: ssid, ip, hotspot: true, running: true });
@@ -266,6 +604,38 @@ impl Transfer {
         }
     }
 
+    /// The networks listed after a scan, with the selected row; `None` elsewhere, for tests.
+    #[cfg(test)]
+    pub(crate) fn listed(&self) -> Option<(Vec<ListedNetwork>, usize)> {
+        let Phase::Networks(list) = &self.phase else { return None };
+        (self.scan.status == ScanStatus::Done).then(|| {
+            let networks = self
+                .scan
+                .networks
+                .iter()
+                .map(|network| {
+                    (String::from_utf8_lossy(&network.ssid).into_owned(), signal_percent(network.rssi), network.secured)
+                })
+                .collect();
+            (networks, list.selected)
+        })
+    }
+
+    /// The password keyboard, if it is up, for tests.
+    #[cfg(test)]
+    pub(crate) fn password_keyboard(&mut self) -> Option<&mut KeyboardView> {
+        match &mut self.phase {
+            Phase::Password { entry, .. } => Some(&mut entry.0),
+            _ => None,
+        }
+    }
+
+    /// Whether "Save Password?" is up, for tests.
+    #[cfg(test)]
+    pub(crate) fn asks_to_save(&self) -> bool {
+        matches!(self.phase, Phase::SavePrompt { .. })
+    }
+
     pub fn draw(&mut self, renderer: &mut Renderer, language: Language) {
         let t = |text: Text| text.get(language);
         let modes = self.modes();
@@ -277,14 +647,50 @@ impl Transfer {
                         Row::new(t(match mode {
                             Mode::Back => Text::Back,
                             Mode::Saved => Text::RecentNetwork,
+                            Mode::Join => Text::JoinNetwork,
                             Mode::Hotspot => Text::CreateHotspot,
                         }))
                     })
                     .collect();
                 list.draw(renderer, t(Text::NetworkMode), &rows, "", t(Text::HintOpen));
             }
+            Phase::Networks(_) if self.scan.status == ScanStatus::Scanning => {
+                draw_message(renderer, t(Text::Scanning), t(Text::HintReturn))
+            }
+            Phase::Networks(_) if self.scan.status == ScanStatus::Retrying => {
+                draw_message(renderer, t(Text::InitializingWifi), t(Text::HintReturn))
+            }
+            Phase::Networks(list) => {
+                let mut rows = vec![Row::new(t(Text::Back))];
+                rows.extend(self.scan.networks.iter().map(|network| {
+                    // The lock of `wifiEntry` is a "*" after the signal.
+                    let lock = if network.secured { " *" } else { "" };
+                    Row::with_note(
+                        String::from_utf8_lossy(&network.ssid),
+                        format!("{}%{lock}", signal_percent(network.rssi)),
+                    )
+                }));
+                rows.push(Row::new(t(Text::Scan)));
+                let title = if self.scan.networks.is_empty() { Text::NoNetworksFound } else { Text::SelectNetwork };
+                list.draw(renderer, t(title), &rows, "", t(Text::HintOpen));
+            }
+            Phase::Password { entry, .. } => draw_keyboard(renderer, &entry.0, language),
             Phase::Connecting { ssid, .. } => {
                 draw_message(renderer, t(Text::Connecting), &String::from_utf8_lossy(ssid))
+            }
+            Phase::JoinFailed { .. } => draw_message(renderer, t(Text::ConnectionFailed), t(Text::HintReturn)),
+            Phase::SavePrompt { yes, .. } => {
+                renderer.set_orientation(Orientation::Portrait);
+                renderer.clear_screen(Color::White);
+                paperust_ui::draw_dialog(
+                    renderer,
+                    &Theme::light(),
+                    t(Text::SavePasswordQuestion),
+                    t(Text::SavePasswordMsg),
+                    if *yes { 0 } else { 1 },
+                    t(Text::Yes),
+                    t(Text::No),
+                );
             }
             Phase::StartingHotspot => draw_message(renderer, t(Text::Connecting), HOTSPOT_SSID),
             Phase::HotspotFailed => draw_message(renderer, t(Text::HotspotFailed), t(Text::HintReturn)),
@@ -333,4 +739,69 @@ fn draw_server(renderer: &mut Renderer, language: Language, serving: &Serving) {
     }
     let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
     renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(Text::HintStopServer), true, Style::Regular);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn network(ssid: &[u8], rssi: i8, secured: bool) -> ScannedNetwork {
+        ScannedNetwork { ssid: ssid.to_vec(), rssi, secured }
+    }
+
+    #[test]
+    fn signal_follows_the_map_of_cpp() {
+        assert_eq!(signal_percent(-100), 0);
+        assert_eq!(signal_percent(-128), 0);
+        assert_eq!(signal_percent(-65), 50);
+        assert_eq!(signal_percent(-31), 98);
+        assert_eq!(signal_percent(-30), 100);
+        assert_eq!(signal_percent(0), 100);
+        assert_eq!(signal_percent(127), 100);
+    }
+
+    #[test]
+    fn scans_are_cleaned_as_cpp_does() {
+        let found = vec![
+            network(b"Cafe", -80, false),
+            network(b" \t", -20, false),
+            network(b"", -20, true),
+            network(b"Home", -60, true),
+            network(b"Cafe", -50, true),
+            network(b"Ho\0me", -40, false),
+            network(&[0xff, 0xfe, b'x'], -90, true),
+        ];
+        let list = scan_list(found);
+        let names: Vec<&[u8]> = list.iter().map(|network| network.ssid.as_slice()).collect();
+        assert_eq!(names, [b"Ho".as_slice(), b"Cafe", b"Home", &[0xff, 0xfe, b'x']]);
+        assert!(list[1].secured, "the strongest Cafe is kept with its security");
+
+        let many: Vec<ScannedNetwork> =
+            (0..40).map(|index| network(format!("n{index}").as_bytes(), -(index as i8), false)).collect();
+        let list = scan_list(many);
+        assert_eq!(list.len(), MAX_SCANNED);
+        assert_eq!(list[0].ssid, b"n0");
+        let long = scan_list(vec![network(&[b'a'; 40], -50, false)]);
+        assert_eq!(long[0].ssid.len(), MAX_SSID_BYTES);
+    }
+
+    #[test]
+    fn new_types_keep_passwords_out_of_debug() {
+        assert_eq!(format!("{:?}", Secret(b"zebra42".to_vec())), "Secret(..)");
+        let mut view = keyboard(Text::EnterPassword, Language::English, b"zebra42", true);
+        view.append_char(b'!');
+        let phase = Phase::Password { ssid: b"Home".to_vec(), entry: PasswordEntry(view) };
+        assert!(!format!("{phase:?}").contains("zebra"));
+        let phase = Phase::SavePrompt {
+            ssid: b"Home".to_vec(),
+            password: Secret(b"zebra42".to_vec()),
+            yes: true,
+            ip: "10.0.0.2".into(),
+            running: true,
+        };
+        assert!(!format!("{phase:#?}").contains("zebra"));
+        assert_eq!(format!("{:?}", NetRequest::Scan), "Scan");
+        let shown = format!("{:?}", NetEvent::ScanDone(vec![network(&[b'A', 0xff], -50, true)]));
+        assert!(shown.contains("A\u{fffd}"), "{shown}");
+    }
 }

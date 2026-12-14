@@ -393,9 +393,12 @@ fn main() -> Result<(), sys::EspError> {
         let mut actions = Vec::new();
         let Some(radio) = radio else {
             while let Some(request) = app.take_net_request() {
-                if !matches!(request, paperust_app::NetRequest::Stop) {
-                    actions.push(app.net_event(renderer, paperust_app::NetEvent::Failed));
-                }
+                let event = match request {
+                    paperust_app::NetRequest::Stop => continue,
+                    paperust_app::NetRequest::Scan => paperust_app::NetEvent::ScanDone(Vec::new()),
+                    _ => paperust_app::NetEvent::Failed,
+                };
+                actions.push(app.net_event(renderer, event));
             }
             return actions;
         };

@@ -108,7 +108,16 @@ texts! {
     FileTransfer => "File transfer", "Передача файлов";
     NetworkMode => "Network Mode", "Режим сети";
     RecentNetwork => "Recent", "Недавние сети";
+    JoinNetwork => "Join Network", "Подключиться к сети";
     CreateHotspot => "Create Hotspot", "Создать точку доступа";
+    SelectNetwork => "Select Network", "Выберите сеть";
+    Scanning => "Scanning...", "Поиск сетей...";
+    InitializingWifi => "Initializing WiFi...", "Запуск Wi-Fi...";
+    NoNetworksFound => "No networks found", "Сети не найдены";
+    Scan => "Scan", "Искать снова";
+    SavePasswordQuestion => "Save Password?", "Сохранить пароль?";
+    SavePasswordMsg => "Save password for this network?", "Сохранить пароль для этой сети?";
+    ConnectionFailed => "Connection failed", "Не удалось подключиться";
     Connecting => "Connecting...", "Подключение...";
     HotspotFailed => "Failed to start hotspot", "Не удалось создать точку доступа";
     WebServer => "Web Server", "Веб-сервер";
@@ -400,6 +409,12 @@ mod tests {
             "ssid",
             "StartHotspot",
             "Stop",
+            "Scan",
+            "ScannedNetwork",
+            "rssi",
+            "secured",
+            "Secret(..)",
+            "PasswordEntry(..)",
         ];
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();

@@ -22,7 +22,7 @@ pub mod wifi;
 use paperust_platform::RefreshMode;
 
 pub use shell::Shell;
-pub use transfer::{HOTSPOT_SSID, NetEvent, NetRequest};
+pub use transfer::{HOTSPOT_SSID, MAX_SCANNED, NetEvent, NetRequest, ScannedNetwork};
 
 #[cfg(test)]
 mod tests {

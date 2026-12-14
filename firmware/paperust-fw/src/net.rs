@@ -1,7 +1,8 @@
 //! The radio and the web server of the file transfer screen: carries out the shell's
-//! [`NetRequest`]s with the ESP-IDF Wi-Fi driver and reports [`NetEvent`]s back; while the
-//! shell is serving, answers HTTP on port 80 with the web server of `paperust-net`. Port of
-//! the radio side of `NetworkState` and `WifiRadio` of the C++ firmware.
+//! [`NetRequest`]s (joining a network, scanning, the hotspot) with the ESP-IDF Wi-Fi driver
+//! and reports [`NetEvent`]s back; while the shell is serving, answers HTTP on port 80 with the
+//! web server of `paperust-net`. Port of the radio side of `NetworkState` and `WifiRadio` of
+//! the C++ firmware.
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::time::{Duration, Instant};
@@ -9,8 +10,10 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::eventloop::EspSystemEventLoop;
 use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::sys;
+use esp_idf_svc::wifi::config::ScanConfig;
 use esp_idf_svc::wifi::{AccessPointConfiguration, AuthMethod, ClientConfiguration, Configuration, EspWifi};
-use paperust_app::{HOTSPOT_SSID, NetEvent, NetRequest};
+use paperust_app::{HOTSPOT_SSID, MAX_SCANNED, NetEvent, NetRequest, ScannedNetwork};
+use paperust_net::http::Connection;
 use paperust_net::server::{Host, Server, Status};
 
 /// `updateConnection` gives up on a network after 15 s.
@@ -20,11 +23,74 @@ const RECONNECT_EVERY: Duration = Duration::from_secs(5);
 /// One slow client must not hold the reader for long.
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const HTTP_PORT: u16 = 80;
+/// The reader waits while a client is served: a connection gets this long, plus a second for
+/// each [`BYTES_PER_SECOND`] it moves either way, so a trickling client cannot hold it for long.
+const CONNECTION_BUDGET: Duration = Duration::from_secs(30);
+const BYTES_PER_SECOND: u64 = 4 * 1024;
+
+/// A client socket with an overall deadline that grows with the data moved.
+struct Budgeted {
+    stream: std::net::TcpStream,
+    started: Instant,
+    transferred: u64,
+}
+
+impl Budgeted {
+    fn left(&self) -> Option<Duration> {
+        let allowed = CONNECTION_BUDGET + Duration::from_secs(self.transferred / BYTES_PER_SECOND);
+        allowed.checked_sub(self.started.elapsed()).filter(|left| !left.is_zero())
+    }
+}
+
+impl Connection for Budgeted {
+    fn read_within(&mut self, buf: &mut [u8], wait: Duration) -> std::io::Result<usize> {
+        let Some(left) = self.left() else {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        };
+        let read = self.stream.read_within(buf, wait.min(left))?;
+        self.transferred += read as u64;
+        Ok(read)
+    }
+
+    fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
+        // In pieces, so a client reading slowly cannot stretch one large write past the budget.
+        for piece in data.chunks(4096) {
+            if self.left().is_none() {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            Connection::write_all(&mut self.stream, piece)?;
+            self.transferred += piece.len() as u64;
+        }
+        Ok(())
+    }
+}
+/// A scan asked for right after another one waits this long (the retry delay of C++).
+const SCAN_PAUSE: Duration = Duration::from_millis(500);
+/// A scan that never reports done is given up, answered with no networks.
+const SCAN_TIMEOUT: Duration = Duration::from_secs(10);
+/// Networks passed to the shell, strongest first: room for repeats of the same name, which
+/// the shell folds into one before it keeps [`MAX_SCANNED`].
+const MAX_REPORTED: usize = 4 * MAX_SCANNED;
 
 enum Link {
     Off,
-    Connecting { since: Instant, tried: Instant },
-    Station { ip: Ipv4Addr, lost_at: Option<Instant> },
+    /// Started as a station to scan; the scan starts at `start_at`, then runs from `started`.
+    Scanning {
+        start_at: Instant,
+        started: Option<Instant>,
+    },
+    /// A station after a scan, waiting for the next request; since `done`.
+    Scanned {
+        done: Instant,
+    },
+    Connecting {
+        since: Instant,
+        tried: Instant,
+    },
+    Station {
+        ip: Ipv4Addr,
+        lost_at: Option<Instant>,
+    },
     Hotspot,
 }
 
@@ -74,12 +140,79 @@ impl Radio {
     pub fn request(&mut self, request: NetRequest) -> Option<NetEvent> {
         // The password stays out of the log.
         log::info!("wifi: {request:?}");
+        // A scan again right after one keeps the radio on and waits a moment, as C++ retries.
+        if let (NetRequest::Scan, Link::Scanned { done }) = (&request, &self.link) {
+            self.link = Link::Scanning { start_at: *done + SCAN_PAUSE, started: None };
+            return None;
+        }
         self.stop();
         match request {
             NetRequest::Stop => None,
             NetRequest::Connect { ssid, password } => self.connect(&ssid, &password).err(),
+            NetRequest::Scan => self.start_station(),
             NetRequest::StartHotspot => Some(self.hotspot()),
         }
+    }
+
+    /// Starts the radio as a station without a network, for scans (`WifiRadio::init`).
+    fn start_station(&mut self) -> Option<NetEvent> {
+        let config = Configuration::Client(ClientConfiguration::default());
+        if let Err(error) = self.wifi.set_configuration(&config).and_then(|()| self.wifi.start()) {
+            log::error!("wifi: scan: {error}");
+            let _ = self.wifi.stop();
+            return Some(NetEvent::ScanDone(Vec::new()));
+        }
+        self.link = Link::Scanning { start_at: Instant::now(), started: None };
+        None
+    }
+
+    /// Follows a scan: starts it when due, reports what it heard when done.
+    fn poll_scan(&mut self, start_at: Instant, started: Option<Instant>) -> Option<NetEvent> {
+        let Some(started) = started else {
+            if Instant::now() < start_at {
+                return None;
+            }
+            if let Err(error) = self.wifi.start_scan(&ScanConfig::default(), false) {
+                log::error!("wifi: scan: {error}");
+                return Some(self.scan_done(Vec::new()));
+            }
+            self.link = Link::Scanning { start_at, started: Some(Instant::now()) };
+            return None;
+        };
+        if self.wifi.is_scan_done().unwrap_or(false) {
+            let found = match self.wifi.get_scan_result() {
+                Ok(found) => found,
+                Err(error) => {
+                    log::error!("wifi: scan results: {error}");
+                    Vec::new()
+                }
+            };
+            // Names that are not UTF-8 are dropped by the driver; the shell joins only
+            // UTF-8 names anyway.
+            let mut networks: Vec<ScannedNetwork> = found
+                .into_iter()
+                .map(|info| ScannedNetwork {
+                    ssid: info.ssid.as_bytes().to_vec(),
+                    rssi: info.signal_strength,
+                    secured: !matches!(info.auth_method, None | Some(AuthMethod::None)),
+                })
+                .collect();
+            networks.sort_by_key(|network| std::cmp::Reverse(network.rssi));
+            networks.truncate(MAX_REPORTED);
+            return Some(self.scan_done(networks));
+        }
+        if started.elapsed() >= SCAN_TIMEOUT {
+            log::error!("wifi: scan timed out");
+            let _ = self.wifi.stop_scan();
+            return Some(self.scan_done(Vec::new()));
+        }
+        None
+    }
+
+    fn scan_done(&mut self, networks: Vec<ScannedNetwork>) -> NetEvent {
+        log::info!("wifi: scan heard {} networks", networks.len());
+        self.link = Link::Scanned { done: Instant::now() };
+        NetEvent::ScanDone(networks)
     }
 
     fn connect(&mut self, ssid: &[u8], password: &[u8]) -> Result<(), NetEvent> {
@@ -93,7 +226,8 @@ impl Radio {
             auth_method,
             ..Default::default()
         });
-        let started = self.wifi.set_configuration(&config).and_then(|()| self.wifi.start()).and_then(|()| self.wifi.connect());
+        let started =
+            self.wifi.set_configuration(&config).and_then(|()| self.wifi.start()).and_then(|()| self.wifi.connect());
         if let Err(error) = started {
             log::error!("wifi: connect: {error}");
             let _ = self.wifi.stop();
@@ -153,6 +287,7 @@ impl Radio {
     /// Follows the connection: an event when it comes up, fails or is lost.
     pub fn poll(&mut self) -> Option<NetEvent> {
         match self.link {
+            Link::Scanning { start_at, started } => self.poll_scan(start_at, started),
             Link::Connecting { since, tried } => {
                 if let Some(ip) = self.station_ip() {
                     log::info!("wifi: connected, {ip}");
@@ -204,7 +339,7 @@ impl Radio {
                 }
                 None
             }
-            Link::Off | Link::Hotspot => None,
+            Link::Off | Link::Hotspot | Link::Scanned { .. } => None,
         }
     }
 
@@ -241,7 +376,9 @@ impl Radio {
         if configured.is_ok() {
             let _ = stream.set_nodelay(true);
             let start = Instant::now();
-            paperust_net::http::serve(&mut stream, server);
+            let mut client = Budgeted { stream, started: start, transferred: 0 };
+            paperust_net::http::serve(&mut client, server);
+            stream = client.stream;
             log::info!("web: {peer} served in {} ms", start.elapsed().as_millis());
         }
         let _ = stream.shutdown(std::net::Shutdown::Both);

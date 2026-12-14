@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use paperust_app::{Action, NetEvent, NetRequest, Plane, Shell};
+use paperust_app::{Action, NetEvent, NetRequest, Plane, ScannedNetwork, Shell};
 use paperust_fonts::builtin;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Board, Button, Framebuffer, InputEvent, RefreshMode};
@@ -111,7 +111,8 @@ impl Device {
         self.settle(changed)
     }
 
-    /// The simulated radio answers every request at once, on 127.0.0.1; it has nothing to stop.
+    /// The simulated radio answers every request at once, on 127.0.0.1, and hears three fixed
+    /// networks; it has nothing to stop.
     /// `changed`: whether the event already showed a frame.
     fn answer_radio(&mut self, mut changed: bool) -> bool {
         while let Some(request) = self.app.take_net_request() {
@@ -120,6 +121,12 @@ impl Device {
                 NetRequest::StartHotspot => {
                     NetEvent::HotspotStarted { ssid: paperust_app::HOTSPOT_SSID.into(), ip: "127.0.0.1".into() }
                 }
+                // One open network, one secured and one weak, all heard at once.
+                NetRequest::Scan => NetEvent::ScanDone(vec![
+                    ScannedNetwork { ssid: b"Paperust Cafe".to_vec(), rssi: -55, secured: false },
+                    ScannedNetwork { ssid: b"Home".to_vec(), rssi: -40, secured: true },
+                    ScannedNetwork { ssid: b"Neighbour".to_vec(), rssi: -92, secured: true },
+                ]),
                 NetRequest::Stop => continue,
             };
             let action = self.app.net_event(&mut self.renderer, event);
@@ -280,9 +287,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!("paperust-sim-radio-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let mut device = Device::new(Board::X4Pro, &root);
-        // Home, hold Down: the applications; down to "File transfer", open, "Create Hotspot".
+        // Home, hold Down: the applications; down to "File transfer", open, "Create Hotspot"
+        // after "Join Network".
         device.handle(InputEvent::LongPress(Button::Down));
-        for event in press(Button::Down).into_iter().chain(press(Button::Power)) {
+        for event in press(Button::Down).into_iter().chain(press(Button::Power)).chain(press(Button::Down)) {
             device.handle(event);
         }
         let modes = device.shown_pgm();
@@ -293,6 +301,30 @@ mod tests {
         assert_eq!(device.take_passed().len(), 1, "\"Connecting...\" shows on the way");
         assert_ne!(device.shown_pgm(), modes, "the server screen is shown");
         assert!(device.app.serving());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_simulated_scan_lists_three_networks_and_joins_the_open_one() {
+        let root = std::env::temp_dir().join(format!("paperust-sim-scan-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut device = Device::new(Board::X4Pro, &root);
+        device.handle(InputEvent::LongPress(Button::Down));
+        for event in press(Button::Down).into_iter().chain(press(Button::Power)) {
+            device.handle(event);
+        }
+        // "Join Network" is the first choice: "Scanning..." on the way, then the list.
+        device.take_passed();
+        for event in press(Button::Power) {
+            device.handle(event);
+        }
+        assert_eq!(device.take_passed().len(), 1, "\"Scanning...\" shows on the way");
+        assert!(!device.app.serving());
+        // Strongest first: "Home" (secured), then "Paperust Cafe" (open).
+        for event in press(Button::Down).into_iter().chain(press(Button::Power)) {
+            device.handle(event);
+        }
+        assert!(device.app.serving(), "the open network joins without a password");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

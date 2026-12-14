@@ -910,7 +910,7 @@ impl Shell {
                 self.after_networks(renderer, outcome)
             }
             State::Transfer(transfer) => {
-                let outcome = transfer.handle(event);
+                let outcome = transfer.handle(event, self.settings.language());
                 self.after_transfer(renderer, outcome)
             }
             State::Statistics(..) => match event {
@@ -1002,7 +1002,7 @@ impl Shell {
             },
             State::App(..) => self.app_input(renderer, crate::apps::AppInput::Tap { x, y }),
             State::Transfer(transfer) => {
-                let outcome = transfer.tap(y);
+                let outcome = transfer.tap(renderer, x, y, self.settings.language());
                 self.after_transfer(renderer, outcome)
             }
             State::Message { .. } => self.leave_message(renderer),
@@ -3591,7 +3591,7 @@ mod tests {
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
         open_transfer(&mut shell, &mut renderer);
-        // Back, "Recent", "Create Hotspot": the saved networks are chosen first.
+        // Back, "Recent", "Join Network", "Create Hotspot": the saved networks are chosen first.
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.take_net_request(), connect("First", "one"));
         assert!(!shell.serving());
@@ -3657,7 +3657,8 @@ mod tests {
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
         open_transfer(&mut shell, &mut renderer);
-        // Without saved networks: Back, "Create Hotspot", which is selected.
+        // Without saved networks: Back, "Join Network", which is selected, "Create Hotspot".
+        press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
         assert_eq!(shell.net_event(&mut renderer, NetEvent::HotspotFailed), Action::Refresh(RefreshMode::Half));
@@ -3698,6 +3699,228 @@ mod tests {
         // The answer to the cancelled request is ignored.
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() }), Action::None);
         assert!(!shell.serving());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn transfer(shell: &mut Shell) -> &mut Transfer {
+        let State::Transfer(transfer) = &mut shell.state else { panic!("not on the file transfer screen") };
+        transfer
+    }
+
+    fn scanned(ssid: &str, rssi: i8, secured: bool) -> crate::ScannedNetwork {
+        crate::ScannedNetwork { ssid: ssid.as_bytes().to_vec(), rssi, secured }
+    }
+
+    /// Names of the networks listed after a scan and the selected row.
+    fn listed(shell: &mut Shell) -> (Vec<String>, usize) {
+        let (networks, selected) = transfer(shell).listed().expect("the scan list");
+        (networks.into_iter().map(|(name, ..)| name).collect(), selected)
+    }
+
+    /// Opens "Join Network" from the mode list and answers the scan with `found`.
+    fn join_network(shell: &mut Shell, renderer: &mut Renderer, found: Vec<crate::ScannedNetwork>) {
+        open_transfer(shell, renderer);
+        // With saved networks "Recent" comes first.
+        let mut store = crate::wifi::WifiStore::new(&shell.data_root);
+        store.load();
+        if !store.credentials().is_empty() {
+            press(shell, renderer, DOWN);
+        }
+        assert_eq!(press(shell, renderer, POWER), Action::Refresh(RefreshMode::Half), "\"Scanning...\"");
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Scan));
+        assert_eq!(shell.net_event(renderer, NetEvent::ScanDone(found)), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_net_request(), None);
+    }
+
+    /// Types `text` (lower-case letters only) on the password keyboard, then presses Confirm.
+    fn type_password(shell: &mut Shell, renderer: &mut Renderer, text: &str) {
+        for byte in text.bytes() {
+            // From the first letter: Down steps forward through the keys.
+            transfer(shell).password_keyboard().expect("the keyboard").keyboard = Default::default();
+            for _ in 0..(byte - b'a') {
+                press(shell, renderer, DOWN);
+            }
+            press(shell, renderer, POWER);
+        }
+        // Held Up climbs to the control row; Down steps to Confirm.
+        for _ in 0..3 {
+            shell.handle(renderer, InputEvent::LongPress(UP), clock());
+        }
+        press(shell, renderer, DOWN);
+        press(shell, renderer, DOWN);
+        press(shell, renderer, POWER);
+    }
+
+    fn stored(root: &std::path::Path) -> Vec<(String, String)> {
+        let mut store = crate::wifi::WifiStore::new(&root.join(crate::DATA_DIR));
+        store.load();
+        store
+            .credentials()
+            .iter()
+            .map(|credential| {
+                (
+                    String::from_utf8_lossy(&credential.ssid).into_owned(),
+                    String::from_utf8_lossy(&credential.password).into_owned(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn join_network_lists_the_scan_and_asks_again_when_it_is_empty() {
+        let root = card("transfer-scan");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        open_transfer(&mut shell, &mut renderer);
+        // Without saved networks "Join Network" is the first choice.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Scan));
+        assert!(transfer(&mut shell).listed().is_none(), "scanning");
+        // An empty answer is asked again twice ("Initializing WiFi..."), then shown.
+        for _ in 0..2 {
+            assert_eq!(
+                shell.net_event(&mut renderer, NetEvent::ScanDone(Vec::new())),
+                Action::Refresh(RefreshMode::Half)
+            );
+            assert_eq!(shell.take_net_request(), Some(NetRequest::Scan));
+            assert!(transfer(&mut shell).listed().is_none());
+        }
+        // Blank names count as nothing.
+        let blank = NetEvent::ScanDone(vec![scanned(" ", -40, false)]);
+        assert_eq!(shell.net_event(&mut renderer, blank), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_net_request(), None);
+        assert_eq!(listed(&mut shell), (Vec::new(), 1), "no networks: Back and Scan");
+        // A late answer is ignored once the list is shown.
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::ScanDone(vec![scanned("Late", -40, false)])), Action::None);
+
+        // "Scan" scans again, with retries afresh.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Scan));
+        shell.net_event(&mut renderer, NetEvent::ScanDone(Vec::new()));
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Scan), "retries start over");
+        let found = vec![
+            scanned("Weak", -95, true),
+            scanned("Cafe", -70, false),
+            scanned("Home", -45, true),
+            scanned("Cafe", -50, true),
+            scanned("", -30, true),
+        ];
+        shell.net_event(&mut renderer, NetEvent::ScanDone(found));
+        let (networks, selected) = transfer(&mut shell).listed().unwrap();
+        assert_eq!(
+            networks,
+            [("Home".to_string(), 78, true), ("Cafe".to_string(), 71, true), ("Weak".to_string(), 7, true)],
+            "deduplicated, strongest first, signal in percent"
+        );
+        assert_eq!(selected, 1, "on the strongest network");
+        // Drawn in both languages.
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+
+        // Back returns to the modes on "Join Network" and turns the radio off.
+        assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        // Power on "Join Network" again: a new scan, while Power during it returns.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Scan));
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert!(matches!(shell.state, State::Transfer(_)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_secured_network_takes_a_typed_password_which_yes_saves() {
+        let root = card("transfer-typed");
+        saved_networks(&root, &[("Saved", "stored")]);
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        let found = vec![scanned("Secure", -50, true), scanned("Saved", -60, true), scanned("Open", -70, false)];
+        join_network(&mut shell, &mut renderer, found.clone());
+        assert_eq!(listed(&mut shell), (vec!["Secure".into(), "Saved".into(), "Open".into()], 1));
+
+        // Not saved and secured: the keyboard; Back from it returns to the list.
+        press(&mut shell, &mut renderer, POWER);
+        assert!(transfer(&mut shell).password_keyboard().is_some());
+        assert_eq!(shell.take_net_request(), None);
+        press(&mut shell, &mut renderer, Button::Back);
+        assert_eq!(listed(&mut shell).1, 1);
+        press(&mut shell, &mut renderer, POWER);
+        type_password(&mut shell, &mut renderer, "zebra");
+        assert_eq!(shell.take_net_request(), connect("Secure", "zebra"));
+        assert!(!shell.serving());
+        assert_eq!(
+            shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.5".into() }),
+            Action::Refresh(RefreshMode::Half)
+        );
+        assert!(transfer(&mut shell).asks_to_save());
+        assert!(!shell.serving(), "the server waits for the answer");
+        // Yes is marked: the password is saved and goes first, then the server starts.
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert!(shell.serving());
+        assert_eq!(stored(&root), [("Secure".into(), "zebra".into()), ("Saved".into(), "stored".into())]);
+        press(&mut shell, &mut renderer, Button::Back);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+
+        // Saved now: it joins with the stored password, without asking.
+        join_network(&mut shell, &mut renderer, found);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), connect("Secure", "zebra"));
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.5".into() });
+        assert!(shell.serving());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn saved_and_open_networks_join_without_the_keyboard_and_no_keeps_nothing() {
+        let root = card("transfer-join");
+        saved_networks(&root, &[("Saved", "stored")]);
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        let found = vec![scanned("Secure", -50, true), scanned("Saved", -60, true), scanned("Open", -70, false)];
+        join_network(&mut shell, &mut renderer, found.clone());
+
+        // The saved network: its stored password. It fails: "Connection failed", then Power
+        // returns to the list on it.
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), connect("Saved", "stored"));
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Failed), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert!(transfer(&mut shell).listed().is_none(), "the failure is shown");
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(listed(&mut shell).1, 2, "back on the network that failed");
+
+        // The open network: no password; cancelling returns to the list.
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), connect("Open", ""));
+        press(&mut shell, &mut renderer, Button::Back);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert_eq!(listed(&mut shell).1, 3);
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.6".into() }), Action::None);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), connect("Open", ""));
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.6".into() });
+        assert!(shell.serving(), "no question without a typed password");
+        press(&mut shell, &mut renderer, Button::Back);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+
+        // A typed password answered No: nothing is saved; the link lost meanwhile shows on the
+        // server screen.
+        join_network(&mut shell, &mut renderer, found);
+        press(&mut shell, &mut renderer, POWER);
+        type_password(&mut shell, &mut renderer, "pw");
+        assert_eq!(shell.take_net_request(), connect("Secure", "pw"));
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.7".into() });
+        assert!(transfer(&mut shell).asks_to_save());
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::None);
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Fast), "No is marked");
+        press(&mut shell, &mut renderer, POWER);
+        assert!(matches!(shell.state, State::Transfer(_)));
+        assert!(!shell.serving(), "the link went down during the question");
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.7".into() });
+        assert!(shell.serving());
+        assert_eq!(stored(&root), [("Saved".into(), "stored".into())]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -3750,6 +3973,7 @@ mod tests {
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::None);
         open_transfer(&mut shell, &mut renderer);
         assert!(!shell.serving(), "mode list");
+        press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, POWER);
         assert!(!shell.serving(), "starting the hotspot");
         shell.net_event(&mut renderer, NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "192.168.4.1".into() });
