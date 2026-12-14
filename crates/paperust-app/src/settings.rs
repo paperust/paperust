@@ -560,7 +560,8 @@ impl Settings {
         landscape(self) != landscape(other)
             || self.font_family() != other.font_family()
             || (0..CHOICES.len()).any(|index| {
-                ![TEXT_SMOOTHING, ORIENTATION, LANGUAGE, SLEEP_SCREEN, CLOCK, DATE_FORMAT, AUTO_SLEEP].contains(&index)
+                ![TEXT_SMOOTHING, ORIENTATION, LANGUAGE, SLEEP_SCREEN, CLOCK, DATE_FORMAT, AUTO_SLEEP, CLOCK_ON_BATTERY]
+                    .contains(&index)
                     && self.chosen[index] != other.chosen[index]
             })
     }
@@ -627,6 +628,8 @@ mod tests {
         assert_eq!(seen, [Some(900_000), Some(1_800_000), None, Some(300_000), Some(600_000)]);
         settings.cycle(AUTO_SLEEP);
         assert!(!settings.changes_layout(&before));
+        settings.cycle(CLOCK_ON_BATTERY);
+        assert!(!settings.changes_layout(&before), "the clock on battery does not lay pages out again");
         assert_eq!(
             Settings::parse(
                 "auto_sleep=Never
