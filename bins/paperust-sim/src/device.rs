@@ -64,23 +64,45 @@ impl Device {
         device.app.set_touch_screen(board.has_touch());
         let action = device.app.start(&mut device.renderer, now_ms);
         let changed = device.apply(action);
-        device.settle(changed);
+        let changed = device.settle(changed);
+        device.auto_sleep(changed);
         device
     }
 
     /// Sets the clock that times the reading, in milliseconds. With a wall clock, also the
-    /// time of day: the clock shown asleep on external power moves on. Returns true if the
+    /// time of day: the clock shown asleep on external power moves on. The device falls
+    /// asleep after the auto-sleep time of the settings without input. Returns true if the
     /// panel changed.
     pub fn set_clock(&mut self, now_ms: u64) -> bool {
         self.clock_ms = now_ms;
-        let Some((utc_at_zero, plugged)) = self.wall_clock else { return false };
-        self.app.set_clock(Some(utc_at_zero + (now_ms / 1000) as i64), plugged);
-        if !self.app.shows_clock() {
-            return false;
+        let mut changed = false;
+        if let Some((utc_at_zero, plugged)) = self.wall_clock {
+            self.app.set_clock(Some(utc_at_zero + (now_ms / 1000) as i64), plugged);
+            if self.app.shows_clock() {
+                let action = self.app.tick(&mut self.renderer);
+                changed = self.apply(action);
+                changed = self.answer_radio(changed);
+            }
         }
-        let action = self.app.tick(&mut self.renderer);
-        let changed = self.apply(action);
-        self.answer_radio(changed)
+        self.auto_sleep(changed)
+    }
+
+    /// The auto-sleep at the current clock, as the firmware looks at it once a pass after the
+    /// input. `changed`: whether a frame was already shown.
+    fn auto_sleep(&mut self, mut changed: bool) -> bool {
+        if self.asleep {
+            return changed;
+        }
+        let action = self.app.idle_sleep(&mut self.renderer, self.clock_ms);
+        if action == Action::None {
+            return changed;
+        }
+        // The radio goes off before the device sleeps, as the firmware asks.
+        changed = self.answer_radio(changed);
+        if changed {
+            self.passed.push((self.status(), self.shown_pgm()));
+        }
+        self.apply(action) | changed
     }
 
     /// Gives the device a wall clock reading `utc_at_zero` when the clock reads 0, and the
@@ -143,7 +165,8 @@ impl Device {
         let action = self.app.handle(&mut self.renderer, event, self.clock_ms);
         let changed = self.apply(action);
         let changed = self.answer_radio(changed);
-        self.settle(changed)
+        let changed = self.settle(changed);
+        self.auto_sleep(changed)
     }
 
     /// The simulated radio answers every request at once, on 127.0.0.1, and hears three fixed
@@ -377,6 +400,50 @@ mod tests {
             device.handle(event);
         }
         assert!(device.app.service() == Some(Service::Web), "the open network joins without a password");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn auto_sleep_after_ten_minutes_without_input() {
+        let root = std::env::temp_dir().join(format!("paperust-sim-auto-sleep-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut device = Device::new(Board::X4Pro, &root);
+        assert!(!device.set_clock(599_999));
+        device.handle(InputEvent::Press(Button::Down));
+        assert!(!device.set_clock(1_199_998), "input starts the wait again");
+        assert!(device.set_clock(1_199_999));
+        assert!(device.status().ends_with("asleep"), "{}", device.status());
+        assert!(!device.set_clock(10_000_000));
+        // Holding Power wakes it, and the wait starts again.
+        device.handle(InputEvent::LongPress(Button::Power));
+        assert!(!device.status().ends_with("asleep"));
+        assert!(!device.set_clock(10_599_999));
+        assert!(device.set_clock(10_600_000));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn laying_out_counts_up_to_its_end() {
+        let root = std::env::temp_dir().join(format!("paperust-sim-auto-sleep-book-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let paragraph = "The quick brown fox jumps over the lazy dog, again and again and again.\n\n";
+        std::fs::write(root.join("book.txt"), paragraph.repeat(3000)).unwrap();
+        let mut device = Device::new(Board::X4Pro, &root);
+        // Home: the library, then the book.
+        for event in press(Button::Power).into_iter().chain(press(Button::Power)) {
+            device.handle(event);
+        }
+        device.set_clock(500_000);
+        let mut worked = false;
+        while device.idle() {
+            worked = true;
+        }
+        assert!(worked, "the book is laid out in idle time");
+        // The firmware looks at the auto-sleep as the layout ends: the wait starts there.
+        assert!(!device.set_clock(500_000));
+        assert!(!device.set_clock(1_099_999));
+        assert!(device.set_clock(1_100_000));
+        assert!(device.status().ends_with("asleep"));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

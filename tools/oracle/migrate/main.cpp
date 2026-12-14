@@ -102,6 +102,7 @@ int main(int argc, char** argv) {
   settings.hyphenation = 0;
   settings.textAntiAliasing = 1;
   settings.lineSpacing = papyrix::Settings::SpacingRelaxed;
+  settings.autoSleepMinutes = papyrix::Settings::Sleep30Min;
   std::strncpy(settings.lastBookPath, "/books/Alice.epub", sizeof(settings.lastBookPath));
   std::strncpy(settings.fileListDir, "/books", sizeof(settings.fileListDir));
   const auto current = written([&](FsFile& file) { papyrix::writeSettingsFile(file, settings); });

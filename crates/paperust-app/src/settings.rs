@@ -17,7 +17,7 @@ struct Choice {
     default: usize,
 }
 
-const CHOICES: [Choice; 12] = [
+const CHOICES: [Choice; 13] = [
     Choice {
         key: "font_size",
         label: Text::FontSize,
@@ -114,6 +114,20 @@ const CHOICES: [Choice; 12] = [
         ],
         default: 0,
     },
+    // Sleep after this long without input, as `autoSleepMinutes` of C++ with its values and
+    // its default.
+    Choice {
+        key: "auto_sleep",
+        label: Text::AutoSleep,
+        values: &[
+            ("5 min", Text::Minutes5),
+            ("10 min", Text::Minutes10),
+            ("15 min", Text::Minutes15),
+            ("30 min", Text::Minutes30),
+            ("Never", Text::Never),
+        ],
+        default: 1,
+    },
 ];
 
 const FONT_SIZE: usize = 0;
@@ -128,6 +142,9 @@ const LANGUAGE: usize = 8;
 const SLEEP_SCREEN: usize = 9;
 const CLOCK: usize = 10;
 const DATE_FORMAT: usize = 11;
+const AUTO_SLEEP: usize = 12;
+/// Minutes of each value of the auto-sleep setting; `None` for "Never".
+const AUTO_SLEEP_MINUTES: [Option<u64>; 5] = [Some(5), Some(10), Some(15), Some(30), None];
 
 /// Keys of the reader font family of each font size, as the `[fonts]` section of a C++ theme.
 const FAMILY_KEYS: [&str; 4] = ["reader_font_xsmall", "reader_font_small", "reader_font_medium", "reader_font_large"];
@@ -399,12 +416,18 @@ impl Settings {
 
     /// Whether the two differ in a setting that changes the layout of the pages. Turning the
     /// page by 180 degrees keeps its size.
+    /// How long without input the device goes to sleep (`getAutoSleepTimeoutMs`); `None`:
+    /// never.
+    pub fn auto_sleep_ms(&self) -> Option<u64> {
+        AUTO_SLEEP_MINUTES.get(self.chosen[AUTO_SLEEP]).copied().flatten().map(|minutes| minutes * 60_000)
+    }
+
     pub fn changes_layout(&self, other: &Settings) -> bool {
         let landscape = |settings: &Settings| settings.chosen[ORIENTATION] % 2 == 1;
         landscape(self) != landscape(other)
             || self.font_family() != other.font_family()
             || (0..CHOICES.len()).any(|index| {
-                ![TEXT_SMOOTHING, ORIENTATION, LANGUAGE, SLEEP_SCREEN, CLOCK, DATE_FORMAT].contains(&index)
+                ![TEXT_SMOOTHING, ORIENTATION, LANGUAGE, SLEEP_SCREEN, CLOCK, DATE_FORMAT, AUTO_SLEEP].contains(&index)
                     && self.chosen[index] != other.chosen[index]
             })
     }
@@ -423,6 +446,45 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_sleep_has_the_values_of_cpp() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.auto_sleep_ms(), Some(600_000), "10 min by default");
+        let before = settings.clone();
+        let mut seen = Vec::new();
+        for _ in 0..5 {
+            settings.cycle(AUTO_SLEEP);
+            seen.push(settings.auto_sleep_ms());
+        }
+        assert_eq!(seen, [Some(900_000), Some(1_800_000), None, Some(300_000), Some(600_000)]);
+        settings.cycle(AUTO_SLEEP);
+        assert!(!settings.changes_layout(&before));
+        assert_eq!(
+            Settings::parse(
+                "auto_sleep=Never
+"
+            )
+            .auto_sleep_ms(),
+            None
+        );
+        assert_eq!(
+            Settings::parse(
+                "auto_sleep=5 min
+"
+            )
+            .auto_sleep_ms(),
+            Some(300_000)
+        );
+        assert_eq!(
+            Settings::parse(
+                "auto_sleep=7 min
+"
+            )
+            .auto_sleep_ms(),
+            Some(600_000)
+        );
+    }
 
     #[test]
     fn the_books_folder_is_kept_and_checked() {

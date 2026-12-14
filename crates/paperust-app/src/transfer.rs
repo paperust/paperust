@@ -639,6 +639,21 @@ impl Transfer {
         }
     }
 
+    /// A network is joined or the hotspot is up, with its service screen on it. It keeps the
+    /// device awake, as `wifi.isConnected() || wifi.isAPMode()` resets the idle timer of C++;
+    /// scanning, typing a password, joining and a lost link do not.
+    pub fn link_up(&self) -> bool {
+        match &self.phase {
+            Phase::Serving(serving) => serving.running,
+            Phase::SavePrompt { running, .. } => *running,
+            Phase::Calibre(screen) => screen.link,
+            Phase::LocalSend(screen) => screen.link,
+            Phase::Printer(screen) => screen.link,
+            Phase::Time(screen) => screen.link,
+            _ => false,
+        }
+    }
+
     fn modes(&self) -> Vec<Mode> {
         let mut modes = vec![Mode::Back];
         if !self.store.credentials().is_empty() {

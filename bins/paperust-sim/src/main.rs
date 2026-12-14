@@ -59,7 +59,7 @@ const USAGE: &str =
                    tap:X:Y (a tap at a point of the screen),
                    swipe-left, swipe-right, swipe-up, swipe-down,
                    idle (run background work to the end), restart (as after deep sleep),
-                   wait:S (S seconds pass; every other step takes one second),
+                   wait:S (S seconds pass, with the auto-sleep; every other step takes one second),
                    unplug (external power goes away)
   --plugged UTC    external power connected, the time of day UTC seconds at the start:
                    sleep shows the clock
@@ -213,6 +213,9 @@ fn run_headless(args: &Args) -> Result<(), String> {
     for step in &args.script {
         if let Step::Wait(seconds) = *step {
             clock += seconds * 1000;
+            // The time passed may put the device to sleep.
+            let changed = device.set_clock(clock);
+            save(&mut device, changed)?;
             continue;
         }
         clock += STEP_MS;
@@ -232,7 +235,8 @@ fn run_headless(args: &Args) -> Result<(), String> {
                 Step::Swipe(dx, dy) => device.swipe_event(dx, dy).is_some_and(|event| device.handle(event)),
                 Step::Idle => {
                     while device.idle() {}
-                    false
+                    // The firmware looks at the auto-sleep in the next pass, as the layout ends.
+                    device.set_clock(clock)
                 }
                 Step::Restart => {
                     device = Device::new_at(args.board, &args.sd, clock);

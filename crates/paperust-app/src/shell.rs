@@ -249,6 +249,11 @@ pub struct Shell {
     session: Session,
     /// The platform's clock at the event being handled, in milliseconds.
     now_ms: u64,
+    /// The platform's clock at the last input or background work, for the auto-sleep
+    /// (`lastActivityMs_` of C++).
+    active_ms: u64,
+    /// [`Shell::idle`] did work since [`Shell::idle_sleep`] last looked.
+    worked: bool,
     /// A book is being opened from the home screen: an error about it returns there.
     home_opening: bool,
     settings: Settings,
@@ -304,6 +309,8 @@ impl Shell {
             stats: stats::Store::new(&data_root, &sd_root),
             session: Session::default(),
             now_ms: 0,
+            active_ms: 0,
+            worked: false,
             home_opening: false,
             card_font: None,
             fonts_available: Vec::new(),
@@ -344,6 +351,7 @@ impl Shell {
     /// page, or the home screen.
     pub fn start(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
         self.now_ms = now_ms;
+        self.active_ms = now_ms;
         let (width, height) = (renderer.framebuffer().width().into(), renderer.framebuffer().height().into());
         self.screen = (i32::min(width, height), i32::max(width, height));
         if matches!(self.state, State::Home) {
@@ -391,6 +399,8 @@ impl Shell {
             | State::GoTo(reader, _)
             | State::Statistics(reader, _) => {
                 if reader.idle().unwrap_or(false) {
+                    // Laying out keeps the device awake, as indexing does in C++.
+                    self.worked = true;
                     return true;
                 }
                 reader.source().clone()
@@ -780,6 +790,10 @@ impl Shell {
     /// start, which times the reading.
     pub fn handle(&mut self, renderer: &mut Renderer, event: InputEvent, now_ms: u64) -> Action {
         self.now_ms = now_ms;
+        self.active_ms = now_ms;
+        // A long handling (a library scan) counts to its end: the next look of the auto-sleep
+        // takes its own clock.
+        self.worked = true;
         if self.standby.is_some() {
             // Only holding Power wakes, as from sleep.
             if event != InputEvent::LongPress(Button::Power) {
@@ -789,19 +803,7 @@ impl Shell {
             return self.start(renderer, now_ms);
         }
         if event == InputEvent::LongPress(Button::Power) {
-            // An application saves first; when it cannot, it asks what to do and the device
-            // stays awake (`requestSleep` in C++).
-            let context = crate::apps::Context {
-                data_root: &self.data_root,
-                language: self.settings.language(),
-                has_touch: self.has_touch,
-            };
-            if let State::App(app, _) = &mut self.state
-                && !app.prepare_sleep(&context)
-            {
-                return self.redraw(renderer, RefreshMode::Fast);
-            }
-            return self.fall_asleep(renderer);
+            return self.go_to_sleep(renderer);
         }
         match event {
             InputEvent::Tap { x, y } => {
@@ -1063,6 +1065,50 @@ impl Shell {
             }
             None => Action::None,
         }
+    }
+
+    /// Sleep asked for by holding Power or by the auto-sleep. An application saves first; when
+    /// it cannot, it asks what to do and the device stays awake (`requestSleep` in C++).
+    fn go_to_sleep(&mut self, renderer: &mut Renderer) -> Action {
+        let context = crate::apps::Context {
+            data_root: &self.data_root,
+            language: self.settings.language(),
+            has_touch: self.has_touch,
+        };
+        if let State::App(app, _) = &mut self.state
+            && !app.prepare_sleep(&context)
+        {
+            return self.redraw(renderer, RefreshMode::Fast);
+        }
+        self.fall_asleep(renderer)
+    }
+
+    /// The auto-sleep (`getAutoSleepTimeoutMs` in the loop of C++): after the time of the
+    /// settings without input, the device goes to sleep as when Power is held, with the clock
+    /// on external power. A joined network or a hotspot up under a service screen, long work
+    /// ([`Shell::settle`]), laying out a book in [`Shell::idle`] and input count as activity
+    /// up to the first look after them, as they reset the idle timer of C++. The platform
+    /// calls it every pass of its loop, after the input of the pass, with its clock in
+    /// milliseconds, then takes the request to the radio and carries out the action as after
+    /// [`Shell::handle`].
+    pub fn idle_sleep(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
+        if self.standby.is_some() {
+            return Action::None;
+        }
+        let busy = std::mem::take(&mut self.worked)
+            || matches!(self.state, State::Working(_))
+            || matches!(&self.state, State::Transfer(transfer, ..) if transfer.link_up());
+        if busy {
+            self.active_ms = now_ms;
+            return Action::None;
+        }
+        let Some(timeout) = self.settings.auto_sleep_ms() else { return Action::None };
+        if now_ms.saturating_sub(self.active_ms) < timeout {
+            return Action::None;
+        }
+        // An application that refused is asked again only after another wait.
+        self.active_ms = now_ms;
+        self.go_to_sleep(renderer)
     }
 
     /// Saves the open book and shows the sleep screen.
@@ -1719,6 +1765,9 @@ impl Shell {
         if !matches!(self.state, State::Working(_)) {
             return Action::None;
         }
+        // The platform runs the work to its end before it looks at the auto-sleep again, which
+        // then counts the work as activity up to then.
+        self.worked = true;
         let State::Working(mut work) = std::mem::replace(&mut self.state, State::Browser) else {
             return Action::None;
         };
@@ -3606,6 +3655,118 @@ mod tests {
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.settings.utc_offset(), 3);
         assert_eq!(Settings::load(&shell.data_root).utc_offset(), 3);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The platform's clock now, without moving it.
+    fn now() -> u64 {
+        CLOCK.with(|clock| clock.get())
+    }
+
+    #[test]
+    fn auto_sleep_comes_after_the_time_without_input() {
+        const TEN_MINUTES: u64 = 600_000;
+        let root = card("auto-sleep");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(matches!(shell.state, State::Reader(_)));
+        // Laying out the book keeps it awake.
+        while shell.idle() {}
+        let laid_out = now() + TEN_MINUTES;
+        assert_eq!(shell.idle_sleep(&mut renderer, laid_out), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, laid_out + TEN_MINUTES - 1), Action::None);
+        // Input starts the wait again.
+        wait(TEN_MINUTES);
+        press(&mut shell, &mut renderer, DOWN);
+        let pressed = now();
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + TEN_MINUTES - 1), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + TEN_MINUTES), Action::Sleep);
+        assert!(matches!(shell.state, State::Reader(_)), "wakes in the book");
+
+        // Long work under way keeps it awake.
+        let book = shell.reading_position();
+        let reader = std::mem::replace(&mut shell.state, State::Browser);
+        let source = paperust_formats::BookSource::file(root.join("book.txt"));
+        shell.state = State::Working(Work::Reopen(source));
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 5 * TEN_MINUTES), Action::None);
+        shell.state = reader;
+        assert_eq!(shell.reading_position(), book);
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 6 * TEN_MINUTES - 1), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 6 * TEN_MINUTES), Action::Sleep);
+
+        // On external power with the time known: the clock, as when Power is held.
+        shell.set_clock(Some(1_797_206_400), true);
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 8 * TEN_MINUTES), Action::Refresh(RefreshMode::Full));
+        assert!(shell.shows_clock());
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 10 * TEN_MINUTES), Action::None, "already asleep");
+        hold(&mut shell, &mut renderer, POWER);
+        assert!(!shell.shows_clock());
+
+        // "Never".
+        shell.settings = Settings::parse("auto_sleep=Never\n");
+        assert_eq!(shell.idle_sleep(&mut renderer, now() + 100 * TEN_MINUTES), Action::None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_radio_keeps_the_device_awake() {
+        const FIVE_MINUTES: u64 = 300_000;
+        let root = card("auto-sleep-radio");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.settings = Settings::parse("auto_sleep=5 min\n");
+        open_transfer(&mut shell, &mut renderer);
+        // "Create Hotspot": the radio is on, the device stays awake however long.
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
+        shell.net_event(&mut renderer, NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "192.168.4.1".into() });
+        assert!(serving(&shell));
+        let serving_since = now();
+        for minutes in 1..=60 {
+            assert_eq!(shell.idle_sleep(&mut renderer, serving_since + minutes * 60_000), Action::None);
+        }
+        // Back on the mode list the radio is off: sleep comes after the wait from there.
+        press(&mut shell, &mut renderer, Button::Back);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        let left = now();
+        assert_eq!(shell.idle_sleep(&mut renderer, left), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, left + FIVE_MINUTES - 1), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, left + FIVE_MINUTES), Action::Sleep);
+        assert_eq!(shell.take_net_request(), None, "off already");
+        // Scanning is not a link, as in C++: sleep comes, and turns the radio off as holding
+        // Power does.
+        open_transfer(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Scan));
+        let scanning = now();
+        assert_eq!(shell.idle_sleep(&mut renderer, scanning), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, scanning + FIVE_MINUTES), Action::Sleep);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn long_work_counts_to_its_end() {
+        const TEN_MINUTES: u64 = 600_000;
+        let root = card("auto-sleep-work");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        let started = now();
+        assert_eq!(shell.idle_sleep(&mut renderer, started), Action::None);
+        // Work that runs past the time of the auto-sleep within one pass of the loop.
+        let source = paperust_formats::BookSource::file(root.join("book.txt"));
+        shell.state = State::Working(Work::Reopen(source));
+        while shell.settle(&mut renderer) != Action::None {}
+        assert!(matches!(shell.state, State::Reader(_)));
+        let done = started + 2 * TEN_MINUTES;
+        assert_eq!(shell.idle_sleep(&mut renderer, done), Action::None, "not at once after the work");
+        assert_eq!(shell.idle_sleep(&mut renderer, done + TEN_MINUTES - 1), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, done + TEN_MINUTES), Action::Sleep);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

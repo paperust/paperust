@@ -528,6 +528,17 @@ fn main() -> Result<(), sys::EspError> {
             handled = true;
         }
 
+        // Sleep after the time of the settings without input, as holding Power does: the radio
+        // goes off first. Looked at after the input of the pass, so a press at the deadline
+        // keeps the device awake.
+        let action = app.idle_sleep(&mut renderer, boot.elapsed().as_millis() as u64);
+        if action != Action::None {
+            log::info!("auto-sleep");
+            let radio_action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
+            apply(radio_action, &mut app, &mut renderer);
+            apply(action, &mut app, &mut renderer);
+        }
+
         if last_report.elapsed() >= Duration::from_secs(30) {
             last_report = Instant::now();
             // SAFETY: plain queries of allocator statistics.

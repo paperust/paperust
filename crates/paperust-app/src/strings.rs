@@ -209,6 +209,12 @@ texts! {
     CannotRead => "Cannot read", "Не удалось прочитать";
     Sleeping => "Sleeping", "Сон";
     SleepScreen => "Sleep screen", "Экран сна";
+    AutoSleep => "Auto sleep", "Автосон";
+    Minutes5 => "5 min", "5 мин";
+    Minutes10 => "10 min", "10 мин";
+    Minutes15 => "15 min", "15 мин";
+    Minutes30 => "30 min", "30 мин";
+    Never => "Never", "Никогда";
     SleepCover => "Cover", "Обложка";
     SleepMessage => "Text", "Текст";
     HoldPowerToWake => "Hold Power to wake", "Держите Power, чтобы проснуться";

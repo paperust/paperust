@@ -155,6 +155,8 @@ pub struct CppSettings {
     pub anti_aliasing: u8,
     pub startup: u8,
     pub line_spacing: u8,
+    /// `autoSleepMinutes`: 5, 10, 15, 30 minutes, never.
+    pub auto_sleep: u8,
     /// The book last read, `/books/a.epub`; empty without one.
     pub last_book: Vec<u8>,
     /// The book the firmware was restarting into (`pendingTransition` 2): it opens at start
@@ -175,6 +177,7 @@ impl Default for CppSettings {
             anti_aliasing: 0,
             startup: 0,
             line_spacing: 1,
+            auto_sleep: 1,
             last_book: Vec::new(),
             pending_book: Vec::new(),
         }
@@ -272,6 +275,7 @@ pub fn parse_settings(data: &[u8]) -> Option<CppSettings> {
     set(values[0], &mut settings.sleep_screen);
     set(values[1], &mut settings.text_layout);
     set(values[4], &mut settings.orientation);
+    set(values[8], &mut settings.auto_sleep);
     set(values[5], &mut settings.font_size);
     set(values[9], &mut settings.alignment);
     set(values[10], &mut settings.hyphenation);
@@ -298,10 +302,11 @@ pub fn settings_text(cpp: &CppSettings) -> String {
     let smoothing = if cpp.anti_aliasing == 0 { "Off" } else { "On" };
     let orientation = ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"][usize::from(cpp.orientation.min(3))];
     let sleep_screen = if cpp.sleep_screen == 3 { "Cover" } else { "Text" };
+    let auto_sleep = ["5 min", "10 min", "15 min", "30 min", "Never"][usize::from(cpp.auto_sleep.min(4))];
     format!(
         "font_size={font_size}\nalignment={alignment}\nline_spacing={line_spacing}\nindent={indent}\n\
          hyphenation={hyphenation}\ntext_smoothing={smoothing}\norientation={orientation}\n\
-         sleep_screen={sleep_screen}\n"
+         sleep_screen={sleep_screen}\nauto_sleep={auto_sleep}\n"
     )
 }
 
@@ -585,7 +590,8 @@ mod tests {
         let settings = crate::settings::Settings::load(&data_root);
         let expected = "font_size=Large\nalignment=Left\nline_spacing=Wide\nindent=Large\nhyphenation=Off\n\
                         margins=Normal\ntext_smoothing=On\norientation=Landscape CCW\nlanguage=English\n\
-                        sleep_screen=Cover\nclock=12h\ndate_format=DD.MM.YYYY\nbooks_folder=/books\nutc_offset=3\n";
+                        sleep_screen=Cover\nclock=12h\ndate_format=DD.MM.YYYY\nauto_sleep=30 min\n\
+                        books_folder=/books\nutc_offset=3\n";
         assert_eq!(settings, crate::settings::Settings::parse(expected));
         assert_eq!(std::fs::read_to_string(data_root.join("settings.txt")).unwrap(), expected);
 
@@ -637,7 +643,7 @@ mod tests {
         assert_eq!(settings.font_size, 2);
         assert_eq!((settings.alignment, settings.line_spacing, settings.text_layout), (2, 0, 0));
         assert!(settings.last_book.is_empty());
-        assert_eq!(settings.sleep_screen, 0);
+        assert_eq!((settings.sleep_screen, settings.auto_sleep), (0, 1));
         let text = settings_text(&settings);
         assert!(text.contains("font_size=Medium\nalignment=Left\nline_spacing=Tight\nindent=None\n"), "{text}");
 
