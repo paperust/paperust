@@ -1,0 +1,378 @@
+//! Checks an application image before a firmware update writes it to the spare slot.
+//!
+//! Ported from `FirmwareUpdater::validate` and `FirmwareBoardTag.cpp` of the C++ firmware, with
+//! their tests. Only the check lives here; writing the slot and switching `otadata` belong to the
+//! firmware. The image comes from a sequential reader in 4 KB chunks, so memory stays bounded for
+//! any image size, and every length in the image is checked against the declared file size.
+//!
+//! The ESP-IDF image layout: a 24-byte header (magic `0xE9`, segment count, chip ID at 12, the
+//! "SHA-256 appended" flag at 23), then segments of an 8-byte header (load address, length) and
+//! data, zero padding to a 16-byte boundary whose last byte is the XOR of all segment data seeded
+//! with `0xEF`, and optionally the SHA-256 of everything before it.
+//!
+//! The board tag `PAPYRIX-BOARD-V1:<name>;` is a static string in the image. As in C++, it is
+//! optional: an untagged image passes, but a tag for another board, a malformed or unterminated
+//! tag, or two tags reject the image. Only segment data is scanned, and a tag may not span two
+//! segments. Any other occurrence of the `PAPYRIX-BOARD-V1:` prefix in the image breaks the check,
+//! so this module never spells the prefix out: the caller passes the whole tag, which on the
+//! device is the tag static of the firmware itself (as C++ uses `kTag`).
+
+mod sha256;
+
+use std::fmt;
+use std::io::{self, Read};
+
+use crate::Board;
+use sha256::Sha256;
+
+/// Size of the application slots `app0` and `app1` in `partitions.csv`.
+pub const APP_SLOT_SIZE: u64 = 0x64_0000;
+/// Smaller files are rejected before reading, as `MIN_FIRMWARE_SIZE`.
+pub const MIN_IMAGE_SIZE: u64 = 64 * 1024;
+/// Chip IDs in the image header.
+pub const CHIP_ID_ESP32_C3: u16 = 0x0005;
+pub const CHIP_ID_ESP32_S3: u16 = 0x0009;
+
+const IMAGE_MAGIC: u8 = 0xE9;
+const HEADER_SIZE: usize = 24;
+const SEGMENT_HEADER_SIZE: usize = 8;
+const CHIP_ID_OFFSET: usize = 12;
+const HASH_APPENDED_OFFSET: usize = 23;
+const CHECKSUM_SEED: u8 = 0xEF;
+const SHA_SIZE: usize = 32;
+const CHUNK: usize = 4096;
+/// Longest tag prefix (`PAPYRIX-BOARD-V1:` is 17 bytes) and board name the rules accept.
+const MAX_PREFIX: usize = 32;
+const MAX_NAME: usize = 64;
+
+/// Chip ID an image for `board` must carry.
+pub const fn esp_chip_id(board: Board) -> u16 {
+    match board {
+        Board::X4Pro => CHIP_ID_ESP32_S3,
+        Board::X4 | Board::X3 => CHIP_ID_ESP32_C3,
+    }
+}
+
+/// The tag prefix without its `:`: with the colon it would itself be a tag start in the image.
+const TAG_PREFIX: &[u8] = b"PAPYRIX-BOARD-V1";
+
+/// True when `tag` is `PAPYRIX-BOARD-V1:<board.firmware_tag()>;`. Usable in a `const` assertion
+/// next to the tag static of the firmware.
+pub const fn tag_names_board(tag: &[u8], board: Board) -> bool {
+    let name = board.firmware_tag().as_bytes();
+    if tag.len() != TAG_PREFIX.len() + name.len() + 2 || tag[tag.len() - 1] != b';' || tag[TAG_PREFIX.len()] != b':' {
+        return false;
+    }
+    let mut j = 0;
+    while j < TAG_PREFIX.len() {
+        if tag[j] != TAG_PREFIX[j] {
+            return false;
+        }
+        j += 1;
+    }
+    let start = tag.len() - name.len() - 1;
+    let mut i = 0;
+    while i < name.len() {
+        if tag[start + i] != name[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// What an image must match.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageRules<'a> {
+    chip_id: u16,
+    max_len: u64,
+    /// The whole tag, `<prefix>:<name>;`.
+    tag: &'a [u8],
+}
+
+impl<'a> ImageRules<'a> {
+    /// Rules for an image of `max_len` bytes at most (capped at 4 GB). `None` unless `tag` is `<prefix>:<name>;`
+    /// with a prefix of at most 32 bytes and a name of 1 to 64 bytes without `:` or `;`.
+    pub fn new(chip_id: u16, max_len: u64, tag: &'a [u8]) -> Option<Self> {
+        let (_, name) = split_tag(tag)?;
+        let valid = !name.is_empty() && name.len() <= MAX_NAME && !name.contains(&b';') && !name.contains(&b':');
+        // No ESP32 flash reaches 4 GB; the cap keeps every offset sum far from overflow.
+        valid.then_some(ImageRules { chip_id, max_len: max_len.min(u64::from(u32::MAX)), tag })
+    }
+
+    /// Rules for `board` and an application slot. `None` unless `tag` names this board.
+    pub fn for_board(board: Board, tag: &'a [u8]) -> Option<Self> {
+        if !tag_names_board(tag, board) {
+            return None;
+        }
+        Self::new(esp_chip_id(board), APP_SLOT_SIZE, tag)
+    }
+}
+
+/// Splits `<prefix>:<name>;` into the prefix (with the colon) and the name.
+fn split_tag(tag: &[u8]) -> Option<(&[u8], &[u8])> {
+    let body = tag.strip_suffix(b";")?;
+    let colon = body.iter().position(|&byte| byte == b':')?;
+    let (prefix, name) = body.split_at(colon + 1);
+    (prefix.len() <= MAX_PREFIX).then_some((prefix, name))
+}
+
+/// A verified image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImageInfo {
+    /// Bytes to write to the slot: the whole file.
+    pub len: u64,
+    pub segments: u8,
+    /// The image ends with a SHA-256, and it matched.
+    pub sha256_appended: bool,
+    /// The image carries the expected board tag; `false` for an untagged image.
+    pub board_tagged: bool,
+}
+
+/// Why an image was rejected. The names follow `FirmwareUpdateError`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageError {
+    /// Below `MIN_IMAGE_SIZE`.
+    TooSmall,
+    /// Larger than the slot.
+    TooLarge,
+    /// The reader failed or ended before the declared size (`UnexpectedEof`).
+    Read(io::ErrorKind),
+    BadMagic,
+    /// Another chip, or rules without a known chip (ID 0).
+    BadChip,
+    /// A segment header or segment runs past the end of the file.
+    BadSegments,
+    /// The file size differs from the layout (plus the reader gave more than the declared size).
+    BadSize,
+    BadChecksum,
+    BadSha,
+    /// A board tag for another board, malformed, split across segments, or repeated.
+    BadBoard,
+}
+
+impl ImageError {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ImageError::TooSmall => "Firmware file is too small",
+            ImageError::TooLarge => "Firmware file is too large",
+            ImageError::Read(_) => "Firmware file read error",
+            ImageError::BadMagic => "Not a firmware image",
+            ImageError::BadChip => "Firmware is for another chip",
+            ImageError::BadSegments => "Firmware segments are damaged",
+            ImageError::BadSize => "Firmware size mismatch",
+            ImageError::BadChecksum => "Firmware checksum mismatch",
+            ImageError::BadSha => "Firmware SHA-256 mismatch",
+            ImageError::BadBoard => "Firmware is for another board",
+        }
+    }
+}
+
+impl fmt::Display for ImageError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::error::Error for ImageError {}
+
+/// Checks the image of `len` bytes that `reader` yields, in the order of the C++ updater: size,
+/// magic, chip, segment layout, total size, checksum, SHA-256, board tag. Reads the whole image
+/// and then makes sure the reader has nothing more.
+pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> Result<ImageInfo, ImageError> {
+    if len < MIN_IMAGE_SIZE {
+        return Err(ImageError::TooSmall);
+    }
+    if len > rules.max_len {
+        return Err(ImageError::TooLarge);
+    }
+
+    let mut header = [0u8; HEADER_SIZE];
+    read_exact(&mut reader, &mut header)?;
+    if header[0] != IMAGE_MAGIC {
+        return Err(ImageError::BadMagic);
+    }
+    let chip_id = u16::from_le_bytes([header[CHIP_ID_OFFSET], header[CHIP_ID_OFFSET + 1]]);
+    if rules.chip_id == 0 || chip_id != rules.chip_id {
+        return Err(ImageError::BadChip);
+    }
+    let segments = header[1];
+    let hash_appended = header[HASH_APPENDED_OFFSET] != 0;
+
+    let mut sha = Sha256::new();
+    sha.update(&header);
+    let mut checksum = CHECKSUM_SEED;
+    let mut scanner = BoardTagScanner::new(rules.tag);
+    let mut buf = [0u8; CHUNK];
+    let mut pos = HEADER_SIZE as u64;
+
+    for _ in 0..segments {
+        if pos + SEGMENT_HEADER_SIZE as u64 > len {
+            return Err(ImageError::BadSegments);
+        }
+        let mut segment_header = [0u8; SEGMENT_HEADER_SIZE];
+        read_exact(&mut reader, &mut segment_header)?;
+        sha.update(&segment_header);
+        pos += SEGMENT_HEADER_SIZE as u64;
+
+        let data_len =
+            u64::from(u32::from_le_bytes([segment_header[4], segment_header[5], segment_header[6], segment_header[7]]));
+        if pos + data_len > len {
+            return Err(ImageError::BadSegments);
+        }
+        let mut remaining = data_len;
+        while remaining > 0 {
+            let want = remaining.min(CHUNK as u64) as usize;
+            let chunk = buf.get_mut(..want).unwrap_or_default();
+            read_exact(&mut reader, chunk)?;
+            sha.update(chunk);
+            scanner.feed(chunk);
+            checksum = chunk.iter().fold(checksum, |acc, byte| acc ^ byte);
+            remaining -= want as u64;
+        }
+        scanner.end_segment();
+        pos += data_len;
+    }
+
+    // Padding to the next 16-byte boundary: 1 to 16 bytes, the last one is the checksum.
+    let pad_end = (pos + 16) & !15;
+    let expected_len = pad_end + if hash_appended { SHA_SIZE as u64 } else { 0 };
+    if expected_len != len {
+        return Err(ImageError::BadSize);
+    }
+    let mut pad_buf = [0u8; 16];
+    let padding = pad_buf.get_mut(..(pad_end - pos) as usize).unwrap_or_default();
+    read_exact(&mut reader, padding)?;
+    sha.update(padding);
+    if padding.last() != Some(&checksum) {
+        return Err(ImageError::BadChecksum);
+    }
+
+    if hash_appended {
+        let computed = sha.finish();
+        let mut stored = [0u8; SHA_SIZE];
+        read_exact(&mut reader, &mut stored)?;
+        if computed != stored {
+            return Err(ImageError::BadSha);
+        }
+    }
+    expect_end(&mut reader)?;
+
+    if !scanner.compatible() {
+        return Err(ImageError::BadBoard);
+    }
+    Ok(ImageInfo { len, segments, sha256_appended: hash_appended, board_tagged: scanner.found() })
+}
+
+fn read_exact(reader: &mut impl Read, buf: &mut [u8]) -> Result<(), ImageError> {
+    reader.read_exact(buf).map_err(|err| ImageError::Read(err.kind()))
+}
+
+/// The reader must be exhausted: a longer stream means the declared size is wrong.
+fn expect_end(reader: &mut impl Read) -> Result<(), ImageError> {
+    let mut byte = [0u8; 1];
+    loop {
+        match reader.read(&mut byte) {
+            Ok(0) => return Ok(()),
+            Ok(_) => return Err(ImageError::BadSize),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(err) => return Err(ImageError::Read(err.kind())),
+        }
+    }
+}
+
+/// Finds the board tag in segment data fed in chunks of any size (`firmware_board::Scanner`):
+/// a Knuth-Morris-Pratt match of the prefix, then the name byte by byte up to `;`.
+#[derive(Debug, Clone)]
+pub struct BoardTagScanner<'a> {
+    prefix: &'a [u8],
+    name: &'a [u8],
+    /// Failure function of `prefix`.
+    fallback: [u8; MAX_PREFIX],
+    matched: usize,
+    name_len: usize,
+    capturing: bool,
+    found: bool,
+    invalid: bool,
+}
+
+impl<'a> BoardTagScanner<'a> {
+    /// A scanner for the tag of `rules`-valid form `<prefix>:<name>;`; any other `tag` makes the
+    /// scanner reject everything.
+    pub fn new(tag: &'a [u8]) -> Self {
+        let (prefix, name, invalid) = match split_tag(tag) {
+            Some((prefix, name)) => (prefix, name, false),
+            None => (&[][..], &[][..], true),
+        };
+        let mut fallback = [0u8; MAX_PREFIX];
+        let mut matched = 0usize;
+        for i in 1..prefix.len() {
+            while matched > 0 && prefix[i] != prefix[matched] {
+                matched = usize::from(fallback[matched - 1]);
+            }
+            if prefix[i] == prefix[matched] {
+                matched += 1;
+            }
+            // `prefix` is at most MAX_PREFIX bytes, so the index and the value fit.
+            fallback[i] = matched as u8;
+        }
+        BoardTagScanner { prefix, name, fallback, matched: 0, name_len: 0, capturing: false, found: false, invalid }
+    }
+
+    pub fn feed(&mut self, data: &[u8]) {
+        if self.invalid {
+            return;
+        }
+        for &value in data {
+            if self.capturing {
+                if value == b';' {
+                    self.invalid = self.found || self.name_len != self.name.len();
+                    self.found = true;
+                    self.capturing = false;
+                    if self.invalid {
+                        return;
+                    }
+                } else if self.name.get(self.name_len) != Some(&value) {
+                    self.invalid = true;
+                    return;
+                } else {
+                    self.name_len += 1;
+                }
+                continue;
+            }
+            while self.matched > 0 && self.prefix.get(self.matched) != Some(&value) {
+                self.matched = usize::from(self.fallback[self.matched - 1]);
+            }
+            if self.prefix.get(self.matched) == Some(&value) {
+                self.matched += 1;
+            }
+            if self.matched == self.prefix.len() {
+                self.matched = 0;
+                self.name_len = 0;
+                self.capturing = true;
+            }
+        }
+    }
+
+    /// A segment ended: a tag cannot continue into the next one.
+    pub fn end_segment(&mut self) {
+        if self.capturing {
+            self.invalid = true;
+        }
+        self.capturing = false;
+        self.matched = 0;
+    }
+
+    /// No foreign, malformed or repeated tag was seen (an untagged image is compatible).
+    pub fn compatible(&self) -> bool {
+        !self.invalid && !self.capturing
+    }
+
+    /// Compatible and the expected tag was seen.
+    pub fn found(&self) -> bool {
+        self.found && self.compatible()
+    }
+}
+
+#[cfg(test)]
+mod tests;

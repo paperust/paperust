@@ -44,6 +44,8 @@ static HEAP: heap::PsramForLargeBlocks = heap::PsramForLargeBlocks;
 #[used]
 #[unsafe(no_mangle)]
 static PAPYRIX_BOARD_TAG: [u8; 23] = *b"PAPYRIX-BOARD-V1:x4pro;";
+// The same tag as the C++ image for this board, so each firmware's updater accepts the other's.
+const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_BOARD_TAG, BOARD));
 
 /// Display pins of X4 Pro. `PinDriver` and `SpiDriver` below take the same pins after the probe.
 const DISPLAY_PINS: ProbePins = ProbePins { sclk: 12, sda: 11, cs: 13, dc: 18, reset: 14, busy: 6 };
