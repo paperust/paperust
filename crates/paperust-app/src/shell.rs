@@ -128,10 +128,16 @@ fn settings_calibre_row(settings: &Settings) -> usize {
     settings_wifi_row(settings) + 1
 }
 
-/// First row of the front light, after the Calibre password, on a board with one:
+/// Row of the firmware update, after the Calibre password (`Firmware Update` of the C++
+/// settings menu).
+fn settings_update_row(settings: &Settings) -> usize {
+    settings_calibre_row(settings) + 1
+}
+
+/// First row of the front light, after the firmware update, on a board with one:
 /// brightness, warmth, the timer and smoothing.
 fn settings_light_row(settings: &Settings) -> usize {
-    settings_calibre_row(settings) + 1
+    settings_update_row(settings) + 1
 }
 
 /// The top of the library: the books folder of the settings if the card has it, otherwise
@@ -234,6 +240,7 @@ enum Page {
     /// The saved Wi-Fi networks.
     Networks(crate::networks::Networks),
     CalibrePassword(crate::calibre_password::PasswordScreen),
+    FirmwareUpdate(crate::firmware_update::UpdateScreen),
 }
 
 impl Page {
@@ -241,6 +248,7 @@ impl Page {
         match self {
             Page::Networks(networks) => networks.handle(event, language),
             Page::CalibrePassword(screen) => screen.handle(event, language),
+            Page::FirmwareUpdate(screen) => screen.handle(event),
         }
     }
 
@@ -254,6 +262,7 @@ impl Page {
         match self {
             Page::Networks(networks) => networks.tap(renderer, x, y, language),
             Page::CalibrePassword(screen) => screen.tap(renderer, x, y, language),
+            Page::FirmwareUpdate(screen) => screen.tap(),
         }
     }
 
@@ -261,6 +270,7 @@ impl Page {
         match self {
             Page::Networks(networks) => networks.back(language),
             Page::CalibrePassword(screen) => screen.back(),
+            Page::FirmwareUpdate(screen) => screen.back(),
         }
     }
 
@@ -268,6 +278,7 @@ impl Page {
         match self {
             Page::Networks(networks) => networks.draw(renderer, language),
             Page::CalibrePassword(screen) => screen.draw(renderer, language),
+            Page::FirmwareUpdate(screen) => screen.draw(renderer, language),
         }
     }
 
@@ -276,6 +287,7 @@ impl Page {
         match self {
             Page::Networks(_) => settings_wifi_row(settings),
             Page::CalibrePassword(_) => settings_calibre_row(settings),
+            Page::FirmwareUpdate(_) => settings_update_row(settings),
         }
     }
 }
@@ -375,6 +387,8 @@ pub struct Shell {
     library_stale: bool,
     /// The password Calibre asks for, read at start and kept in step with its page.
     calibre_password: crate::CalibrePassword,
+    /// The firmware image to update from, for [`Shell::take_firmware_update`].
+    firmware_request: Option<PathBuf>,
 }
 
 impl Shell {
@@ -421,6 +435,7 @@ impl Shell {
             net_request: None,
             library_stale: false,
             calibre_password,
+            firmware_request: None,
         }
     }
 
@@ -637,6 +652,7 @@ impl Shell {
                 rows.push(Row::with_note(t(Text::WifiNetworks), format!("{saved}")));
                 let calibre = if self.calibre_password.is_set() { Text::PasswordSet } else { Text::PasswordNotSet };
                 rows.push(Row::with_note(t(Text::CalibrePassword), t(calibre)));
+                rows.push(Row::new(t(Text::FirmwareUpdate)));
                 if self.has_front_light {
                     for row in 0..crate::settings::LIGHT_ROWS {
                         let (label, value) = edited.light_row(row, language);
@@ -1342,12 +1358,18 @@ impl Shell {
 
     /// Carries out what the networks screen asked for.
     fn after_networks(&mut self, renderer: &mut Renderer, outcome: crate::networks::Outcome) -> Action {
-        // Every change of the password passes here, so the page is never left with it unseen,
-        // however it is left.
-        if let State::Page(page, ..) = &self.state
-            && let Page::CalibrePassword(screen) = &**page
-        {
-            self.calibre_password = screen.password().clone();
+        // Every change of the password and every request of an update passes here, so the
+        // page is never left with them unseen, however it is left.
+        if let State::Page(page, ..) = &mut self.state {
+            match &mut **page {
+                Page::CalibrePassword(screen) => self.calibre_password = screen.password().clone(),
+                Page::FirmwareUpdate(screen) => {
+                    if let Some(file) = screen.take_request() {
+                        self.firmware_request = Some(file);
+                    }
+                }
+                Page::Networks(_) => {}
+            }
         }
         match outcome {
             crate::networks::Outcome::Nothing => Action::None,
@@ -1470,6 +1492,55 @@ impl Shell {
     /// The password Calibre asks of wireless devices, set in the settings; empty for none.
     pub fn calibre_password(&self) -> &crate::CalibrePassword {
         &self.calibre_password
+    }
+
+    /// The firmware image the settings asked to update from. The platform then verifies it
+    /// while writing it to the spare slot, reports through [`Shell::firmware_progress`] and
+    /// [`Shell::firmware_finished`], and restarts after [`crate::FirmwareResult::Updated`].
+    pub fn take_firmware_update(&mut self) -> Option<PathBuf> {
+        self.firmware_request.take()
+    }
+
+    fn update_screen(&mut self) -> Option<&mut crate::firmware_update::UpdateScreen> {
+        match &mut self.state {
+            State::Page(page, ..) => match &mut **page {
+                Page::FirmwareUpdate(screen) => Some(screen),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// `done` of the `total` bytes of the update are written: the bar, now and then.
+    pub fn firmware_progress(&mut self, renderer: &mut Renderer, done: u64, total: u64) -> Action {
+        self.worked = true;
+        let moved = self.update_screen().is_some_and(|screen| screen.progress(done, total));
+        if moved { self.redraw(renderer, RefreshMode::Fast) } else { Action::None }
+    }
+
+    /// The update ended: its result on the screen.
+    pub fn firmware_finished(&mut self, renderer: &mut Renderer, result: crate::FirmwareResult) -> Action {
+        self.worked = true;
+        match self.update_screen() {
+            Some(screen) => {
+                screen.finished(result);
+                self.redraw(renderer, RefreshMode::Half)
+            }
+            None => Action::None,
+        }
+    }
+
+    /// Draws the notice of the update at start from [`crate::FORCED_FIRMWARE_FILE`], which
+    /// the platform does before anything else (`showEmergencyUpdateNotice`).
+    pub fn draw_firmware_notice(&self, renderer: &mut Renderer) -> Action {
+        crate::firmware_update::draw_notice(renderer, self.settings.language());
+        Action::Refresh(RefreshMode::Full)
+    }
+
+    /// Draws the message of [`crate::ForcedEnd::FileKept`], before [`Shell::start`].
+    pub fn draw_firmware_file_kept(&self, renderer: &mut Renderer) -> Action {
+        crate::firmware_update::draw_file_kept(renderer, self.settings.language());
+        Action::Refresh(RefreshMode::Full)
     }
 
     /// Books came or went in the books folder: the library lists them, from the books folder
@@ -1769,6 +1840,9 @@ impl Shell {
             } else if selected == settings_calibre_row(edited) {
                 let screen = crate::calibre_password::PasswordScreen::new(&self.data_root);
                 return self.open_page(renderer, Page::CalibrePassword(screen));
+            } else if selected == settings_update_row(edited) {
+                let screen = crate::firmware_update::UpdateScreen::new(&self.sd_root);
+                return self.open_page(renderer, Page::FirmwareUpdate(screen));
             } else if self.has_front_light
                 && (settings_light_row(edited)..settings_rows(edited, true)).contains(&selected)
             {
@@ -2601,6 +2675,49 @@ mod tests {
         assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
         assert!(matches!(shell.state, State::Settings(None, ..)));
         assert_eq!(shell.menu_selection(), Some(row), "back on the row of the networks");
+    }
+
+    #[test]
+    fn the_settings_hand_a_firmware_update_to_the_platform() {
+        let root = card("firmware");
+        std::fs::write(root.join(crate::firmware_update::FILE), vec![0u8; 100_000]).unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, UP);
+        let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+        let row = settings_update_row(edited);
+        while shell.menu_selection() != Some(row) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_firmware_update(), None, "not before Power");
+
+        // A failure: the boot slot stays, any button goes on, Down leaves.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_firmware_update(), Some(root.join(crate::firmware_update::FILE)));
+        assert_eq!(shell.take_firmware_update(), None);
+        assert_eq!(shell.firmware_progress(&mut renderer, 1000, 100_000), Action::None);
+        assert_eq!(shell.firmware_progress(&mut renderer, 50_000, 100_000), Action::Refresh(RefreshMode::Fast));
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::None, "held while it writes");
+        let failed = shell.firmware_finished(&mut renderer, crate::FirmwareResult::WrongDevice);
+        assert_eq!(failed, Action::Refresh(RefreshMode::Half));
+        press(&mut shell, &mut renderer, UP);
+        assert!(matches!(&shell.state, State::Page(..)));
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Half));
+        assert!(matches!(shell.state, State::Settings(None, ..)));
+        assert_eq!(shell.menu_selection(), Some(row), "back on the row of the update");
+
+        // A success: the screen says so and stays for the restart.
+        press(&mut shell, &mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(shell.take_firmware_update().is_some());
+        shell.firmware_finished(&mut renderer, crate::FirmwareResult::Updated);
+        assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::None);
+        assert!(matches!(&shell.state, State::Page(..)));
+        assert_eq!(shell.draw_firmware_notice(&mut renderer), Action::Refresh(RefreshMode::Full));
+        assert_eq!(shell.draw_firmware_file_kept(&mut renderer), Action::Refresh(RefreshMode::Full));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

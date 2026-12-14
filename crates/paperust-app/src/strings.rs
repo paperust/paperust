@@ -145,6 +145,21 @@ texts! {
     LinkLost => "Wi-Fi connection lost", "Связь Wi-Fi потеряна";
     HintStopCalibre => "Back or Power: stop", "Назад или Power: остановить";
     HintRestartCalibre => "Power: restart, Back: leave", "Power: заново, Назад: выйти";
+    // Firmware update.
+    FirmwareUpdate => "Firmware update", "Обновление прошивки";
+    FirmwareWarning => "Do not power off or remove the SD card during the update", "Не выключайте устройство и не вынимайте карту во время обновления";
+    FirmwareFound => "Found /firmware.bin", "Найден /firmware.bin";
+    NoFirmwareFile => "No /firmware.bin on the SD card", "На карте нет /firmware.bin";
+    FlashingUpdate => "Updating...", "Обновление...";
+    UpdateComplete => "Update complete! Restarting...", "Обновлено! Перезапуск...";
+    UpdateFailed => "Update failed", "Обновить не удалось";
+    UpdateWrongDevice => "Wrong firmware", "Прошивка не для этого устройства";
+    PressAnyButton => "Press any button to continue", "Нажмите любую кнопку";
+    HintRunUpdate => "Power: update, Up/Down: back", "Power: обновить, вверх/вниз: назад";
+    HintAnyButtonBack => "Any button: back", "Любая кнопка: назад";
+    FirmwareUpdateInProgress => "Firmware update in progress", "Идёт обновление прошивки";
+    DoNotPowerOff => "Do not power off", "Не выключайте устройство";
+    ForcedFileKept => "Could not remove /force_update.bin: the current firmware stays. Remove the file on a computer.", "Не удалось удалить /force_update.bin: остаётся текущая прошивка. Удалите файл на компьютере.";
     // LocalSend.
     LocalSend => "LocalSend", "LocalSend";
     WaitingForFiles => "Waiting for files...", "Ожидание файлов...";
@@ -491,6 +506,9 @@ mod tests {
             "secured",
             "Secret(..)",
             "PasswordEntry(..)",
+            // The firmware images on the card, as C++ names them.
+            "firmware.bin",
+            "force_update.bin",
         ];
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();

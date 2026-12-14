@@ -374,5 +374,130 @@ impl<'a> BoardTagScanner<'a> {
     }
 }
 
+/// The tag of `board` as its firmware carries it, `<prefix>:<name>;`: the rules of a platform
+/// without the tag static (the simulator).
+pub fn board_tag(board: Board) -> Vec<u8> {
+    let mut tag = TAG_PREFIX.to_vec();
+    tag.push(b':');
+    tag.extend_from_slice(board.firmware_tag().as_bytes());
+    tag.push(b';');
+    tag
+}
+
+/// The spare application slot an update is written to (`EspOtaUpdate` on the device).
+pub trait UpdateSlot {
+    /// The next bytes of the image, in order.
+    fn write(&mut self, data: &[u8]) -> io::Result<()>;
+    /// The whole image is written and verified: the slot becomes the boot slot.
+    fn activate(self) -> io::Result<()>;
+    /// The update failed: the slot is left unfinished and the boot slot stays.
+    fn abort(self);
+}
+
+/// Why an update did not happen; the boot slot is unchanged in every case.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateError {
+    /// The image was rejected (`validate` of C++).
+    Image(ImageError),
+    /// Writing the slot or making it the boot slot failed (`FlashError`, `OtadataFail`).
+    Flash,
+}
+
+impl From<ImageError> for UpdateError {
+    fn from(error: ImageError) -> Self {
+        UpdateError::Image(error)
+    }
+}
+
+impl fmt::Display for UpdateError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            UpdateError::Image(error) => error.fmt(f),
+            UpdateError::Flash => f.write_str("Firmware could not be written"),
+        }
+    }
+}
+
+impl std::error::Error for UpdateError {}
+
+/// Passes what the verifier reads on to the slot, 4 KB at a time, so that the bytes verified
+/// are the bytes written.
+struct Tee<'s, R, S, P> {
+    reader: R,
+    slot: &'s mut S,
+    pending: Vec<u8>,
+    written: u64,
+    len: u64,
+    progress: P,
+    failed: bool,
+}
+
+impl<R: Read, S: UpdateSlot, P: FnMut(u64, u64)> Tee<'_, R, S, P> {
+    fn flush(&mut self) -> io::Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        if let Err(error) = self.slot.write(&self.pending) {
+            self.failed = true;
+            return Err(error);
+        }
+        self.written += self.pending.len() as u64;
+        self.pending.clear();
+        (self.progress)(self.written, self.len);
+        Ok(())
+    }
+}
+
+impl<R: Read, S: UpdateSlot, P: FnMut(u64, u64)> Read for Tee<'_, R, S, P> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let read = self.reader.read(buf)?;
+        let mut data = buf.get(..read).unwrap_or_default();
+        while !data.is_empty() {
+            let room = CHUNK - self.pending.len();
+            let (now, rest) = data.split_at(room.min(data.len()));
+            self.pending.extend_from_slice(now);
+            data = rest;
+            if self.pending.len() == CHUNK {
+                self.flush()?;
+            }
+        }
+        Ok(read)
+    }
+}
+
+/// `beginUpdate` and `pump` of C++ in one pass: verifies the image of `len` bytes that
+/// `reader` yields while writing the same bytes to `slot`, and makes the slot the boot slot
+/// only when the whole image passed and was written. On any failure the slot is aborted and
+/// the boot slot stays. `progress` hears the bytes written and `len` after every 4 KB.
+pub fn write_update<S: UpdateSlot>(
+    reader: impl Read,
+    len: u64,
+    rules: &ImageRules<'_>,
+    mut slot: S,
+    progress: impl FnMut(u64, u64),
+) -> Result<ImageInfo, UpdateError> {
+    let mut tee =
+        Tee { reader, slot: &mut slot, pending: Vec::with_capacity(CHUNK), written: 0, len, progress, failed: false };
+    let verified = verify_image(&mut tee, len, rules);
+    let result = match verified {
+        Ok(info) => tee.flush().map(|()| info).map_err(|_| UpdateError::Flash),
+        Err(_) if tee.failed => Err(UpdateError::Flash),
+        Err(error) => Err(UpdateError::Image(error)),
+    };
+    let written = tee.written;
+    // The verifier read every byte, and the reader had no more: all of it is in the slot.
+    match result {
+        Ok(info) if written == len => slot.activate().map(|()| info).map_err(|_| UpdateError::Flash),
+        Ok(_) => {
+            slot.abort();
+            Err(UpdateError::Image(ImageError::BadSize))
+        }
+        Err(error) => {
+            slot.abort();
+            Err(error)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests;

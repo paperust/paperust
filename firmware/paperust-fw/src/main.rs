@@ -8,6 +8,7 @@ mod net;
 mod power;
 mod probe_io;
 mod touch;
+mod update;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -99,6 +100,11 @@ static REPEAT_WAITING: AtomicBool = AtomicBool::new(false);
 const BATTERY_POLL_MS: u64 = 30_000;
 /// How often the input thread samples the buttons.
 const BUTTON_SAMPLE_MS: u64 = 10;
+
+/// "Update complete" stays this long before the restart, as in C++.
+const UPDATED_WAIT: Duration = Duration::from_secs(2);
+/// The message that `force_update.bin` stayed is read before the reader starts.
+const FILE_KEPT_WAIT: Duration = Duration::from_secs(5);
 
 /// Mount point of the SD card; `std::fs` works below it.
 const SD_ROOT: &str = "/sd";
@@ -195,13 +201,9 @@ fn main() -> Result<(), sys::EspError> {
     let (width, height) = BOARD.panel_size();
     log::info!("Paperust {} on {} ({width}x{height})", env!("CARGO_PKG_VERSION"), BOARD.name());
     log::info!("tag {}", String::from_utf8_lossy(&PAPYRIX_BOARD_TAG));
-    // SAFETY: plain queries; marking the running image valid has no preconditions.
-    let (reset_reason, marked) = unsafe { (sys::esp_reset_reason(), sys::esp_ota_mark_app_valid_cancel_rollback()) };
-    log::info!(
-        "running from {}, reset reason {reset_reason}, wake cause {}, mark valid {marked}",
-        running_partition(),
-        power::wake_cause()
-    );
+    // SAFETY: a plain query.
+    let reset_reason = unsafe { sys::esp_reset_reason() };
+    log::info!("running from {}, reset reason {reset_reason}, wake cause {}", running_partition(), power::wake_cause());
 
     // Buttons are active low with pull-ups.
     let up = PinDriver::input(pins.gpio0, Pull::Up)?;
@@ -211,6 +213,8 @@ fn main() -> Result<(), sys::EspError> {
     // A short touch of the power button must not wake the device.
     if power::woke_by_power_button() && !power::wake_press_confirmed(boot, || power.is_low()) {
         log::info!("power button released too early; sleeping again");
+        // Confirmed before any sleep: a wake that sleeps at once must not leave it pending.
+        update::confirm_running();
         power::deep_sleep();
     }
 
@@ -374,6 +378,7 @@ fn main() -> Result<(), sys::EspError> {
         }
     }
 
+    let card_mounted = sd.is_some();
     // The same application runs in the simulator; here its actions drive the panel and power.
     let mut apply = |action: Action, app: &mut Shell, renderer: &mut Renderer<'static>| {
         let refresh_mode = |mode| match mode {
@@ -405,6 +410,9 @@ fn main() -> Result<(), sys::EspError> {
         let ok = panel.display(&mut bus, renderer.framebuffer().as_bytes(), mode, true);
         log::info!("refresh {mode:?}: ok={ok}, {} ms", start.elapsed().as_millis());
         if action == Action::Sleep {
+            // A sleep before the first screen was confirmed (from `start` or `settle`) confirms
+            // the image here; confirming again is harmless.
+            update::confirm_running();
             front_light.off_for_sleep();
             let slept = panel.deep_sleep(&mut bus);
             log::info!("panel deep sleep: {slept}, bus fault={}", bus.faulted());
@@ -425,6 +433,47 @@ fn main() -> Result<(), sys::EspError> {
             power::deep_sleep();
         }
     };
+    let update_rules =
+        paperust_platform::firmware::ImageRules::for_board(BOARD, &PAPYRIX_BOARD_TAG).expect("the tag names the board");
+    // The update at start from `force_update.bin` (`earlyInit` of C++): before anything else, with
+    // a notice once the image passed; the file goes whatever the result, and a success restarts.
+    let forced = std::path::Path::new(SD_ROOT).join(paperust_app::FORCED_FIRMWARE_FILE);
+    if card_mounted && forced.is_file() {
+        log::info!("update: {} at start", forced.display());
+        let result = update::run(
+            &forced,
+            &update_rules,
+            || {
+                let action = app.draw_firmware_notice(&mut renderer);
+                apply(action, &mut app, &mut renderer);
+            },
+            |_, _| {},
+        );
+        let removed = match std::fs::remove_file(&forced) {
+            Ok(()) => true,
+            Err(error) => {
+                log::warn!("update: {} stays: {error}", forced.display());
+                false
+            }
+        };
+        match paperust_app::forced_end(result, removed) {
+            paperust_app::ForcedEnd::Restart => {
+                std::thread::sleep(UPDATED_WAIT);
+                esp_idf_svc::hal::reset::restart();
+            }
+            paperust_app::ForcedEnd::Boot => log::warn!("update at start: {result:?}; the reader starts as it was"),
+            paperust_app::ForcedEnd::FileKept => {
+                // Restarting would update from the file again at every start; any later reset
+                // (a wake from sleep) must not reach the new image either.
+                if result == paperust_app::FirmwareResult::Updated {
+                    update::boot_running();
+                }
+                let action = app.draw_firmware_file_kept(&mut renderer);
+                apply(action, &mut app, &mut renderer);
+                std::thread::sleep(FILE_KEPT_WAIT);
+            }
+        }
+    }
     app.set_battery(battery::last().percentage);
     let action = app.start(&mut renderer, boot.elapsed().as_millis() as u64);
     apply(action, &mut app, &mut renderer);
@@ -435,6 +484,8 @@ fn main() -> Result<(), sys::EspError> {
             action => apply(action, &mut app, &mut renderer),
         }
     }
+    // The reader is up and drew its first screen: this image works.
+    update::confirm_running();
 
     // The radio of the file transfer screen; off until the screen asks for it.
     // The printer's page is the screen in portrait.
@@ -540,6 +591,26 @@ fn main() -> Result<(), sys::EspError> {
                 match app.settle(&mut renderer) {
                     Action::None => break,
                     action => apply(action, &mut app, &mut renderer),
+                }
+            }
+            // An update the settings asked for: written with its progress on the screen, then a
+            // restart after the result was shown (`firmwareCompleteMs_`).
+            if let Some(file) = app.take_firmware_update() {
+                log::info!("update: {}", file.display());
+                let result = update::run(
+                    &file,
+                    &update_rules,
+                    || {},
+                    |done, total| {
+                        let action = app.firmware_progress(&mut renderer, done, total);
+                        apply(action, &mut app, &mut renderer);
+                    },
+                );
+                let action = app.firmware_finished(&mut renderer, result);
+                apply(action, &mut app, &mut renderer);
+                if result == paperust_app::FirmwareResult::Updated {
+                    std::thread::sleep(UPDATED_WAIT);
+                    esp_idf_svc::hal::reset::restart();
                 }
             }
             TOUCH_IGNORED.store(false, Ordering::Relaxed);

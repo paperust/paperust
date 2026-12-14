@@ -2,12 +2,15 @@
 
 use std::path::Path;
 
-use paperust_app::{Action, CalibreStatus, NetEvent, NetRequest, Plane, ScannedNetwork, Service, Shell, TimeStatus};
+use paperust_app::{
+    Action, CalibreStatus, FirmwareResult, NetEvent, NetRequest, Plane, ScannedNetwork, Service, Shell, TimeStatus,
+};
 use paperust_fonts::builtin;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Board, Button, Framebuffer, InputEvent, RefreshMode};
 
 pub struct Device {
+    board: Board,
     renderer: Renderer<'static>,
     app: Shell,
     /// What the panel shows: the framebuffer at the last refresh, seen in portrait, as the
@@ -32,6 +35,22 @@ pub struct Device {
     ntp_servers: Vec<String>,
 }
 
+/// How the firmware would end an update from the image at `path` for `board`, and the
+/// image's size.
+fn firmware_result(board: Board, path: &Path) -> (FirmwareResult, u64) {
+    use paperust_platform::firmware::{ImageError, ImageRules, board_tag, verify_image};
+    let tag = board_tag(board);
+    let Some(rules) = ImageRules::for_board(board, &tag) else { return (FirmwareResult::Failed, 0) };
+    let opened = std::fs::File::open(path).and_then(|file| Ok((file.metadata()?.len(), file)));
+    let Ok((len, file)) = opened else { return (FirmwareResult::Failed, 0) };
+    let result = match verify_image(std::io::BufReader::new(file), len, &rules) {
+        Ok(_) => FirmwareResult::Updated,
+        Err(ImageError::BadChip | ImageError::BadBoard) => FirmwareResult::WrongDevice,
+        Err(_) => FirmwareResult::Failed,
+    };
+    (result, len)
+}
+
 impl Device {
     pub fn new(board: Board, sd_root: &Path) -> Self {
         Self::new_at(board, sd_root, 0)
@@ -48,6 +67,7 @@ impl Device {
             renderer
         };
         let mut device = Self {
+            board,
             renderer: new_renderer(),
             app: Shell::new(sd_root, format!("simulator, {}", board.name())),
             shown: new_renderer(),
@@ -166,8 +186,27 @@ impl Device {
         let action = self.app.handle(&mut self.renderer, event, self.clock_ms);
         let changed = self.apply(action);
         let changed = self.answer_radio(changed);
+        let changed = self.update_firmware(changed);
         let changed = self.settle(changed);
         self.auto_sleep(changed)
+    }
+
+    /// An update the settings asked for: the image is verified as the firmware verifies it,
+    /// but nothing is written and nothing restarts. `changed`: whether the event already
+    /// showed a frame.
+    fn update_firmware(&mut self, mut changed: bool) -> bool {
+        let Some(file) = self.app.take_firmware_update() else { return changed };
+        let (result, len) = firmware_result(self.board, &file);
+        for action in [
+            self.app.firmware_progress(&mut self.renderer, len, len),
+            self.app.firmware_finished(&mut self.renderer, result),
+        ] {
+            if action != Action::None && changed {
+                self.passed.push((self.status(), self.shown_pgm()));
+            }
+            changed |= self.apply(action);
+        }
+        changed
     }
 
     /// The simulated radio answers every request at once, on 127.0.0.1, and hears three fixed
@@ -468,6 +507,47 @@ mod tests {
         // A board without a light.
         let other = Device::new(Board::X4, &root);
         assert_eq!(other.status(), "refresh full");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An image as the ESP-IDF tools lay it out: one segment of `size` bytes holding `tag`, the
+    /// checksum, no SHA-256.
+    fn image(chip: u16, tag: &[u8]) -> Vec<u8> {
+        let size = 70_000usize;
+        let mut img = vec![0u8; 24];
+        img[0] = 0xE9;
+        img[1] = 1;
+        img[12..14].copy_from_slice(&chip.to_le_bytes());
+        img.extend_from_slice(&[0, 0, 0, 0]);
+        img.extend_from_slice(&(size as u32).to_le_bytes());
+        let start = img.len();
+        img.extend((0..size).map(|i| (i % 251) as u8));
+        img[start + 100..start + 100 + tag.len()].copy_from_slice(tag);
+        let checksum = img[start..].iter().fold(0xEFu8, |acc, byte| acc ^ byte);
+        img.resize(((img.len() + 16) & !15) - 1, 0);
+        img.push(checksum);
+        img
+    }
+
+    #[test]
+    fn the_simulated_update_only_verifies() {
+        use paperust_platform::firmware::{CHIP_ID_ESP32_C3, CHIP_ID_ESP32_S3, board_tag};
+        let root = std::env::temp_dir().join(format!("paperust-sim-firmware-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("firmware.bin");
+        let good = image(CHIP_ID_ESP32_S3, &board_tag(Board::X4Pro));
+        std::fs::write(&path, &good).unwrap();
+        assert_eq!(firmware_result(Board::X4Pro, &path), (FirmwareResult::Updated, good.len() as u64));
+        assert_eq!(std::fs::read(&path).unwrap(), good, "the image stays");
+        std::fs::write(&path, image(CHIP_ID_ESP32_C3, &board_tag(Board::X4Pro))).unwrap();
+        assert_eq!(firmware_result(Board::X4Pro, &path).0, FirmwareResult::WrongDevice);
+        std::fs::write(&path, image(CHIP_ID_ESP32_S3, &board_tag(Board::X4))).unwrap();
+        assert_eq!(firmware_result(Board::X4Pro, &path).0, FirmwareResult::WrongDevice);
+        let mut damaged = good.clone();
+        damaged[5000] ^= 1;
+        std::fs::write(&path, damaged).unwrap();
+        assert_eq!(firmware_result(Board::X4Pro, &path).0, FirmwareResult::Failed);
+        assert_eq!(firmware_result(Board::X4Pro, &root.join("none.bin")).0, FirmwareResult::Failed);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

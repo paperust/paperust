@@ -6,6 +6,7 @@
 pub mod apps;
 mod browser;
 mod calibre_password;
+mod firmware_update;
 mod fonts;
 mod library;
 mod list;
@@ -23,6 +24,7 @@ pub mod wifi;
 use paperust_platform::RefreshMode;
 
 pub use calibre_password::CalibrePassword;
+pub use firmware_update::{FORCED_FILE as FORCED_FIRMWARE_FILE, FirmwareResult, ForcedEnd, forced_end};
 pub use shell::Shell;
 pub use transfer::{
     CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,

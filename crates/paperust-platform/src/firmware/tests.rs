@@ -394,3 +394,115 @@ fn real_images_when_present() {
         assert!(info.board_tagged || !must_be_tagged, "{} has no board tag", path.display());
     }
 }
+
+// --- Writing while verifying ---
+
+/// How a fake slot ended, and what it held.
+type SlotEnd = Option<(&'static str, Vec<u8>)>;
+
+/// The spare slot: what was written, and how it ended.
+#[derive(Debug, Default)]
+struct FakeSlot {
+    data: Vec<u8>,
+    /// Writes fail once this many bytes are in.
+    fail_after: Option<usize>,
+    fail_activate: bool,
+    end: std::rc::Rc<std::cell::RefCell<SlotEnd>>,
+}
+
+impl UpdateSlot for FakeSlot {
+    fn write(&mut self, data: &[u8]) -> io::Result<()> {
+        if self.fail_after.is_some_and(|limit| self.data.len() + data.len() > limit) {
+            return Err(io::Error::other("flash"));
+        }
+        self.data.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn activate(self) -> io::Result<()> {
+        let end = if self.fail_activate { "activate failed" } else { "activated" };
+        *self.end.borrow_mut() = Some((end, self.data));
+        if self.fail_activate { Err(io::Error::other("otadata")) } else { Ok(()) }
+    }
+
+    fn abort(self) {
+        *self.end.borrow_mut() = Some(("aborted", self.data));
+    }
+}
+
+fn write(img: &[u8], reader: impl Read, slot: FakeSlot) -> (Result<ImageInfo, UpdateError>, SlotEnd, Vec<(u64, u64)>) {
+    let end = slot.end.clone();
+    let mut heard = Vec::new();
+    let result = write_update(reader, img.len() as u64, &rules(), slot, |done, total| heard.push((done, total)));
+    let end = end.borrow_mut().take();
+    (result, end, heard)
+}
+
+#[test]
+fn a_valid_image_is_written_whole_then_activated() {
+    let img = build(200_000, true, CHIP_ID_ESP32_S3, MATCHING);
+    let (result, end, heard) = write(&img, Trickle { data: &img, step: 0 }, FakeSlot::default());
+    assert!(result.unwrap().board_tagged);
+    let (end, data) = end.unwrap();
+    assert_eq!(end, "activated");
+    assert!(data == img, "the bytes verified are the bytes written");
+    assert_eq!(heard.last(), Some(&(img.len() as u64, img.len() as u64)));
+    assert!(heard.windows(2).all(|pair| pair[1].0 - pair[0].0 <= 4096), "progress every 4 KB");
+}
+
+#[test]
+fn a_corrupt_image_never_reaches_the_boot_slot() {
+    let good = build(100_000, true, CHIP_ID_ESP32_S3, MATCHING);
+    let mut flipped = good.clone();
+    flipped[5000] ^= 1;
+    let mut checksum = build(100_000, false, CHIP_ID_ESP32_S3, MATCHING);
+    let last = checksum.len() - 1;
+    checksum[last] ^= 0xFF;
+    let foreign = build(100_000, true, CHIP_ID_ESP32_S3, WRONG);
+    let chip = build(100_000, true, FOREIGN_CHIP, MATCHING);
+    for (img, error) in [
+        (&flipped, ImageError::BadChecksum),
+        (&checksum, ImageError::BadChecksum),
+        (&foreign, ImageError::BadBoard),
+        (&chip, ImageError::BadChip),
+    ] {
+        let (result, end, _) = write(img, img.as_slice(), FakeSlot::default());
+        assert_eq!(result, Err(UpdateError::Image(error)));
+        assert_eq!(end.unwrap().0, "aborted");
+    }
+    // A reader that gives more than the declared size, or breaks off.
+    let mut longer = good.clone();
+    longer.push(0);
+    let (result, end, _) = write(&good, longer.as_slice(), FakeSlot::default());
+    assert_eq!(result, Err(UpdateError::Image(ImageError::BadSize)));
+    assert_eq!(end.unwrap().0, "aborted");
+    let (result, end, _) = write(&good, Failing, FakeSlot::default());
+    assert_eq!(result, Err(UpdateError::Image(ImageError::Read(io::ErrorKind::Other))));
+    assert_eq!(end.unwrap().0, "aborted");
+}
+
+#[test]
+fn a_failed_write_or_switch_keeps_the_boot_slot() {
+    let img = build(100_000, true, CHIP_ID_ESP32_S3, MATCHING);
+    let slot = FakeSlot { fail_after: Some(50_000), ..FakeSlot::default() };
+    let (result, end, _) = write(&img, img.as_slice(), slot);
+    assert_eq!(result, Err(UpdateError::Flash));
+    let (end, data) = end.unwrap();
+    assert_eq!(end, "aborted");
+    assert!(data.len() <= 50_000);
+    // The tail after the last whole 4 KB fails to write.
+    let slot = FakeSlot { fail_after: Some(img.len() - 1), ..FakeSlot::default() };
+    let (result, end, _) = write(&img, img.as_slice(), slot);
+    assert_eq!(result, Err(UpdateError::Flash));
+    assert_eq!(end.unwrap().0, "aborted");
+    let slot = FakeSlot { fail_activate: true, ..FakeSlot::default() };
+    let (result, end, _) = write(&img, img.as_slice(), slot);
+    assert_eq!(result, Err(UpdateError::Flash));
+    assert_eq!(end.unwrap().0, "activate failed");
+}
+
+#[test]
+fn the_board_tag_is_built_for_the_board() {
+    assert_eq!(board_tag(Board::X4Pro), MATCHING.as_bytes());
+    assert!(ImageRules::for_board(Board::X4Pro, &board_tag(Board::X4Pro)).is_some());
+}

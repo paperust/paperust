@@ -81,7 +81,9 @@ flash-app1 board="x4pro":
     tools/otadata.py app1 > out/fw/otadata-app1.bin
     esptool --chip esp32s3 {{port_arg}} write-flash 0xe000 out/fw/otadata-app1.bin
 
-# Boot the C++ firmware in app0 again.
+# Boot the C++ firmware in app0 again. Not guaranteed after an update from the settings or
+# `/force_update.bin` started from app1: it writes app0, and a failed write that got past the
+# first sector leaves app0 erased too.
 boot-app0:
     tools/otadata.py app0 > out/fw/otadata-app0.bin
     esptool --chip esp32s3 {{port_arg}} write-flash 0xe000 out/fw/otadata-app0.bin
