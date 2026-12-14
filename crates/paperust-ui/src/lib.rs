@@ -8,6 +8,7 @@ mod clock;
 mod game2048;
 mod home;
 mod keyboard;
+mod qr;
 
 pub use clock::{ClockView, draw_clock, format_date, local_time};
 pub use game2048::{Game2048Layout, draw_game2048, game2048_arrow_at, game2048_layout};
@@ -20,6 +21,7 @@ pub use keyboard::{
 use paperust_fonts::{Style, builtin};
 use paperust_gfx::Renderer;
 use paperust_platform::Color;
+pub use qr::{QR_MODULE_SIZE, QR_MODULES, QR_PADDING, QR_SIZE, QR_VERSION, draw_qr_code};
 
 /// Colours, layout and fonts of the interface (`Theme`). Colours are true for black, as in C++.
 #[derive(Debug, Clone, PartialEq, Eq)]

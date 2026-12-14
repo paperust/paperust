@@ -48,6 +48,27 @@ target_include_directories(gfx_oracle PRIVATE
 target_compile_options(gfx_oracle PRIVATE -ffunction-sections -fdata-sections -include Arduino.h)
 target_link_options(gfx_oracle PRIVATE -Wl,--gc-sections)
 
+# The QRCode library of the firmware (ricmoo/QRCode in platformio.ini), as tools/screens finds it.
+file(GLOB QR_SOURCES "${ROOT}/.pio/libdeps/*/QRCode/src/qrcode.c")
+list(SORT QR_SOURCES)
+if(QR_SOURCES)
+  list(GET QR_SOURCES 0 QR_SOURCE)
+  get_filename_component(QR_DIR "${QR_SOURCE}" DIRECTORY)
+else()
+  include(FetchContent)
+  FetchContent_Declare(qrcode
+    URL https://codeload.github.com/ricmoo/QRCode/tar.gz/refs/tags/v0.0.1
+    URL_HASH SHA256=0b40d3d3be37264f3e108f3619ad3b20c77dd6a253419d629e2d5f8477da5e07)
+  FetchContent_GetProperties(qrcode)
+  if(NOT qrcode_POPULATED)
+    FetchContent_Populate(qrcode)
+  endif()
+  set(QR_DIR "${qrcode_SOURCE_DIR}/src")
+  set(QR_SOURCE "${QR_DIR}/qrcode.c")
+endif()
+add_library(qrcode STATIC ${QR_SOURCE})
+target_include_directories(qrcode PUBLIC ${QR_DIR})
+
 # The UI elements of src/ui/Elements.cpp on the same renderer (crates/paperust-ui).
 add_executable(ui_oracle
   ui.cpp
@@ -103,3 +124,4 @@ target_include_directories(ui_oracle PRIVATE
 )
 target_compile_options(ui_oracle PRIVATE -ffunction-sections -fdata-sections -include Arduino.h)
 target_link_options(ui_oracle PRIVATE -Wl,--gc-sections)
+target_link_libraries(ui_oracle PRIVATE qrcode)

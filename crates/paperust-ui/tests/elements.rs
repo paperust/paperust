@@ -307,6 +307,23 @@ const SCENES: &[(&str, bool, Draw)] = &[
     ("home_no_author", false, |r, t| {
         draw_home(r, t, &home_view(b"The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card", b"", true, 100, true))
     }),
+    ("qr_url", false, |r, t| {
+        draw_qr_code(
+            r,
+            (480 - QR_SIZE) / 2 + QR_PADDING,
+            80 + QR_PADDING,
+            b"http://192.168.4.1/",
+            t.primary_text_black,
+        );
+    }),
+    ("qr_wifi", true, |r, t| {
+        draw_qr_code(r, (480 - QR_SIZE) / 2 + QR_PADDING, 80 + QR_PADDING, b"WIFI:S:Paperust;;", t.primary_text_black);
+    }),
+    ("qr_modes", false, |r, t| {
+        draw_qr_code(r, 10 + QR_PADDING, 10 + QR_PADDING, b"0123456789", t.primary_text_black);
+        draw_qr_code(r, 260 + QR_PADDING, 290 + QR_PADDING, b"HTTP://10.0.0.2/", t.primary_text_black);
+        draw_qr_code(r, 10 + QR_PADDING, 570 + QR_PADDING, "WIFI:S:Кафе;;".as_bytes(), t.primary_text_black);
+    }),
     ("clock", false, |r, t| clock(r, t, (1_772_892_309, 0), (true, 0), (87, false))),
     ("clock_12h", false, |r, t| clock(r, t, (1_772_892_309, -14), (false, 1), (12, true))),
     ("clock_pm", false, |r, t| clock(r, t, (1_772_892_309, 3), (false, 2), (-1, true))),

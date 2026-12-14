@@ -405,6 +405,8 @@ mod tests {
             "[Page ",
             // The address of the web server, and `Debug` of the requests to the radio.
             "http://{}/",
+            // The Wi-Fi network in the QR code of the hotspot.
+            "WIFI:S:{};;",
             "Connect",
             "ssid",
             "StartHotspot",

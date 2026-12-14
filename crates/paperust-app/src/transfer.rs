@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use paperust_fonts::{Style, builtin};
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Button, Color, InputEvent, RefreshMode};
-use paperust_ui::{KeyboardView, Theme};
+use paperust_ui::{KeyboardView, QR_PADDING, QR_SIZE, Theme};
 
 use crate::list::{ListState, MARGIN, Row};
 use crate::networks::{KeyboardInput, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
@@ -699,9 +699,10 @@ impl Transfer {
     }
 }
 
-/// The web server screen (`render` of `WebServerView`, without the QR code): the address and
-/// the network, the hotspot's name first since the phone must join it before opening the
-/// address.
+/// The web server screen (`render` of `WebServerView`): a QR code centred at y = 80, then the
+/// address and the network. On the hotspot the code joins its network (`WIFI:S:<ssid>;;`) and
+/// the hotspot's name comes first since the phone must join it before opening the address;
+/// otherwise the code opens the address.
 fn draw_server(renderer: &mut Renderer, language: Language, serving: &Serving) {
     let t = |text: Text| text.get(language);
     renderer.set_orientation(Orientation::Portrait);
@@ -724,9 +725,19 @@ fn draw_server(renderer: &mut Renderer, language: Language, serving: &Serving) {
         renderer.draw_text(font, x, y, text, true, style);
         y + renderer.line_height(font) + 16
     };
-    let y = height / 3;
     if serving.running {
         let url = format!("http://{}/", serving.ip);
+        let qr_y = 80;
+        let code = if serving.hotspot { format!("WIFI:S:{};;", serving.network) } else { url.clone() };
+        // Text too long for the code leaves its place blank.
+        paperust_ui::draw_qr_code(
+            renderer,
+            (width - QR_SIZE) / 2 + QR_PADDING,
+            qr_y + QR_PADDING,
+            code.as_bytes(),
+            true,
+        );
+        let y = qr_y + QR_SIZE + 15;
         if serving.hotspot {
             let y = centred(renderer, y, &serving.network, false);
             centred(renderer, y, &url, true);
@@ -735,7 +746,7 @@ fn draw_server(renderer: &mut Renderer, language: Language, serving: &Serving) {
             centred(renderer, y, &serving.network, false);
         }
     } else {
-        centred(renderer, y, t(Text::ServerStopped), true);
+        centred(renderer, height / 3, t(Text::ServerStopped), true);
     }
     let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
     renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(Text::HintStopServer), true, Style::Regular);

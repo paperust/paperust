@@ -17,6 +17,8 @@
 #include "ui/views/Game2048View.h"
 #include "ui/views/HomeView.h"
 #include "ui/views/UtilityViews.h"
+// drawQRCode is file-local in NetworkViews.cpp: compiled here instead of on its own.
+#include "ui/views/NetworkViews.cpp"
 
 namespace {
 
@@ -29,6 +31,8 @@ bool writePbm(const std::string& path, const papyrix::hal::Display& display) {
 }
 
 using Draw = void (*)(GfxRenderer&, const Theme&);
+
+constexpr int QR_BOX = ui::QR_MODULES * ui::QR_MODULE_SIZE + 2 * ui::QR_PADDING;
 
 struct Scene {
   const char* name;
@@ -328,6 +332,22 @@ const Scene SCENES[] = {
      [](GfxRenderer& r, const Theme& t) {
        papyrix::game2048::Game g{{6, 5, 0, 0, 0, 7, 0, 0, 0, 0, 11, 0, 1, 0, 0, 0}, 9000, true};
        ui::renderGame2048(r, t, g, false);
+     }},
+    // drawQRCode of the web server screen: centred at y = 80 as in render(WebServerView).
+    {"qr_url", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::drawQRCode(r, (480 - QR_BOX) / 2 + ui::QR_PADDING, 80 + ui::QR_PADDING, "http://192.168.4.1/", t.primaryTextBlack);
+     }},
+    {"qr_wifi", true,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::drawQRCode(r, (480 - QR_BOX) / 2 + ui::QR_PADDING, 80 + ui::QR_PADDING, "WIFI:S:Paperust;;", t.primaryTextBlack);
+     }},
+    // The numeric, alphanumeric and byte modes of the QRCode library.
+    {"qr_modes", false,
+     [](GfxRenderer& r, const Theme& t) {
+       ui::drawQRCode(r, 10 + ui::QR_PADDING, 10 + ui::QR_PADDING, "0123456789", t.primaryTextBlack);
+       ui::drawQRCode(r, 260 + ui::QR_PADDING, 290 + ui::QR_PADDING, "HTTP://10.0.0.2/", t.primaryTextBlack);
+       ui::drawQRCode(r, 10 + ui::QR_PADDING, 570 + ui::QR_PADDING, "WIFI:S:Кафе;;", t.primaryTextBlack);
      }},
     // Clock standby frames (src/apps/ClockFrame.cpp): renderFrame clears the screen itself.
     // 2026-03-07 14:05:09 UTC is a Saturday.
