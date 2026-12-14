@@ -1091,6 +1091,7 @@ dependencies = [
  "paperust-epd",
  "paperust-fonts",
  "paperust-gfx",
+ "paperust-net",
  "paperust-platform",
 ]
 
@@ -1124,6 +1125,15 @@ version = "0.0.0"
 dependencies = [
  "paperust-fonts",
  "paperust-hyphen",
+ "paperust-text",
+]
+
+[[package]]
+name = "paperust-net"
+version = "0.0.0"
+dependencies = [
+ "miniz_oxide 0.9.1",
+ "paperust-formats",
  "paperust-text",
 ]
 

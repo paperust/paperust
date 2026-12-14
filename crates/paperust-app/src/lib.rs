@@ -16,11 +16,13 @@ mod settings;
 mod shell;
 mod stats;
 mod strings;
+mod transfer;
 pub mod wifi;
 
 use paperust_platform::RefreshMode;
 
 pub use shell::Shell;
+pub use transfer::{HOTSPOT_SSID, NetEvent, NetRequest};
 
 #[cfg(test)]
 mod tests {

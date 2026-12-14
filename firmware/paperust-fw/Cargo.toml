@@ -18,6 +18,7 @@ paperust-app = { path = "../../crates/paperust-app" }
 paperust-epd = { path = "../../crates/paperust-epd" }
 paperust-fonts = { path = "../../crates/paperust-fonts" }
 paperust-gfx = { path = "../../crates/paperust-gfx" }
+paperust-net = { path = "../../crates/paperust-net" }
 paperust-platform = { path = "../../crates/paperust-platform" }
 
 [build-dependencies]

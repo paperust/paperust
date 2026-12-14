@@ -5,3 +5,5 @@ CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 # Keep booting if PSRAM does not come up, so the log shows the problem.
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
+# Wi-Fi and lwIP buffers in PSRAM where they can be, so internal RAM stays for DMA and the panel.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y

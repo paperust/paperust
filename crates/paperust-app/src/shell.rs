@@ -34,6 +34,7 @@ use crate::screens::{draw_message, draw_working};
 use crate::settings::Settings;
 use crate::stats::{self, Session};
 use crate::strings::Text;
+use crate::transfer::{NetEvent, NetRequest, Transfer};
 use crate::{Action, Plane};
 
 /// Identifier of a reader font from the card in the renderer; the built-in ones are hashes.
@@ -88,6 +89,11 @@ fn settings_time_zone_row(settings: &Settings) -> usize {
 fn settings_wifi_row(settings: &Settings) -> usize {
     settings_time_zone_row(settings) + 1
 }
+
+/// Row of "File transfer" in the list of applications, after "Back" and the applications.
+const TRANSFER_ROW: usize = crate::apps::APPS.len() + 1;
+/// Rows of the list of applications.
+const APPS_ROWS: usize = TRANSFER_ROW + 1;
 
 /// Rows of the settings screen.
 fn settings_rows(settings: &Settings) -> usize {
@@ -208,6 +214,8 @@ enum State {
     Apps(ListState),
     /// An application on the screen; the number is its row in the list.
     App(Box<dyn crate::apps::MiniApp>, usize),
+    /// File transfer over Wi-Fi, from the list of applications.
+    Transfer(Box<Transfer>),
     /// A message on screen announces long work; [`Shell::settle`] does it.
     Working(Work),
     /// An error message; any button returns to the browser, or home if the book was opened
@@ -259,6 +267,8 @@ pub struct Shell {
     bw_drawn: bool,
     /// The board has a touch screen: games show their touch arrows.
     has_touch: bool,
+    /// A request to the radio, for [`Shell::take_net_request`].
+    net_request: Option<NetRequest>,
 }
 
 impl Shell {
@@ -295,6 +305,7 @@ impl Shell {
             turns: 0,
             bw_drawn: false,
             has_touch: false,
+            net_request: None,
         }
     }
 
@@ -500,6 +511,7 @@ impl Shell {
             State::Apps(list) => {
                 let mut rows = vec![Row::new(t(Text::Back))];
                 rows.extend(crate::apps::APPS.iter().map(|name| Row::new(*name)));
+                rows.push(Row::new(t(Text::FileTransfer)));
                 list.draw(renderer, t(Text::Apps), &rows, "", t(Text::HintOpen));
                 Ok(())
             }
@@ -509,6 +521,10 @@ impl Shell {
                 if wanted == RefreshMode::Full {
                     mode = wanted;
                 }
+                Ok(())
+            }
+            State::Transfer(transfer) => {
+                transfer.draw(renderer, language);
                 Ok(())
             }
             State::Message { .. } | State::Working(_) => Ok(()),
@@ -812,7 +828,7 @@ impl Shell {
             // Only presses: the repeats of the Down held on the home screen would move the list.
             State::Apps(list) => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down)) => {
-                    if list.step(button == Button::Down, crate::apps::APPS.len() + 1) {
+                    if list.step(button == Button::Down, APPS_ROWS) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
                         Action::None
@@ -892,6 +908,10 @@ impl Shell {
             State::Networks(networks, _, edited) => {
                 let outcome = networks.handle(event, edited.language());
                 self.after_networks(renderer, outcome)
+            }
+            State::Transfer(transfer) => {
+                let outcome = transfer.handle(event);
+                self.after_transfer(renderer, outcome)
             }
             State::Statistics(..) => match event {
                 _ if short_power => self.leave_statistics(renderer),
@@ -981,6 +1001,10 @@ impl Shell {
                 None => Action::None,
             },
             State::App(..) => self.app_input(renderer, crate::apps::AppInput::Tap { x, y }),
+            State::Transfer(transfer) => {
+                let outcome = transfer.tap(y);
+                self.after_transfer(renderer, outcome)
+            }
             State::Message { .. } => self.leave_message(renderer),
             State::Working(_) => Action::None,
         }
@@ -990,6 +1014,10 @@ impl Shell {
     fn choose_app(&mut self, renderer: &mut Renderer, row: usize) -> Action {
         if row == 0 {
             return self.go_home(renderer);
+        }
+        if row == TRANSFER_ROW {
+            self.state = State::Transfer(Box::new(Transfer::new(&self.data_root)));
+            return self.redraw(renderer, RefreshMode::Half);
         }
         let seed = self.now_ms;
         match crate::apps::start(row - 1, &self.app_context(), seed) {
@@ -1003,6 +1031,10 @@ impl Shell {
 
     /// Saves the open book and shows the sleep screen.
     fn fall_asleep(&mut self, renderer: &mut Renderer) -> Action {
+        // The radio goes off before the device sleeps; it wakes in the list of applications.
+        if matches!(self.state, State::Transfer(_)) {
+            self.leave_transfer();
+        }
         let mut state = std::mem::replace(&mut self.state, State::Browser);
         if let State::Reader(reader)
         | State::BookMenu(reader, _)
@@ -1087,6 +1119,76 @@ impl Shell {
         }
     }
 
+    /// Carries out what the file transfer screen asked for.
+    fn after_transfer(&mut self, renderer: &mut Renderer, outcome: crate::transfer::Outcome) -> Action {
+        if let State::Transfer(transfer) = &mut self.state
+            && let Some(request) = transfer.take_request()
+        {
+            self.net_request = Some(request);
+        }
+        match outcome {
+            crate::transfer::Outcome::Nothing => Action::None,
+            crate::transfer::Outcome::Redraw(mode) => self.redraw(renderer, mode),
+            crate::transfer::Outcome::Leave => {
+                self.leave_transfer();
+                self.redraw(renderer, RefreshMode::Half)
+            }
+        }
+    }
+
+    /// Leaves the file transfer screen for the list of applications, turning the radio off.
+    fn leave_transfer(&mut self) {
+        self.net_request = Some(NetRequest::Stop);
+        self.state = State::Apps(ListState::at(TRANSFER_ROW));
+    }
+
+    /// The request to the radio made since the last call. The platform asks after every
+    /// [`Shell::handle`], [`Shell::settle`], [`Shell::tick`] and [`Shell::net_event`], before
+    /// it carries out the returned action: [`NetRequest::Stop`] comes before [`Action::Sleep`].
+    /// A newer request replaces one not taken yet.
+    pub fn take_net_request(&mut self) -> Option<NetRequest> {
+        self.net_request.take()
+    }
+
+    /// News from the radio, for the file transfer screen; ignored elsewhere.
+    pub fn net_event(&mut self, renderer: &mut Renderer, event: NetEvent) -> Action {
+        let State::Transfer(transfer) = &mut self.state else { return Action::None };
+        let outcome = transfer.event(event);
+        self.after_transfer(renderer, outcome)
+    }
+
+    /// True while the web server screen is up and so is the link: the platform runs the HTTP
+    /// server only then.
+    pub fn serving(&self) -> bool {
+        matches!(&self.state, State::Transfer(transfer) if transfer.serving())
+    }
+
+    /// Forgets books deleted through the web server (`RecentBooksStore::remove` in C++):
+    /// `paths` are web paths from the card's root, as `Server::take_deleted` gives them. They
+    /// leave the recent list, and the last book is cleared if it was one of them.
+    pub fn forget_deleted(&mut self, paths: Vec<String>) {
+        let deleted: Vec<PathBuf> = paths
+            .iter()
+            .filter_map(|path| crate::library::on_card(&self.sd_root, path.trim_start_matches('/')))
+            .collect();
+        if deleted.is_empty() {
+            return;
+        }
+        let gone = |path: &std::path::Path| deleted.iter().any(|deleted| path.starts_with(deleted));
+        let books = self.recent.load();
+        let kept: Vec<RecentBook> = books.iter().filter(|book| !gone(&book.source.path)).cloned().collect();
+        if kept.len() != books.len() {
+            let _ = self.recent.save(&kept);
+        }
+        if self.last_book.stored().is_some_and(|path| gone(&path)) {
+            self.last_book.clear();
+        }
+        if self.home.as_ref().is_some_and(|book| gone(&book.source.path)) {
+            self.home = None;
+        }
+        self.browser.refresh();
+    }
+
     /// Returns from the statistics to the book menu.
     fn leave_statistics(&mut self, renderer: &mut Renderer) -> Action {
         self.state = match std::mem::replace(&mut self.state, State::Browser) {
@@ -1118,6 +1220,11 @@ impl Shell {
                 self.after_networks(renderer, outcome)
             }
             State::Statistics(..) => self.leave_statistics(renderer),
+            State::Transfer(..) => {
+                let State::Transfer(transfer) = &mut self.state else { return Action::None };
+                let outcome = transfer.back();
+                self.after_transfer(renderer, outcome)
+            }
             State::GoTo(..) => {
                 self.state = match std::mem::replace(&mut self.state, State::Browser) {
                     State::GoTo(reader, _) => State::BookMenu(reader, ListState::at(MENU_GO_TO)),
@@ -3451,6 +3558,210 @@ mod tests {
         // The release of a long press must not open the selected entry.
         let release = InputEvent::Release { button: Button::Power, long: true };
         assert_eq!(shell.handle(&mut renderer, release, clock()), Action::None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Opens "File transfer" from home through the list of applications.
+    fn open_transfer(shell: &mut Shell, renderer: &mut Renderer) {
+        shell.start(renderer, clock());
+        shell.home_choice(renderer, paperust_ui::HomeHit::Apps);
+        while !matches!(&shell.state, State::Apps(list) if list.selected == TRANSFER_ROW) {
+            press(shell, renderer, DOWN);
+        }
+        assert_eq!(press(shell, renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert!(matches!(shell.state, State::Transfer(_)));
+        assert_eq!(shell.take_net_request(), None, "the radio stays off on the mode list");
+    }
+
+    fn saved_networks(root: &std::path::Path, networks: &[(&str, &str)]) {
+        let mut store = crate::wifi::WifiStore::new(&root.join(crate::DATA_DIR));
+        for (ssid, password) in networks {
+            assert!(store.add(ssid.as_bytes(), password.as_bytes()));
+        }
+    }
+
+    fn connect(ssid: &str, password: &str) -> Option<NetRequest> {
+        Some(NetRequest::Connect { ssid: ssid.as_bytes().to_vec(), password: password.as_bytes().to_vec() })
+    }
+
+    #[test]
+    fn saved_networks_are_tried_in_order_and_the_one_that_answers_goes_first() {
+        let root = card("transfer-saved");
+        saved_networks(&root, &[("First", "one"), ("Second", "two")]);
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        open_transfer(&mut shell, &mut renderer);
+        // Back, "Recent", "Create Hotspot": the saved networks are chosen first.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), connect("First", "one"));
+        assert!(!shell.serving());
+        // The first one times out: the second is tried.
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Failed), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_net_request(), connect("Second", "two"));
+        assert!(!shell.serving());
+        let ip = "192.168.1.7".to_string();
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip }), Action::Refresh(RefreshMode::Half));
+        assert!(shell.serving());
+        assert_eq!(shell.take_net_request(), None);
+        let mut store = crate::wifi::WifiStore::new(&root.join(crate::DATA_DIR));
+        store.load();
+        let order: Vec<&[u8]> = store.credentials().iter().map(|credential| credential.ssid.as_slice()).collect();
+        assert_eq!(order, [b"Second".as_slice(), b"First"], "the network that answered is promoted");
+
+        // A late answer that does not fit the screen changes nothing.
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::HotspotFailed), Action::None);
+        // The link drops: the server stops, the screen stays; it comes back, the server too.
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::Refresh(RefreshMode::Half));
+        assert!(!shell.serving());
+        assert!(matches!(shell.state, State::Transfer(_)));
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::None);
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "192.168.1.8".into() });
+        assert!(shell.serving());
+
+        // Back stops the radio once and returns to the list of applications.
+        assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert_eq!(shell.take_net_request(), None);
+        assert!(!shell.serving());
+        assert!(matches!(&shell.state, State::Apps(list) if list.selected == TRANSFER_ROW));
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.1".into() }), Action::None);
+        assert_eq!(shell.take_net_request(), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn when_every_saved_network_fails_the_modes_return() {
+        let root = card("transfer-failed");
+        saved_networks(&root, &[("First", "one"), ("Second", "two")]);
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        open_transfer(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), connect("First", "one"));
+        shell.net_event(&mut renderer, NetEvent::Failed);
+        assert_eq!(shell.take_net_request(), connect("Second", "two"));
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Failed), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert!(!shell.serving());
+        assert!(matches!(shell.state, State::Transfer(_)));
+        // Back on the mode list leaves; the radio is told to stop once more.
+        press(&mut shell, &mut renderer, Button::Back);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert!(matches!(shell.state, State::Apps(_)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_hotspot_serves_until_the_device_sleeps() {
+        let root = card("transfer-hotspot");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        open_transfer(&mut shell, &mut renderer);
+        // Without saved networks: Back, "Create Hotspot", which is selected.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::HotspotFailed), Action::Refresh(RefreshMode::Half));
+        assert!(!shell.serving());
+        assert_eq!(shell.take_net_request(), None);
+        // Power returns to the modes on "Create Hotspot", which tries again.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
+        let started = NetEvent::HotspotStarted { ssid: crate::HOTSPOT_SSID.into(), ip: "192.168.4.1".into() };
+        assert_eq!(shell.net_event(&mut renderer, started), Action::Refresh(RefreshMode::Half));
+        assert!(shell.serving());
+
+        // Sleep stops the radio before the device sleeps, and wakes in the list.
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert_eq!(shell.take_net_request(), None);
+        assert!(!shell.serving());
+        shell.start(&mut renderer, clock());
+        assert!(matches!(shell.state, State::Apps(_)));
+        assert_eq!(shell.take_net_request(), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_connection_can_be_cancelled() {
+        let root = card("transfer-cancel");
+        saved_networks(&root, &[("Home", "secret")]);
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        open_transfer(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), connect("Home", "secret"));
+        assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert!(matches!(shell.state, State::Transfer(_)));
+        // The answer to the cancelled request is ignored.
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() }), Action::None);
+        assert!(!shell.serving());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn requests_keep_passwords_out_of_debug() {
+        let shown = format!("{:?}", connect("Home", "zebra42").unwrap());
+        assert!(shown.contains("Home") && !shown.contains("zebra42"), "{shown}");
+        assert!(!format!("{:#?}", connect("Home", "zebra42").unwrap()).contains("zebra42"));
+    }
+
+    #[test]
+    fn books_deleted_over_the_web_are_forgotten() {
+        let root = card("transfer-deleted");
+        std::fs::create_dir_all(root.join("shelf")).unwrap();
+        std::fs::write(root.join("shelf/inner.txt"), "text").unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        let recent = |path: PathBuf| RecentBook {
+            title: path.file_name().unwrap().to_string_lossy().into_owned(),
+            source: paperust_formats::BookSource { path, entry: None },
+            page: 1,
+            total: 0,
+        };
+        for path in [root.join("novel.fb2"), root.join("shelf/inner.txt"), root.join("book.txt")] {
+            shell.recent.record(recent(path)).unwrap();
+        }
+        shell.last_book.save(&recent(root.join("book.txt")).source).unwrap();
+        std::fs::remove_file(root.join("book.txt")).unwrap();
+        std::fs::remove_file(root.join("shelf/inner.txt")).unwrap();
+        std::fs::remove_dir(root.join("shelf")).unwrap();
+
+        // Paths the server never gives change nothing.
+        shell.forget_deleted(vec!["/../book.txt".into(), "/".into()]);
+        assert_eq!(shell.recent.load().len(), 3);
+        shell.forget_deleted(vec!["/book.txt".into(), "/shelf".into()]);
+        let titles: Vec<String> = shell.recent.load().into_iter().map(|book| book.title).collect();
+        assert_eq!(titles, ["novel.fb2"]);
+        assert_eq!(shell.last_book.stored(), None, "the last book was deleted");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_the_server_screen_with_a_link_serves() {
+        let root = card("transfer-serving");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        assert!(!shell.serving(), "home");
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::None);
+        open_transfer(&mut shell, &mut renderer);
+        assert!(!shell.serving(), "mode list");
+        press(&mut shell, &mut renderer, POWER);
+        assert!(!shell.serving(), "starting the hotspot");
+        shell.net_event(&mut renderer, NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "192.168.4.1".into() });
+        assert!(shell.serving(), "server screen, link up");
+        shell.net_event(&mut renderer, NetEvent::Lost);
+        assert!(!shell.serving(), "server screen, link down");
+        shell.net_event(&mut renderer, NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "192.168.4.1".into() });
+        assert!(shell.serving());
+        // Power leaves as Back does, for boards without a Back key.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert!(!shell.serving(), "list of applications");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

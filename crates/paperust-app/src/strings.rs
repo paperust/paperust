@@ -104,6 +104,16 @@ texts! {
     SaveFailed => "Save failed", "Не удалось сохранить";
     NetworkLimit => "Network limit reached", "Больше сетей не сохранить";
     Select => "Select", "Выбрать";
+    // File transfer.
+    FileTransfer => "File transfer", "Передача файлов";
+    NetworkMode => "Network Mode", "Режим сети";
+    RecentNetwork => "Recent", "Недавние сети";
+    CreateHotspot => "Create Hotspot", "Создать точку доступа";
+    Connecting => "Connecting...", "Подключение...";
+    HotspotFailed => "Failed to start hotspot", "Не удалось создать точку доступа";
+    WebServer => "Web Server", "Веб-сервер";
+    ServerStopped => "Server stopped", "Сервер остановлен";
+    HintStopServer => "Back or Power: stop the server", "Назад или Power: остановить сервер";
     Yes => "Yes", "Да";
     No => "No", "Нет";
     ApplyAndReturn => "Apply and return to the book", "Применить и вернуться к книге";
@@ -308,7 +318,7 @@ mod tests {
         let room = renderer.screen_width() - 2 * crate::list::MARGIN;
         let width = |text: &str| renderer.text_width(builtin::SMALL, text, Style::Regular);
         for language in [Language::English, Language::Russian] {
-            for hint in [Text::HintOpen, Text::HintChange, Text::HintGo] {
+            for hint in [Text::HintOpen, Text::HintChange, Text::HintGo, Text::HintStopServer] {
                 assert!(width(hint.get(language)) <= room, "{hint:?} in {language:?}");
             }
         }
@@ -384,6 +394,12 @@ mod tests {
             "the reader font is missing",
             "pagination made no progress",
             "[Page ",
+            // The address of the web server, and `Debug` of the requests to the radio.
+            "http://{}/",
+            "Connect",
+            "ssid",
+            "StartHotspot",
+            "Stop",
         ];
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();

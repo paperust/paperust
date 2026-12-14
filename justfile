@@ -69,7 +69,7 @@ fw board="x4pro":
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
       chown esp:esp /work/firmware/paperust-fw/target /work/firmware/paperust-fw/.embuild /home/esp/.cargo/registry
     docker run --rm {{fw_mounts}} -w /work/firmware/paperust-fw {{fw_image}} \
-      bash -c 'cargo build --release --no-default-features --features {{board}} && espflash save-image --chip esp32s3 target/xtensa-esp32s3-espidf/release/paperust-fw target/paperust-{{board}}.bin'
+      bash -c 'cargo build --release --no-default-features --features {{board}} && espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv target/xtensa-esp32s3-espidf/release/paperust-fw target/paperust-{{board}}.bin'
     # The build user cannot write to the bind mount on every host; copy the image out as root.
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
       bash -c 'cp /work/firmware/paperust-fw/target/paperust-{{board}}.bin /work/out/fw/ && chown {{uid}} /work/out/fw/paperust-{{board}}.bin'

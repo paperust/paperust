@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use paperust_app::{Action, Plane, Shell};
+use paperust_app::{Action, NetEvent, NetRequest, Plane, Shell};
 use paperust_fonts::builtin;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Board, Button, Framebuffer, InputEvent, RefreshMode};
@@ -76,7 +76,8 @@ impl Device {
             return false;
         }
         let action = self.app.tick(&mut self.renderer);
-        self.apply(action)
+        let changed = self.apply(action);
+        self.answer_radio(changed)
     }
 
     /// Gives the device a wall clock reading `utc_at_zero` when the clock reads 0, and the
@@ -106,7 +107,28 @@ impl Device {
         }
         let action = self.app.handle(&mut self.renderer, event, self.clock_ms);
         let changed = self.apply(action);
+        let changed = self.answer_radio(changed);
         self.settle(changed)
+    }
+
+    /// The simulated radio answers every request at once, on 127.0.0.1; it has nothing to stop.
+    /// `changed`: whether the event already showed a frame.
+    fn answer_radio(&mut self, mut changed: bool) -> bool {
+        while let Some(request) = self.app.take_net_request() {
+            let event = match request {
+                NetRequest::Connect { .. } => NetEvent::Connected { ip: "127.0.0.1".into() },
+                NetRequest::StartHotspot => {
+                    NetEvent::HotspotStarted { ssid: paperust_app::HOTSPOT_SSID.into(), ip: "127.0.0.1".into() }
+                }
+                NetRequest::Stop => continue,
+            };
+            let action = self.app.net_event(&mut self.renderer, event);
+            if action != Action::None && changed {
+                self.passed.push((self.status(), self.shown_pgm()));
+            }
+            changed |= self.apply(action);
+        }
+        changed
     }
 
     /// Long work that the screen just announced, showing its progress as it goes. `changed`:
@@ -120,6 +142,7 @@ impl Device {
                         self.passed.push((self.status(), self.shown_pgm()));
                     }
                     changed |= self.apply(action);
+                    changed = self.answer_radio(changed);
                 }
             }
         }
@@ -249,6 +272,27 @@ mod tests {
         }
         assert!(device.handle(InputEvent::LongPress(Button::Power)));
         assert_eq!(device.shown_pgm(), first, "waking shows the first screen again");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_simulated_radio_answers_at_once() {
+        let root = std::env::temp_dir().join(format!("paperust-sim-radio-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut device = Device::new(Board::X4Pro, &root);
+        // Home, hold Down: the applications; down to "File transfer", open, "Create Hotspot".
+        device.handle(InputEvent::LongPress(Button::Down));
+        for event in press(Button::Down).into_iter().chain(press(Button::Power)) {
+            device.handle(event);
+        }
+        let modes = device.shown_pgm();
+        device.take_passed();
+        for event in press(Button::Power) {
+            device.handle(event);
+        }
+        assert_eq!(device.take_passed().len(), 1, "\"Connecting...\" shows on the way");
+        assert_ne!(device.shown_pgm(), modes, "the server screen is shown");
+        assert!(device.app.serving());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

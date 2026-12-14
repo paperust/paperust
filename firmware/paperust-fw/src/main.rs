@@ -2,6 +2,7 @@
 
 mod battery;
 mod clock;
+mod net;
 mod heap;
 mod power;
 mod probe_io;
@@ -379,9 +380,50 @@ fn main() -> Result<(), sys::EspError> {
         }
     }
 
+    // The radio of the file transfer screen; off until the screen asks for it.
+    let mut radio = match net::Radio::new(peripherals.modem, SD_ROOT, boot) {
+        Ok(radio) => Some(radio),
+        Err(error) => {
+            log::error!("wifi: no driver: {error}");
+            None
+        }
+    };
+    // Carries out what the shell asks of the radio and gives it the answers.
+    let drive_radio = |radio: &mut Option<net::Radio>, app: &mut Shell, renderer: &mut Renderer<'static>| {
+        let mut actions = Vec::new();
+        let Some(radio) = radio else {
+            while let Some(request) = app.take_net_request() {
+                if !matches!(request, paperust_app::NetRequest::Stop) {
+                    actions.push(app.net_event(renderer, paperust_app::NetEvent::Failed));
+                }
+            }
+            return actions;
+        };
+        loop {
+            let event = match app.take_net_request() {
+                Some(request) => radio.request(request),
+                None => match radio.poll() {
+                    Some(event) => Some(event),
+                    None => break,
+                },
+            };
+            if let Some(event) = event {
+                actions.push(app.net_event(renderer, event));
+            }
+        }
+        let deleted = radio.serve(app.serving());
+        if !deleted.is_empty() {
+            app.forget_deleted(deleted);
+        }
+        actions
+    };
+
     let mut last_report = Instant::now();
     loop {
         let mut handled = false;
+        for action in drive_radio(&mut radio, &mut app, &mut renderer) {
+            apply(action, &mut app, &mut renderer);
+        }
         // Shown from the next drawing of a page.
         app.set_battery(battery::last().percentage);
         // Asleep on external power, the clock shows and keeps the time.
@@ -395,6 +437,10 @@ fn main() -> Result<(), sys::EspError> {
             log::info!("{event:?}");
             TOUCH_IGNORED.store(true, Ordering::Relaxed);
             let action = app.handle(&mut renderer, event, boot.elapsed().as_millis() as u64);
+            // A request of the screen (such as turning the radio off before sleep) goes first.
+            for radio_action in drive_radio(&mut radio, &mut app, &mut renderer) {
+                apply(radio_action, &mut app, &mut renderer);
+            }
             apply(action, &mut app, &mut renderer);
             // Long work that the screen just announced, showing its progress as it goes.
             loop {
