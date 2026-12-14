@@ -135,9 +135,31 @@ texts! {
     DisconnectedRestart => "Disconnected. Restart?", "Отключено. Начать снова?";
     CalibreFailed => "Connection to Calibre failed", "Ошибка связи с Calibre";
     CalibreCardFailed => "Could not save the book", "Не удалось сохранить книгу";
+    CalibreWrongPassword => "Wrong password: change it in Settings", "Неверный пароль: измените его в настройках";
+    CalibrePassword => "Calibre password", "Пароль Calibre";
+    SetPassword => "Set", "Задать";
+    ChangePassword => "Change", "Изменить";
+    ClearPassword => "Clear", "Удалить";
+    PasswordSet => "Set", "Задан";
+    PasswordNotSet => "None", "Нет";
     LinkLost => "Wi-Fi connection lost", "Связь Wi-Fi потеряна";
     HintStopCalibre => "Back or Power: stop", "Назад или Power: остановить";
     HintRestartCalibre => "Power: restart, Back: leave", "Power: заново, Назад: выйти";
+    // Firmware update.
+    FirmwareUpdate => "Firmware update", "Обновление прошивки";
+    FirmwareWarning => "Do not power off or remove the SD card during the update", "Не выключайте устройство и не вынимайте карту во время обновления";
+    FirmwareFound => "Found /firmware.bin", "Найден /firmware.bin";
+    NoFirmwareFile => "No /firmware.bin on the SD card", "На карте нет /firmware.bin";
+    FlashingUpdate => "Updating...", "Обновление...";
+    UpdateComplete => "Update complete! Restarting...", "Обновлено! Перезапуск...";
+    UpdateFailed => "Update failed", "Обновить не удалось";
+    UpdateWrongDevice => "Wrong firmware", "Прошивка не для этого устройства";
+    PressAnyButton => "Press any button to continue", "Нажмите любую кнопку";
+    HintRunUpdate => "Power: update, Up/Down: back", "Power: обновить, вверх/вниз: назад";
+    HintAnyButtonBack => "Any button: back", "Любая кнопка: назад";
+    FirmwareUpdateInProgress => "Firmware update in progress", "Идёт обновление прошивки";
+    DoNotPowerOff => "Do not power off", "Не выключайте устройство";
+    ForcedFileKept => "Could not remove /force_update.bin: the current firmware stays. Remove the file on a computer.", "Не удалось удалить /force_update.bin: остаётся текущая прошивка. Удалите файл на компьютере.";
     // LocalSend.
     LocalSend => "LocalSend", "LocalSend";
     WaitingForFiles => "Waiting for files...", "Ожидание файлов...";
@@ -209,6 +231,21 @@ texts! {
     CannotRead => "Cannot read", "Не удалось прочитать";
     Sleeping => "Sleeping", "Сон";
     SleepScreen => "Sleep screen", "Экран сна";
+    AutoSleep => "Auto sleep", "Автосон";
+    ClockOnBattery => "Clock on battery", "Часы от батареи";
+    PowerSaving => "Power saving", "Экономия";
+    Minutes5 => "5 min", "5 мин";
+    Minutes10 => "10 min", "10 мин";
+    Minutes15 => "15 min", "15 мин";
+    Minutes30 => "30 min", "30 мин";
+    Never => "Never", "Никогда";
+    Brightness => "Brightness", "Яркость";
+    Warmth => "Warmth", "Теплота";
+    LightTimer => "Light timer", "Таймер подсветки";
+    SmoothLight => "Smooth light", "Плавная подсветка";
+    Seconds30 => "30 s", "30 с";
+    Minutes1 => "1 min", "1 мин";
+    Minutes2 => "2 min", "2 мин";
     SleepCover => "Cover", "Обложка";
     SleepMessage => "Text", "Текст";
     HoldPowerToWake => "Hold Power to wake", "Держите Power, чтобы проснуться";
@@ -471,6 +508,9 @@ mod tests {
             "secured",
             "Secret(..)",
             "PasswordEntry(..)",
+            // The firmware images on the card, as C++ names them.
+            "firmware.bin",
+            "force_update.bin",
         ];
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();
@@ -502,9 +542,11 @@ mod tests {
                     }
                     let words =
                         text.split(|c: char| !c.is_alphabetic()).filter(|word| word.chars().count() >= 2).count();
-                    // The stored names of the settings' values, the file format of the Wi-Fi
-                    // networks and the C++ files read by the migration (no interface text).
-                    let stored_value = name == "settings.rs" || name == "wifi.rs" || name == "migrate.rs";
+                    // The stored names of the settings' values, the file formats of the Wi-Fi
+                    // networks and the Calibre password, and the C++ files read by the
+                    // migration (no interface text).
+                    let stored_value =
+                        ["settings.rs", "wifi.rs", "calibre_password.rs", "migrate.rs"].contains(&name.as_str());
                     if words > 0 && !TECHNICAL.contains(&literal.as_str()) && !stored_value {
                         found.push(format!("{name}: {literal:?}"));
                     }

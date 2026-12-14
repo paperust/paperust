@@ -5,6 +5,9 @@
 
 pub mod apps;
 mod browser;
+mod calibre_password;
+mod clock_sleep;
+mod firmware_update;
 mod fonts;
 mod library;
 mod list;
@@ -21,6 +24,9 @@ pub mod wifi;
 
 use paperust_platform::RefreshMode;
 
+pub use calibre_password::CalibrePassword;
+pub use clock_sleep::{ClockFrame, FRAME_WORDS, draw_clock_frame, next_minute_delay};
+pub use firmware_update::{FORCED_FILE as FORCED_FIRMWARE_FILE, FirmwareResult, ForcedEnd, forced_end};
 pub use shell::Shell;
 pub use transfer::{
     CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,
@@ -103,6 +109,17 @@ pub enum Plane {
     GrayLsb,
     /// The most significant grayscale plane.
     GrayMsb,
+}
+
+/// The level the front light should have: [`Shell::front_light`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Light {
+    /// Percent; 0 is off.
+    pub brightness: u8,
+    /// Percent of warm light.
+    pub warmth: u8,
+    /// Changes on and off fade, as `smoothFrontLight` of C++.
+    pub smooth: bool,
 }
 
 /// What the platform must do after the application handled an event. The frame to show is in

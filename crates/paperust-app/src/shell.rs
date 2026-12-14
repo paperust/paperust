@@ -49,8 +49,18 @@ const MENU_LIBRARY: usize = 1;
 const MENU_SETTINGS: usize = 2;
 const MENU_GO_TO: usize = 3;
 const MENU_STATISTICS: usize = 4;
+/// Without a front light; with one, its brightness and warmth come first (`MENU_BRIGHTNESS`,
+/// `MENU_WARMTH`), the rows after them move down by [`MENU_LIGHT_ROWS`].
 const MENU_BOOKMARK: usize = 5;
 const MENU_FIRST_BOOKMARK: usize = 6;
+const MENU_BRIGHTNESS: usize = 5;
+const MENU_WARMTH: usize = 6;
+const MENU_LIGHT_ROWS: usize = 2;
+
+/// Rows the front light adds to the book menu before the bookmark row.
+fn menu_light_rows(light: bool) -> usize {
+    if light { MENU_LIGHT_ROWS } else { 0 }
+}
 /// Rows of the "Go to" screen: 0 % to 100 % in steps of this many percent.
 const GO_TO_STEP_PERCENT: usize = 5;
 const GO_TO_ROWS: usize = 100 / GO_TO_STEP_PERCENT + 1;
@@ -64,8 +74,8 @@ fn empty_plane(plane: Plane) -> paperust_platform::Color {
 }
 
 /// First row of the chapters in the book menu.
-fn first_chapter_row(reader: &Reader) -> usize {
-    MENU_FIRST_BOOKMARK + reader.bookmarks().len()
+fn first_chapter_row(reader: &Reader, light: bool) -> usize {
+    MENU_FIRST_BOOKMARK + menu_light_rows(light) + reader.bookmarks().len()
 }
 /// First row of the settings screen; the settings follow it, then the font family.
 const SETTINGS_BACK: usize = 0;
@@ -91,7 +101,7 @@ fn settings_sync_time_row(settings: &Settings) -> usize {
     settings_time_zone_row(settings) + 1
 }
 
-/// Row of the saved Wi-Fi networks, the last one of the settings screen.
+/// Row of the saved Wi-Fi networks, after the time sync.
 fn settings_wifi_row(settings: &Settings) -> usize {
     settings_sync_time_row(settings) + 1
 }
@@ -109,8 +119,25 @@ const PRINTER_ROW: usize = LOCALSEND_ROW + 1;
 const APPS_ROWS: usize = PRINTER_ROW + 1;
 
 /// Rows of the settings screen.
-fn settings_rows(settings: &Settings) -> usize {
+fn settings_rows(settings: &Settings, light: bool) -> usize {
+    settings_light_row(settings) + if light { crate::settings::LIGHT_ROWS } else { 0 }
+}
+
+/// Row of the Calibre password, after the saved networks.
+fn settings_calibre_row(settings: &Settings) -> usize {
     settings_wifi_row(settings) + 1
+}
+
+/// Row of the firmware update, after the Calibre password (`Firmware Update` of the C++
+/// settings menu).
+fn settings_update_row(settings: &Settings) -> usize {
+    settings_calibre_row(settings) + 1
+}
+
+/// First row of the front light, after the firmware update, on a board with one:
+/// brightness, warmth, the timer and smoothing.
+fn settings_light_row(settings: &Settings) -> usize {
+    settings_update_row(settings) + 1
 }
 
 /// The top of the library: the books folder of the settings if the card has it, otherwise
@@ -207,6 +234,64 @@ struct HomeBook {
 /// Name at the top of the home screen.
 const BRAND: &str = "Paperust";
 
+/// A screen of its own behind a row of the settings.
+#[derive(Debug)]
+enum Page {
+    /// The saved Wi-Fi networks.
+    Networks(crate::networks::Networks),
+    CalibrePassword(crate::calibre_password::PasswordScreen),
+    FirmwareUpdate(crate::firmware_update::UpdateScreen),
+}
+
+impl Page {
+    fn handle(&mut self, event: InputEvent, language: crate::strings::Language) -> crate::networks::Outcome {
+        match self {
+            Page::Networks(networks) => networks.handle(event, language),
+            Page::CalibrePassword(screen) => screen.handle(event, language),
+            Page::FirmwareUpdate(screen) => screen.handle(event),
+        }
+    }
+
+    fn tap(
+        &mut self,
+        renderer: &Renderer,
+        x: i32,
+        y: i32,
+        language: crate::strings::Language,
+    ) -> crate::networks::Outcome {
+        match self {
+            Page::Networks(networks) => networks.tap(renderer, x, y, language),
+            Page::CalibrePassword(screen) => screen.tap(renderer, x, y, language),
+            Page::FirmwareUpdate(screen) => screen.tap(),
+        }
+    }
+
+    fn back(&mut self, language: crate::strings::Language) -> crate::networks::Outcome {
+        match self {
+            Page::Networks(networks) => networks.back(language),
+            Page::CalibrePassword(screen) => screen.back(),
+            Page::FirmwareUpdate(screen) => screen.back(),
+        }
+    }
+
+    fn draw(&mut self, renderer: &mut Renderer, language: crate::strings::Language) {
+        match self {
+            Page::Networks(networks) => networks.draw(renderer, language),
+            Page::CalibrePassword(screen) => screen.draw(renderer, language),
+            Page::FirmwareUpdate(screen) => screen.draw(renderer, language),
+        }
+    }
+
+    /// The row of the settings that opened it.
+    fn row(&self, settings: &Settings) -> usize {
+        match self {
+            Page::Networks(_) => settings_wifi_row(settings),
+            Page::CalibrePassword(_) => settings_calibre_row(settings),
+            Page::FirmwareUpdate(_) => settings_update_row(settings),
+        }
+    }
+}
+
 enum State {
     /// The home screen.
     Home,
@@ -217,8 +302,8 @@ enum State {
     /// The reading settings being edited, from a book or from home; they apply when the
     /// screen is left.
     Settings(Option<Box<Reader>>, ListState, Settings),
-    /// The saved Wi-Fi networks, opened from the settings, which it returns to as they were.
-    Networks(Box<crate::networks::Networks>, Option<Box<Reader>>, Settings),
+    /// A screen opened from a row of the settings, which it returns to as they were.
+    Page(Box<Page>, Option<Box<Reader>>, Settings),
     /// The place in the book to go to, in percent of its pages.
     GoTo(Box<Reader>, ListState),
     /// The reading statistics of the open book.
@@ -249,6 +334,11 @@ pub struct Shell {
     session: Session,
     /// The platform's clock at the event being handled, in milliseconds.
     now_ms: u64,
+    /// The platform's clock at the last input or background work, for the auto-sleep
+    /// (`lastActivityMs_` of C++).
+    active_ms: u64,
+    /// [`Shell::idle`] did work since [`Shell::idle_sleep`] last looked.
+    worked: bool,
     /// A book is being opened from the home screen: an error about it returns there.
     home_opening: bool,
     settings: Settings,
@@ -281,11 +371,26 @@ pub struct Shell {
     bw_drawn: bool,
     /// The board has a touch screen: games show their touch arrows.
     has_touch: bool,
+    /// The board has a front light: its settings show, and so do its rows in the book menu.
+    has_front_light: bool,
+    /// The platform's clock at the last input (`lastUserActivityMs_` of C++), for the light
+    /// timer.
+    input_ms: u64,
+    /// The light timer ran out: the light is off until the next input.
+    light_timed_out: bool,
+    /// [`Action::Sleep`] was given: the light is off until [`Shell::start`].
+    sleeping: bool,
     /// A request to the radio, for [`Shell::take_net_request`].
     net_request: Option<NetRequest>,
     /// Calibre changed the books folder since the library was last listed: it is listed
     /// again when shown, once however many books came.
     library_stale: bool,
+    /// The password Calibre asks for, read at start and kept in step with its page.
+    calibre_password: crate::CalibrePassword,
+    /// The firmware image to update from, for [`Shell::take_firmware_update`].
+    firmware_request: Option<PathBuf>,
+    /// The clock drawn for the sleep last asked for, on battery: see [`Shell::sleep_clock`].
+    sleep_clock: Option<crate::ClockFrame>,
 }
 
 impl Shell {
@@ -296,6 +401,7 @@ impl Shell {
         let data_root = sd_root.join(crate::DATA_DIR);
         crate::wifi::migrate_cpp(&sd_root, &data_root);
         let settings = Settings::load(&data_root);
+        let calibre_password = crate::CalibrePassword::load(&data_root);
         Self {
             last_book: LastBook::new(&data_root, &sd_root),
             browser: Browser::with_library(&sd_root, &library_root(&sd_root, &settings), &data_root),
@@ -304,6 +410,8 @@ impl Shell {
             stats: stats::Store::new(&data_root, &sd_root),
             session: Session::default(),
             now_ms: 0,
+            active_ms: 0,
+            worked: false,
             home_opening: false,
             card_font: None,
             fonts_available: Vec::new(),
@@ -322,14 +430,52 @@ impl Shell {
             turns: 0,
             bw_drawn: false,
             has_touch: false,
+            has_front_light: false,
+            input_ms: 0,
+            light_timed_out: false,
+            sleeping: false,
             net_request: None,
             library_stale: false,
+            calibre_password,
+            firmware_request: None,
+            sleep_clock: None,
         }
     }
 
     /// Tells whether the board has a touch screen.
     pub fn set_touch_screen(&mut self, present: bool) {
         self.has_touch = present;
+    }
+
+    /// Tells whether the board has a front light.
+    pub fn set_front_light(&mut self, present: bool) {
+        self.has_front_light = present;
+    }
+
+    /// The level the platform should give the front light now, as `FrontLight` of C++ drives
+    /// it: the brightness and warmth of the settings (those being edited, so that a change
+    /// shows at once), off after the light timer until the next input, while the clock shows
+    /// asleep on external power (`ClockStandby` shuts the light down), and from
+    /// [`Action::Sleep`] on. The platform asks after every call it makes and before carrying
+    /// out the action, so that the light is off before the device sleeps.
+    pub fn front_light(&self) -> crate::Light {
+        let settings = self.light_settings();
+        let off = !self.has_front_light || self.light_timed_out || self.sleeping || self.standby.is_some();
+        crate::Light {
+            brightness: if off { 0 } else { settings.brightness() },
+            warmth: settings.warmth(),
+            // The clock goes off at once (`shutdown(false)` in `ClockStandby`).
+            smooth: settings.smooth_light() && self.standby.is_none(),
+        }
+    }
+
+    /// The settings the light follows: those being edited, so that a change shows at once.
+    fn light_settings(&self) -> &Settings {
+        match &self.state {
+            State::Settings(_, _, edited) | State::Page(_, _, edited) => edited,
+            State::Transfer(_, _, Some(edited)) => edited,
+            _ => &self.settings,
+        }
     }
 
     fn app_context(&self) -> crate::apps::Context<'_> {
@@ -344,6 +490,11 @@ impl Shell {
     /// page, or the home screen.
     pub fn start(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
         self.now_ms = now_ms;
+        self.active_ms = now_ms;
+        self.input_ms = now_ms;
+        self.light_timed_out = false;
+        self.sleeping = false;
+        self.sleep_clock = None;
         let (width, height) = (renderer.framebuffer().width().into(), renderer.framebuffer().height().into());
         self.screen = (i32::min(width, height), i32::max(width, height));
         if matches!(self.state, State::Home) {
@@ -368,7 +519,7 @@ impl Shell {
         if let State::Reader(reader)
         | State::BookMenu(reader, _)
         | State::Settings(Some(reader), ..)
-        | State::Networks(_, Some(reader), _)
+        | State::Page(_, Some(reader), _)
         | State::Transfer(_, Some(reader), _)
         | State::GoTo(reader, _)
         | State::Statistics(reader, _) = &self.state
@@ -386,11 +537,13 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
-            | State::Networks(_, Some(reader), _)
+            | State::Page(_, Some(reader), _)
             | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _)
             | State::Statistics(reader, _) => {
                 if reader.idle().unwrap_or(false) {
+                    // Laying out keeps the device awake, as indexing does in C++.
+                    self.worked = true;
                     return true;
                 }
                 reader.source().clone()
@@ -446,14 +599,20 @@ impl Shell {
                     Row::new(t(Text::Settings)),
                     Row::new(t(Text::GoToRow)),
                     Row::new(t(Text::Statistics)),
-                    Row::new(if reader.bookmark_here().is_some() {
-                        t(Text::RemoveBookmark)
-                    } else if reader.bookmarks_full() {
-                        t(Text::BookmarksFull)
-                    } else {
-                        t(Text::AddBookmark)
-                    }),
                 ];
+                if self.has_front_light {
+                    for row in 0..MENU_LIGHT_ROWS {
+                        let (label, value) = self.settings.light_row(row, language);
+                        rows.push(Row::with_note(label, value));
+                    }
+                }
+                rows.push(Row::new(if reader.bookmark_here().is_some() {
+                    t(Text::RemoveBookmark)
+                } else if reader.bookmarks_full() {
+                    t(Text::BookmarksFull)
+                } else {
+                    t(Text::AddBookmark)
+                }));
                 rows.extend(reader.bookmarks().iter().map(|bookmark| {
                     // A page counted in another layout is only known once the bookmark is used.
                     let page = if bookmark.exact { format!("{}", bookmark.page + 1) } else { String::new() };
@@ -495,11 +654,20 @@ impl Shell {
                 rows.push(Row::new(t(Text::SyncTime)));
                 let saved = crate::wifi::saved_count(&self.data_root);
                 rows.push(Row::with_note(t(Text::WifiNetworks), format!("{saved}")));
+                let calibre = if self.calibre_password.is_set() { Text::PasswordSet } else { Text::PasswordNotSet };
+                rows.push(Row::with_note(t(Text::CalibrePassword), t(calibre)));
+                rows.push(Row::new(t(Text::FirmwareUpdate)));
+                if self.has_front_light {
+                    for row in 0..crate::settings::LIGHT_ROWS {
+                        let (label, value) = edited.light_row(row, language);
+                        rows.push(Row::with_note(label, value));
+                    }
+                }
                 list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
                 Ok(())
             }
-            State::Networks(networks, _, edited) => {
-                networks.draw(renderer, edited.language());
+            State::Page(page, _, edited) => {
+                page.draw(renderer, edited.language());
                 Ok(())
             }
             State::GoTo(reader, list) => {
@@ -780,6 +948,13 @@ impl Shell {
     /// start, which times the reading.
     pub fn handle(&mut self, renderer: &mut Renderer, event: InputEvent, now_ms: u64) -> Action {
         self.now_ms = now_ms;
+        self.active_ms = now_ms;
+        self.input_ms = now_ms;
+        // Any input brings the light back (`FrontLight::update`).
+        self.light_timed_out = false;
+        // A long handling (a library scan) counts to its end: the next look of the auto-sleep
+        // takes its own clock.
+        self.worked = true;
         if self.standby.is_some() {
             // Only holding Power wakes, as from sleep.
             if event != InputEvent::LongPress(Button::Power) {
@@ -789,19 +964,7 @@ impl Shell {
             return self.start(renderer, now_ms);
         }
         if event == InputEvent::LongPress(Button::Power) {
-            // An application saves first; when it cannot, it asks what to do and the device
-            // stays awake (`requestSleep` in C++).
-            let context = crate::apps::Context {
-                data_root: &self.data_root,
-                language: self.settings.language(),
-                has_touch: self.has_touch,
-            };
-            if let State::App(app, _) = &mut self.state
-                && !app.prepare_sleep(&context)
-            {
-                return self.redraw(renderer, RefreshMode::Fast);
-            }
-            return self.fall_asleep(renderer);
+            return self.go_to_sleep(renderer);
         }
         match event {
             InputEvent::Tap { x, y } => {
@@ -904,7 +1067,7 @@ impl Shell {
             State::BookMenu(reader, list) => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    let rows = first_chapter_row(reader) + reader.sections().len();
+                    let rows = first_chapter_row(reader, self.has_front_light) + reader.sections().len();
                     if list.step(button == Button::Down, rows) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
@@ -920,7 +1083,7 @@ impl Shell {
             State::Settings(_, list, edited) => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    if list.step(button == Button::Down, settings_rows(edited)) {
+                    if list.step(button == Button::Down, settings_rows(edited, self.has_front_light)) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
                         Action::None
@@ -932,8 +1095,8 @@ impl Shell {
                 }
                 _ => Action::None,
             },
-            State::Networks(networks, _, edited) => {
-                let outcome = networks.handle(event, edited.language());
+            State::Page(page, _, edited) => {
+                let outcome = page.handle(event, edited.language());
                 self.after_networks(renderer, outcome)
             }
             State::Transfer(transfer, _, edited) => {
@@ -1016,8 +1179,8 @@ impl Shell {
                 }
                 None => Action::None,
             },
-            State::Networks(networks, _, edited) => {
-                let outcome = networks.tap(renderer, x, y, edited.language());
+            State::Page(page, _, edited) => {
+                let outcome = page.tap(renderer, x, y, edited.language());
                 self.after_networks(renderer, outcome)
             }
             State::Statistics(..) => self.leave_statistics(renderer),
@@ -1065,6 +1228,59 @@ impl Shell {
         }
     }
 
+    /// Sleep asked for by holding Power or by the auto-sleep. An application saves first; when
+    /// it cannot, it asks what to do and the device stays awake (`requestSleep` in C++).
+    fn go_to_sleep(&mut self, renderer: &mut Renderer) -> Action {
+        let context = crate::apps::Context {
+            data_root: &self.data_root,
+            language: self.settings.language(),
+            has_touch: self.has_touch,
+        };
+        if let State::App(app, _) = &mut self.state
+            && !app.prepare_sleep(&context)
+        {
+            return self.redraw(renderer, RefreshMode::Fast);
+        }
+        self.fall_asleep(renderer)
+    }
+
+    /// The auto-sleep (`getAutoSleepTimeoutMs` in the loop of C++): after the time of the
+    /// settings without input, the device goes to sleep as when Power is held, with the clock
+    /// on external power. A joined network or a hotspot up under a service screen, long work
+    /// ([`Shell::settle`]), laying out a book in [`Shell::idle`] and input count as activity
+    /// up to the first look after them, as they reset the idle timer of C++. The platform
+    /// calls it every pass of its loop, after the input of the pass, with its clock in
+    /// milliseconds, then takes the request to the radio and carries out the action as after
+    /// [`Shell::handle`].
+    pub fn idle_sleep(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
+        if self.standby.is_some() {
+            return Action::None;
+        }
+        // The light timer counts from the last input only, as `userIdleTimeMs` in C++: the
+        // radio and long work keep the device awake, not the light on.
+        let light = self.light_settings();
+        if let Some(timer) = light.light_timer_ms()
+            && light.brightness() > 0
+            && now_ms.saturating_sub(self.input_ms) >= timer
+        {
+            self.light_timed_out = true;
+        }
+        let busy = std::mem::take(&mut self.worked)
+            || matches!(self.state, State::Working(_))
+            || matches!(&self.state, State::Transfer(transfer, ..) if transfer.link_up());
+        if busy {
+            self.active_ms = now_ms;
+            return Action::None;
+        }
+        let Some(timeout) = self.settings.auto_sleep_ms() else { return Action::None };
+        if now_ms.saturating_sub(self.active_ms) < timeout {
+            return Action::None;
+        }
+        // An application that refused is asked again only after another wait.
+        self.active_ms = now_ms;
+        self.go_to_sleep(renderer)
+    }
+
     /// Saves the open book and shows the sleep screen.
     fn fall_asleep(&mut self, renderer: &mut Renderer) -> Action {
         // The radio goes off before the device sleeps; it wakes in the list of applications.
@@ -1075,7 +1291,7 @@ impl Shell {
         if let State::Reader(reader)
         | State::BookMenu(reader, _)
         | State::Settings(Some(reader), ..)
-        | State::Networks(_, Some(reader), _)
+        | State::Page(_, Some(reader), _)
         | State::Transfer(_, Some(reader), _)
         | State::GoTo(reader, _)
         | State::Statistics(reader, _) = &mut state
@@ -1087,24 +1303,38 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
-            | State::Networks(_, Some(reader), _)
+            | State::Page(_, Some(reader), _)
             | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _)
             | State::Statistics(reader, _) => Some(reader.source().clone()),
             _ => self.home.as_ref().map(|book| book.source.clone()),
         };
         self.state = state;
+        let time = self.wall_clock.filter(|utc| *utc >= paperust_platform::rtc::EARLIEST_VALID_UTC);
         if self.external_power
-            && let Some(utc) = self.wall_clock.filter(|utc| *utc >= paperust_platform::rtc::EARLIEST_VALID_UTC)
+            && let Some(utc) = time
         {
             self.standby = Some(utc.div_euclid(60));
             self.draw_clock(renderer, utc);
             return Action::Refresh(RefreshMode::Full);
         }
+        // On battery in the "Power saving" mode the clock is the sleep screen, and the platform
+        // sleeps with a timer for the next minute (`enterStandby`).
+        if self.settings.clock_on_battery()
+            && let Some(utc) = time
+        {
+            let frame = self.clock_frame(utc);
+            crate::draw_clock_frame(renderer, &frame, false);
+            self.sleep_clock = Some(frame);
+            self.sleeping = true;
+            return Action::Sleep;
+        }
+        self.sleep_clock = None;
         if !(self.settings.sleep_cover() && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book))) {
             let language = self.settings.language();
             draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
         }
+        self.sleeping = true;
         Action::Sleep
     }
 
@@ -1130,10 +1360,14 @@ impl Shell {
 
     /// Opens the saved Wi-Fi networks from the settings.
     fn open_networks(&mut self, renderer: &mut Renderer) -> Action {
+        let networks = crate::networks::Networks::new(&self.data_root);
+        self.open_page(renderer, Page::Networks(networks))
+    }
+
+    /// Opens a page from the settings.
+    fn open_page(&mut self, renderer: &mut Renderer, page: Page) -> Action {
         self.state = match std::mem::replace(&mut self.state, State::Browser) {
-            State::Settings(reader, _, edited) => {
-                State::Networks(Box::new(crate::networks::Networks::new(&self.data_root)), reader, edited)
-            }
+            State::Settings(reader, _, edited) => State::Page(Box::new(page), reader, edited),
             other => other,
         };
         self.redraw(renderer, RefreshMode::Half)
@@ -1141,13 +1375,26 @@ impl Shell {
 
     /// Carries out what the networks screen asked for.
     fn after_networks(&mut self, renderer: &mut Renderer, outcome: crate::networks::Outcome) -> Action {
+        // Every change of the password and every request of an update passes here, so the
+        // page is never left with them unseen, however it is left.
+        if let State::Page(page, ..) = &mut self.state {
+            match &mut **page {
+                Page::CalibrePassword(screen) => self.calibre_password = screen.password().clone(),
+                Page::FirmwareUpdate(screen) => {
+                    if let Some(file) = screen.take_request() {
+                        self.firmware_request = Some(file);
+                    }
+                }
+                Page::Networks(_) => {}
+            }
+        }
         match outcome {
             crate::networks::Outcome::Nothing => Action::None,
             crate::networks::Outcome::Redraw => self.redraw(renderer, RefreshMode::Fast),
             crate::networks::Outcome::Leave => {
                 self.state = match std::mem::replace(&mut self.state, State::Browser) {
-                    State::Networks(_, reader, edited) => {
-                        let row = settings_wifi_row(&edited);
+                    State::Page(page, reader, edited) => {
+                        let row = page.row(&edited);
                         State::Settings(reader, ListState::at(row), edited)
                     }
                     other => other,
@@ -1218,6 +1465,12 @@ impl Shell {
         self.net_request.take()
     }
 
+    /// True if a request other than [`NetRequest::Stop`] waits for [`Shell::take_net_request`]:
+    /// a platform that starts its radio driver only when needed (ESP32-C3) looks here first.
+    pub fn wants_radio(&self) -> bool {
+        self.net_request.as_ref().is_some_and(|request| !matches!(request, NetRequest::Stop))
+    }
+
     /// News from the radio, for the file transfer screen; ignored elsewhere. Books Calibre
     /// and LocalSend sent show in the library, and those Calibre deleted leave the recent
     /// list, wherever the news finds the shell.
@@ -1257,6 +1510,60 @@ impl Shell {
     /// Calibre's books go there.
     pub fn books_folder(&self) -> String {
         format!("/{}", self.settings.books_folder())
+    }
+
+    /// The password Calibre asks of wireless devices, set in the settings; empty for none.
+    pub fn calibre_password(&self) -> &crate::CalibrePassword {
+        &self.calibre_password
+    }
+
+    /// The firmware image the settings asked to update from. The platform then verifies it
+    /// while writing it to the spare slot, reports through [`Shell::firmware_progress`] and
+    /// [`Shell::firmware_finished`], and restarts after [`crate::FirmwareResult::Updated`].
+    pub fn take_firmware_update(&mut self) -> Option<PathBuf> {
+        self.firmware_request.take()
+    }
+
+    fn update_screen(&mut self) -> Option<&mut crate::firmware_update::UpdateScreen> {
+        match &mut self.state {
+            State::Page(page, ..) => match &mut **page {
+                Page::FirmwareUpdate(screen) => Some(screen),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// `done` of the `total` bytes of the update are written: the bar, now and then.
+    pub fn firmware_progress(&mut self, renderer: &mut Renderer, done: u64, total: u64) -> Action {
+        self.worked = true;
+        let moved = self.update_screen().is_some_and(|screen| screen.progress(done, total));
+        if moved { self.redraw(renderer, RefreshMode::Fast) } else { Action::None }
+    }
+
+    /// The update ended: its result on the screen.
+    pub fn firmware_finished(&mut self, renderer: &mut Renderer, result: crate::FirmwareResult) -> Action {
+        self.worked = true;
+        match self.update_screen() {
+            Some(screen) => {
+                screen.finished(result);
+                self.redraw(renderer, RefreshMode::Half)
+            }
+            None => Action::None,
+        }
+    }
+
+    /// Draws the notice of the update at start from [`crate::FORCED_FIRMWARE_FILE`], which
+    /// the platform does before anything else (`showEmergencyUpdateNotice`).
+    pub fn draw_firmware_notice(&self, renderer: &mut Renderer) -> Action {
+        crate::firmware_update::draw_notice(renderer, self.settings.language());
+        Action::Refresh(RefreshMode::Full)
+    }
+
+    /// Draws the message of [`crate::ForcedEnd::FileKept`], before [`Shell::start`].
+    pub fn draw_firmware_file_kept(&self, renderer: &mut Renderer) -> Action {
+        crate::firmware_update::draw_file_kept(renderer, self.settings.language());
+        Action::Refresh(RefreshMode::Full)
     }
 
     /// Books came or went in the books folder: the library lists them, from the books folder
@@ -1330,9 +1637,9 @@ impl Shell {
             State::App(..) => self.app_input(renderer, crate::apps::AppInput::Back),
             State::BookMenu(..) => self.choose_in_book_menu(renderer, MENU_CONTINUE),
             State::Settings(..) => self.leave_settings(renderer),
-            State::Networks(..) => {
-                let State::Networks(networks, _, edited) = &mut self.state else { return Action::None };
-                let outcome = networks.back(edited.language());
+            State::Page(..) => {
+                let State::Page(page, _, edited) = &mut self.state else { return Action::None };
+                let outcome = page.back(edited.language());
                 self.after_networks(renderer, outcome)
             }
             State::Statistics(..) => self.leave_statistics(renderer),
@@ -1528,7 +1835,9 @@ impl Shell {
     fn open_menu_of_book(&mut self, renderer: &mut Renderer) -> Action {
         let State::Reader(reader) = &self.state else { return Action::None };
         reader.save_position();
-        let selected = reader.current_section().map_or(MENU_CONTINUE, |index| first_chapter_row(reader) + index);
+        let selected = reader
+            .current_section()
+            .map_or(MENU_CONTINUE, |index| first_chapter_row(reader, self.has_front_light) + index);
         self.open_book_menu(renderer, ListState::at(selected))
     }
 
@@ -1551,6 +1860,16 @@ impl Shell {
                 return self.open_time_sync(renderer);
             } else if selected == settings_wifi_row(edited) {
                 return self.open_networks(renderer);
+            } else if selected == settings_calibre_row(edited) {
+                let screen = crate::calibre_password::PasswordScreen::new(&self.data_root);
+                return self.open_page(renderer, Page::CalibrePassword(screen));
+            } else if selected == settings_update_row(edited) {
+                let screen = crate::firmware_update::UpdateScreen::new(&self.sd_root);
+                return self.open_page(renderer, Page::FirmwareUpdate(screen));
+            } else if self.has_front_light
+                && (settings_light_row(edited)..settings_rows(edited, true)).contains(&selected)
+            {
+                edited.step_light(selected - settings_light_row(edited));
             } else {
                 return Action::None;
             }
@@ -1630,6 +1949,15 @@ impl Shell {
             }
             return self.open_go_to(renderer, reader);
         }
+        let light = self.has_front_light;
+        if light && (selected == MENU_BRIGHTNESS || selected == MENU_WARMTH) {
+            // Applied and kept at once, as the light controls of C++'s reader menu.
+            self.settings.step_light(selected - MENU_BRIGHTNESS);
+            let _ = self.settings.save(&self.data_root);
+            self.state = State::BookMenu(reader, list);
+            return self.redraw(renderer, RefreshMode::Fast);
+        }
+        let selected = if light && selected > MENU_WARMTH { selected - MENU_LIGHT_ROWS } else { selected };
         if selected == MENU_BOOKMARK {
             match reader.toggle_bookmark() {
                 Ok(true) => {}
@@ -1640,14 +1968,16 @@ impl Shell {
                     return Action::None;
                 }
             }
-        } else if (MENU_FIRST_BOOKMARK..first_chapter_row(&reader)).contains(&selected) {
+        } else if (MENU_FIRST_BOOKMARK..first_chapter_row(&reader, false)).contains(&selected) {
             match reader.go_to_bookmark(selected - MENU_FIRST_BOOKMARK) {
                 Ok(_) => reader.save_position(),
                 Err(message) => return self.show_error(renderer, &message),
             }
-        } else if selected >= first_chapter_row(&reader) {
-            let page =
-                reader.sections().get(selected - first_chapter_row(&reader)).map(|section| section.page as usize);
+        } else if selected >= first_chapter_row(&reader, false) {
+            let page = reader
+                .sections()
+                .get(selected - first_chapter_row(&reader, false))
+                .map(|section| section.page as usize);
             match page.map(|page| reader.go_to(page)) {
                 Some(Ok(true)) => reader.save_position(),
                 Some(Err(message)) => return self.show_error(renderer, &message),
@@ -1719,6 +2049,9 @@ impl Shell {
         if !matches!(self.state, State::Working(_)) {
             return Action::None;
         }
+        // The platform runs the work to its end before it looks at the auto-sleep again, which
+        // then counts the work as activity up to then.
+        self.worked = true;
         let State::Working(mut work) = std::mem::replace(&mut self.state, State::Browser) else {
             return Action::None;
         };
@@ -1812,7 +2145,7 @@ impl Shell {
             self.state,
             State::BookMenu(..)
                 | State::Settings(Some(_), ..)
-                | State::Networks(_, Some(_), _)
+                | State::Page(_, Some(_), _)
                 | State::Transfer(_, Some(_), _)
                 | State::GoTo(..)
         )
@@ -1824,7 +2157,7 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
-            | State::Networks(_, Some(reader), _)
+            | State::Page(_, Some(reader), _)
             | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _) => reader.current_section(),
             _ => None,
@@ -1837,7 +2170,7 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
-            | State::Networks(_, Some(reader), _)
+            | State::Page(_, Some(reader), _)
             | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _) => reader.is_complete(),
             _ => false,
@@ -1876,32 +2209,31 @@ impl Shell {
         }
     }
 
-    /// The clock of the C++ clock app in its standby form, in the time zone of the settings.
-    fn draw_clock(&self, renderer: &mut Renderer, utc: i64) {
-        let language = self.settings.language();
-        let t = |text: Text| text.get(language).as_bytes();
-        let view = paperust_ui::ClockView {
+    /// The clock at `utc` with the settings and the battery as they are.
+    fn clock_frame(&self, utc: i64) -> crate::ClockFrame {
+        let frame = crate::ClockFrame {
             utc_seconds: utc,
             utc_offset: self.settings.utc_offset(),
             use_24h: self.settings.use_24h(),
             date_format: self.settings.date_format(),
-            battery_percent: self.battery.flatten().map_or(-1, i32::from),
-            external_power: self.external_power,
-            weekdays: [
-                Text::Sunday,
-                Text::Monday,
-                Text::Tuesday,
-                Text::Wednesday,
-                Text::Thursday,
-                Text::Friday,
-                Text::Saturday,
-            ]
-            .map(t),
-            not_set: t(Text::TimeNotSet),
-            hint: t(Text::HoldPowerToWake),
+            russian: self.settings.language() == crate::strings::Language::Russian,
+            battery_percent: -1,
         };
-        renderer.set_orientation(Orientation::Portrait);
-        paperust_ui::draw_clock(renderer, &paperust_ui::Theme::light(), &view);
+        frame.at(utc, self.battery.flatten())
+    }
+
+    /// The clock of the C++ clock app in its standby form, in the time zone of the settings.
+    fn draw_clock(&self, renderer: &mut Renderer, utc: i64) {
+        crate::draw_clock_frame(renderer, &self.clock_frame(utc), self.external_power);
+    }
+
+    /// After [`Action::Sleep`]: the clock it drew, when the device sleeps on battery in the
+    /// "Power saving" mode. The platform then wakes at the next minute
+    /// ([`crate::next_minute_delay`] of its time), draws the frame at the new time
+    /// ([`crate::draw_clock_frame`] of [`crate::ClockFrame::at`]) without starting the shell,
+    /// and sleeps again; the power button wakes as from any sleep. `None`: sleep until Power.
+    pub fn sleep_clock(&self) -> Option<crate::ClockFrame> {
+        if self.sleeping { self.sleep_clock } else { None }
     }
 
     /// The battery charge the status bar of a book shows from its next drawing; `None` while
@@ -1916,7 +2248,7 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
-            | State::Networks(_, Some(reader), _)
+            | State::Page(_, Some(reader), _)
             | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _) => Some((reader.page_index(), reader.pages_known())),
             _ => None,
@@ -2361,10 +2693,119 @@ mod tests {
             press(&mut shell, &mut renderer, DOWN);
         }
         assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
-        assert!(matches!(shell.state, State::Networks(..)));
+        assert!(matches!(&shell.state, State::Page(page, ..) if matches!(**page, Page::Networks(_))));
         assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
         assert!(matches!(shell.state, State::Settings(None, ..)));
         assert_eq!(shell.menu_selection(), Some(row), "back on the row of the networks");
+    }
+
+    #[test]
+    fn the_settings_hand_a_firmware_update_to_the_platform() {
+        let root = card("firmware");
+        std::fs::write(root.join(crate::firmware_update::FILE), vec![0u8; 100_000]).unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, UP);
+        let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+        let row = settings_update_row(edited);
+        while shell.menu_selection() != Some(row) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_firmware_update(), None, "not before Power");
+
+        // A failure: the boot slot stays, any button goes on, Down leaves.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_firmware_update(), Some(root.join(crate::firmware_update::FILE)));
+        assert_eq!(shell.take_firmware_update(), None);
+        assert_eq!(shell.firmware_progress(&mut renderer, 1000, 100_000), Action::None);
+        assert_eq!(shell.firmware_progress(&mut renderer, 50_000, 100_000), Action::Refresh(RefreshMode::Fast));
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::None, "held while it writes");
+        let failed = shell.firmware_finished(&mut renderer, crate::FirmwareResult::WrongDevice);
+        assert_eq!(failed, Action::Refresh(RefreshMode::Half));
+        press(&mut shell, &mut renderer, UP);
+        assert!(matches!(&shell.state, State::Page(..)));
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Half));
+        assert!(matches!(shell.state, State::Settings(None, ..)));
+        assert_eq!(shell.menu_selection(), Some(row), "back on the row of the update");
+
+        // A success: the screen says so and stays for the restart.
+        press(&mut shell, &mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(shell.take_firmware_update().is_some());
+        shell.firmware_finished(&mut renderer, crate::FirmwareResult::Updated);
+        assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::None);
+        assert!(matches!(&shell.state, State::Page(..)));
+        assert_eq!(shell.draw_firmware_notice(&mut renderer), Action::Refresh(RefreshMode::Full));
+        assert_eq!(shell.draw_firmware_file_kept(&mut renderer), Action::Refresh(RefreshMode::Full));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
+        let root = card("calibre-password");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        assert!(!shell.calibre_password().is_set());
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, UP);
+        let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+        let row = settings_calibre_row(edited);
+        while shell.menu_selection() != Some(row) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        // Its page opens on "Set": the masked keyboard.
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        press(&mut shell, &mut renderer, POWER);
+        fn keyboard(shell: &mut Shell) -> &mut paperust_ui::KeyboardView {
+            let State::Page(page, ..) = &mut shell.state else { panic!("not on the page") };
+            let Page::CalibrePassword(screen) = &mut **page else { panic!("not the password") };
+            screen.keyboard().expect("the keyboard")
+        }
+        assert!(keyboard(&mut shell).password);
+        for byte in *b"ab" {
+            keyboard(&mut shell).keyboard = Default::default();
+            for _ in 0..(byte - b'a') {
+                press(&mut shell, &mut renderer, DOWN);
+            }
+            press(&mut shell, &mut renderer, POWER);
+        }
+        for _ in 0..3 {
+            shell.handle(&mut renderer, InputEvent::LongPress(UP), clock());
+        }
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        // Kept on the card, and given to Calibre at once, before the page is left.
+        assert_eq!(crate::CalibrePassword::load(&shell.data_root).as_bytes(), b"ab");
+        assert_eq!(shell.calibre_password().as_bytes(), b"ab");
+        assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
+        assert!(matches!(shell.state, State::Settings(None, ..)));
+        assert_eq!(shell.menu_selection(), Some(row), "back on the row of the password");
+        assert_eq!(shell.calibre_password().as_bytes(), b"ab");
+        assert!(!format!("{:?}", shell.calibre_password()).contains("ab"));
+        assert_eq!(Shell::new(&root, "test").calibre_password().as_bytes(), b"ab", "read at start");
+        press(&mut shell, &mut renderer, Button::Back);
+
+        // Calibre refuses it: the screen says so, and Power tries again.
+        open_calibre(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        shell.net_event(&mut renderer, NetEvent::ScanDone(vec![scanned("Open", -50, false)]));
+        press(&mut shell, &mut renderer, POWER);
+        shell.take_net_request();
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.3".into() });
+        assert_eq!(shell.service(), Some(Service::Calibre));
+        let refused = calibre(crate::CalibreStatus::Failed(crate::CalibreFailure::Password));
+        assert_eq!(shell.net_event(&mut renderer, refused), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), None);
+        let before = renderer.framebuffer().clone();
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+        assert!(renderer.framebuffer() == &before, "the refusal is what the screen shows");
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.service(), Some(Service::Calibre));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
@@ -3581,6 +4022,59 @@ mod tests {
     }
 
     #[test]
+    fn asleep_on_battery_in_power_saving_the_clock_sleeps_with_a_timer() {
+        let root = card("clock-battery");
+        let data = root.join(crate::DATA_DIR);
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("settings.txt"), "clock_on_battery=Power saving\nlanguage=Russian\nutc_offset=3\n")
+            .unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        shell.set_battery(Some(57));
+
+        // Without a set clock: the usual sleep, until Power.
+        shell.set_clock(Some(946_684_799), false);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        assert_eq!(shell.sleep_clock(), None);
+        start(&mut shell, &mut renderer);
+
+        // With the time: the clock is the sleep screen, and the frame is for the timer.
+        shell.set_clock(Some(1_772_892_309), false);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        let frame = shell.sleep_clock().expect("a timer sleep");
+        assert_eq!(
+            frame,
+            crate::ClockFrame {
+                utc_seconds: 1_772_892_309,
+                utc_offset: 3,
+                use_24h: true,
+                date_format: 0,
+                russian: true,
+                battery_percent: 57,
+            }
+        );
+        let mut expected = super::tests::renderer();
+        crate::draw_clock_frame(&mut expected, &frame, false);
+        assert!(renderer.framebuffer() == expected.framebuffer(), "the platform draws the same on a timer wake");
+        assert_eq!(crate::next_minute_delay(frame.utc_seconds), Some(51));
+        assert!(!shell.shows_clock(), "asleep, not the clock kept awake");
+
+        // A Power wake starts as from any sleep.
+        start(&mut shell, &mut renderer);
+        assert_eq!(shell.sleep_clock(), None);
+        // On external power the clock stays awake as before.
+        shell.set_clock(Some(1_772_892_309), true);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
+        assert_eq!(shell.sleep_clock(), None);
+        // Unplugged there: the clock sleeps with the timer.
+        shell.set_clock(Some(1_772_892_400), false);
+        assert_eq!(shell.tick(&mut renderer), Action::Sleep);
+        assert_eq!(shell.sleep_clock().map(|frame| frame.utc_seconds), Some(1_772_892_400));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn the_time_zone_is_a_setting() {
         let root = card("time-zone");
         let mut renderer = renderer();
@@ -3606,6 +4100,218 @@ mod tests {
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.settings.utc_offset(), 3);
         assert_eq!(Settings::load(&shell.data_root).utc_offset(), 3);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// The platform's clock now, without moving it.
+    fn now() -> u64 {
+        CLOCK.with(|clock| clock.get())
+    }
+
+    #[test]
+    fn auto_sleep_comes_after_the_time_without_input() {
+        const TEN_MINUTES: u64 = 600_000;
+        let root = card("auto-sleep");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(matches!(shell.state, State::Reader(_)));
+        // Laying out the book keeps it awake.
+        while shell.idle() {}
+        let laid_out = now() + TEN_MINUTES;
+        assert_eq!(shell.idle_sleep(&mut renderer, laid_out), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, laid_out + TEN_MINUTES - 1), Action::None);
+        // Input starts the wait again.
+        wait(TEN_MINUTES);
+        press(&mut shell, &mut renderer, DOWN);
+        let pressed = now();
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + TEN_MINUTES - 1), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + TEN_MINUTES), Action::Sleep);
+        assert!(matches!(shell.state, State::Reader(_)), "wakes in the book");
+
+        // Long work under way keeps it awake.
+        let book = shell.reading_position();
+        let reader = std::mem::replace(&mut shell.state, State::Browser);
+        let source = paperust_formats::BookSource::file(root.join("book.txt"));
+        shell.state = State::Working(Work::Reopen(source));
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 5 * TEN_MINUTES), Action::None);
+        shell.state = reader;
+        assert_eq!(shell.reading_position(), book);
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 6 * TEN_MINUTES - 1), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 6 * TEN_MINUTES), Action::Sleep);
+
+        // On external power with the time known: the clock, as when Power is held.
+        shell.set_clock(Some(1_797_206_400), true);
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 8 * TEN_MINUTES), Action::Refresh(RefreshMode::Full));
+        assert!(shell.shows_clock());
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 10 * TEN_MINUTES), Action::None, "already asleep");
+        hold(&mut shell, &mut renderer, POWER);
+        assert!(!shell.shows_clock());
+
+        // "Never".
+        shell.settings = Settings::parse("auto_sleep=Never\n");
+        assert_eq!(shell.idle_sleep(&mut renderer, now() + 100 * TEN_MINUTES), Action::None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
+        let root = card("front-light");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        let off = crate::Light { brightness: 0, warmth: 50, smooth: false };
+        assert_eq!(shell.front_light(), off);
+        shell.set_front_light(true);
+        start(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(matches!(shell.state, State::Reader(_)));
+        // The book menu: brightness and warmth before the bookmark row, applied and kept at once.
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(MENU_BRIGHTNESS) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        for _ in 0..3 {
+            assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Fast));
+        }
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.front_light(), crate::Light { brightness: 30, warmth: 60, smooth: false });
+        assert_eq!(Settings::load(&shell.data_root).brightness(), 30);
+        // The bookmark row comes after them.
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(matches!(shell.state, State::Reader(_)));
+        let State::Reader(reader) = &shell.state else { unreachable!() };
+        assert!(reader.bookmark_here().is_some(), "the bookmark row added one");
+
+        // The settings: the four rows after the saved networks; a change shows while editing.
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(MENU_SETTINGS) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        let first = settings_light_row(&shell.settings);
+        while shell.menu_selection() != Some(first) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.front_light().brightness, 40, "shown while edited");
+        for row in 1..4 {
+            press(&mut shell, &mut renderer, DOWN);
+            assert_eq!(shell.menu_selection(), Some(first + row));
+            press(&mut shell, &mut renderer, POWER);
+        }
+        // The last row: down wraps to the top.
+        press(&mut shell, &mut renderer, DOWN);
+        assert_eq!(shell.menu_selection(), Some(SETTINGS_BACK));
+        press(&mut shell, &mut renderer, POWER);
+        assert!(shell.settings.smooth_light());
+        assert_eq!(shell.settings.light_timer_ms(), Some(30_000));
+        assert_eq!(shell.front_light(), crate::Light { brightness: 40, warmth: 70, smooth: true });
+
+        // The timer: off 30 s after the last input, whatever keeps the device awake; input
+        // brings it back.
+        let pressed = now();
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 29_999), Action::None);
+        assert_eq!(shell.front_light().brightness, 40);
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 30_000), Action::None);
+        assert_eq!(shell.front_light().brightness, 0);
+        assert_eq!(shell.front_light().warmth, 70);
+        press(&mut shell, &mut renderer, DOWN);
+        assert_eq!(shell.front_light().brightness, 40);
+        // The timer being edited counts too, as the light shows the edited level.
+        let reader = std::mem::replace(&mut shell.state, State::Browser);
+        let mut edited = shell.settings.clone();
+        for _ in 0..4 {
+            edited.step_light(2);
+        }
+        assert_eq!(edited.light_timer_ms(), None);
+        let mut half_minute = edited.clone();
+        half_minute.step_light(2);
+        shell.state = State::Settings(None, ListState::at(0), edited);
+        let typed = now();
+        assert_eq!(shell.idle_sleep(&mut renderer, typed + 600_000), Action::None);
+        assert_eq!(shell.front_light().brightness, 40, "no timer while edited");
+        shell.state = State::Settings(None, ListState::at(0), half_minute);
+        shell.idle_sleep(&mut renderer, typed + 600_001);
+        assert_eq!(shell.front_light().brightness, 0, "the edited 30 s");
+        shell.state = reader;
+        press(&mut shell, &mut renderer, DOWN);
+
+        // Off from the sleep screen until the device starts again.
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        assert_eq!(shell.front_light().brightness, 0);
+        shell.start(&mut renderer, clock());
+        assert_eq!(shell.front_light().brightness, 40);
+        // And while the clock shows on external power.
+        shell.set_clock(Some(1_797_206_400), true);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
+        assert!(shell.shows_clock());
+        assert_eq!(shell.front_light(), crate::Light { brightness: 0, warmth: 70, smooth: false }, "off at once");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_radio_keeps_the_device_awake() {
+        const FIVE_MINUTES: u64 = 300_000;
+        let root = card("auto-sleep-radio");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        shell.settings = Settings::parse("auto_sleep=5 min\n");
+        open_transfer(&mut shell, &mut renderer);
+        // "Create Hotspot": the radio is on, the device stays awake however long.
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(shell.wants_radio());
+        assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
+        assert!(!shell.wants_radio());
+        shell.net_event(&mut renderer, NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "192.168.4.1".into() });
+        assert!(serving(&shell));
+        let serving_since = now();
+        for minutes in 1..=60 {
+            assert_eq!(shell.idle_sleep(&mut renderer, serving_since + minutes * 60_000), Action::None);
+        }
+        // Back on the mode list the radio is off: sleep comes after the wait from there.
+        press(&mut shell, &mut renderer, Button::Back);
+        assert!(!shell.wants_radio(), "a stop needs no radio");
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        let left = now();
+        assert_eq!(shell.idle_sleep(&mut renderer, left), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, left + FIVE_MINUTES - 1), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, left + FIVE_MINUTES), Action::Sleep);
+        assert_eq!(shell.take_net_request(), None, "off already");
+        // Scanning is not a link, as in C++: sleep comes, and turns the radio off as holding
+        // Power does.
+        open_transfer(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Scan));
+        let scanning = now();
+        assert_eq!(shell.idle_sleep(&mut renderer, scanning), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, scanning + FIVE_MINUTES), Action::Sleep);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn long_work_counts_to_its_end() {
+        const TEN_MINUTES: u64 = 600_000;
+        let root = card("auto-sleep-work");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        let started = now();
+        assert_eq!(shell.idle_sleep(&mut renderer, started), Action::None);
+        // Work that runs past the time of the auto-sleep within one pass of the loop.
+        let source = paperust_formats::BookSource::file(root.join("book.txt"));
+        shell.state = State::Working(Work::Reopen(source));
+        while shell.settle(&mut renderer) != Action::None {}
+        assert!(matches!(shell.state, State::Reader(_)));
+        let done = started + 2 * TEN_MINUTES;
+        assert_eq!(shell.idle_sleep(&mut renderer, done), Action::None, "not at once after the work");
+        assert_eq!(shell.idle_sleep(&mut renderer, done + TEN_MINUTES - 1), Action::None);
+        assert_eq!(shell.idle_sleep(&mut renderer, done + TEN_MINUTES), Action::Sleep);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
