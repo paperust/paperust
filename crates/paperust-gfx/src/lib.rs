@@ -36,6 +36,11 @@ pub enum RenderMode {
     GrayscaleMsb,
 }
 
+/// Longest prefix, in code points, that truncation and word breaking try for Arabic and Thai
+/// text, where each prefix is shaped anew. C++ tries every prefix; a line of the screen never
+/// holds this many visible letters, so only text of invisible marks is cut sooner.
+const MAX_SCANNED_CODEPOINTS: usize = 512;
+
 pub struct Renderer<'f> {
     framebuffer: Framebuffer,
     orientation: Orientation,
@@ -143,6 +148,296 @@ impl<'f> Renderer<'f> {
     pub fn draw_pixel(&mut self, x: i32, y: i32, color: Color) {
         if let Some((panel_x, panel_y)) = self.to_panel(x, y) {
             self.framebuffer.set(panel_x, panel_y, color);
+        }
+    }
+
+    /// Draws a line with Bresenham's algorithm, both ends included (`drawLine`).
+    pub fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, color: Color) {
+        // A line wholly off the screen draws nothing; skipping it keeps the cost bounded.
+        if x1.max(x2) < 0 || y1.max(y2) < 0 || x1.min(x2) >= self.screen_width() || y1.min(y2) >= self.screen_height() {
+            return;
+        }
+        // Wide enough that no coordinate overflows.
+        let (mut x1, mut y1, x2, y2) = (i64::from(x1), i64::from(y1), i64::from(x2), i64::from(y2));
+        let dx = (x2 - x1).abs();
+        let dy = (y2 - y1).abs();
+        let sx = if x1 < x2 { 1 } else { -1 };
+        let sy = if y1 < y2 { 1 } else { -1 };
+        let mut err = dx - dy;
+        loop {
+            self.draw_pixel(x1 as i32, y1 as i32, color);
+            if x1 == x2 && y1 == y2 {
+                break;
+            }
+            let e2 = 2 * err;
+            if e2 > -dy {
+                err -= dy;
+                x1 += sx;
+            }
+            if e2 < dx {
+                err += dx;
+                y1 += sy;
+            }
+        }
+    }
+
+    /// Draws the outline of a rectangle (`drawRect`).
+    pub fn draw_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
+        let right = x.saturating_add(width).saturating_sub(1);
+        let bottom = y.saturating_add(height).saturating_sub(1);
+        self.draw_line(x, y, right, y, color);
+        self.draw_line(right, y, right, bottom, color);
+        self.draw_line(right, bottom, x, bottom, color);
+        self.draw_line(x, y, x, bottom, color);
+    }
+
+    /// Draws a line of text centred across the screen (`drawCenteredText`).
+    pub fn draw_centered_text(&mut self, font_id: i32, y: i32, text: impl AsRef<[u8]>, black: bool, style: Style) {
+        let text = text.as_ref();
+        let x = (self.screen_width() - self.text_width(font_id, text, style)) / 2;
+        self.draw_text(font_id, x, y, text, black, style);
+    }
+
+    /// The longest prefix of `text` that fits `max_width` with `...` after it, or the whole
+    /// text if it fits (`truncatedText`). Arabic and Thai shaping make the width of a prefix
+    /// not grow with its length, so for them every prefix is tried from the longest.
+    ///
+    /// Bytes, as in C++: invalid UTF-8 is measured and cut as the decoder of `draw_text` reads
+    /// it, and the text ends at a NUL byte.
+    pub fn truncated_text(&self, font_id: i32, text: impl AsRef<[u8]>, max_width: i32, style: Style) -> Vec<u8> {
+        let full = text.as_ref();
+        if max_width <= 0 {
+            return Vec::new();
+        }
+        // `std::string item = text` stops at a NUL.
+        let text = full.split(|byte| *byte == 0).next().unwrap_or_default();
+        if self.text_width(font_id, text, style) <= max_width {
+            return text.to_vec();
+        }
+        if self.text_width(font_id, "...", style) > max_width {
+            return Vec::new();
+        }
+        // Byte offsets after each code point, as the decoder of `draw_text` reads them.
+        let mut boundaries = vec![0];
+        let mut codepoints = Codepoints::new(text);
+        while codepoints.next().is_some() {
+            boundaries.push(text.len() - codepoints.rest().len());
+        }
+        let candidate = |end: usize| {
+            let mut candidate = text.get(..end).unwrap_or_default().to_vec();
+            candidate.extend_from_slice(b"...");
+            candidate
+        };
+        let fits = |end: usize| self.text_width(font_id, candidate(end), style) <= max_width;
+        let scripts = Scripts::detect(text);
+        let mut best = 0;
+        if scripts.arabic || scripts.thai {
+            // Every prefix is shaped anew: a hostile title of thousands of letters would take
+            // quadratic time. No line fits more than `MAX_SCANNED_CODEPOINTS` of visible ones.
+            let last = (boundaries.len() - 1).min(MAX_SCANNED_CODEPOINTS);
+            best = (1..=last).rev().find(|&i| fits(boundaries[i])).unwrap_or(0);
+        } else {
+            let (mut left, mut right) = (0usize, boundaries.len() - 1);
+            while left <= right {
+                let mid = left + (right - left) / 2;
+                if fits(boundaries[mid]) {
+                    best = mid;
+                    left = mid + 1;
+                } else {
+                    if mid == 0 {
+                        break;
+                    }
+                    right = mid - 1;
+                }
+            }
+        }
+        if best == 0 { b"...".to_vec() } else { candidate(boundaries[best]) }
+    }
+
+    /// Splits text into at most `max_lines` lines of `max_width` (`wrapTextWithHyphenation`):
+    /// at spaces, a word too long for a line in pieces ending with `-`, the last line cut with
+    /// `...` when text remains. Bytes, as in C++; the text ends at a NUL byte.
+    pub fn wrap_text_with_hyphenation(
+        &self,
+        font_id: i32,
+        text: impl AsRef<[u8]>,
+        max_width: i32,
+        max_lines: usize,
+        style: Style,
+    ) -> Vec<Vec<u8>> {
+        let mut lines: Vec<Vec<u8>> = Vec::new();
+        let text = text.as_ref().split(|byte| *byte == 0).next().unwrap_or_default();
+        if text.is_empty() || max_lines == 0 {
+            return lines;
+        }
+        let width = |bytes: &[u8]| self.text_width(font_id, bytes, style);
+        let skip_spaces = |bytes: &[u8], mut at: usize| {
+            while bytes.get(at) == Some(&b' ') {
+                at += 1;
+            }
+            at
+        };
+        let mut remaining = text.to_vec();
+        while !remaining.is_empty() && lines.len() < max_lines {
+            let is_last_line = lines.len() == max_lines - 1;
+            if width(&remaining) <= max_width {
+                lines.push(std::mem::take(&mut remaining));
+                break;
+            }
+            let mut current: Vec<u8> = Vec::new();
+            let mut last_break: Option<usize> = None;
+            let mut line_at_break: Vec<u8> = Vec::new();
+            let mut at = 0;
+            while at < remaining.len() {
+                // The end of the word, a whole code point at a time.
+                let mut word_end = at;
+                while word_end < remaining.len() && remaining[word_end] != b' ' {
+                    let mut codepoints = Codepoints::new(&remaining[word_end..]);
+                    codepoints.next();
+                    let consumed = remaining.len() - word_end - codepoints.rest().len();
+                    word_end += consumed.max(1);
+                }
+                let word_end = word_end.min(remaining.len());
+                let mut test_line = current.clone();
+                if !test_line.is_empty() {
+                    test_line.push(b' ');
+                }
+                test_line.extend_from_slice(&remaining[at..word_end]);
+                if width(&test_line) <= max_width {
+                    current = test_line;
+                    last_break = Some(word_end);
+                    line_at_break = current.clone();
+                    at = skip_spaces(&remaining, word_end);
+                } else if current.is_empty() {
+                    // A word longer than a line, in pieces.
+                    // Only the pieces that still have a line are made: a hostile word of a
+                    // megabyte is not cut up whole.
+                    let room = max_lines - lines.len();
+                    lines.extend(self.break_word(font_id, &remaining[at..word_end], max_width, style, room));
+                    remaining = remaining[skip_spaces(&remaining, word_end)..].to_vec();
+                    break;
+                } else if let Some(break_at) = last_break {
+                    lines.push(std::mem::take(&mut line_at_break));
+                    remaining = remaining[skip_spaces(&remaining, break_at)..].to_vec();
+                    break;
+                }
+                if at >= remaining.len() {
+                    if !current.is_empty() {
+                        lines.push(std::mem::take(&mut current));
+                    }
+                    remaining.clear();
+                    break;
+                }
+            }
+            if is_last_line
+                && !remaining.is_empty()
+                && lines.len() == max_lines
+                && let Some(last) = lines.last_mut()
+            {
+                *last = self.truncated_text(font_id, &*last, max_width, style);
+            }
+        }
+        if !remaining.is_empty()
+            && lines.len() == max_lines
+            && let Some(last) = lines.last_mut()
+        {
+            *last = if width(last) < max_width {
+                let mut combined = std::mem::take(last);
+                combined.push(b' ');
+                combined.extend_from_slice(&remaining);
+                self.truncated_text(font_id, combined, max_width, style)
+            } else {
+                self.truncated_text(font_id, &*last, max_width, style)
+            };
+        }
+        lines
+    }
+
+    /// Splits a word into pieces of `max_width`, each but the last ending with `-`
+    /// (`breakWordWithHyphenation`); at least one code point per piece.
+    pub fn break_word_with_hyphenation(&self, font_id: i32, word: &[u8], max_width: i32, style: Style) -> Vec<Vec<u8>> {
+        self.break_word(font_id, word, max_width, style, usize::MAX)
+    }
+
+    /// The first `max_chunks` pieces of [`Self::break_word_with_hyphenation`].
+    fn break_word(&self, font_id: i32, word: &[u8], max_width: i32, style: Style, max_chunks: usize) -> Vec<Vec<u8>> {
+        let mut chunks = Vec::new();
+        let word = word.split(|byte| *byte == 0).next().unwrap_or_default();
+        let scripts = Scripts::detect(word);
+        let non_monotonic = scripts.arabic || scripts.thai;
+        let mut remaining = word;
+        while !remaining.is_empty() && chunks.len() < max_chunks {
+            if self.text_width(font_id, remaining, style) <= max_width {
+                chunks.push(remaining.to_vec());
+                break;
+            }
+            let mut boundaries = vec![0];
+            let mut codepoints = Codepoints::new(remaining);
+            while codepoints.next().is_some() {
+                boundaries.push(remaining.len() - codepoints.rest().len());
+            }
+            let candidate = |end: usize| {
+                let mut candidate = remaining[..end].to_vec();
+                if end < remaining.len() {
+                    candidate.push(b'-');
+                }
+                candidate
+            };
+            let fits = |end: usize| self.text_width(font_id, candidate(end), style) <= max_width;
+            let mut best = 0;
+            if non_monotonic {
+                let last = (boundaries.len() - 1).min(MAX_SCANNED_CODEPOINTS);
+                best = (1..=last).rev().find(|&i| fits(boundaries[i])).unwrap_or(0);
+            } else {
+                let (mut left, mut right) = (1usize, boundaries.len() - 1);
+                while left <= right {
+                    let mid = left + (right - left) / 2;
+                    if fits(boundaries[mid]) {
+                        best = mid;
+                        left = mid + 1;
+                    } else {
+                        right = mid - 1;
+                    }
+                }
+            }
+            let best = best.max(1).min(boundaries.len() - 1);
+            let end = boundaries[best];
+            chunks.push(candidate(end));
+            remaining = &remaining[end..];
+        }
+        chunks
+    }
+
+    /// Clears a rectangle with a byte of the framebuffer, 0x00 black or 0xFF white (`clearArea`).
+    /// As in C++, whole bytes are written: along the panel's rows the area grows to the
+    /// nearest 8 pixels on both sides.
+    pub fn clear_area(&mut self, x: i32, y: i32, width: i32, height: i32, color: u8) {
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let panel_w = i64::from(self.framebuffer.width());
+        let panel_h = i64::from(self.framebuffer.height());
+        let (x, y, width, height) = (i64::from(x), i64::from(y), i64::from(width), i64::from(height));
+        let (px, py, pw, ph) = match self.orientation {
+            Orientation::Portrait => (y, panel_h - 1 - (x + width - 1), height, width),
+            Orientation::LandscapeClockwise => {
+                (panel_w - 1 - (x + width - 1), panel_h - 1 - (y + height - 1), width, height)
+            }
+            Orientation::PortraitInverted => (panel_w - 1 - (y + height - 1), x, height, width),
+            Orientation::LandscapeCounterClockwise => (x, y, width, height),
+        };
+        if px >= panel_w || py >= panel_h || px + pw <= 0 || py + ph <= 0 {
+            return;
+        }
+        let x_byte_start = (px.max(0) / 8) as usize;
+        let x_byte_end = ((px + pw - 1).min(panel_w - 1) / 8) as usize;
+        let stride = self.framebuffer.stride();
+        let bytes = self.framebuffer.as_bytes_mut();
+        for row in py.max(0)..=(py + ph - 1).min(panel_h - 1) {
+            let offset = row as usize * stride;
+            if let Some(span) = bytes.get_mut(offset + x_byte_start..=offset + x_byte_end) {
+                span.fill(color);
+            }
         }
     }
 

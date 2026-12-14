@@ -122,3 +122,17 @@ fn frames_match_cpp_renderer() {
         assert_eq!(differing, 0, "{name}: {differing} of {} bytes differ from the C++ frame", expected.len());
     }
 }
+
+#[test]
+fn hostile_text_is_cut_and_wrapped_in_bounded_time() {
+    let renderer = renderer();
+    let started = std::time::Instant::now();
+    let thai = "ภาษาไทย".repeat(3000);
+    let cut = renderer.truncated_text(builtin::UI, &thai, 300, Style::Regular);
+    assert!(cut.ends_with(b"...") && renderer.text_width(builtin::UI, &cut, Style::Regular) <= 300);
+    let word = "x".repeat(1 << 20);
+    let lines = renderer.wrap_text_with_hyphenation(builtin::UI, &word, 300, 3, Style::Regular);
+    assert_eq!(lines.len(), 3);
+    assert!(lines.iter().all(|line| renderer.text_width(builtin::UI, line, Style::Regular) <= 300));
+    assert!(started.elapsed().as_secs() < 20, "took {:?}", started.elapsed());
+}
