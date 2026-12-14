@@ -34,7 +34,7 @@ use crate::screens::{draw_message, draw_working};
 use crate::settings::Settings;
 use crate::stats::{self, Session};
 use crate::strings::Text;
-use crate::transfer::{CalibreStatus, NetEvent, NetRequest, Service, Transfer};
+use crate::transfer::{CalibreStatus, LocalSendStatus, NetEvent, NetRequest, Service, Transfer};
 use crate::{Action, Plane};
 
 /// Identifier of a reader font from the card in the renderer; the built-in ones are hashes.
@@ -94,8 +94,11 @@ fn settings_wifi_row(settings: &Settings) -> usize {
 const TRANSFER_ROW: usize = crate::apps::APPS.len() + 1;
 /// Row of "Calibre Sync", after "File transfer" as in C++.
 const CALIBRE_ROW: usize = TRANSFER_ROW + 1;
+/// Row of "LocalSend", after "Calibre Sync": the first application of C++ after its menu
+/// entries.
+const LOCALSEND_ROW: usize = CALIBRE_ROW + 1;
 /// Rows of the list of applications.
-const APPS_ROWS: usize = CALIBRE_ROW + 1;
+const APPS_ROWS: usize = LOCALSEND_ROW + 1;
 
 /// Rows of the settings screen.
 fn settings_rows(settings: &Settings) -> usize {
@@ -522,6 +525,7 @@ impl Shell {
                 rows.extend(crate::apps::APPS.iter().map(|name| Row::new(*name)));
                 rows.push(Row::new(t(Text::FileTransfer)));
                 rows.push(Row::new(t(Text::CalibreSync)));
+                rows.push(Row::new(t(Text::LocalSend)));
                 list.draw(renderer, t(Text::Apps), &rows, "", t(Text::HintOpen));
                 Ok(())
             }
@@ -1025,8 +1029,13 @@ impl Shell {
         if row == 0 {
             return self.go_home(renderer);
         }
-        if row == TRANSFER_ROW || row == CALIBRE_ROW {
-            let service = if row == TRANSFER_ROW { Service::Web } else { Service::Calibre };
+        let service = match row {
+            TRANSFER_ROW => Some(Service::Web),
+            CALIBRE_ROW => Some(Service::Calibre),
+            LOCALSEND_ROW => Some(Service::LocalSend),
+            _ => None,
+        };
+        if let Some(service) = service {
             self.state = State::Transfer(Box::new(Transfer::new(&self.data_root, service)));
             return self.redraw(renderer, RefreshMode::Half);
         }
@@ -1152,7 +1161,11 @@ impl Shell {
     fn leave_transfer(&mut self) {
         self.net_request = Some(NetRequest::Stop);
         let row = match &self.state {
-            State::Transfer(transfer) if transfer.purpose() == Service::Calibre => CALIBRE_ROW,
+            State::Transfer(transfer) => match transfer.purpose() {
+                Service::Web => TRANSFER_ROW,
+                Service::Calibre => CALIBRE_ROW,
+                Service::LocalSend => LOCALSEND_ROW,
+            },
             _ => TRANSFER_ROW,
         };
         self.state = State::Apps(ListState::at(row));
@@ -1167,11 +1180,13 @@ impl Shell {
     }
 
     /// News from the radio, for the file transfer screen; ignored elsewhere. Books Calibre
-    /// sent show in the library, and those it deleted leave the recent list, wherever the
-    /// news finds the shell.
+    /// and LocalSend sent show in the library, and those Calibre deleted leave the recent
+    /// list, wherever the news finds the shell.
     pub fn net_event(&mut self, renderer: &mut Renderer, event: NetEvent) -> Action {
         match &event {
-            NetEvent::Calibre(CalibreStatus::Received) => self.library_stale = true,
+            NetEvent::Calibre(CalibreStatus::Received) | NetEvent::LocalSend(LocalSendStatus::Received { .. }) => {
+                self.library_stale = true
+            }
             NetEvent::Calibre(CalibreStatus::Deleted { path }) => {
                 self.forget(std::slice::from_ref(path));
                 self.library_stale = true;
@@ -1188,9 +1203,10 @@ impl Shell {
 
     /// The service the platform should run, if any: the HTTP server while the web server
     /// screen is up and so is the link; a Calibre session while the Calibre screen has a link
-    /// and its session is not over. The platform reports the session with
-    /// [`NetEvent::Calibre`] and stops it when this is no longer [`Service::Calibre`]; a
-    /// session that ended is not started again until this has been something else.
+    /// and its session is not over; a LocalSend receiver while its screen has a link and the
+    /// receiver did not fail. The platform reports the session with [`NetEvent::Calibre`] or
+    /// [`NetEvent::LocalSend`] and stops it when this is no longer its service; a session that
+    /// ended is not started again until this has been something else.
     pub fn service(&self) -> Option<Service> {
         match &self.state {
             State::Transfer(transfer) => transfer.service(),
@@ -4216,6 +4232,103 @@ mod tests {
         assert_eq!(shell.browser.root(), root.join("books"));
         assert_eq!(calibre_event(&mut shell, &mut renderer, crate::CalibreStatus::NotFound), Action::None);
         assert_eq!(shell.service(), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Opens "LocalSend" from home through the list of applications.
+    fn open_localsend(shell: &mut Shell, renderer: &mut Renderer) {
+        shell.start(renderer, clock());
+        shell.home_choice(renderer, paperust_ui::HomeHit::Apps);
+        while !matches!(&shell.state, State::Apps(list) if list.selected == LOCALSEND_ROW) {
+            press(shell, renderer, DOWN);
+        }
+        assert_eq!(LOCALSEND_ROW, APPS_ROWS - 1, "the last row");
+        assert_eq!(press(shell, renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert!(transfer(shell).offers_hotspot(), "senders may join the hotspot");
+        assert_eq!(shell.take_net_request(), None);
+    }
+
+    fn localsend(shell: &mut Shell, renderer: &mut Renderer, status: crate::LocalSendStatus) -> Action {
+        shell.net_event(renderer, NetEvent::LocalSend(status))
+    }
+
+    #[test]
+    fn localsend_receives_files_on_a_saved_network() {
+        use crate::LocalSendStatus::*;
+        let root = card("localsend");
+        saved_networks(&root, &[("Home", "secret")]);
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        open_localsend(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), connect("Home", "secret"));
+        assert_eq!(localsend(&mut shell, &mut renderer, Ready), Action::None, "not yet");
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
+        assert_eq!(shell.service(), Some(Service::LocalSend));
+        assert_eq!(localsend(&mut shell, &mut renderer, Ready), Action::None);
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+
+        let receiving = |received| Receiving { name: "a.epub".into(), received, total: 10_000 };
+        assert_eq!(localsend(&mut shell, &mut renderer, receiving(0)), Action::Refresh(RefreshMode::Half));
+        assert_eq!(localsend(&mut shell, &mut renderer, receiving(5_000)), Action::Refresh(RefreshMode::Fast));
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+        let received = Received { path: "/received/a.epub".into(), name: "a.epub".into() };
+        assert_eq!(localsend(&mut shell, &mut renderer, received), Action::Refresh(RefreshMode::Half));
+        assert!(shell.library_stale, "the library lists it when shown");
+        assert_eq!(localsend(&mut shell, &mut renderer, Dropped), Action::Refresh(RefreshMode::Half));
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+        assert_eq!(shell.service(), Some(Service::LocalSend), "a broken file does not stop the receiver");
+
+        // The link drops and returns: the receiver stops and starts again. What it stored
+        // before it stopped still counts.
+        shell.net_event(&mut renderer, NetEvent::Lost);
+        assert_eq!(shell.service(), None);
+        assert_eq!(localsend(&mut shell, &mut renderer, receiving(1)), Action::None, "late news is ignored");
+        let late = Received { path: "/received/b.epub".into(), name: "b.epub".into() };
+        assert_eq!(localsend(&mut shell, &mut renderer, late), Action::Refresh(RefreshMode::Half));
+        assert_eq!(transfer(&mut shell).localsend_files(), Some(2));
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
+        assert_eq!(shell.service(), Some(Service::LocalSend));
+
+        // A failed start is shown; Power tries again; Power while it runs leaves.
+        assert_eq!(localsend(&mut shell, &mut renderer, Failed), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), None);
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+        assert_eq!(localsend(&mut shell, &mut renderer, receiving(1)), Action::None, "late news is ignored");
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.service(), Some(Service::LocalSend));
+        assert_eq!(shell.take_net_request(), None);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert!(matches!(&shell.state, State::Apps(list) if list.selected == LOCALSEND_ROW));
+        assert_eq!(shell.service(), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn localsend_serves_on_the_hotspot() {
+        let root = card("localsend-hotspot");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        open_localsend(&mut shell, &mut renderer);
+        // Without saved networks: Back, "Join Network", "Create Hotspot".
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
+        let started = NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "192.168.4.1".into() };
+        assert_eq!(shell.net_event(&mut renderer, started.clone()), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), Some(Service::LocalSend), "LocalSend, not the web server");
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+        shell.net_event(&mut renderer, NetEvent::Lost);
+        assert_eq!(shell.service(), None);
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.9".into() });
+        assert_eq!(shell.service(), None, "the hotspot comes back as the hotspot");
+        shell.net_event(&mut renderer, started);
+        assert_eq!(shell.service(), Some(Service::LocalSend));
+        assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert!(matches!(&shell.state, State::Apps(list) if list.selected == LOCALSEND_ROW));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

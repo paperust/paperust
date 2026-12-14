@@ -157,6 +157,9 @@ fn report_reader_state() {
 
 /// News from the radio handled in one pass of the main loop, at most.
 const MAX_NET_EVENTS: usize = 8;
+/// Before the card is unmounted for sleep, a receiver thread that a stop could not wait for
+/// (held by a write to the card) gets this long to end.
+const WORKERS_WAIT: Duration = Duration::from_secs(5);
 
 /// The refresh for two screens drawn one after the other and shown once: the last, with the
 /// stronger of two refreshes (a fast refresh after a half one would leave ghosts).
@@ -349,6 +352,11 @@ fn main() -> Result<(), sys::EspError> {
     // After `Shell::new`, which moves the data folder of earlier versions.
     if sd.is_some() {
         report_reader_state();
+        // What interrupted receives left goes before anything receives again.
+        let swept = paperust_net::card::sweep(std::path::Path::new(SD_ROOT));
+        if swept > 0 {
+            log::info!("sd: removed {swept} files of interrupted receives");
+        }
     }
 
     // The same application runs in the simulator; here its actions drive the panel and power.
@@ -379,7 +387,14 @@ fn main() -> Result<(), sys::EspError> {
         if action == Action::Sleep {
             let slept = panel.deep_sleep(&mut bus);
             log::info!("panel deep sleep: {slept}, bus fault={}", bus.faulted());
-            // Unmount the card before its rail goes off.
+            // Unmount the card before its rail goes off, once no receiver writes to it.
+            let waited = Instant::now();
+            while paperust_net::workers_running() > 0 && waited.elapsed() < WORKERS_WAIT {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if paperust_net::workers_running() > 0 {
+                log::warn!("net: a receiver still runs at sleep");
+            }
             drop(sd.take());
             // Wait for the release so the held button does not wake the device at once.
             while POWER_HELD.load(Ordering::Relaxed) {
@@ -409,7 +424,7 @@ fn main() -> Result<(), sys::EspError> {
         }
     };
     // Carries out what the shell asks of the radio and gives it the answers: every request,
-    // and at most `MAX_NET_EVENTS` pieces of news a pass, so a flood of Calibre progress
+    // and at most `MAX_NET_EVENTS` pieces of news a pass, so a flood of Calibre or LocalSend progress
     // cannot hold the loop. The screens drawn on the way are shown once, with the strongest
     // refresh any of them asked for.
     let drive_radio = |radio: &mut Option<net::Radio>, app: &mut Shell, renderer: &mut Renderer<'static>| {
@@ -433,10 +448,15 @@ fn main() -> Result<(), sys::EspError> {
                 None => match radio.poll() {
                     Some(event) => Some(event),
                     None => {
-                        let calibre = app.service() == Some(paperust_app::Service::Calibre);
+                        let service = app.service();
+                        let calibre = service == Some(paperust_app::Service::Calibre);
+                        let localsend = service == Some(paperust_app::Service::LocalSend);
                         match radio.calibre(calibre.then(|| app.books_folder())) {
                             Some(event) => Some(event),
-                            None => break,
+                            None => match radio.localsend(localsend) {
+                                Some(event) => Some(event),
+                                None => break,
+                            },
                         }
                     }
                 },

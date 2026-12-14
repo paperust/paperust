@@ -760,7 +760,7 @@ GPIO 8 и 9, ШИМ; `src/hal/FrontLight.cpp`. Удержания пинов в�
 
 ### N6. LocalSend и принтер IPP — O
 
-Ядра `lib/Localsend`, `lib/Ipp` — чистые; перенос с тестами C++ (`test/unit/localsend`, `ipp`). Ядра перенесены (2026-12-13): `paperust_net::localsend`, `paperust_net::ipp`; осталось подключение к сети после N3.
+Ядра `lib/Localsend`, `lib/Ipp` — чистые; перенос с тестами C++ (`test/unit/localsend`, `ipp`). Ядра перенесены (2026-12-13): `paperust_net::localsend`, `paperust_net::ipp`. LocalSend подключён к сети (2026-12-14): строка `LocalSend` в «Приложениях» после `Calibre Sync`, те же экраны Wi-Fi с точкой доступа, экран LocalSend, `Service::LocalSend` и `NetEvent::LocalSend`; сокеты — `paperust_net::localsend::net` (многоадресные объявления и HTTP на 53317 в своём потоке, общий для прошивки и симулятора), файлы — в `/received` через временный файл; тест с поддельным отправителем на localhost. Осталось: проверка с настоящим LocalSend и на железе; подключение IPP.
 
 ---
 

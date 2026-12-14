@@ -3,12 +3,15 @@
 //! by a scan with the password typed on the on-screen keyboard and the question whether to
 //! keep it, the connection under way, and the web server screen with its address. Entered for
 //! Calibre (`SyncMode::CalibreWireless`), the same screens join a network (no hotspot: Calibre
-//! is on the network joined) and lead to the Calibre screen (`CalibreSyncState`).
+//! is on the network joined) and lead to the Calibre screen (`CalibreSyncState`). Entered for
+//! LocalSend (`SyncMode::LocalsendSetup`), they join a network or start the hotspot, as for the
+//! web server, and lead to the LocalSend screen (`LocalsendApp`).
 //!
 //! The screen does not touch the radio: it asks the platform for a [`NetRequest`] and hears
 //! back a [`NetEvent`]. The platform times a connection out (15 s in C++) with
 //! [`NetEvent::Failed`] and runs the service of [`crate::Shell::service`] while it is given:
-//! the web server, or a Calibre session that reports with [`NetEvent::Calibre`].
+//! the web server, a Calibre session that reports with [`NetEvent::Calibre`], or a LocalSend
+//! receiver that reports with [`NetEvent::LocalSend`].
 
 use std::collections::HashSet;
 
@@ -25,6 +28,12 @@ use crate::wifi::{MAX_SSID_BYTES, WifiStore};
 
 /// Name of the hotspot the reader creates (`AP_SSID` in C++).
 pub const HOTSPOT_SSID: &str = "Paperust";
+
+/// The name LocalSend senders show for the reader (`DEVICE_ALIAS`).
+pub const LOCALSEND_ALIAS: &str = "Paperust";
+
+/// Where LocalSend files go, from the card's root (`RECEIVE_DIR`).
+pub const LOCALSEND_FOLDER: &str = "/received";
 
 /// Networks listed after a scan (`WifiListView::MAX_NETWORKS`).
 pub const MAX_SCANNED: usize = 16;
@@ -91,6 +100,8 @@ pub enum Service {
     Web,
     /// A Calibre session: discovery, then books from Calibre into the books folder.
     Calibre,
+    /// A LocalSend receiver: announces, then files from senders into [`LOCALSEND_FOLDER`].
+    LocalSend,
 }
 
 /// Why a Calibre session failed, as the screen tells it.
@@ -121,6 +132,21 @@ pub enum CalibreStatus {
     Failed(CalibreFailure),
 }
 
+/// News of the LocalSend receiver, from the platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalSendStatus {
+    /// Listening and announced.
+    Ready,
+    /// Bytes of the file `name` received so far.
+    Receiving { name: String, received: u64, total: u64 },
+    /// The file `name` was stored at `path`, a path from the card's root.
+    Received { path: String, name: String },
+    /// The file being received did not arrive whole; the receiver goes on.
+    Dropped,
+    /// The receiver could not start; it is over.
+    Failed,
+}
+
 /// What the radio did, from the platform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetEvent {
@@ -143,6 +169,9 @@ pub enum NetEvent {
     /// News of the session the platform runs while [`crate::Shell::service`] is
     /// [`Service::Calibre`].
     Calibre(CalibreStatus),
+    /// News of the receiver the platform runs while [`crate::Shell::service`] is
+    /// [`Service::LocalSend`].
+    LocalSend(LocalSendStatus),
 }
 
 /// What the screen wants after an event.
@@ -292,6 +321,42 @@ struct CalibreScreen {
     books: u32,
 }
 
+/// The LocalSend screen.
+#[derive(Debug)]
+struct LocalSendScreen {
+    /// The network joined, or the hotspot's name, and the address on it.
+    network: String,
+    ip: String,
+    hotspot: bool,
+    /// False after the link was lost.
+    link: bool,
+    /// The receiver could not start ("LocalSend start failed").
+    failed: bool,
+    /// The file under way: its name, bytes received and size.
+    receiving: Option<(String, u64, u64)>,
+    /// Files received on this screen (`filesReceived_`) and the last one's name.
+    files: u32,
+    last: String,
+    /// The last file did not arrive whole.
+    dropped: bool,
+}
+
+impl LocalSendScreen {
+    fn new(network: String, ip: String, hotspot: bool) -> Self {
+        Self {
+            network,
+            ip,
+            hotspot,
+            link: true,
+            failed: false,
+            receiving: None,
+            files: 0,
+            last: String::new(),
+            dropped: false,
+        }
+    }
+}
+
 #[derive(Debug)]
 enum Phase {
     Modes(ListState),
@@ -323,6 +388,7 @@ enum Phase {
     HotspotFailed,
     Serving(Serving),
     Calibre(CalibreScreen),
+    LocalSend(LocalSendScreen),
 }
 
 /// The screen and the saved networks it tries.
@@ -364,11 +430,12 @@ impl Transfer {
 
     /// The service the platform should run: the web server while its screen is up and so is
     /// the link; a Calibre session while the Calibre screen has a link and the session is not
-    /// over.
+    /// over; a LocalSend receiver while its screen has a link and the receiver did not fail.
     pub fn service(&self) -> Option<Service> {
         match &self.phase {
             Phase::Serving(Serving { running: true, .. }) => Some(Service::Web),
             Phase::Calibre(screen) if screen.link && screen.status.active() => Some(Service::Calibre),
+            Phase::LocalSend(screen) if screen.link && !screen.failed => Some(Service::LocalSend),
             _ => None,
         }
     }
@@ -379,15 +446,16 @@ impl Transfer {
             modes.push(Mode::Saved);
         }
         modes.push(Mode::Join);
-        // Calibre is found on the network joined; a hotspot has no Calibre on it.
-        if self.service == Service::Web {
+        // Calibre is found on the network joined; a hotspot has no Calibre on it. LocalSend
+        // senders join the hotspot as the web browser does.
+        if self.service != Service::Calibre {
             modes.push(Mode::Hotspot);
         }
         modes
     }
 
-    /// Joined `ssid` at `ip`: the server screen, or the Calibre screen for Calibre. A typed
-    /// password of a new network is saved without asking for Calibre, as C++ does.
+    /// Joined `ssid` at `ip`: the server screen, or the screen of Calibre or LocalSend. A typed
+    /// password of a new network is saved without asking for those two, as C++ does.
     fn joined(&mut self, ssid: Vec<u8>, ip: String, typed: Option<Secret>) -> Outcome {
         let network = String::from_utf8_lossy(&ssid).into_owned();
         match (self.service, typed) {
@@ -398,11 +466,12 @@ impl Transfer {
                 self.store.promote(&ssid);
                 self.phase = Phase::Serving(Serving { network, ip, hotspot: false, running: true });
             }
+            (Service::LocalSend, typed) => {
+                self.keep(&ssid, typed);
+                self.phase = Phase::LocalSend(LocalSendScreen::new(network, ip, false));
+            }
             (Service::Calibre, typed) => {
-                let new = typed.filter(|_| self.store.find(&ssid).is_none());
-                if new.is_none_or(|password| self.store.add(&ssid, &password.0)) {
-                    self.store.promote(&ssid);
-                }
+                self.keep(&ssid, typed);
                 self.phase = Phase::Calibre(CalibreScreen {
                     network,
                     ip,
@@ -413,6 +482,26 @@ impl Transfer {
                 });
             }
         }
+        Outcome::Redraw(RefreshMode::Half)
+    }
+
+    /// Keeps the password typed for the new network `ssid`, without asking, and tries the
+    /// network first next time.
+    fn keep(&mut self, ssid: &[u8], typed: Option<Secret>) {
+        let new = typed.filter(|_| self.store.find(ssid).is_none());
+        if new.is_none_or(|password| self.store.add(ssid, &password.0)) {
+            self.store.promote(ssid);
+        }
+    }
+
+    /// Power on the LocalSend screen: a receiver that failed starts again, one that runs stops
+    /// as Back does.
+    fn localsend_power(&mut self) -> Outcome {
+        let Phase::LocalSend(screen) = &mut self.phase else { return Outcome::Nothing };
+        if !screen.link || !screen.failed {
+            return self.back();
+        }
+        screen.failed = false;
         Outcome::Redraw(RefreshMode::Half)
     }
 
@@ -583,6 +672,7 @@ impl Transfer {
                 _ => Outcome::Nothing,
             },
             Phase::Calibre(_) if short_power => self.calibre_power(),
+            Phase::LocalSend(_) if short_power => self.localsend_power(),
             // Without a Back key on some boards, Power does what Back does here.
             _ if short_power => self.back(),
             _ => Outcome::Nothing,
@@ -593,7 +683,7 @@ impl Transfer {
     /// `handlePasswordEntry`, `handleConnecting`, `handleSavePrompt`, `handleServerRunning`).
     pub fn back(&mut self) -> Outcome {
         match &mut self.phase {
-            Phase::Modes(_) | Phase::Serving(_) | Phase::Calibre(_) => Outcome::Leave,
+            Phase::Modes(_) | Phase::Serving(_) | Phase::Calibre(_) | Phase::LocalSend(_) => Outcome::Leave,
             Phase::Networks(_) => self.back_to_modes(Mode::Join),
             Phase::Password { ssid, .. } | Phase::JoinFailed { ssid } => {
                 let ssid = std::mem::take(ssid);
@@ -647,6 +737,7 @@ impl Transfer {
             }
             // A tap anywhere does what Power does.
             Phase::Calibre(_) => self.calibre_power(),
+            Phase::LocalSend(_) => self.localsend_power(),
             _ => Outcome::Nothing,
         }
     }
@@ -710,7 +801,10 @@ impl Transfer {
                 Outcome::Nothing
             }
             (Phase::StartingHotspot, NetEvent::HotspotStarted { ssid, ip }) => {
-                self.phase = Phase::Serving(Serving { network: ssid, ip, hotspot: true, running: true });
+                self.phase = match self.service {
+                    Service::LocalSend => Phase::LocalSend(LocalSendScreen::new(ssid, ip, true)),
+                    _ => Phase::Serving(Serving { network: ssid, ip, hotspot: true, running: true }),
+                };
                 Outcome::Redraw(RefreshMode::Half)
             }
             (Phase::StartingHotspot, NetEvent::HotspotFailed | NetEvent::Failed | NetEvent::Lost) => {
@@ -748,6 +842,23 @@ impl Transfer {
             (Phase::Calibre(screen), NetEvent::Calibre(status)) if screen.link && screen.status.active() => {
                 calibre_status(screen, status)
             }
+            (Phase::LocalSend(screen), NetEvent::Lost) if screen.link => {
+                screen.link = false;
+                screen.receiving = None;
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            // The link is back: the receiver starts again.
+            (Phase::LocalSend(screen), NetEvent::Connected { ip }) if !screen.link && !screen.hotspot => {
+                screen.ip = ip;
+                screen.link = true;
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            (Phase::LocalSend(screen), NetEvent::HotspotStarted { ip, .. }) if !screen.link && screen.hotspot => {
+                screen.ip = ip;
+                screen.link = true;
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            (Phase::LocalSend(screen), NetEvent::LocalSend(status)) => localsend_status(screen, status),
             _ => Outcome::Nothing,
         }
     }
@@ -782,6 +893,15 @@ impl Transfer {
     #[cfg(test)]
     pub(crate) fn offers_hotspot(&self) -> bool {
         self.modes().contains(&Mode::Hotspot)
+    }
+
+    /// The files the LocalSend screen counted, for tests.
+    #[cfg(test)]
+    pub(crate) fn localsend_files(&self) -> Option<u32> {
+        match &self.phase {
+            Phase::LocalSend(screen) => Some(screen.files),
+            _ => None,
+        }
     }
 
     /// Whether "Save Password?" is up, for tests.
@@ -850,6 +970,7 @@ impl Transfer {
             Phase::HotspotFailed => draw_message(renderer, t(Text::HotspotFailed), t(Text::HintReturn)),
             Phase::Serving(serving) => draw_server(renderer, language, serving),
             Phase::Calibre(screen) => draw_calibre(renderer, language, screen),
+            Phase::LocalSend(screen) => draw_localsend(renderer, language, screen),
         }
     }
 }
@@ -885,6 +1006,91 @@ fn calibre_status(screen: &mut CalibreScreen, status: CalibreStatus) -> Outcome 
         CalibreStatus::Failed(failure) => screen.status = Sync::Failed(failure),
     }
     Outcome::Redraw(RefreshMode::Half)
+}
+
+/// News of the receiver on the LocalSend screen (`serveClient` and `handleUpload`). A file
+/// stored is counted even when it is told after the receiver stopped (the link went, or a
+/// restart); other news of a stopped receiver is late and ignored.
+fn localsend_status(screen: &mut LocalSendScreen, status: LocalSendStatus) -> Outcome {
+    let running = screen.link && !screen.failed;
+    if !running && !matches!(status, LocalSendStatus::Received { .. }) {
+        return Outcome::Nothing;
+    }
+    match status {
+        LocalSendStatus::Ready => return Outcome::Nothing,
+        LocalSendStatus::Receiving { name, received, total } => {
+            // The bar of the same file moves with a fast refresh.
+            let same = matches!(&screen.receiving, Some((shown, ..)) if *shown == name);
+            screen.receiving = Some((name, received, total));
+            if same {
+                return Outcome::Redraw(RefreshMode::Fast);
+            }
+        }
+        LocalSendStatus::Received { name, .. } => {
+            screen.receiving = None;
+            screen.files = screen.files.saturating_add(1);
+            screen.last = name;
+            screen.dropped = false;
+        }
+        LocalSendStatus::Dropped => {
+            screen.receiving = None;
+            screen.dropped = true;
+        }
+        LocalSendStatus::Failed => {
+            screen.receiving = None;
+            screen.failed = true;
+        }
+    }
+    Outcome::Redraw(RefreshMode::Half)
+}
+
+/// The LocalSend screen (`render` of `LocalsendApp`): the title, then the file under way with
+/// its bar, or the files received and the last one, and how to find the reader: the network,
+/// the address, its name, and that LocalSend must not encrypt.
+fn draw_localsend(renderer: &mut Renderer, language: Language, screen: &LocalSendScreen) {
+    let t = |text: Text| text.get(language);
+    let theme = Theme::light();
+    renderer.set_orientation(Orientation::Portrait);
+    renderer.clear_screen(Color::White);
+    let (width, height) = (renderer.screen_width(), renderer.screen_height());
+    renderer.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::LocalSend), true, Style::Bold);
+    let line_y = MARGIN + renderer.line_height(builtin::UI) + 4;
+    renderer.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
+
+    let line = renderer.line_height(builtin::UI);
+    let mut y = height / 2 - 120;
+    let mut text = |renderer: &mut Renderer, words: &str| {
+        let lines = paperust_ui::draw_centered_text(renderer, &theme, y, words);
+        y += (lines.max(1) * line).max(30) + 10;
+    };
+    if !screen.link {
+        text(renderer, t(Text::LinkLost));
+    } else if screen.failed {
+        text(renderer, t(Text::LocalSendFailed));
+    } else if let Some((name, received, total)) = &screen.receiving {
+        text(renderer, if name.is_empty() { t(Text::Receiving) } else { name });
+        // The bar counts in thousandths, which any size of file fits.
+        let done = (*received).min(*total).saturating_mul(1000).checked_div(*total).unwrap_or(0) as i32;
+        paperust_ui::draw_progress(renderer, &theme, y, done, 1000);
+        let size = format!("{} / {} {}", received / 1024, total / 1024, t(Text::Kilobytes));
+        paperust_ui::draw_centered_text(renderer, &theme, y + 50, &size);
+    } else {
+        if screen.files == 0 {
+            text(renderer, t(Text::WaitingForFiles));
+        } else {
+            text(renderer, &format!("{} {} ({LOCALSEND_FOLDER})", t(Text::FilesReceived), screen.files));
+            text(renderer, &screen.last);
+        }
+        if screen.dropped {
+            text(renderer, t(Text::FileNotReceived));
+        }
+        text(renderer, &format!("{} {}", screen.network, screen.ip));
+        text(renderer, &format!("{} {LOCALSEND_ALIAS}", t(Text::DeviceName)));
+        text(renderer, t(Text::EncryptionOff));
+    }
+    let hint = if screen.link && screen.failed { Text::HintRestartCalibre } else { Text::HintStopCalibre };
+    let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
+    renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
 }
 
 /// The Calibre screen (`render` of `CalibreView`): the title, then the state of the session

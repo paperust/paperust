@@ -250,6 +250,8 @@ fn main() -> ExitCode {
         }
     };
 
+    // What interrupted receives left on the card goes before anything receives again.
+    paperust_net::card::sweep(&args.sd);
     let result = if args.window {
         #[cfg(feature = "window")]
         {

@@ -114,7 +114,8 @@ impl Device {
     /// The simulated radio answers every request at once, on 127.0.0.1, and hears three fixed
     /// networks; it has nothing to stop. No Calibre is on its network: a Calibre session is
     /// over at once with "not found" (the session itself is tested against a fake Calibre in
-    /// `paperust-net`).
+    /// `paperust-net`). Nor is a LocalSend sender: the LocalSend screen waits for files that
+    /// never come (the receiver is tested against a fake sender in `paperust-net`).
     /// `changed`: whether the event already showed a frame.
     fn answer_radio(&mut self, mut changed: bool) -> bool {
         loop {
@@ -361,6 +362,29 @@ mod tests {
         assert_eq!(device.take_passed().len(), 2, "\"Connecting...\" and \"Waiting for Calibre...\" on the way");
         assert_eq!(device.app.service(), None, "not found: the session is over");
         // Power tries again, and again finds none.
+        for event in press(Button::Power) {
+            device.handle(event);
+        }
+        assert_eq!(device.app.service(), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn localsend_waits_on_the_simulated_hotspot() {
+        let root = std::env::temp_dir().join(format!("paperust-sim-localsend-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut device = Device::new(Board::X4Pro, &root);
+        // The applications; down past "Calibre Sync" to "LocalSend", open, "Create Hotspot".
+        device.handle(InputEvent::LongPress(Button::Down));
+        for _ in 0..3 {
+            for event in press(Button::Down) {
+                device.handle(event);
+            }
+        }
+        for event in press(Button::Power).into_iter().chain(press(Button::Down)).chain(press(Button::Power)) {
+            device.handle(event);
+        }
+        assert_eq!(device.app.service(), Some(Service::LocalSend), "waiting for files on the hotspot");
         for event in press(Button::Power) {
             device.handle(event);
         }

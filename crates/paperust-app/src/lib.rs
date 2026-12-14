@@ -23,7 +23,8 @@ use paperust_platform::RefreshMode;
 
 pub use shell::Shell;
 pub use transfer::{
-    CalibreFailure, CalibreStatus, HOTSPOT_SSID, MAX_SCANNED, NetEvent, NetRequest, ScannedNetwork, Service,
+    CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,
+    NetEvent, NetRequest, ScannedNetwork, Service,
 };
 
 #[cfg(test)]

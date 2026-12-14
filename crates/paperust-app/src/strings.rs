@@ -138,6 +138,14 @@ texts! {
     LinkLost => "Wi-Fi connection lost", "Связь Wi-Fi потеряна";
     HintStopCalibre => "Back or Power: stop", "Назад или Power: остановить";
     HintRestartCalibre => "Power: restart, Back: leave", "Power: заново, Назад: выйти";
+    // LocalSend.
+    LocalSend => "LocalSend", "LocalSend";
+    WaitingForFiles => "Waiting for files...", "Ожидание файлов...";
+    FilesReceived => "Files received:", "Получено файлов:";
+    FileNotReceived => "The last file did not arrive whole", "Последний файл получен не полностью";
+    DeviceName => "Device:", "Устройство:";
+    EncryptionOff => "Turn encryption off in LocalSend settings.", "Выключите шифрование в настройках LocalSend.";
+    LocalSendFailed => "LocalSend start failed", "Не удалось запустить LocalSend";
     Yes => "Yes", "Да";
     No => "No", "Нет";
     ApplyAndReturn => "Apply and return to the book", "Применить и вернуться к книге";
@@ -234,9 +242,9 @@ mod tests {
 
     #[test]
     fn russian_texts_are_russian() {
-        // Except the names of the buttons and of the languages, every Russian text has
-        // Cyrillic letters.
-        for text in Text::ALL.iter().filter(|text| **text != Text::English) {
+        // Except the names of the buttons, of the languages and of LocalSend, the name of an
+        // application, every Russian text has Cyrillic letters.
+        for text in Text::ALL.iter().filter(|text| !matches!(text, Text::English | Text::LocalSend)) {
             let russian = text.get(Language::Russian);
             assert!(
                 russian.chars().any(|c| ('а'..='я').contains(&c.to_lowercase().next().unwrap_or(c)) || c == 'ё'),
@@ -425,6 +433,8 @@ mod tests {
             "the reader font is missing",
             "pagination made no progress",
             "[Page ",
+            // Where LocalSend files go.
+            "/received",
             // The address of the web server, and `Debug` of the requests to the radio.
             "http://{}/",
             // The Wi-Fi network in the QR code of the hotspot.

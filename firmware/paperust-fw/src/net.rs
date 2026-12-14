@@ -2,8 +2,9 @@
 //! [`NetRequest`]s (joining a network, scanning, the hotspot) with the ESP-IDF Wi-Fi driver
 //! and reports [`NetEvent`]s back; while the shell is serving, answers HTTP on port 80 with the
 //! web server of `paperust-net`; while it wants Calibre, runs the Calibre session of
-//! `paperust-net` on the network joined. Port of the radio side of `NetworkState`,
-//! `CalibreSyncState` and `WifiRadio` of the C++ firmware.
+//! `paperust-net` on the network joined; while it wants LocalSend, runs the LocalSend receiver
+//! of `paperust-net` on the network joined or the hotspot. Port of the radio side of
+//! `NetworkState`, `CalibreSyncState`, `LocalsendApp` and `WifiRadio` of the C++ firmware.
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::time::{Duration, Instant};
@@ -13,10 +14,15 @@ use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::sys;
 use esp_idf_svc::wifi::config::ScanConfig;
 use esp_idf_svc::wifi::{AccessPointConfiguration, AuthMethod, ClientConfiguration, Configuration, EspWifi};
-use paperust_app::{CalibreFailure, CalibreStatus, HOTSPOT_SSID, MAX_SCANNED, NetEvent, NetRequest, ScannedNetwork};
+use paperust_app::{
+    CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,
+    NetEvent, NetRequest, ScannedNetwork,
+};
 use paperust_net::calibre;
 use paperust_net::calibre::net::{End, Options, Update};
+use paperust_net::card::FreeSpace;
 use paperust_net::http::Connection;
+use paperust_net::localsend;
 use paperust_net::server::{Host, Server, Status};
 
 /// `updateConnection` gives up on a network after 15 s.
@@ -94,7 +100,9 @@ enum Link {
         ip: Ipv4Addr,
         lost_at: Option<Instant>,
     },
-    Hotspot,
+    Hotspot {
+        ip: Ipv4Addr,
+    },
 }
 
 struct Device {
@@ -129,6 +137,7 @@ pub struct Radio {
     /// When a station's port could not be opened, to try again later.
     listen_failed: Option<Instant>,
     calibre: calibre::net::Driver,
+    localsend: localsend::net::Driver,
     card: &'static str,
     boot: Instant,
 }
@@ -145,6 +154,7 @@ impl Radio {
             server: None,
             listen_failed: None,
             calibre: calibre::net::Driver::default(),
+            localsend: localsend::net::Driver::default(),
             card,
             boot,
         })
@@ -267,11 +277,7 @@ impl Radio {
             .and_then(|()| self.wifi.ap_netif().get_ip_info());
         match ip {
             Ok(info) => {
-                self.link = Link::Hotspot;
-                if !self.listen(info.ip, true) {
-                    self.stop();
-                    return NetEvent::HotspotFailed;
-                }
+                self.link = Link::Hotspot { ip: info.ip };
                 NetEvent::HotspotStarted { ssid: HOTSPOT_SSID.to_string(), ip: info.ip.to_string() }
             }
             Err(error) => {
@@ -285,8 +291,9 @@ impl Radio {
     fn stop(&mut self) {
         self.server = None;
         self.listen_failed = None;
-        // What the session already did to the card is still told by `calibre`.
+        // What the sessions already did to the card is still told by `calibre` and `localsend`.
         self.calibre.stop();
+        self.localsend.stop();
         if !matches!(self.link, Link::Off) {
             let _ = self.wifi.stop();
         }
@@ -347,7 +354,7 @@ impl Radio {
                 }
                 None
             }
-            Link::Off | Link::Hotspot | Link::Scanned { .. } => None,
+            Link::Off | Link::Hotspot { .. } | Link::Scanned { .. } => None,
         }
     }
 
@@ -374,21 +381,24 @@ impl Radio {
     }
 
     /// Answers one waiting client, if any, while `serving`; the card paths it deleted.
-    /// A station opens port 80 only while serving, so Calibre never has it open; a port that
-    /// would not open is tried again every [`RECONNECT_EVERY`] (the screen shows the address
-    /// meanwhile). The hotspot, which is only for the web server, opens it when it starts.
+    /// Port 80 is open only while serving, so Calibre and LocalSend never have it open; a port
+    /// that would not open is tried again every [`RECONNECT_EVERY`] (the screen shows the
+    /// address meanwhile).
     pub fn serve(&mut self, serving: bool) -> Vec<String> {
         if !serving {
-            if matches!(self.link, Link::Station { .. }) {
-                self.server = None;
-            }
+            self.server = None;
             return Vec::new();
         }
+        let up = match self.link {
+            Link::Station { ip, lost_at: None } => Some((ip, false)),
+            Link::Hotspot { ip } => Some((ip, true)),
+            _ => None,
+        };
         if self.server.is_none()
-            && let Link::Station { ip, lost_at: None } = self.link
+            && let Some((ip, access_point)) = up
             && self.listen_failed.is_none_or(|at| at.elapsed() >= RECONNECT_EVERY)
         {
-            self.listen_failed = (!self.listen(ip, false)).then(Instant::now);
+            self.listen_failed = (!self.listen(ip, access_point)).then(Instant::now);
         }
         let Some((listener, server)) = self.server.as_mut() else { return Vec::new() };
         let Ok((mut stream, peer)) = listener.accept() else { return Vec::new() };
@@ -443,4 +453,58 @@ impl Radio {
         };
         Some(NetEvent::Calibre(status))
     }
+
+    /// Runs the LocalSend receiver while `wanted` (the shell wants LocalSend) and the station
+    /// or the hotspot is up; the next news of it. Files go to [`LOCALSEND_FOLDER`].
+    pub fn localsend(&mut self, wanted: bool) -> Option<NetEvent> {
+        let ip = match self.link {
+            Link::Station { ip, lost_at: None } | Link::Hotspot { ip } => Some(ip),
+            _ => None,
+        };
+        let (card, wifi) = (self.card, &self.wifi);
+        let update = self.localsend.step(wanted && ip.is_some(), || {
+            // Senders know the device across sessions by its MAC address, as C++ does.
+            let mac = wifi.sta_netif().get_mac().ok();
+            let mut options = localsend::net::Options::new(card, ip.unwrap_or(Ipv4Addr::UNSPECIFIED));
+            options.alias = LOCALSEND_ALIAS.to_string();
+            options.folder = LOCALSEND_FOLDER.to_string();
+            if let Some(mac) = mac {
+                options.fingerprint = mac.iter().map(|byte| format!("{byte:02x}")).collect();
+            }
+            options.free_space = Some(FreeSpace::new(move || free_space(card)));
+            log::info!("localsend: on {}:{}", options.listen.ip(), localsend::net::PORT);
+            options
+        })?;
+        let status = match update {
+            localsend::net::Update::Ready => LocalSendStatus::Ready,
+            localsend::net::Update::Receiving { name, received, total } => {
+                LocalSendStatus::Receiving { name, received, total }
+            }
+            localsend::net::Update::Received { path, name } => {
+                log::info!("localsend: received {path}");
+                LocalSendStatus::Received { path, name }
+            }
+            localsend::net::Update::Dropped => {
+                log::warn!("localsend: a file did not arrive whole");
+                LocalSendStatus::Dropped
+            }
+            localsend::net::Update::Failed => {
+                log::error!("localsend: cannot start");
+                LocalSendStatus::Failed
+            }
+        };
+        Some(NetEvent::LocalSend(status))
+    }
+}
+
+/// Bytes free on the FAT volume mounted at `mount_point` (`esp_vfs_fat_info`, which counts
+/// the free clusters; the first count after mounting reads the whole FAT and may take a
+/// while). `None` if the volume cannot tell.
+fn free_space(mount_point: &str) -> Option<u64> {
+    let path = std::ffi::CString::new(mount_point).ok()?;
+    let (mut total, mut free) = (0u64, 0u64);
+    // SAFETY: `path` is a NUL-terminated string that outlives the call, and both out-pointers
+    // point to live `u64`s that the call only writes.
+    let error = unsafe { sys::esp_vfs_fat_info(path.as_ptr(), &mut total, &mut free) };
+    (error == sys::ESP_OK).then_some(free)
 }
