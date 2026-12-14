@@ -1,18 +1,27 @@
 //! UI elements of the reader: free functions `draw_*(renderer, theme, ...)` ported from
 //! `src/ui/Elements.cpp` of the C++ firmware, and its themes (`Theme.h`).
 //!
-//! Not ported yet: `keyboard` (with the on-screen keyboard, U4), `bookCard` (with covers) and
-//! the logos of the network screens. Texts the C++ elements take from `I18n` are parameters
-//! here; text is bytes, as in C++.
+//! Not ported yet: `bookCard` (with covers) and the logos of the network screens. Texts the
+//! C++ elements take from `I18n` are parameters here; text is bytes, as in C++.
 
+mod clock;
+mod game2048;
 mod home;
+mod keyboard;
+mod qr;
 
+pub use clock::{ClockView, draw_clock, format_date, local_time};
+pub use game2048::{Game2048Layout, draw_game2048, game2048_arrow_at, game2048_layout};
 pub use home::{
     CardDimensions, HomeHit, HomeView, MAX_AUTHOR_BYTES, MAX_TITLE_BYTES, copy_utf8_safe, draw_home, draw_home_battery,
+};
+pub use keyboard::{
+    CTRL_BACKSPACE, CTRL_CONFIRM, KeyboardHit, KeyboardState, KeyboardView, draw_keyboard, draw_keyboard_view,
 };
 use paperust_fonts::{Style, builtin};
 use paperust_gfx::Renderer;
 use paperust_platform::Color;
+pub use qr::{QR_MODULE_SIZE, QR_MODULES, QR_PADDING, QR_SIZE, QR_VERSION, draw_qr_code};
 
 /// Colours, layout and fonts of the interface (`Theme`). Colours are true for black, as in C++.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +42,9 @@ pub struct Theme {
     pub ui_font_id: i32,
     pub small_font_id: i32,
     pub reader_font_id: i32,
+    pub reader_font_id_xsmall: i32,
+    pub reader_font_id_medium: i32,
+    pub reader_font_id_large: i32,
 }
 
 impl Theme {
@@ -54,6 +66,9 @@ impl Theme {
             ui_font_id: builtin::UI,
             small_font_id: builtin::SMALL,
             reader_font_id: builtin::READER_SMALL,
+            reader_font_id_xsmall: builtin::READER_XSMALL,
+            reader_font_id_medium: builtin::READER_MEDIUM,
+            reader_font_id_large: builtin::READER_LARGE,
         }
     }
 
@@ -593,6 +608,18 @@ pub struct Rect {
     pub height: i32,
 }
 
+impl Rect {
+    /// `touch::Rect::contains`.
+    pub fn contains(&self, x: i32, y: i32) -> bool {
+        self.width > 0
+            && self.height > 0
+            && x >= self.x
+            && y >= self.y
+            && x < self.x + self.width
+            && y < self.y + self.height
+    }
+}
+
 /// The box of a confirmation dialog and its two buttons (`touch::DialogLayout`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DialogLayout {
@@ -678,6 +705,20 @@ pub fn button_bar_button_rect(index: i32, screen_width: i32, screen_height: i32,
     let total_gap = if screen_width > 4 * button_width { screen_width - 4 * button_width } else { 0 };
     let x = total_gap * (index + 1) / 5 + index * button_width;
     Rect { x: x as i16 as i32, y: (screen_height - 50) as i16 as i32, width: button_width, height: 46 }
+}
+
+/// `semanticButtonBarIndex`: the button of the button bar under a point, by meaning (with the
+/// front buttons in the order left, right, back, confirm the halves swap).
+pub fn semantic_button_bar_index(
+    x: i32,
+    y: i32,
+    screen_width: i32,
+    screen_height: i32,
+    front_lrbc: bool,
+) -> Option<i32> {
+    let visual = (0..4)
+        .find(|&index| button_bar_button_rect(index, screen_width, screen_height, BUTTON_HINT_WIDTH).contains(x, y))?;
+    Some(if front_lrbc { [2, 3, 0, 1][visual as usize] } else { visual })
 }
 
 /// `buttonBar`: four framed labels; an empty one is left out. With the front buttons in the

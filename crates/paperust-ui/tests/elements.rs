@@ -307,6 +307,33 @@ const SCENES: &[(&str, bool, Draw)] = &[
     ("home_no_author", false, |r, t| {
         draw_home(r, t, &home_view(b"The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card", b"", true, 100, true))
     }),
+    ("qr_url", false, |r, t| {
+        draw_qr_code(
+            r,
+            (480 - QR_SIZE) / 2 + QR_PADDING,
+            80 + QR_PADDING,
+            b"http://192.168.4.1/",
+            t.primary_text_black,
+        );
+    }),
+    ("qr_wifi", true, |r, t| {
+        draw_qr_code(r, (480 - QR_SIZE) / 2 + QR_PADDING, 80 + QR_PADDING, b"WIFI:S:Paperust;;", t.primary_text_black);
+    }),
+    ("qr_modes", false, |r, t| {
+        draw_qr_code(r, 10 + QR_PADDING, 10 + QR_PADDING, b"0123456789", t.primary_text_black);
+        draw_qr_code(r, 260 + QR_PADDING, 290 + QR_PADDING, b"HTTP://10.0.0.2/", t.primary_text_black);
+        draw_qr_code(r, 10 + QR_PADDING, 570 + QR_PADDING, "WIFI:S:Кафе;;".as_bytes(), t.primary_text_black);
+    }),
+    ("clock", false, |r, t| clock(r, t, (1_772_892_309, 0), (true, 0), (87, false))),
+    ("clock_12h", false, |r, t| clock(r, t, (1_772_892_309, -14), (false, 1), (12, true))),
+    ("clock_pm", false, |r, t| clock(r, t, (1_772_892_309, 3), (false, 2), (-1, true))),
+    ("clock_midnight", false, |r, t| clock(r, t, (1_772_841_600 - 3 * 3600, 3), (false, 3), (100, false))),
+    ("clock_dotted", false, |r, t| clock(r, t, (4_102_444_799, 14), (true, 3), (50, false))),
+    ("clock_dark", true, |r, t| clock(r, t, (1_772_892_309, 0), (true, 0), (40, false))),
+    ("clock_unsynced", false, |r, t| clock(r, t, (946_684_799, 0), (true, 0), (-1, false))),
+    ("game2048", false, |r, t| game2048(r, t, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 0, 17], 123456, false)),
+    ("game2048_touch", false, |r, t| game2048(r, t, [0, 1, 0, 1, 2, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 16], 4, true)),
+    ("game2048_dark", true, |r, t| game2048(r, t, [6, 5, 0, 0, 0, 7, 0, 0, 0, 0, 11, 0, 1, 0, 0, 0], 9000, false)),
 ];
 
 /// The home view of the C++ scenes, with its English texts.
@@ -323,6 +350,34 @@ fn home_view(title: &[u8], author: &[u8], has_book: bool, battery: i32, recents:
         hint: if recents { b"Press \"Books\" to explore" } else { b"Press \"Files\" to explore" },
         ..HomeView::default()
     }
+}
+
+/// The clock scenes of `ui.cpp`: 2026-03-07 14:05:09 UTC, a Saturday.
+fn clock(
+    r: &mut Renderer,
+    t: &Theme,
+    (utc_seconds, utc_offset): (i64, i8),
+    (use_24h, date_format): (bool, u8),
+    (battery, usb): (i32, bool),
+) {
+    let view = ClockView {
+        utc_seconds,
+        utc_offset,
+        use_24h,
+        date_format,
+        battery_percent: battery,
+        external_power: usb,
+        weekdays: [b"SUN", b"MON", b"TUE", b"WED", b"THU", b"FRI", b"SAT"],
+        not_set: b"Time not synced",
+        hint: b"Press Power to unlock",
+    };
+    draw_clock(r, t, &view);
+}
+
+fn game2048(r: &mut Renderer, t: &Theme, cells: [u8; 16], score: u32, touch: bool) {
+    let hint: &[u8] = if touch { b"Swipe or tap an arrow" } else { b"Use direction buttons" };
+    let arrows: [&[u8]; 2] = if touch { [b"", b""] } else { [b"<", b">"] };
+    draw_game2048(r, t, &cells, score, touch, b"Score", hint, [b"Back", b"Menu", arrows[0], arrows[1]]);
 }
 
 fn golden(name: &str) -> Vec<u8> {
