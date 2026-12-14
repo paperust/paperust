@@ -286,9 +286,14 @@ impl LastBook {
         Self { path: data_root.join("last-book.txt"), sd_root: sd_root.to_path_buf() }
     }
 
-    pub fn load(&self) -> Option<BookSource> {
+    /// The file of the stored book, whether or not it is still on the card.
+    pub fn stored(&self) -> Option<PathBuf> {
         // The path is stored relative to the card, so it holds on any mount point.
-        let path = on_card(&self.sd_root, &read_value(&self.path, "path")?)?;
+        on_card(&self.sd_root, &read_value(&self.path, "path")?)
+    }
+
+    pub fn load(&self) -> Option<BookSource> {
+        let path = self.stored()?;
         let entry = read_value(&self.path, "entry").filter(|entry| !entry.is_empty());
         path.is_file().then_some(BookSource { path, entry })
     }

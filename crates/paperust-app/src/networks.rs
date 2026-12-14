@@ -66,7 +66,8 @@ pub struct Networks {
     notice: Option<Text>,
 }
 
-fn keyboard(title: Text, language: Language, text: &[u8], password: bool) -> Box<KeyboardView> {
+/// The keyboard titled `title`, with `text` typed in; masked for a password.
+pub(crate) fn keyboard(title: Text, language: Language, text: &[u8], password: bool) -> Box<KeyboardView> {
     let mut view = KeyboardView::default();
     view.set_title(title.get(language));
     view.password = password;
@@ -74,6 +75,78 @@ fn keyboard(title: Text, language: Language, text: &[u8], password: bool) -> Box
         view.append_char(*byte);
     }
     Box::new(view)
+}
+
+/// What a button or a tap did on the keyboard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeyboardInput {
+    Nothing,
+    /// The cursor moved.
+    Moved,
+    /// The key under the cursor is pressed: the caller calls [`KeyboardView::confirm_key`].
+    Press,
+    /// The Back key of the touch screen.
+    Back,
+}
+
+/// A button on the keyboard: Up and Down step through the keys (held, they move a whole row),
+/// Power or Confirm presses the key; Left and Right move on boards that have them.
+pub(crate) fn keyboard_button(view: &mut KeyboardView, event: InputEvent) -> KeyboardInput {
+    let state = &mut view.keyboard;
+    match event {
+        InputEvent::Release { button: Button::Up, long: false }
+        | InputEvent::Press(Button::Left)
+        | InputEvent::Repeat(Button::Left) => {
+            state.move_left();
+            KeyboardInput::Moved
+        }
+        InputEvent::Release { button: Button::Down, long: false }
+        | InputEvent::Press(Button::Right)
+        | InputEvent::Repeat(Button::Right) => {
+            state.move_right();
+            KeyboardInput::Moved
+        }
+        InputEvent::LongPress(Button::Up) | InputEvent::Repeat(Button::Up) => {
+            state.move_up();
+            KeyboardInput::Moved
+        }
+        InputEvent::LongPress(Button::Down) | InputEvent::Repeat(Button::Down) => {
+            state.move_down();
+            KeyboardInput::Moved
+        }
+        InputEvent::Release { button: Button::Power | Button::Confirm, long: false } => KeyboardInput::Press,
+        _ => KeyboardInput::Nothing,
+    }
+}
+
+/// A tap at a point of the screen on the keyboard, in screen coordinates.
+pub(crate) fn keyboard_tap(view: &mut KeyboardView, renderer: &Renderer, x: i32, y: i32) -> KeyboardInput {
+    let (width, height) = (renderer.screen_width(), renderer.screen_height());
+    let margin = i32::from(Theme::light().screen_margin_side);
+    match view.hit_test(x, y, width, height, margin, false) {
+        KeyboardHit::Key { row, column } => {
+            view.keyboard = KeyboardState { cursor_x: column, cursor_y: row };
+            KeyboardInput::Press
+        }
+        KeyboardHit::Select => KeyboardInput::Press,
+        KeyboardHit::Back => KeyboardInput::Back,
+        KeyboardHit::MoveLeft => {
+            view.keyboard.move_left();
+            KeyboardInput::Moved
+        }
+        KeyboardHit::MoveRight => {
+            view.keyboard.move_right();
+            KeyboardInput::Moved
+        }
+        KeyboardHit::None => KeyboardInput::Nothing,
+    }
+}
+
+/// Draws the keyboard screen.
+pub(crate) fn draw_keyboard(renderer: &mut Renderer, view: &KeyboardView, language: Language) {
+    let t = |text: Text| text.get(language);
+    let labels = [t(Text::Back).as_bytes(), t(Text::Select).as_bytes(), b"<".as_slice(), b">".as_slice()];
+    paperust_ui::draw_keyboard_view(renderer, &Theme::light(), view, labels, false);
 }
 
 impl Networks {
@@ -151,36 +224,12 @@ impl Networks {
                     _ => Outcome::Nothing,
                 }
             }
-            Screen::Name { view, .. } | Screen::Password { view, .. } => {
-                let state = &mut view.keyboard;
-                let moved = match event {
-                    InputEvent::Release { button: Button::Up, long: false }
-                    | InputEvent::Press(Button::Left)
-                    | InputEvent::Repeat(Button::Left) => {
-                        state.move_left();
-                        true
-                    }
-                    InputEvent::Release { button: Button::Down, long: false }
-                    | InputEvent::Press(Button::Right)
-                    | InputEvent::Repeat(Button::Right) => {
-                        state.move_right();
-                        true
-                    }
-                    InputEvent::LongPress(Button::Up) | InputEvent::Repeat(Button::Up) => {
-                        state.move_up();
-                        true
-                    }
-                    InputEvent::LongPress(Button::Down) | InputEvent::Repeat(Button::Down) => {
-                        state.move_down();
-                        true
-                    }
-                    _ => false,
-                };
-                if moved {
-                    return Outcome::Redraw;
-                }
-                if choose { self.press_key(language) } else { Outcome::Nothing }
-            }
+            Screen::Name { view, .. } | Screen::Password { view, .. } => match keyboard_button(view, event) {
+                KeyboardInput::Moved => Outcome::Redraw,
+                KeyboardInput::Press => self.press_key(language),
+                KeyboardInput::Back => self.back(language),
+                KeyboardInput::Nothing => Outcome::Nothing,
+            },
             Screen::Forget { yes, .. } => match event {
                 InputEvent::Press(Button::Up | Button::Left) => {
                     *yes = true;
@@ -198,7 +247,6 @@ impl Networks {
 
     /// A tap at a point of the screen, in screen coordinates.
     pub fn tap(&mut self, renderer: &Renderer, x: i32, y: i32, language: Language) -> Outcome {
-        let (width, height) = (renderer.screen_width(), renderer.screen_height());
         match &mut self.screen {
             Screen::Saved(list) | Screen::Actions { list, .. } => match list.row_at(y) {
                 Some(row) => {
@@ -207,26 +255,12 @@ impl Networks {
                 }
                 None => Outcome::Nothing,
             },
-            Screen::Name { view, .. } | Screen::Password { view, .. } => {
-                let margin = i32::from(Theme::light().screen_margin_side);
-                match view.hit_test(x, y, width, height, margin, false) {
-                    KeyboardHit::Key { row, column } => {
-                        view.keyboard = KeyboardState { cursor_x: column, cursor_y: row };
-                        self.press_key(language)
-                    }
-                    KeyboardHit::Select => self.press_key(language),
-                    KeyboardHit::Back => self.back(language),
-                    KeyboardHit::MoveLeft => {
-                        view.keyboard.move_left();
-                        Outcome::Redraw
-                    }
-                    KeyboardHit::MoveRight => {
-                        view.keyboard.move_right();
-                        Outcome::Redraw
-                    }
-                    KeyboardHit::None => Outcome::Nothing,
-                }
-            }
+            Screen::Name { view, .. } | Screen::Password { view, .. } => match keyboard_tap(view, renderer, x, y) {
+                KeyboardInput::Moved => Outcome::Redraw,
+                KeyboardInput::Press => self.press_key(language),
+                KeyboardInput::Back => self.back(language),
+                KeyboardInput::Nothing => Outcome::Nothing,
+            },
             Screen::Forget { ssid, yes } => {
                 let theme = Theme::light();
                 let layout = paperust_ui::confirmation_dialog_bounds(renderer, &theme, &*ssid);
@@ -389,10 +423,7 @@ impl Networks {
                 let title = String::from_utf8_lossy(ssid).into_owned();
                 list.draw(renderer, notice.unwrap_or(&title), &rows, "", t(Text::HintOpen));
             }
-            Screen::Name { view, .. } | Screen::Password { view, .. } => {
-                let labels = [t(Text::Back).as_bytes(), t(Text::Select).as_bytes(), b"<".as_slice(), b">".as_slice()];
-                paperust_ui::draw_keyboard_view(renderer, &theme, view, labels, false);
-            }
+            Screen::Name { view, .. } | Screen::Password { view, .. } => draw_keyboard(renderer, view, language),
             Screen::Forget { ssid, yes } => {
                 renderer.clear_screen(paperust_platform::Color::White);
                 let title = notice.unwrap_or(t(Text::ForgetNetwork));

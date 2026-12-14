@@ -104,6 +104,58 @@ texts! {
     SaveFailed => "Save failed", "Не удалось сохранить";
     NetworkLimit => "Network limit reached", "Больше сетей не сохранить";
     Select => "Select", "Выбрать";
+    // File transfer.
+    FileTransfer => "File transfer", "Передача файлов";
+    NetworkMode => "Network Mode", "Режим сети";
+    RecentNetwork => "Recent", "Недавние сети";
+    JoinNetwork => "Join Network", "Подключиться к сети";
+    CreateHotspot => "Create Hotspot", "Создать точку доступа";
+    SelectNetwork => "Select Network", "Выберите сеть";
+    Scanning => "Scanning...", "Поиск сетей...";
+    InitializingWifi => "Initializing WiFi...", "Запуск Wi-Fi...";
+    NoNetworksFound => "No networks found", "Сети не найдены";
+    Scan => "Scan", "Искать снова";
+    SavePasswordQuestion => "Save Password?", "Сохранить пароль?";
+    SavePasswordMsg => "Save password for this network?", "Сохранить пароль для этой сети?";
+    ConnectionFailed => "Connection failed", "Не удалось подключиться";
+    Connecting => "Connecting...", "Подключение...";
+    HotspotFailed => "Failed to start hotspot", "Не удалось создать точку доступа";
+    WebServer => "Web Server", "Веб-сервер";
+    ServerStopped => "Server stopped", "Сервер остановлен";
+    HintStopServer => "Back or Power: stop the server", "Назад или Power: остановить сервер";
+    // Calibre.
+    CalibreSync => "Calibre Sync", "Синхронизация с Calibre";
+    WaitingForCalibre => "Waiting for Calibre...", "Ожидание Calibre...";
+    CalibreHelp => "In Calibre: Connect/share > Wireless device", "В Calibre: «Подключить/поделиться» > «Беспроводное устройство»";
+    ConnectedToCalibre => "Connected to Calibre", "Подключено к Calibre";
+    Receiving => "Receiving...", "Получение...";
+    BooksReceived => "Books received:", "Получено книг:";
+    Kilobytes => "KB", "КБ";
+    CalibreNotFound => "Calibre not found", "Calibre не найден";
+    DisconnectedRestart => "Disconnected. Restart?", "Отключено. Начать снова?";
+    CalibreFailed => "Connection to Calibre failed", "Ошибка связи с Calibre";
+    CalibreCardFailed => "Could not save the book", "Не удалось сохранить книгу";
+    LinkLost => "Wi-Fi connection lost", "Связь Wi-Fi потеряна";
+    HintStopCalibre => "Back or Power: stop", "Назад или Power: остановить";
+    HintRestartCalibre => "Power: restart, Back: leave", "Power: заново, Назад: выйти";
+    // LocalSend.
+    LocalSend => "LocalSend", "LocalSend";
+    WaitingForFiles => "Waiting for files...", "Ожидание файлов...";
+    FilesReceived => "Files received:", "Получено файлов:";
+    FileNotReceived => "The last file did not arrive whole", "Последний файл получен не полностью";
+    DeviceName => "Device:", "Устройство:";
+    EncryptionOff => "Turn encryption off in LocalSend settings.", "Выключите шифрование в настройках LocalSend.";
+    LocalSendFailed => "LocalSend start failed", "Не удалось запустить LocalSend";
+    // The printer.
+    Printer => "Printer", "Принтер";
+    WaitingForPrint => "Waiting for print...", "Ожидание печати...";
+    Printing => "Printing...", "Печать...";
+    PagesPrinted => "Pages printed:", "Напечатано страниц:";
+    Printouts => "Printouts:", "Отпечатков:";
+    PrintFailed => "The last job did not print", "Последнее задание не напечатано";
+    PrinterFailed => "Printer start failed", "Не удалось запустить принтер";
+    InvalidImage => "Invalid image", "Неверное изображение";
+    HintPrintouts => "Up/Down: pages, Back: return", "Вверх/вниз: листать, Назад: вернуться";
     Yes => "Yes", "Да";
     No => "No", "Нет";
     ApplyAndReturn => "Apply and return to the book", "Применить и вернуться к книге";
@@ -175,6 +227,10 @@ texts! {
     DateDmyDots => "DD.MM.YYYY", "ДД.ММ.ГГГГ";
     TimeZone => "Time zone", "Часовой пояс";
     TimeNotSet => "Time not synced", "Время не установлено";
+    SyncTime => "Sync time", "Синхронизировать время";
+    SyncingTime => "Syncing time...", "Синхронизация времени...";
+    TimeSet => "Time set", "Время установлено";
+    TimeSyncFailed => "Time sync failed", "Не удалось получить время";
     Sunday => "SUN", "ВС";
     Monday => "MON", "ПН";
     Tuesday => "TUE", "ВТ";
@@ -200,9 +256,9 @@ mod tests {
 
     #[test]
     fn russian_texts_are_russian() {
-        // Except the names of the buttons and of the languages, every Russian text has
-        // Cyrillic letters.
-        for text in Text::ALL.iter().filter(|text| **text != Text::English) {
+        // Except the names of the buttons, of the languages and of LocalSend, the name of an
+        // application, every Russian text has Cyrillic letters.
+        for text in Text::ALL.iter().filter(|text| !matches!(text, Text::English | Text::LocalSend)) {
             let russian = text.get(Language::Russian);
             assert!(
                 russian.chars().any(|c| ('а'..='я').contains(&c.to_lowercase().next().unwrap_or(c)) || c == 'ё'),
@@ -308,7 +364,15 @@ mod tests {
         let room = renderer.screen_width() - 2 * crate::list::MARGIN;
         let width = |text: &str| renderer.text_width(builtin::SMALL, text, Style::Regular);
         for language in [Language::English, Language::Russian] {
-            for hint in [Text::HintOpen, Text::HintChange, Text::HintGo] {
+            for hint in [
+                Text::HintOpen,
+                Text::HintChange,
+                Text::HintGo,
+                Text::HintStopServer,
+                Text::HintStopCalibre,
+                Text::HintRestartCalibre,
+                Text::HintPrintouts,
+            ] {
                 assert!(width(hint.get(language)) <= room, "{hint:?} in {language:?}");
             }
         }
@@ -384,6 +448,29 @@ mod tests {
             "the reader font is missing",
             "pagination made no progress",
             "[Page ",
+            // Where LocalSend files and printouts go, and the printer's uri.
+            "/received",
+            "/printouts",
+            "print-",
+            ".bmp",
+            "ipp://{}:{PRINTER_PORT}/ipp/print",
+            // The 12-hour clock marks it in every language, as the clock face does.
+            "AM",
+            "PM",
+            // The address of the web server, and `Debug` of the requests to the radio.
+            "http://{}/",
+            // The Wi-Fi network in the QR code of the hotspot.
+            "WIFI:S:{};;",
+            "Connect",
+            "ssid",
+            "StartHotspot",
+            "Stop",
+            "Scan",
+            "ScannedNetwork",
+            "rssi",
+            "secured",
+            "Secret(..)",
+            "PasswordEntry(..)",
         ];
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();
