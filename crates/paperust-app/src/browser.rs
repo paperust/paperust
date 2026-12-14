@@ -381,7 +381,7 @@ mod tests {
     use super::*;
 
     fn reference(name: &str) -> PathBuf {
-        PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/books")).join(name)
+        PathBuf::from(concat!(env!("PAPERUST_BOOK_DIR"), "/testdata/books")).join(name)
     }
 
     fn card(name: &str) -> PathBuf {

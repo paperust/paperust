@@ -2,7 +2,11 @@
 
 # espressif/idf-rust:all_1.95.0.0 (amd64 + arm64), pinned by digest.
 fw_image := "espressif/idf-rust@sha256:1e78286d8e88da2624ad003b7c05c8db0a75e6a819b1e45662a1011a0d6d18c0"
-cpp_dir := env("PAPYRIX_CPP", justfile_directory() / ".." / "papyrix-reader")
+# The directory that holds this repository's main checkout and its siblings (paperust-epd,
+# paperust-image, paperust-book, paperust-net, papyrix-reader). Found through the git common
+# directory, so a worktree nested anywhere inside the checkout resolves to the same place.
+siblings := env("PAPERUST_SIBLINGS", parent_directory(`dirname "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$PWD/.git")"`))
+cpp_dir := env("PAPYRIX_CPP", siblings / "papyrix-reader")
 port := env("PAPERUST_PORT", "")
 uid := `id -u`
 port_arg := if port == "" { "" } else { "--port " + port }
@@ -20,7 +24,27 @@ check:
 test:
     cargo test --workspace
 
-fuzz_targets := "zip fb2 markdown txt html_normalizer html_chapter opf toc css epub bmp jpeg png epdfont http"
+# Install the shared Cargo configuration of the sibling repositories (tools/siblings/config.toml)
+# as .cargo/config.toml of the directory above the checkouts; see docs/PLAN.md 4.8.
+siblings:
+    #!/usr/bin/env sh
+    set -e
+    for repo in paperust-epd paperust-image paperust-book paperust-net; do
+      [ -d "{{siblings}}/$repo" ] || echo "warning: {{siblings}}/$repo is missing; Cargo needs every patched repository" >&2
+    done
+    mkdir -p "{{siblings}}/.cargo"
+    target="{{siblings}}/.cargo/config.toml"
+    if [ -f "$target" ] && ! cmp -s "$target" tools/siblings/config.toml; then
+      echo "$target differs from tools/siblings/config.toml; not overwritten:" >&2
+      diff "$target" tools/siblings/config.toml >&2 || true
+      exit 1
+    fi
+    cp tools/siblings/config.toml "$target"
+    echo "$target"
+
+# The parsers of the libraries are fuzzed in their repositories (`just fuzz` in paperust-image,
+# paperust-book and paperust-net); these targets go through the renderer.
+fuzz_targets := "bmp epdfont"
 
 # cargo-fuzz wants nightly; RUSTC_BOOTSTRAP lets the stable rustc of the dev shell take its flags.
 # Without a sanitizer: the crates have no unsafe code, the fuzzer looks for panics, hangs and
@@ -34,8 +58,8 @@ fuzz seconds="300" *targets=fuzz_targets:
     mkdir -p logs
     for target in {{targets}}; do
       mkdir -p corpus/$target
-      # The test books (with hostile/, read recursively), images and fonts seed every target; new inputs go to corpus/<target>.
-      RUSTC_BOOTSTRAP=1 cargo fuzz run -s none $target corpus/$target ../testdata/books ../testdata/images ../assets/fonts -- \
+      # The test images and the built-in fonts of the sibling repositories seed every target; new inputs go to corpus/<target>.
+      RUSTC_BOOTSTRAP=1 cargo fuzz run -s none $target corpus/$target "{{siblings}}/paperust-image/testdata/images" "{{siblings}}/paperust-book/crates/paperust-fonts/assets" -- \
         -max_total_time={{seconds}} -rss_limit_mb=256 -timeout=10 > logs/$target.log 2>&1 &
     done
     status=0
@@ -51,14 +75,19 @@ sim board="x4pro" *args="":
 sim-window board="x4pro" *args="":
     cargo run -q -p paperust-sim --features window -- --board {{board}} --window {{args}}
 
+# The sibling repositories, read-only at /paperust-*, with the shared `[patch]` at /.cargo/config.toml:
+# its paths are relative to /, so the containers resolve the git dependencies as the host does.
+sibling_mounts := '-v "' + siblings + '/paperust-epd":/paperust-epd:ro -v "' + siblings + '/paperust-image":/paperust-image:ro -v "' + siblings + '/paperust-book":/paperust-book:ro -v "' + siblings + '/paperust-net":/paperust-net:ro -v "' + justfile_directory() + '/tools/siblings/config.toml":/.cargo/config.toml:ro'
+
 # Peak heap of the reader under valgrind massif in a Linux container (tools/heap/run.sh):
 # the simulator on X3 and X4 and the network sessions; the table goes to out/heap/heap.txt.
 heap:
     mkdir -p out/heap
     docker build -q -t paperust-heap tools/heap
-    docker run --rm -v "{{justfile_directory()}}":/work:ro -v "{{justfile_directory()}}/out/heap":/out -v paperust-heap-target:/target paperust-heap /work/tools/heap/run.sh
+    docker run --rm -v "{{justfile_directory()}}":/work:ro {{sibling_mounts}} -v "{{justfile_directory()}}/out/heap":/out -v paperust-heap-target:/target paperust-heap /work/tools/heap/run.sh
 
-# C++ oracles in a Linux container: build | screens | pages BOOK | cpp-tests (see tools/oracle/oracle.sh).
+# C++ oracles in a Linux container: build | screens | pages BOOK | gfx | migrate | cpp-tests (see
+# tools/oracle/oracle.sh). The goldens of the libraries are made in their repositories.
 oracle *args="build":
     docker build -q -t paperust-oracle -f docker/oracle.Dockerfile docker
     docker run --rm \
@@ -67,7 +96,7 @@ oracle *args="build":
       -e PAPYRIX_CPP=/work/papyrix-reader \
       paperust-oracle tools/oracle/oracle.sh {{args}}
 
-fw_mounts := '-v "' + justfile_directory() + '":/work -v paperust-fw-target:/work/firmware/paperust-fw/target -v paperust-fw-embuild:/work/firmware/paperust-fw/.embuild -v paperust-cargo-registry:/home/esp/.cargo/registry'
+fw_mounts := '-v "' + justfile_directory() + '":/work ' + sibling_mounts + ' -v paperust-fw-target:/work/firmware/paperust-fw/target -v paperust-fw-embuild:/work/firmware/paperust-fw/.embuild -v paperust-cargo-registry:/home/esp/.cargo/registry'
 
 # The C3 image: its own target, chip and sdkconfig; the partition table is the same as for C++.
 fw_c3_env := "-e MCU=esp32c3 -e 'ESP_IDF_SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.c3.defaults'"

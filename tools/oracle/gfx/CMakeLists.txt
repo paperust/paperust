@@ -1,5 +1,5 @@
-# Host build of the C++ GfxRenderer with the built-in fonts, used as the reference for
-# paperust-fonts and paperust-gfx. Configure with -DROOT=<papyrix-reader>.
+# Host build of the C++ GfxRenderer with the built-in fonts, used as the reference for the
+# text of paperust-gfx and the UI elements of paperust-ui. Configure with -DROOT=<papyrix-reader>.
 cmake_minimum_required(VERSION 3.16)
 project(paperust_gfx_oracle CXX C)
 set(CMAKE_CXX_STANDARD 20)

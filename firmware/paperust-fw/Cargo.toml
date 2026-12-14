@@ -3,7 +3,7 @@ name = "paperust-fw"
 description = "PapyriX Rust firmware for ESP-IDF targets"
 version = "0.0.0"
 edition = "2024"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 publish = false
 
 [features]
@@ -31,11 +31,13 @@ embedded-hal = "1.0"
 esp-idf-svc = "0.54"
 log = "0.4"
 paperust-app = { path = "../../crates/paperust-app" }
-paperust-epd = { path = "../../crates/paperust-epd" }
-paperust-fonts = { path = "../../crates/paperust-fonts" }
 paperust-gfx = { path = "../../crates/paperust-gfx" }
-paperust-net = { path = "../../crates/paperust-net" }
 paperust-platform = { path = "../../crates/paperust-platform" }
+# Libraries of the sibling repositories: a tag or rev is pinned when they are published. The
+# Docker build mounts them read-only with the `[patch]` of tools/siblings/config.toml (`just fw`).
+paperust-epd = { git = "https://github.com/paperust/paperust-epd" }
+paperust-fonts = { git = "https://github.com/paperust/paperust-book" }
+paperust-net = { git = "https://github.com/paperust/paperust-net" }
 
 [build-dependencies]
 embuild = "0.33"

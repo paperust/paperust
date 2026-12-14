@@ -1,8 +1,10 @@
 //! Compares bitmap drawing with the C++ renderer.
 //!
-//! `tools/oracle/image/main.cpp` (`just oracle images`) draws the same scene with
-//! `GfxRenderer::drawBitmap`, `drawBitmapOnWhite` and `drawBitmapStreamed` from the BMPs in
-//! `testdata/images` and their conversions in `testdata/golden/images`.
+//! `tools/oracle/image/main.cpp` of paperust-image (`just oracle images` there) draws the same
+//! scene with `GfxRenderer::drawBitmap`, `drawBitmapOnWhite` and `drawBitmapStreamed` from the
+//! BMPs in its `testdata/images` and their conversions in its `testdata/golden/images`. The
+//! tests read them from the sibling checkout (`PAPERUST_IMAGE_DIR`, set by the shared
+//! `.cargo/config.toml`, see tools/siblings/config.toml).
 
 use std::fs::File;
 use std::path::PathBuf;
@@ -12,7 +14,7 @@ use paperust_image::BmpReader;
 use paperust_platform::{Color, Framebuffer};
 
 fn testdata(path: &str) -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata")).join(path)
+    PathBuf::from(concat!(env!("PAPERUST_IMAGE_DIR"), "/testdata")).join(path)
 }
 
 #[derive(Clone, Copy)]
@@ -23,7 +25,7 @@ enum Kind {
 }
 
 /// `IMAGE_SCENE` of the oracle: file, call, dithering, x, y, maximum width and height. Sources
-/// are in `testdata/images`, conversions in `testdata/golden/images`.
+/// are in `testdata/images` of paperust-image, conversions in its `testdata/golden/images`.
 const SCENE: [(&str, Kind, bool, i32, i32, i32, i32); 11] = [
     ("photo24.2bit.bmp", Kind::Plain, false, 10, 10, 0, 0),
     ("palette8.2bit.bmp", Kind::Plain, false, 170, 10, 100, 0),

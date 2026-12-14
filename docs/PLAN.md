@@ -97,6 +97,8 @@
 
 ### 4.2 Структура workspace
 
+Ниже — исходный замысел; где крейты живут сейчас, см. 4.8 (часть вынесена в соседние репозитории).
+
 ```text
 paperust/
   crates/
@@ -201,6 +203,26 @@ just monitor                # лог по USB
 ```
 
 Проверить в фазе 0: актуальный тег `espressif/idf-rust` с поддержкой ESP-IDF 5.5 и скорость сборки в контейнере на Apple Silicon (образ может быть только под amd64 и идти через эмуляцию; тогда собрать собственный arm64-образ из того же Dockerfile).
+
+### 4.8 Репозитории и `[patch]`
+
+Решение владельца (2026-12-14): независимые библиотеки вынесены в отдельные репозитории рядом с этим, с историей своих путей (`git filter-repo`) и лицензией `MIT OR Apache-2.0` (у всех `LICENSE-MIT`, `LICENSE-APACHE` и `NOTICE` с лицензией PapyriX). Здесь остались прошивка, `paperust-app`, `-gfx`, `-platform`, `-ui`, симулятор и `paperust-migrate`.
+
+| Репозиторий | Крейты | Эталоны и оракулы |
+|---|---|---|
+| `paperust-epd` | `paperust-epd` | трассы шины `testdata/golden/epd`, `just oracle` (`epd_trace`, `probe_trace`, `display_trace`) |
+| `paperust-image` | `paperust-image` | `testdata/images`, `testdata/golden/images` (конвертации и сцены `images_*.pbm`), `tools/gen_images.py`, `just oracle`; фаззинг `jpeg`, `png` |
+| `paperust-book` | `paperust-text`, `-fonts`, `-hyphen`, `-layout`, `-formats` (один workspace; зависит от `paperust-image`) | книги и `golden/pages`, `golden/text`, `golden/hyphen`, шрифты `crates/paperust-fonts/assets`, деревья переносов `crates/paperust-hyphen/assets`, `tools/gen_books.py`, `just oracle golden\|fonts\|hyphen\|text`; фаззинг парсеров |
+| `paperust-net` | `paperust-net` (зависит от `paperust-book`, в тестах от `paperust-image`) | эталонов C++ нет (тесты — перенос C++-тестов); фаззинг `http` |
+| `paperust` (этот) | приложение, рендер, платформа, UI, прошивка | `golden/gfx`, `golden/ui`, `golden/migrate`, `just oracle gfx\|migrate\|screens`; фаззинг `bmp`, `epdfont` |
+
+Зависимости в манифестах — git: `{ git = "https://github.com/paperust/<репозиторий>" }`, без тега (тег или rev появится при публикации). Для локальной работы все репозитории лежат рядом в одном каталоге (`<root>/paperust`, `<root>/paperust-epd`, …), а в `<root>/.cargo/config.toml` лежит `[patch."https://github.com/paperust/<репозиторий>"]` с путями к соседним каталогам. Шаблон — `tools/siblings/config.toml`, ставит его `just siblings`. Почему так: Cargo читает `.cargo/config.toml` во всех родительских каталогах, а пути в нём считаются от каталога над `.cargo`, поэтому один файл работает и в основной копии, и в рабочих деревьях внутри неё (`.claude/worktrees/…`, где `../paperust-epd` указывал бы не туда), и в самих соседних репозиториях. `justfile` находит `<root>` через общий каталог git (`git rev-parse --git-common-dir`), поэтому `just` из рабочего дерева видит тех же соседей и тот же `papyrix-reader`; переопределение — `PAPERUST_SIBLINGS`.
+
+- Тот же файл задаёт `PAPERUST_BOOK_DIR` и `PAPERUST_IMAGE_DIR` (`[env]`, `relative = true`): тесты этого репозитория читают книги, изображения, их конвертации и встроенные шрифты прямо из соседних репозиториев, без копий. В `paperust-book` намеренно скопированы пять изображений `paperust-image` (их вшивают эталонные книги и читают тесты обложек) — это входы, не эталоны.
+- `just fw` и `just heap` монтируют соседей в контейнер только для чтения в `/paperust-*`, а шаблон — в `/.cargo/config.toml`: пути в нём считаются от `/`, и сборка видит те же патчи.
+- Пока репозитории не опубликованы, `Cargo.lock` обязан уже содержать пропатченные пакеты: без него Cargo сначала идёт за git-URL и падает. Потерянный lock восстанавливается так: на один `cargo metadata` заменить git-зависимости путями и вернуть обратно.
+- Cargo загружает все патчи в каждом workspace (нужны все соседи), предупреждает о неиспользованных (`patch … was not used in the crate graph`) и пишет их в `Cargo.lock` как `[[patch.unused]]` — это ожидаемо. Поэтому `Cargo.lock` у `paperust-epd` и `paperust-image` (библиотеки без git-зависимостей) не хранится.
+- Эталоны по-прежнему только генерируются: оракул живёт в том репозитории, чьи эталоны он делает (у каждого свой `docker/oracle.Dockerfile` и `just oracle`). Экспорт встроенных шрифтов (`tools/oracle/fonts` в `paperust-book`) отделён от сцен текста (`tools/oracle/gfx` здесь).
 
 ## 5. План по фазам
 

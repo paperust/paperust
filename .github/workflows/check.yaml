@@ -5,29 +5,68 @@ on:
     branches: [main]
   pull_request:
 
+# The libraries live in sibling repositories (docs/PLAN.md 4.8). Each job checks them out next to
+# this one and installs the shared `[patch]` (`just siblings`), as on a developer machine; the
+# tests also read their test data.
 jobs:
   host:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: paperust
+      - uses: actions/checkout@v4
+        with:
+          repository: paperust/paperust-epd
+          path: paperust-epd
+      - uses: actions/checkout@v4
+        with:
+          repository: paperust/paperust-image
+          path: paperust-image
+      - uses: actions/checkout@v4
+        with:
+          repository: paperust/paperust-book
+          path: paperust-book
+      - uses: actions/checkout@v4
+        with:
+          repository: paperust/paperust-net
+          path: paperust-net
       - uses: DeterminateSystems/nix-installer-action@main
       - uses: DeterminateSystems/magic-nix-cache-action@main
       - name: Format, lint, test
-        run: nix develop -c just check
-      - name: Reference books are reproducible
-        run: nix develop -c sh -c 'python3 tools/gen_books.py && git diff --exit-code testdata/books'
+        working-directory: paperust
+        run: nix develop -c sh -c 'just siblings && just check'
 
   firmware:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          path: paperust
+      - uses: actions/checkout@v4
+        with:
+          repository: paperust/paperust-epd
+          path: paperust-epd
+      - uses: actions/checkout@v4
+        with:
+          repository: paperust/paperust-image
+          path: paperust-image
+      - uses: actions/checkout@v4
+        with:
+          repository: paperust/paperust-book
+          path: paperust-book
+      - uses: actions/checkout@v4
+        with:
+          repository: paperust/paperust-net
+          path: paperust-net
       # The ESP toolchain image and the ESP-IDF build need more disk than the runner has free.
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
       - uses: extractions/setup-just@v2
       - name: Build the X4 Pro image in Docker
+        working-directory: paperust
         run: just fw x4pro
       - uses: actions/upload-artifact@v4
         with:
           name: paperust-x4pro
-          path: out/fw/paperust-x4pro.bin
+          path: paperust/out/fw/paperust-x4pro.bin

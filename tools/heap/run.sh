@@ -3,12 +3,14 @@
 # a novel opened cold and warm, pictures, FB2), its web server with a novel uploaded and
 # downloaded, and the Calibre, LocalSend, IPP and web sessions of `paperust-net` against the fake
 # peers of their tests. Runs in the image of `tools/heap/Dockerfile` (`just heap`); the repository
-# is at /work, results go to /out.
+# is at /work, the sibling repositories at /paperust-* with their `[patch]` at /.cargo/config.toml,
+# results go to /out.
 set -eu
 export CARGO_TARGET_DIR=/target
 cd /work
 cargo build -q --release -p paperust-sim
-cargo test -q --release -p paperust-net --no-run 2>/dev/null
+# paperust-net is a workspace of its own; its tests build into the same target directory.
+(cd /paperust-net && cargo test -q --release --no-run 2>/dev/null)
 M="valgrind -q --tool=massif --detailed-freq=1 --threshold=0.0"
 SIM=/target/release/paperust-sim
 OUT=/out/massif
@@ -23,9 +25,9 @@ for board in x3 x4; do
   run_sim "$board-home" $board ""
   run_sim "$board-novel-cold" $board "power,power,idle,down,down,down"
   run_sim "$board-novel-warm" $board "power,power,down,down,down-hold,down"
-  fresh testdata/books/images.epub
+  fresh /paperust-book/testdata/books/images.epub
   run_sim "$board-images-epub" $board "power,power,idle,down,down,down,down"
-  fresh testdata/books/reference.fb2
+  fresh /paperust-book/testdata/books/reference.fb2
   run_sim "$board-fb2" $board "power,power,idle,down,down"
 done
 for test in "calibre_net a_book_is_received_and_another_deleted" \

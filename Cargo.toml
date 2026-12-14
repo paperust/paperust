@@ -8,7 +8,7 @@ exclude = ["firmware", "fuzz"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-license = "MIT"
+license = "MIT OR Apache-2.0"
 rust-version = "1.90"
 
 [workspace.lints.rust]
@@ -19,17 +19,18 @@ all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 paperust-app = { path = "crates/paperust-app" }
-paperust-epd = { path = "crates/paperust-epd" }
-paperust-fonts = { path = "crates/paperust-fonts" }
-paperust-formats = { path = "crates/paperust-formats" }
 paperust-gfx = { path = "crates/paperust-gfx" }
-paperust-hyphen = { path = "crates/paperust-hyphen" }
-paperust-image = { path = "crates/paperust-image" }
-paperust-layout = { path = "crates/paperust-layout" }
-paperust-net = { path = "crates/paperust-net" }
 paperust-platform = { path = "crates/paperust-platform" }
-paperust-text = { path = "crates/paperust-text" }
 paperust-ui = { path = "crates/paperust-ui" }
+# The libraries live in their own repositories. A tag or rev is pinned here when they are
+# published; until then `[patch]` in the shared `.cargo/config.toml` above the checkouts builds
+# the sibling checkouts (tools/siblings/config.toml, `just siblings`, docs/PLAN.md 4.8).
+paperust-fonts = { git = "https://github.com/paperust/paperust-book" }
+paperust-formats = { git = "https://github.com/paperust/paperust-book" }
+paperust-image = { git = "https://github.com/paperust/paperust-image" }
+paperust-layout = { git = "https://github.com/paperust/paperust-book" }
+paperust-net = { git = "https://github.com/paperust/paperust-net" }
+paperust-text = { git = "https://github.com/paperust/paperust-book" }
 
 [profile.release]
 opt-level = "s"
