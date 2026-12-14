@@ -429,7 +429,11 @@ fn main() -> Result<(), sys::EspError> {
     // and at most `MAX_NET_EVENTS` pieces of news a pass, so a flood of Calibre or LocalSend progress
     // cannot hold the loop. The screens drawn on the way are shown once, with the strongest
     // refresh any of them asked for.
-    let drive_radio = |radio: &mut Option<net::Radio>, app: &mut Shell, renderer: &mut Renderer<'static>| {
+    // A time sync sets `wall_clock` before the shell hears of it.
+    let drive_radio = |radio: &mut Option<net::Radio>,
+                       app: &mut Shell,
+                       renderer: &mut Renderer<'static>,
+                       wall_clock: &mut clock::WallClock<'_>| {
         let mut shown = Action::None;
         let Some(radio) = radio else {
             while let Some(request) = app.take_net_request() {
@@ -454,10 +458,21 @@ fn main() -> Result<(), sys::EspError> {
                         let calibre = service == Some(paperust_app::Service::Calibre);
                         let localsend = service == Some(paperust_app::Service::LocalSend);
                         let printer = service == Some(paperust_app::Service::Printer);
+                        let time = service == Some(paperust_app::Service::Time);
                         let news = radio
                             .calibre(calibre.then(|| app.books_folder()))
                             .or_else(|| radio.localsend(localsend))
-                            .or_else(|| radio.printer(printer));
+                            .or_else(|| radio.printer(printer))
+                            .or_else(|| {
+                                let status = match radio.time(time)? {
+                                    paperust_net::sntp::Update::Synced { unix_ms } => {
+                                        let utc_seconds = wall_clock.set(unix_ms);
+                                        paperust_app::TimeStatus::Synced { utc_seconds }
+                                    }
+                                    paperust_net::sntp::Update::Failed => paperust_app::TimeStatus::Failed,
+                                };
+                                Some(paperust_app::NetEvent::Time(status))
+                            });
                         match news {
                             Some(event) => Some(event),
                             None => break,
@@ -480,7 +495,7 @@ fn main() -> Result<(), sys::EspError> {
     let mut last_report = Instant::now();
     loop {
         let mut handled = false;
-        let action = drive_radio(&mut radio, &mut app, &mut renderer);
+        let action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
         apply(action, &mut app, &mut renderer);
         // Shown from the next drawing of a page.
         app.set_battery(battery::last().percentage);
@@ -496,7 +511,7 @@ fn main() -> Result<(), sys::EspError> {
             TOUCH_IGNORED.store(true, Ordering::Relaxed);
             let action = app.handle(&mut renderer, event, boot.elapsed().as_millis() as u64);
             // A request of the screen (such as turning the radio off before sleep) goes first.
-            let radio_action = drive_radio(&mut radio, &mut app, &mut renderer);
+            let radio_action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
             apply(radio_action, &mut app, &mut renderer);
             apply(action, &mut app, &mut renderer);
             // Long work that the screen just announced, showing its progress as it goes.

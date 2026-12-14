@@ -47,10 +47,12 @@ struct Args {
     web: Option<u16>,
     /// UTC seconds at the start, with external power connected.
     plugged: Option<i64>,
+    /// The NTP servers of a time sync.
+    ntp: Vec<String>,
 }
 
 const USAGE: &str =
-    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--window] [--web PORT]
+    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--window] [--web PORT]
   --sd DIR         directory used as the SD card (default: out/sdcard)
   --script STEPS   comma-separated steps: up, down, power (short presses), up-hold, down-hold,
                    power-hold (long presses), up-repeat:N, down-repeat:N (held for N repeats),
@@ -61,6 +63,7 @@ const USAGE: &str =
                    unplug (external power goes away)
   --plugged UTC    external power connected, the time of day UTC seconds at the start:
                    sleep shows the clock
+  --ntp SERVER     an NTP server a time sync asks for real (repeatable); without one it fails
   --window         interactive window (needs the `window` feature): arrows = Up/Down, P = Power, Esc = quit;
                    in a book hold an arrow to jump a chapter; the mouse is the finger on the touch screen
   --web PORT       after the script, serve the card over HTTP on 127.0.0.1:PORT until stopped";
@@ -149,6 +152,7 @@ fn parse_args() -> Result<Args, String> {
         window: false,
         web: None,
         plugged: None,
+        ntp: Vec::new(),
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -166,6 +170,7 @@ fn parse_args() -> Result<Args, String> {
                 parsed.plugged = Some(utc.parse().map_err(|_| format!("--plugged needs UTC seconds, not {utc}"))?);
             }
             "--window" => parsed.window = true,
+            "--ntp" => parsed.ntp.push(value("--ntp")?),
             "--web" => {
                 let port = value("--web")?;
                 parsed.web = Some(port.parse().map_err(|_| format!("not a port: {port}"))?);
@@ -178,6 +183,7 @@ fn parse_args() -> Result<Args, String> {
 
 fn run_headless(args: &Args) -> Result<(), String> {
     let mut device = Device::new(args.board, &args.sd);
+    device.set_ntp_servers(args.ntp.clone());
     if let Some(utc) = args.plugged {
         device.set_wall_clock(utc, true);
     }
@@ -230,6 +236,7 @@ fn run_headless(args: &Args) -> Result<(), String> {
                 }
                 Step::Restart => {
                     device = Device::new_at(args.board, &args.sd, clock);
+                    device.set_ntp_servers(args.ntp.clone());
                     if let Some(utc) = args.plugged {
                         device.set_wall_clock(utc, true);
                     }
@@ -255,7 +262,9 @@ fn main() -> ExitCode {
     let result = if args.window {
         #[cfg(feature = "window")]
         {
-            window::run(Device::new(args.board, &args.sd))
+            let mut device = Device::new(args.board, &args.sd);
+            device.set_ntp_servers(args.ntp.clone());
+            window::run(device)
         }
         #[cfg(not(feature = "window"))]
         {

@@ -85,9 +85,15 @@ fn settings_time_zone_row(settings: &Settings) -> usize {
     settings_books_row(settings) + 1
 }
 
+/// Row of the time sync over the network, after the time zone (the "Sync Now" of the C++
+/// clock app, which has no counterpart here).
+fn settings_sync_time_row(settings: &Settings) -> usize {
+    settings_time_zone_row(settings) + 1
+}
+
 /// Row of the saved Wi-Fi networks, the last one of the settings screen.
 fn settings_wifi_row(settings: &Settings) -> usize {
-    settings_time_zone_row(settings) + 1
+    settings_sync_time_row(settings) + 1
 }
 
 /// Row of "File transfer" in the list of applications, after "Back" and the applications.
@@ -221,8 +227,9 @@ enum State {
     Apps(ListState),
     /// An application on the screen; the number is its row in the list.
     App(Box<dyn crate::apps::MiniApp>, usize),
-    /// File transfer over Wi-Fi, from the list of applications.
-    Transfer(Box<Transfer>),
+    /// Joining a network for a service: from the list of applications, or the time sync from
+    /// the settings, which it returns to as they were.
+    Transfer(Box<Transfer>, Option<Box<Reader>>, Option<Settings>),
     /// A message on screen announces long work; [`Shell::settle`] does it.
     Working(Work),
     /// An error message; any button returns to the browser, or home if the book was opened
@@ -362,6 +369,7 @@ impl Shell {
         | State::BookMenu(reader, _)
         | State::Settings(Some(reader), ..)
         | State::Networks(_, Some(reader), _)
+        | State::Transfer(_, Some(reader), _)
         | State::GoTo(reader, _)
         | State::Statistics(reader, _) = &self.state
             && !self.session.is_active()
@@ -379,6 +387,7 @@ impl Shell {
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
             | State::Networks(_, Some(reader), _)
+            | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _)
             | State::Statistics(reader, _) => {
                 if reader.idle().unwrap_or(false) {
@@ -483,6 +492,7 @@ impl Shell {
                 rows.push(Row::with_note(t(label), value));
                 let (label, value) = edited.time_zone_row();
                 rows.push(Row::with_note(t(label), value));
+                rows.push(Row::new(t(Text::SyncTime)));
                 let saved = crate::wifi::saved_count(&self.data_root);
                 rows.push(Row::with_note(t(Text::WifiNetworks), format!("{saved}")));
                 list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
@@ -540,8 +550,8 @@ impl Shell {
                 }
                 Ok(())
             }
-            State::Transfer(transfer) => {
-                transfer.draw(renderer, language);
+            State::Transfer(transfer, _, edited) => {
+                transfer.draw(renderer, edited.as_ref().unwrap_or(&self.settings).language());
                 Ok(())
             }
             State::Message { .. } | State::Working(_) => Ok(()),
@@ -926,8 +936,9 @@ impl Shell {
                 let outcome = networks.handle(event, edited.language());
                 self.after_networks(renderer, outcome)
             }
-            State::Transfer(transfer) => {
-                let outcome = transfer.handle(event, self.settings.language());
+            State::Transfer(transfer, _, edited) => {
+                let language = edited.as_ref().unwrap_or(&self.settings).language();
+                let outcome = transfer.handle(event, language);
                 self.after_transfer(renderer, outcome)
             }
             State::Statistics(..) => match event {
@@ -1018,8 +1029,9 @@ impl Shell {
                 None => Action::None,
             },
             State::App(..) => self.app_input(renderer, crate::apps::AppInput::Tap { x, y }),
-            State::Transfer(transfer) => {
-                let outcome = transfer.tap(renderer, x, y, self.settings.language());
+            State::Transfer(transfer, _, edited) => {
+                let language = edited.as_ref().unwrap_or(&self.settings).language();
+                let outcome = transfer.tap(renderer, x, y, language);
                 self.after_transfer(renderer, outcome)
             }
             State::Message { .. } => self.leave_message(renderer),
@@ -1040,7 +1052,7 @@ impl Shell {
             _ => None,
         };
         if let Some(service) = service {
-            self.state = State::Transfer(Box::new(Transfer::new(&self.sd_root, &self.data_root, service)));
+            self.state = State::Transfer(Box::new(Transfer::new(&self.sd_root, &self.data_root, service)), None, None);
             return self.redraw(renderer, RefreshMode::Half);
         }
         let seed = self.now_ms;
@@ -1056,7 +1068,7 @@ impl Shell {
     /// Saves the open book and shows the sleep screen.
     fn fall_asleep(&mut self, renderer: &mut Renderer) -> Action {
         // The radio goes off before the device sleeps; it wakes in the list of applications.
-        if matches!(self.state, State::Transfer(_)) {
+        if matches!(self.state, State::Transfer(..)) {
             self.leave_transfer();
         }
         let mut state = std::mem::replace(&mut self.state, State::Browser);
@@ -1064,6 +1076,7 @@ impl Shell {
         | State::BookMenu(reader, _)
         | State::Settings(Some(reader), ..)
         | State::Networks(_, Some(reader), _)
+        | State::Transfer(_, Some(reader), _)
         | State::GoTo(reader, _)
         | State::Statistics(reader, _) = &mut state
         {
@@ -1075,6 +1088,7 @@ impl Shell {
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
             | State::Networks(_, Some(reader), _)
+            | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _)
             | State::Statistics(reader, _) => Some(reader.source().clone()),
             _ => self.home.as_ref().map(|book| book.source.clone()),
@@ -1145,7 +1159,7 @@ impl Shell {
 
     /// Carries out what the file transfer screen asked for.
     fn after_transfer(&mut self, renderer: &mut Renderer, outcome: crate::transfer::Outcome) -> Action {
-        if let State::Transfer(transfer) = &mut self.state
+        if let State::Transfer(transfer, ..) = &mut self.state
             && let Some(request) = transfer.take_request()
         {
             self.net_request = Some(request);
@@ -1160,20 +1174,40 @@ impl Shell {
         }
     }
 
-    /// Leaves the file transfer screen for the list of applications, on its row, turning the
-    /// radio off.
+    /// Leaves the file transfer screen for where it was opened, on its row, turning the radio
+    /// off.
     fn leave_transfer(&mut self) {
         self.net_request = Some(NetRequest::Stop);
-        let row = match &self.state {
-            State::Transfer(transfer) => match transfer.purpose() {
-                Service::Web => TRANSFER_ROW,
+        self.state = match std::mem::replace(&mut self.state, State::Browser) {
+            State::Transfer(_, reader, Some(edited)) => {
+                let row = settings_sync_time_row(&edited);
+                State::Settings(reader, ListState::at(row), edited)
+            }
+            State::Transfer(transfer, ..) => State::Apps(ListState::at(match transfer.purpose() {
+                Service::Web | Service::Time => TRANSFER_ROW,
                 Service::Calibre => CALIBRE_ROW,
                 Service::LocalSend => LOCALSEND_ROW,
                 Service::Printer => PRINTER_ROW,
-            },
-            _ => TRANSFER_ROW,
+            })),
+            other => other,
         };
-        self.state = State::Apps(ListState::at(row));
+    }
+
+    /// Opens the time sync from the settings screen: the networks to join for it.
+    fn open_time_sync(&mut self, renderer: &mut Renderer) -> Action {
+        self.state = match std::mem::replace(&mut self.state, State::Browser) {
+            State::Settings(reader, _, edited) => {
+                let format = crate::transfer::ClockFormat {
+                    utc_offset: edited.utc_offset(),
+                    use_24h: edited.use_24h(),
+                    date_format: edited.date_format(),
+                };
+                let transfer = Transfer::new(&self.sd_root, &self.data_root, Service::Time).with_clock_format(format);
+                State::Transfer(Box::new(transfer), reader, Some(edited))
+            }
+            other => other,
+        };
+        self.redraw(renderer, RefreshMode::Half)
     }
 
     /// The request to the radio made since the last call. The platform asks after every
@@ -1201,7 +1235,7 @@ impl Shell {
         if self.library_stale && matches!(self.state, State::Browser) {
             self.library_changed();
         }
-        let State::Transfer(transfer) = &mut self.state else { return Action::None };
+        let State::Transfer(transfer, ..) = &mut self.state else { return Action::None };
         let outcome = transfer.event(event);
         self.after_transfer(renderer, outcome)
     }
@@ -1214,7 +1248,7 @@ impl Shell {
     /// ended is not started again until this has been something else.
     pub fn service(&self) -> Option<Service> {
         match &self.state {
-            State::Transfer(transfer) => transfer.service(),
+            State::Transfer(transfer, ..) => transfer.service(),
             _ => None,
         }
     }
@@ -1303,7 +1337,7 @@ impl Shell {
             }
             State::Statistics(..) => self.leave_statistics(renderer),
             State::Transfer(..) => {
-                let State::Transfer(transfer) = &mut self.state else { return Action::None };
+                let State::Transfer(transfer, ..) = &mut self.state else { return Action::None };
                 let outcome = transfer.back();
                 self.after_transfer(renderer, outcome)
             }
@@ -1513,6 +1547,8 @@ impl Shell {
                 edited.cycle_books_folder(&self.folders_available);
             } else if selected == settings_time_zone_row(edited) {
                 edited.cycle_time_zone();
+            } else if selected == settings_sync_time_row(edited) {
+                return self.open_time_sync(renderer);
             } else if selected == settings_wifi_row(edited) {
                 return self.open_networks(renderer);
             } else {
@@ -1774,7 +1810,11 @@ impl Shell {
     pub fn in_book_menu(&self) -> bool {
         matches!(
             self.state,
-            State::BookMenu(..) | State::Settings(Some(_), ..) | State::Networks(_, Some(_), _) | State::GoTo(..)
+            State::BookMenu(..)
+                | State::Settings(Some(_), ..)
+                | State::Networks(_, Some(_), _)
+                | State::Transfer(_, Some(_), _)
+                | State::GoTo(..)
         )
     }
 
@@ -1785,6 +1825,7 @@ impl Shell {
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
             | State::Networks(_, Some(reader), _)
+            | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _) => reader.current_section(),
             _ => None,
         }
@@ -1797,6 +1838,7 @@ impl Shell {
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
             | State::Networks(_, Some(reader), _)
+            | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _) => reader.is_complete(),
             _ => false,
         }
@@ -1875,6 +1917,7 @@ impl Shell {
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
             | State::Networks(_, Some(reader), _)
+            | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _) => Some((reader.page_index(), reader.pages_known())),
             _ => None,
         }
@@ -1884,6 +1927,7 @@ impl Shell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::transfer::TimeStatus;
 
     thread_local! {
         static CLOCK: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
@@ -3566,6 +3610,62 @@ mod tests {
     }
 
     #[test]
+    fn the_time_syncs_from_the_settings_over_a_station() {
+        let root = card("time-sync");
+        saved_networks(&root, &[("Home", "secret")]);
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        // In the settings of the open book.
+        press(&mut shell, &mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(MENU_SETTINGS) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        let row = settings_sync_time_row(&shell.settings);
+        while shell.menu_selection() != Some(row) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert!(!transfer(&mut shell).offers_hotspot(), "the time is beyond a station");
+        assert_eq!(shell.take_net_request(), None);
+        // Back, "Recent", "Join Network": the saved networks first.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), connect("Home", "secret"));
+        assert_eq!(shell.service(), None, "joining");
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Time(TimeStatus::Failed)), Action::None);
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
+        assert_eq!(shell.service(), Some(Service::Time));
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+        // The link drops: the sync stops, and runs again when it is back.
+        shell.net_event(&mut renderer, NetEvent::Lost);
+        assert_eq!(shell.service(), None);
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
+        assert_eq!(shell.service(), Some(Service::Time));
+        // A failure; Power tries again.
+        let failed = shell.net_event(&mut renderer, NetEvent::Time(TimeStatus::Failed));
+        assert_eq!(failed, Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), None);
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), Some(Service::Time));
+        let synced = NetEvent::Time(TimeStatus::Synced { utc_seconds: 1_797_206_400 });
+        assert_eq!(shell.net_event(&mut renderer, synced.clone()), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), None, "done");
+        assert_eq!(shell.net_event(&mut renderer, synced), Action::None, "only once");
+        for language in [crate::strings::Language::English, crate::strings::Language::Russian] {
+            transfer(&mut shell).draw(&mut renderer, language);
+        }
+        // Power leaves for the settings, on the row, with the radio off.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert_eq!(shell.menu_selection(), Some(row));
+        assert!(shell.in_book_menu());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn a_changed_book_is_laid_out_again() {
         let root = card("changed");
         let mut renderer = renderer();
@@ -3651,7 +3751,7 @@ mod tests {
             press(shell, renderer, DOWN);
         }
         assert_eq!(press(shell, renderer, POWER), Action::Refresh(RefreshMode::Half));
-        assert!(matches!(shell.state, State::Transfer(_)));
+        assert!(matches!(shell.state, State::Transfer(..)));
         assert_eq!(shell.take_net_request(), None, "the radio stays off on the mode list");
     }
 
@@ -3700,7 +3800,7 @@ mod tests {
         // The link drops: the server stops, the screen stays; it comes back, the server too.
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::Refresh(RefreshMode::Half));
         assert!(!serving(&shell));
-        assert!(matches!(shell.state, State::Transfer(_)));
+        assert!(matches!(shell.state, State::Transfer(..)));
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::None);
         shell.net_event(&mut renderer, NetEvent::Connected { ip: "192.168.1.8".into() });
         assert!(serving(&shell));
@@ -3730,7 +3830,7 @@ mod tests {
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Failed), Action::Refresh(RefreshMode::Half));
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
         assert!(!serving(&shell));
-        assert!(matches!(shell.state, State::Transfer(_)));
+        assert!(matches!(shell.state, State::Transfer(..)));
         // Back on the mode list leaves; the radio is told to stop once more.
         press(&mut shell, &mut renderer, Button::Back);
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
@@ -3782,7 +3882,7 @@ mod tests {
         assert_eq!(shell.take_net_request(), connect("Home", "secret"));
         assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-        assert!(matches!(shell.state, State::Transfer(_)));
+        assert!(matches!(shell.state, State::Transfer(..)));
         // The answer to the cancelled request is ignored.
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() }), Action::None);
         assert!(!serving(&shell));
@@ -3790,7 +3890,7 @@ mod tests {
     }
 
     fn transfer(shell: &mut Shell) -> &mut Transfer {
-        let State::Transfer(transfer) = &mut shell.state else { panic!("not on the file transfer screen") };
+        let State::Transfer(transfer, ..) = &mut shell.state else { panic!("not on the file transfer screen") };
         transfer
     }
 
@@ -3911,7 +4011,7 @@ mod tests {
         assert_eq!(shell.take_net_request(), Some(NetRequest::Scan));
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-        assert!(matches!(shell.state, State::Transfer(_)));
+        assert!(matches!(shell.state, State::Transfer(..)));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -4003,7 +4103,7 @@ mod tests {
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::None);
         assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Fast), "No is marked");
         press(&mut shell, &mut renderer, POWER);
-        assert!(matches!(shell.state, State::Transfer(_)));
+        assert!(matches!(shell.state, State::Transfer(..)));
         assert!(!serving(&shell), "the link went down during the question");
         shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.7".into() });
         assert!(serving(&shell));

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use paperust_app::{Action, CalibreStatus, NetEvent, NetRequest, Plane, ScannedNetwork, Service, Shell};
+use paperust_app::{Action, CalibreStatus, NetEvent, NetRequest, Plane, ScannedNetwork, Service, Shell, TimeStatus};
 use paperust_fonts::builtin;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Board, Button, Framebuffer, InputEvent, RefreshMode};
@@ -28,6 +28,8 @@ pub struct Device {
     passed: Vec<(String, Vec<u8>)>,
     /// UTC seconds when the clock reads 0, and whether external power is connected.
     wall_clock: Option<(i64, bool)>,
+    /// The NTP servers a time sync asks; none: the sync fails.
+    ntp_servers: Vec<String>,
 }
 
 impl Device {
@@ -57,6 +59,7 @@ impl Device {
             clock_ms: now_ms,
             passed: Vec::new(),
             wall_clock: None,
+            ntp_servers: Vec::new(),
         };
         device.app.set_touch_screen(board.has_touch());
         let action = device.app.start(&mut device.renderer, now_ms);
@@ -84,6 +87,38 @@ impl Device {
     /// state of external power.
     pub fn set_wall_clock(&mut self, utc_at_zero: i64, plugged: bool) {
         self.wall_clock = Some((utc_at_zero, plugged));
+    }
+
+    /// The NTP servers a time sync asks, for real, as the firmware does.
+    pub fn set_ntp_servers(&mut self, servers: Vec<String>) {
+        self.ntp_servers = servers;
+    }
+
+    /// A time sync with [`paperust_net::sntp`], waited for: the wall clock is set to its time.
+    fn sync_time(&mut self) -> TimeStatus {
+        if self.ntp_servers.is_empty() {
+            return TimeStatus::Failed;
+        }
+        let options = paperust_net::sntp::Options {
+            servers: self.ntp_servers.clone(),
+            total_wait: paperust_net::sntp::TOTAL_WAIT,
+        };
+        let Ok(mut link) = paperust_net::sntp::Link::start(options) else { return TimeStatus::Failed };
+        let update = loop {
+            if let Some(update) = link.poll() {
+                break update;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        match update {
+            paperust_net::sntp::Update::Synced { unix_ms } => {
+                let utc_seconds = unix_ms.div_euclid(1000);
+                let plugged = self.wall_clock.is_some_and(|(_, plugged)| plugged);
+                self.wall_clock = Some((utc_seconds - (self.clock_ms / 1000) as i64, plugged));
+                TimeStatus::Synced { utc_seconds }
+            }
+            paperust_net::sntp::Update::Failed => TimeStatus::Failed,
+        }
     }
 
     /// Disconnects external power.
@@ -116,15 +151,18 @@ impl Device {
     /// over at once with "not found" (the session itself is tested against a fake Calibre in
     /// `paperust-net`). Nor is a LocalSend sender: the LocalSend screen waits for files that
     /// never come (the receiver is tested against a fake sender in `paperust-net`), nor a
-    /// printing client: the printer screen waits (tested against a fake client there too).
+    /// printing client: the printer screen waits (tested against a fake client there too). A
+    /// time sync asks the servers of [`Device::set_ntp_servers`] and waits for them.
     /// `changed`: whether the event already showed a frame.
     fn answer_radio(&mut self, mut changed: bool) -> bool {
         loop {
             let Some(request) = self.app.take_net_request() else {
-                if self.app.service() != Some(Service::Calibre) {
-                    return changed;
-                }
-                let action = self.app.net_event(&mut self.renderer, NetEvent::Calibre(CalibreStatus::NotFound));
+                let event = match self.app.service() {
+                    Some(Service::Calibre) => NetEvent::Calibre(CalibreStatus::NotFound),
+                    Some(Service::Time) => NetEvent::Time(self.sync_time()),
+                    _ => return changed,
+                };
+                let action = self.app.net_event(&mut self.renderer, event);
                 if action != Action::None && changed {
                     self.passed.push((self.status(), self.shown_pgm()));
                 }
@@ -367,6 +405,32 @@ mod tests {
             device.handle(event);
         }
         assert_eq!(device.app.service(), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_time_sync_asks_the_ntp_server_and_sets_the_wall_clock() {
+        let root = std::env::temp_dir().join(format!("paperust-sim-ntp-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut device = Device::new_at(Board::X4Pro, &root, 5000);
+        assert_eq!(device.sync_time(), TimeStatus::Failed, "no server");
+        // A server on loopback at 2026-12-14 00:00:00 UTC.
+        let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap().to_string();
+        let answer = std::thread::spawn(move || {
+            let mut request = [0u8; 48];
+            let (_, from) = server.recv_from(&mut request).unwrap();
+            let mut packet = [0u8; 48];
+            packet[0] = 0x24;
+            packet[1] = 1;
+            packet[24..32].copy_from_slice(&request[40..48]);
+            packet[40..44].copy_from_slice(&((1_797_206_400i64 + 2_208_988_800) as u32).to_be_bytes());
+            server.send_to(&packet, from).unwrap();
+        });
+        device.set_ntp_servers(vec![address]);
+        assert_eq!(device.sync_time(), TimeStatus::Synced { utc_seconds: 1_797_206_400 });
+        assert_eq!(device.wall_clock, Some((1_797_206_395, false)));
+        answer.join().unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
 

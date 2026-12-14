@@ -227,6 +227,10 @@ texts! {
     DateDmyDots => "DD.MM.YYYY", "ДД.ММ.ГГГГ";
     TimeZone => "Time zone", "Часовой пояс";
     TimeNotSet => "Time not synced", "Время не установлено";
+    SyncTime => "Sync time", "Синхронизировать время";
+    SyncingTime => "Syncing time...", "Синхронизация времени...";
+    TimeSet => "Time set", "Время установлено";
+    TimeSyncFailed => "Time sync failed", "Не удалось получить время";
     Sunday => "SUN", "ВС";
     Monday => "MON", "ПН";
     Tuesday => "TUE", "ВТ";
@@ -450,6 +454,9 @@ mod tests {
             "print-",
             ".bmp",
             "ipp://{}:{PRINTER_PORT}/ipp/print",
+            // The 12-hour clock marks it in every language, as the clock face does.
+            "AM",
+            "PM",
             // The address of the web server, and `Debug` of the requests to the radio.
             "http://{}/",
             // The Wi-Fi network in the QR code of the hotspot.

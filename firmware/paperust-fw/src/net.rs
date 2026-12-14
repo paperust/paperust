@@ -27,6 +27,7 @@ use paperust_net::http::Connection;
 use paperust_net::ipp;
 use paperust_net::localsend;
 use paperust_net::server::{Host, Server, Status};
+use paperust_net::sntp;
 
 /// `updateConnection` gives up on a network after 15 s.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -142,6 +143,7 @@ pub struct Radio {
     calibre: calibre::net::Driver,
     localsend: localsend::net::Driver,
     printer: ipp::net::Driver,
+    time: sntp::Driver,
     /// The printer's page: the screen in portrait.
     page: (i32, i32),
     card: &'static str,
@@ -167,6 +169,7 @@ impl Radio {
             calibre: calibre::net::Driver::default(),
             localsend: localsend::net::Driver::default(),
             printer: ipp::net::Driver::default(),
+            time: sntp::Driver::default(),
             page,
             card,
             boot,
@@ -308,6 +311,7 @@ impl Radio {
         self.calibre.stop();
         self.localsend.stop();
         self.printer.stop();
+        self.time.stop();
         if !matches!(self.link, Link::Off) {
             let _ = self.wifi.stop();
         }
@@ -466,6 +470,15 @@ impl Radio {
             }
         };
         Some(NetEvent::Calibre(status))
+    }
+
+    /// Runs a time sync while `wanted` (the shell wants the time) and the station is up; its
+    /// result, once, which the caller sets the clock to.
+    pub fn time(&mut self, wanted: bool) -> Option<sntp::Update> {
+        let up = matches!(self.link, Link::Station { lost_at: None, .. });
+        let update = self.time.step(wanted && up, sntp::Options::default)?;
+        log::info!("sntp: {update:?}");
+        Some(update)
     }
 
     /// Runs the LocalSend receiver while `wanted` (the shell wants LocalSend) and the station

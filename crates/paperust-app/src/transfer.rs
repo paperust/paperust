@@ -117,6 +117,9 @@ pub enum Service {
     LocalSend,
     /// An IPP printer: advertised over mDNS, its pages stored in [`PRINTER_FOLDER`].
     Printer,
+    /// The time from NTP servers, for the clock; the network joined is a station, never the
+    /// hotspot.
+    Time,
 }
 
 /// Why a Calibre session failed, as the screen tells it.
@@ -178,6 +181,15 @@ pub enum PrinterStatus {
     Failed,
 }
 
+/// The result of a time sync, from the platform, which has already set its clock to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeStatus {
+    /// The clock is set to this UTC time, in Unix seconds.
+    Synced { utc_seconds: i64 },
+    /// No server answered in time.
+    Failed,
+}
+
 /// What the radio did, from the platform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetEvent {
@@ -206,6 +218,9 @@ pub enum NetEvent {
     /// News of the printer the platform runs while [`crate::Shell::service`] is
     /// [`Service::Printer`].
     Printer(PrinterStatus),
+    /// The result of the sync the platform runs while [`crate::Shell::service`] is
+    /// [`Service::Time`].
+    Time(TimeStatus),
 }
 
 /// What the screen wants after an event.
@@ -391,6 +406,60 @@ impl LocalSendScreen {
     }
 }
 
+/// Where a time sync stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Clock {
+    /// "Syncing time..." (`showSyncMessage`).
+    Syncing,
+    /// The clock was set to this UTC time.
+    Set(i64),
+    Failed,
+}
+
+/// The time sync screen.
+#[derive(Debug)]
+struct TimeScreen {
+    network: String,
+    ip: String,
+    /// False after the link was lost.
+    link: bool,
+    clock: Clock,
+}
+
+/// How the time set is shown: the clock settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockFormat {
+    /// Hours east of UTC.
+    pub utc_offset: i8,
+    pub use_24h: bool,
+    /// As [`paperust_ui::ClockView::date_format`].
+    pub date_format: u8,
+}
+
+impl Default for ClockFormat {
+    fn default() -> Self {
+        Self { utc_offset: 0, use_24h: true, date_format: 0 }
+    }
+}
+
+/// The local time and date of `utc` as the clock settings show it; `None` out of range.
+fn clock_text(utc: i64, format: ClockFormat, language: Language) -> Option<(String, String)> {
+    let local = utc.checked_add(i64::from(format.utc_offset) * 3600)?;
+    let time = paperust_platform::rtc::DateTime::from_unix_seconds(local)?;
+    let clock = if format.use_24h {
+        format!("{:02}:{:02}", time.hour, time.minute)
+    } else {
+        let hour = if time.hour % 12 == 0 { 12 } else { time.hour % 12 };
+        let period = if time.hour < 12 { "AM" } else { "PM" };
+        format!("{hour}:{:02} {period}", time.minute)
+    };
+    let weekdays =
+        [Text::Sunday, Text::Monday, Text::Tuesday, Text::Wednesday, Text::Thursday, Text::Friday, Text::Saturday]
+            .map(|day| day.get(language).as_bytes());
+    let date = paperust_ui::format_date(&time, format.date_format, &weekdays);
+    Some((clock, String::from_utf8_lossy(&date).into_owned()))
+}
+
 /// `print-NNNNNN.bmp` and its number (`parsePrintSequence`).
 fn print_sequence(name: &str) -> Option<u32> {
     let digits = name.strip_prefix("print-")?.strip_suffix(".bmp")?;
@@ -503,6 +572,7 @@ enum Phase {
     Calibre(CalibreScreen),
     LocalSend(LocalSendScreen),
     Printer(PrinterScreen),
+    Time(TimeScreen),
 }
 
 /// The screen and the saved networks it tries.
@@ -517,6 +587,8 @@ pub struct Transfer {
     scan: Scan,
     /// For the shell to pass on to the platform.
     request: Option<NetRequest>,
+    /// How the time sync screen shows the time it set.
+    clock_format: ClockFormat,
 }
 
 impl Transfer {
@@ -532,7 +604,14 @@ impl Transfer {
             phase: Phase::Modes(ListState::at(1)),
             scan: Scan { networks: Vec::new(), status: ScanStatus::Done, retries: 0 },
             request: None,
+            clock_format: ClockFormat::default(),
         }
+    }
+
+    /// The time sync screen shows the time it set as `format` says.
+    pub fn with_clock_format(mut self, format: ClockFormat) -> Self {
+        self.clock_format = format;
+        self
     }
 
     /// The request made by the last call, if any.
@@ -547,13 +626,15 @@ impl Transfer {
 
     /// The service the platform should run: the web server while its screen is up and so is
     /// the link; a Calibre session while the Calibre screen has a link and the session is not
-    /// over; a LocalSend receiver while its screen has a link and the receiver did not fail.
+    /// over; a LocalSend receiver while its screen has a link and the receiver did not fail;
+    /// a time sync while its screen has a link and waits for the time.
     pub fn service(&self) -> Option<Service> {
         match &self.phase {
             Phase::Serving(Serving { running: true, .. }) => Some(Service::Web),
             Phase::Calibre(screen) if screen.link && screen.status.active() => Some(Service::Calibre),
             Phase::LocalSend(screen) if screen.link && !screen.failed => Some(Service::LocalSend),
             Phase::Printer(screen) if screen.link && !screen.failed => Some(Service::Printer),
+            Phase::Time(screen) if screen.link && screen.clock == Clock::Syncing => Some(Service::Time),
             _ => None,
         }
     }
@@ -564,9 +645,10 @@ impl Transfer {
             modes.push(Mode::Saved);
         }
         modes.push(Mode::Join);
-        // Calibre is found on the network joined; a hotspot has no Calibre on it. LocalSend
-        // senders join the hotspot as the web browser does.
-        if self.service != Service::Calibre {
+        // Calibre is found on the network joined, and the time beyond it; a hotspot has
+        // neither ("hotspot is useless for NTP"). LocalSend senders join the hotspot as the
+        // web browser does.
+        if !matches!(self.service, Service::Calibre | Service::Time) {
             modes.push(Mode::Hotspot);
         }
         modes
@@ -592,6 +674,10 @@ impl Transfer {
                 self.keep(&ssid, typed);
                 self.phase = Phase::Printer(PrinterScreen::new(&self.card, network, ip, false));
             }
+            (Service::Time, typed) => {
+                self.keep(&ssid, typed);
+                self.phase = Phase::Time(TimeScreen { network, ip, link: true, clock: Clock::Syncing });
+            }
             (Service::Calibre, typed) => {
                 self.keep(&ssid, typed);
                 self.phase = Phase::Calibre(CalibreScreen {
@@ -614,6 +700,17 @@ impl Transfer {
         if new.is_none_or(|password| self.store.add(ssid, &password.0)) {
             self.store.promote(ssid);
         }
+    }
+
+    /// Power on the time sync screen: a sync that failed is tried again, otherwise Power
+    /// leaves as Back does.
+    fn time_power(&mut self) -> Outcome {
+        let Phase::Time(screen) = &mut self.phase else { return Outcome::Nothing };
+        if !screen.link || screen.clock != Clock::Failed {
+            return self.back();
+        }
+        screen.clock = Clock::Syncing;
+        Outcome::Redraw(RefreshMode::Half)
     }
 
     /// Power on the LocalSend screen: a receiver that failed starts again, one that runs stops
@@ -828,6 +925,7 @@ impl Transfer {
             },
             Phase::Calibre(_) if short_power => self.calibre_power(),
             Phase::LocalSend(_) if short_power => self.localsend_power(),
+            Phase::Time(_) if short_power => self.time_power(),
             Phase::Printer(_) => match event {
                 InputEvent::Press(Button::Up | Button::Left) => self.printer_step(false),
                 InputEvent::Press(Button::Down | Button::Right) => self.printer_step(true),
@@ -849,9 +947,12 @@ impl Transfer {
                 screen.showing = None;
                 Outcome::Redraw(RefreshMode::Half)
             }
-            Phase::Modes(_) | Phase::Serving(_) | Phase::Calibre(_) | Phase::LocalSend(_) | Phase::Printer(_) => {
-                Outcome::Leave
-            }
+            Phase::Modes(_)
+            | Phase::Serving(_)
+            | Phase::Calibre(_)
+            | Phase::LocalSend(_)
+            | Phase::Printer(_)
+            | Phase::Time(_) => Outcome::Leave,
             Phase::Networks(_) => self.back_to_modes(Mode::Join),
             Phase::Password { ssid, .. } | Phase::JoinFailed { ssid } => {
                 let ssid = std::mem::take(ssid);
@@ -907,6 +1008,7 @@ impl Transfer {
             Phase::Calibre(_) => self.calibre_power(),
             Phase::LocalSend(_) => self.localsend_power(),
             Phase::Printer(_) => self.printer_power(),
+            Phase::Time(_) => self.time_power(),
             _ => Outcome::Nothing,
         }
     }
@@ -1045,6 +1147,24 @@ impl Transfer {
                 Outcome::Redraw(RefreshMode::Half)
             }
             (Phase::Printer(screen), NetEvent::Printer(status)) => printer_status(screen, status),
+            // A sync under way is dropped with the link and runs again when it is back.
+            (Phase::Time(screen), NetEvent::Lost) if screen.link => {
+                screen.link = false;
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            (Phase::Time(screen), NetEvent::Connected { ip }) if !screen.link => {
+                screen.ip = ip;
+                screen.link = true;
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            // The clock is set even if the screen let go of the sync meanwhile.
+            (Phase::Time(screen), NetEvent::Time(status)) if screen.clock == Clock::Syncing => {
+                screen.clock = match status {
+                    TimeStatus::Synced { utc_seconds } => Clock::Set(utc_seconds),
+                    TimeStatus::Failed => Clock::Failed,
+                };
+                Outcome::Redraw(RefreshMode::Half)
+            }
             _ => Outcome::Nothing,
         }
     }
@@ -1170,8 +1290,53 @@ impl Transfer {
             Phase::Calibre(screen) => draw_calibre(renderer, language, screen),
             Phase::LocalSend(screen) => draw_localsend(renderer, language, screen),
             Phase::Printer(screen) => draw_printer(renderer, language, screen),
+            Phase::Time(screen) => draw_time(renderer, language, screen, self.clock_format),
         }
     }
+}
+
+/// The time sync screen: the sync under way, the time set, or what went wrong.
+fn draw_time(renderer: &mut Renderer, language: Language, screen: &TimeScreen, format: ClockFormat) {
+    let t = |text: Text| text.get(language);
+    let theme = Theme::light();
+    renderer.set_orientation(Orientation::Portrait);
+    renderer.clear_screen(Color::White);
+    let (width, height) = (renderer.screen_width(), renderer.screen_height());
+    renderer.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::SyncTime), true, Style::Bold);
+    let line_y = MARGIN + renderer.line_height(builtin::UI) + 4;
+    renderer.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
+
+    let line = renderer.line_height(builtin::UI);
+    let mut y = height / 2 - 80;
+    let mut text = |renderer: &mut Renderer, words: &str| {
+        let lines = paperust_ui::draw_centered_text(renderer, &theme, y, words);
+        y += (lines.max(1) * line).max(30) + 10;
+    };
+    let hint = match screen.clock {
+        Clock::Set(utc) => {
+            text(renderer, t(Text::TimeSet));
+            if let Some((clock, date)) = clock_text(utc, format, language) {
+                text(renderer, &clock);
+                text(renderer, &date);
+            }
+            Text::HintReturn
+        }
+        _ if !screen.link => {
+            text(renderer, t(Text::LinkLost));
+            Text::HintReturn
+        }
+        Clock::Syncing => {
+            text(renderer, t(Text::SyncingTime));
+            text(renderer, &format!("{} {}", screen.network, screen.ip));
+            Text::HintStopCalibre
+        }
+        Clock::Failed => {
+            text(renderer, t(Text::TimeSyncFailed));
+            Text::HintRestartCalibre
+        }
+    };
+    let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
+    renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
 }
 
 /// News of a running session on the Calibre screen (`update` and the callbacks of
@@ -1526,6 +1691,19 @@ mod tests {
         assert_eq!(signal_percent(-30), 100);
         assert_eq!(signal_percent(0), 100);
         assert_eq!(signal_percent(127), 100);
+    }
+
+    #[test]
+    fn the_time_set_shows_in_the_clock_settings() {
+        let at = 1_797_242_700; // 2026-12-14 10:05 UTC, a Monday.
+        let format = ClockFormat { utc_offset: 3, use_24h: true, date_format: 3 };
+        let shown = clock_text(at, format, Language::English);
+        assert_eq!(shown, Some(("13:05".into(), "MON 14.12.2026".into())));
+        let format = ClockFormat { utc_offset: -12, use_24h: false, date_format: 0 };
+        assert_eq!(clock_text(at, format, Language::Russian), Some(("10:05 PM".into(), "ВС 2026/12/13".into())));
+        let format = ClockFormat { utc_offset: 14, use_24h: false, date_format: 0 };
+        assert_eq!(clock_text(at, format, Language::English).map(|(clock, _)| clock), Some("12:05 AM".into()));
+        assert_eq!(clock_text(i64::MAX, format, Language::English), None);
     }
 
     #[test]

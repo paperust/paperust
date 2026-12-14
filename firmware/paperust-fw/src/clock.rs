@@ -10,7 +10,7 @@ use esp_idf_svc::hal::delay::TickType;
 use esp_idf_svc::hal::gpio::{Input, PinDriver};
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::sys;
-use paperust_platform::rtc::{BM8563_ADDRESS, Bm8563, RtcBus};
+use paperust_platform::rtc::{BM8563_ADDRESS, Bm8563, DateTime, RtcBus};
 
 const TIMEOUT_MS: u64 = 10;
 /// How often the clock is read again, against drift of the system timer (`RTC_POLL_MS` caches
@@ -55,6 +55,9 @@ pub struct WallClock<'d> {
     read: Option<(i64, Instant)>,
     /// When the clock was tried last.
     tried: Instant,
+    /// The time set by a sync did not reach the real-time clock: it is written again every
+    /// [`RESYNC`] instead of read, so its stale time does not replace the synced one.
+    unwritten: bool,
 }
 
 impl<'d> WallClock<'d> {
@@ -62,7 +65,7 @@ impl<'d> WallClock<'d> {
     pub fn new(i2c: Arc<Mutex<I2cDriver<'d>>>) -> Self {
         let mut rtc = Bm8563::new(RtcI2c { i2c });
         let available = rtc.begin();
-        let mut clock = Self { rtc, read: None, tried: Instant::now() };
+        let mut clock = Self { rtc, read: None, tried: Instant::now(), unwritten: false };
         clock.resync();
         log::info!("rtc: available {available}, utc {:?}", clock.read.map(|(utc, _)| utc));
         clock
@@ -75,11 +78,42 @@ impl<'d> WallClock<'d> {
         }
     }
 
+    /// Writes `utc` to the real-time clock; whether it took.
+    fn write(&mut self, utc: i64) -> bool {
+        self.tried = Instant::now();
+        let written = DateTime::from_unix_seconds(utc).is_some_and(|time| self.rtc.write(&time));
+        self.unwritten = !written;
+        if written {
+            log::info!("rtc: set to utc {utc}");
+        } else {
+            log::warn!("rtc: write of the synced time failed; tried again in an hour");
+        }
+        written
+    }
+
+    /// Sets the time to `unix_ms` UTC (`Clock::updateFromSystem`), to the nearest second: from
+    /// now on, and in the real-time clock. Gives the second set. If the clock cannot be
+    /// written, the synced time is kept and written again every [`RESYNC`] until it takes.
+    pub fn set(&mut self, unix_ms: i64) -> i64 {
+        let utc = (unix_ms + 500).div_euclid(1000);
+        self.read = Some((utc, Instant::now()));
+        self.write(utc);
+        utc
+    }
+
     /// UTC seconds now; `None` while the clock has no valid time.
     pub fn now(&mut self) -> Option<i64> {
-        let due = self.read.is_none_or(|(_, at)| at.elapsed() >= RESYNC);
-        if due && self.tried.elapsed() >= RETRY {
-            self.resync();
+        if self.unwritten {
+            if self.tried.elapsed() >= RESYNC
+                && let Some((utc, at)) = self.read
+            {
+                self.write(utc + at.elapsed().as_secs() as i64);
+            }
+        } else {
+            let due = self.read.is_none_or(|(_, at)| at.elapsed() >= RESYNC);
+            if due && self.tried.elapsed() >= RETRY {
+                self.resync();
+            }
         }
         let (utc, at) = self.read?;
         Some(utc + at.elapsed().as_secs() as i64)
