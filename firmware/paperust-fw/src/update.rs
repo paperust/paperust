@@ -112,12 +112,27 @@ pub fn run(
     }
 }
 
+/// Whether the running image still waits for its confirmation. With rollback on, ESP-IDF
+/// refuses to start an update from such an image, so an update at start waits for a boot
+/// that has been confirmed.
+pub fn pending_verify() -> bool {
+    // SAFETY: the returned pointer refers to a static partition table entry or is null.
+    let partition = unsafe { sys::esp_ota_get_running_partition() };
+    if partition.is_null() {
+        return false;
+    }
+    let mut state: sys::esp_ota_img_states_t = 0;
+    // SAFETY: a valid partition entry and a pointer to a local integer.
+    let read = unsafe { sys::esp_ota_get_state_partition(partition, &mut state) };
+    read == sys::ESP_OK && state == sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY
+}
+
 /// Confirms the running image (`esp_ota_mark_app_valid_cancel_rollback`) once the reader has
 /// drawn its first screen, or before a deep sleep that comes first. The bootloader on the
 /// device comes from the C++ (Arduino) build, which has rollback on: an image the C++ updater
 /// installed boots as pending, and without this mark the bootloader would go back to the other
-/// slot at the next start. Images this firmware installs get no such protection: rollback is
-/// off in its own sdkconfig, so `esp_ota_set_boot_partition` leaves their state undefined.
+/// slot at the next start. Rollback is on in this firmware's sdkconfig too (owner's decision,
+/// 2026-12-14), so images it installs boot as pending in the same way.
 pub fn confirm_running() {
     match EspOta::new().and_then(|mut ota| ota.mark_running_slot_valid()) {
         Ok(()) => log::info!("update: the running image is confirmed"),

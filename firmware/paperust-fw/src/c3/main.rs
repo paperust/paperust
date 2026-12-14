@@ -311,7 +311,13 @@ fn main() -> Result<(), sys::EspError> {
         paperust_platform::firmware::ImageRules::for_board(board, &PAPYRIX_BOARD_TAG).expect("the tag names the board");
     // The update at start from `force_update.bin`, as on X4 Pro.
     let forced = std::path::Path::new(SD_ROOT).join(paperust_app::FORCED_FIRMWARE_FILE);
-    if card_mounted && forced.is_file() {
+    // An image that waits for its confirmation cannot start an update: the file stays for the
+    // next start, which comes after this one is confirmed.
+    let forced_waits = card_mounted && forced.is_file() && update::pending_verify();
+    if forced_waits {
+        log::info!("update: {} waits for a confirmed start", forced.display());
+    }
+    if card_mounted && forced.is_file() && !forced_waits {
         log::info!("update: {} at start", forced.display());
         let result = update::run(
             &forced,

@@ -10,3 +10,7 @@ CONFIG_FREERTOS_HZ=1000
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
 CONFIG_FATFS_API_ENCODING_UTF_8=y
+# Rollback (owner's decision, 2026-12-14): an updated image boots as pending and must confirm
+# itself (`update::confirm_running`), or the bootloader goes back to the other slot. The bootloader
+# on the devices comes from the C++ build, where rollback is already on.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
