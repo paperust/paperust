@@ -129,6 +129,8 @@ pub enum CalibreFailure {
     Network,
     /// A book could not be written to the card.
     Card,
+    /// Calibre refused the password of the settings.
+    Password,
 }
 
 /// News of the Calibre session, from the platform.
@@ -1629,6 +1631,7 @@ fn draw_calibre(renderer: &mut Renderer, language: Language, screen: &CalibreScr
             Sync::Disconnected => text(renderer, t(Text::DisconnectedRestart)),
             Sync::Failed(CalibreFailure::Network) => text(renderer, t(Text::CalibreFailed)),
             Sync::Failed(CalibreFailure::Card) => text(renderer, t(Text::CalibreCardFailed)),
+            Sync::Failed(CalibreFailure::Password) => text(renderer, t(Text::CalibreWrongPassword)),
         }
     }
     let hint = if !screen.link || screen.status.active() { Text::HintStopCalibre } else { Text::HintRestartCalibre };

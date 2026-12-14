@@ -135,6 +135,13 @@ texts! {
     DisconnectedRestart => "Disconnected. Restart?", "Отключено. Начать снова?";
     CalibreFailed => "Connection to Calibre failed", "Ошибка связи с Calibre";
     CalibreCardFailed => "Could not save the book", "Не удалось сохранить книгу";
+    CalibreWrongPassword => "Wrong password: change it in Settings", "Неверный пароль: измените его в настройках";
+    CalibrePassword => "Calibre password", "Пароль Calibre";
+    SetPassword => "Set", "Задать";
+    ChangePassword => "Change", "Изменить";
+    ClearPassword => "Clear", "Удалить";
+    PasswordSet => "Set", "Задан";
+    PasswordNotSet => "None", "Нет";
     LinkLost => "Wi-Fi connection lost", "Связь Wi-Fi потеряна";
     HintStopCalibre => "Back or Power: stop", "Назад или Power: остановить";
     HintRestartCalibre => "Power: restart, Back: leave", "Power: заново, Назад: выйти";
@@ -515,9 +522,11 @@ mod tests {
                     }
                     let words =
                         text.split(|c: char| !c.is_alphabetic()).filter(|word| word.chars().count() >= 2).count();
-                    // The stored names of the settings' values, the file format of the Wi-Fi
-                    // networks and the C++ files read by the migration (no interface text).
-                    let stored_value = name == "settings.rs" || name == "wifi.rs" || name == "migrate.rs";
+                    // The stored names of the settings' values, the file formats of the Wi-Fi
+                    // networks and the Calibre password, and the C++ files read by the
+                    // migration (no interface text).
+                    let stored_value =
+                        ["settings.rs", "wifi.rs", "calibre_password.rs", "migrate.rs"].contains(&name.as_str());
                     if words > 0 && !TECHNICAL.contains(&literal.as_str()) && !stored_value {
                         found.push(format!("{name}: {literal:?}"));
                     }

@@ -66,3 +66,15 @@ fn moves_and_keys_follow_keyboard_state() {
     view.keyboard = KeyboardState { cursor_x: 9, cursor_y: 0 };
     assert!(view.confirm_key());
 }
+
+#[test]
+fn debug_never_shows_the_text() {
+    let mut view = KeyboardView::default();
+    view.set_title("Password");
+    for byte in *b"zebra42" {
+        view.append_char(byte);
+    }
+    let shown = format!("{view:?} {view:#?}");
+    assert!(!shown.contains("zebra42") && !shown.contains("122, 101"), "{shown}");
+    assert!(shown.contains("input_len: 7"), "{shown}");
+}

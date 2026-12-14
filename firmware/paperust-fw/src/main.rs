@@ -481,7 +481,7 @@ fn main() -> Result<(), sys::EspError> {
                         let printer = service == Some(paperust_app::Service::Printer);
                         let time = service == Some(paperust_app::Service::Time);
                         let news = radio
-                            .calibre(calibre.then(|| app.books_folder()))
+                            .calibre(calibre, || (app.books_folder(), app.calibre_password().clone()))
                             .or_else(|| radio.localsend(localsend))
                             .or_else(|| radio.printer(printer))
                             .or_else(|| {

@@ -436,13 +436,20 @@ impl Radio {
         server.take_deleted()
     }
 
-    /// Runs the Calibre session while `books_folder` is given (the shell wants Calibre) and the
-    /// station is up; the next news of it. Books go to `books_folder` on the card.
-    pub fn calibre(&mut self, books_folder: Option<String>) -> Option<NetEvent> {
+    /// Runs the Calibre session while `wanted` (the shell wants Calibre) and the station is
+    /// up; the next news of it. `session` gives the books folder on the card and the password
+    /// that answers Calibre's, asked only when a session starts.
+    pub fn calibre(
+        &mut self,
+        wanted: bool,
+        session: impl FnOnce() -> (String, paperust_app::CalibrePassword),
+    ) -> Option<NetEvent> {
         let up = matches!(self.link, Link::Station { lost_at: None, .. });
-        let wanted = up && books_folder.is_some();
         let card = self.card;
-        let update = self.calibre.step(wanted, || Options::new(card, books_folder.unwrap_or_default()))?;
+        let update = self.calibre.step(up && wanted, || {
+            let (books_folder, password) = session();
+            Options::new(card, books_folder).with_password(password.as_bytes())
+        })?;
         let status = match update {
             Update::Connected { library } => {
                 log::info!("calibre: connected, library {library:?}");
@@ -465,6 +472,7 @@ impl Radio {
                     End::Failed(calibre::Error::WriteFile | calibre::Error::SdCard) => {
                         CalibreStatus::Failed(CalibreFailure::Card)
                     }
+                    End::Failed(calibre::Error::Auth) => CalibreStatus::Failed(CalibreFailure::Password),
                     End::Failed(_) => CalibreStatus::Failed(CalibreFailure::Network),
                 }
             }

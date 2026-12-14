@@ -5,6 +5,7 @@
 
 pub mod apps;
 mod browser;
+mod calibre_password;
 mod fonts;
 mod library;
 mod list;
@@ -21,6 +22,7 @@ pub mod wifi;
 
 use paperust_platform::RefreshMode;
 
+pub use calibre_password::CalibrePassword;
 pub use shell::Shell;
 pub use transfer::{
     CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,

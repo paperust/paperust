@@ -101,7 +101,7 @@ fn settings_sync_time_row(settings: &Settings) -> usize {
     settings_time_zone_row(settings) + 1
 }
 
-/// Row of the saved Wi-Fi networks, the last one of the settings screen.
+/// Row of the saved Wi-Fi networks, after the time sync.
 fn settings_wifi_row(settings: &Settings) -> usize {
     settings_sync_time_row(settings) + 1
 }
@@ -123,10 +123,15 @@ fn settings_rows(settings: &Settings, light: bool) -> usize {
     settings_light_row(settings) + if light { crate::settings::LIGHT_ROWS } else { 0 }
 }
 
-/// First row of the front light, after the saved networks, on a board with one: brightness,
-/// warmth, the timer and smoothing.
-fn settings_light_row(settings: &Settings) -> usize {
+/// Row of the Calibre password, after the saved networks.
+fn settings_calibre_row(settings: &Settings) -> usize {
     settings_wifi_row(settings) + 1
+}
+
+/// First row of the front light, after the Calibre password, on a board with one:
+/// brightness, warmth, the timer and smoothing.
+fn settings_light_row(settings: &Settings) -> usize {
+    settings_calibre_row(settings) + 1
 }
 
 /// The top of the library: the books folder of the settings if the card has it, otherwise
@@ -223,6 +228,58 @@ struct HomeBook {
 /// Name at the top of the home screen.
 const BRAND: &str = "Paperust";
 
+/// A screen of its own behind a row of the settings.
+#[derive(Debug)]
+enum Page {
+    /// The saved Wi-Fi networks.
+    Networks(crate::networks::Networks),
+    CalibrePassword(crate::calibre_password::PasswordScreen),
+}
+
+impl Page {
+    fn handle(&mut self, event: InputEvent, language: crate::strings::Language) -> crate::networks::Outcome {
+        match self {
+            Page::Networks(networks) => networks.handle(event, language),
+            Page::CalibrePassword(screen) => screen.handle(event, language),
+        }
+    }
+
+    fn tap(
+        &mut self,
+        renderer: &Renderer,
+        x: i32,
+        y: i32,
+        language: crate::strings::Language,
+    ) -> crate::networks::Outcome {
+        match self {
+            Page::Networks(networks) => networks.tap(renderer, x, y, language),
+            Page::CalibrePassword(screen) => screen.tap(renderer, x, y, language),
+        }
+    }
+
+    fn back(&mut self, language: crate::strings::Language) -> crate::networks::Outcome {
+        match self {
+            Page::Networks(networks) => networks.back(language),
+            Page::CalibrePassword(screen) => screen.back(),
+        }
+    }
+
+    fn draw(&mut self, renderer: &mut Renderer, language: crate::strings::Language) {
+        match self {
+            Page::Networks(networks) => networks.draw(renderer, language),
+            Page::CalibrePassword(screen) => screen.draw(renderer, language),
+        }
+    }
+
+    /// The row of the settings that opened it.
+    fn row(&self, settings: &Settings) -> usize {
+        match self {
+            Page::Networks(_) => settings_wifi_row(settings),
+            Page::CalibrePassword(_) => settings_calibre_row(settings),
+        }
+    }
+}
+
 enum State {
     /// The home screen.
     Home,
@@ -233,8 +290,8 @@ enum State {
     /// The reading settings being edited, from a book or from home; they apply when the
     /// screen is left.
     Settings(Option<Box<Reader>>, ListState, Settings),
-    /// The saved Wi-Fi networks, opened from the settings, which it returns to as they were.
-    Networks(Box<crate::networks::Networks>, Option<Box<Reader>>, Settings),
+    /// A screen opened from a row of the settings, which it returns to as they were.
+    Page(Box<Page>, Option<Box<Reader>>, Settings),
     /// The place in the book to go to, in percent of its pages.
     GoTo(Box<Reader>, ListState),
     /// The reading statistics of the open book.
@@ -316,6 +373,8 @@ pub struct Shell {
     /// Calibre changed the books folder since the library was last listed: it is listed
     /// again when shown, once however many books came.
     library_stale: bool,
+    /// The password Calibre asks for, read at start and kept in step with its page.
+    calibre_password: crate::CalibrePassword,
 }
 
 impl Shell {
@@ -326,6 +385,7 @@ impl Shell {
         let data_root = sd_root.join(crate::DATA_DIR);
         crate::wifi::migrate_cpp(&sd_root, &data_root);
         let settings = Settings::load(&data_root);
+        let calibre_password = crate::CalibrePassword::load(&data_root);
         Self {
             last_book: LastBook::new(&data_root, &sd_root),
             browser: Browser::with_library(&sd_root, &library_root(&sd_root, &settings), &data_root),
@@ -360,6 +420,7 @@ impl Shell {
             sleeping: false,
             net_request: None,
             library_stale: false,
+            calibre_password,
         }
     }
 
@@ -393,7 +454,7 @@ impl Shell {
     /// The settings the light follows: those being edited, so that a change shows at once.
     fn light_settings(&self) -> &Settings {
         match &self.state {
-            State::Settings(_, _, edited) | State::Networks(_, _, edited) => edited,
+            State::Settings(_, _, edited) | State::Page(_, _, edited) => edited,
             State::Transfer(_, _, Some(edited)) => edited,
             _ => &self.settings,
         }
@@ -439,7 +500,7 @@ impl Shell {
         if let State::Reader(reader)
         | State::BookMenu(reader, _)
         | State::Settings(Some(reader), ..)
-        | State::Networks(_, Some(reader), _)
+        | State::Page(_, Some(reader), _)
         | State::Transfer(_, Some(reader), _)
         | State::GoTo(reader, _)
         | State::Statistics(reader, _) = &self.state
@@ -457,7 +518,7 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
-            | State::Networks(_, Some(reader), _)
+            | State::Page(_, Some(reader), _)
             | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _)
             | State::Statistics(reader, _) => {
@@ -574,6 +635,8 @@ impl Shell {
                 rows.push(Row::new(t(Text::SyncTime)));
                 let saved = crate::wifi::saved_count(&self.data_root);
                 rows.push(Row::with_note(t(Text::WifiNetworks), format!("{saved}")));
+                let calibre = if self.calibre_password.is_set() { Text::PasswordSet } else { Text::PasswordNotSet };
+                rows.push(Row::with_note(t(Text::CalibrePassword), t(calibre)));
                 if self.has_front_light {
                     for row in 0..crate::settings::LIGHT_ROWS {
                         let (label, value) = edited.light_row(row, language);
@@ -583,8 +646,8 @@ impl Shell {
                 list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
                 Ok(())
             }
-            State::Networks(networks, _, edited) => {
-                networks.draw(renderer, edited.language());
+            State::Page(page, _, edited) => {
+                page.draw(renderer, edited.language());
                 Ok(())
             }
             State::GoTo(reader, list) => {
@@ -1012,8 +1075,8 @@ impl Shell {
                 }
                 _ => Action::None,
             },
-            State::Networks(networks, _, edited) => {
-                let outcome = networks.handle(event, edited.language());
+            State::Page(page, _, edited) => {
+                let outcome = page.handle(event, edited.language());
                 self.after_networks(renderer, outcome)
             }
             State::Transfer(transfer, _, edited) => {
@@ -1096,8 +1159,8 @@ impl Shell {
                 }
                 None => Action::None,
             },
-            State::Networks(networks, _, edited) => {
-                let outcome = networks.tap(renderer, x, y, edited.language());
+            State::Page(page, _, edited) => {
+                let outcome = page.tap(renderer, x, y, edited.language());
                 self.after_networks(renderer, outcome)
             }
             State::Statistics(..) => self.leave_statistics(renderer),
@@ -1208,7 +1271,7 @@ impl Shell {
         if let State::Reader(reader)
         | State::BookMenu(reader, _)
         | State::Settings(Some(reader), ..)
-        | State::Networks(_, Some(reader), _)
+        | State::Page(_, Some(reader), _)
         | State::Transfer(_, Some(reader), _)
         | State::GoTo(reader, _)
         | State::Statistics(reader, _) = &mut state
@@ -1220,7 +1283,7 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
-            | State::Networks(_, Some(reader), _)
+            | State::Page(_, Some(reader), _)
             | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _)
             | State::Statistics(reader, _) => Some(reader.source().clone()),
@@ -1264,10 +1327,14 @@ impl Shell {
 
     /// Opens the saved Wi-Fi networks from the settings.
     fn open_networks(&mut self, renderer: &mut Renderer) -> Action {
+        let networks = crate::networks::Networks::new(&self.data_root);
+        self.open_page(renderer, Page::Networks(networks))
+    }
+
+    /// Opens a page from the settings.
+    fn open_page(&mut self, renderer: &mut Renderer, page: Page) -> Action {
         self.state = match std::mem::replace(&mut self.state, State::Browser) {
-            State::Settings(reader, _, edited) => {
-                State::Networks(Box::new(crate::networks::Networks::new(&self.data_root)), reader, edited)
-            }
+            State::Settings(reader, _, edited) => State::Page(Box::new(page), reader, edited),
             other => other,
         };
         self.redraw(renderer, RefreshMode::Half)
@@ -1275,13 +1342,20 @@ impl Shell {
 
     /// Carries out what the networks screen asked for.
     fn after_networks(&mut self, renderer: &mut Renderer, outcome: crate::networks::Outcome) -> Action {
+        // Every change of the password passes here, so the page is never left with it unseen,
+        // however it is left.
+        if let State::Page(page, ..) = &self.state
+            && let Page::CalibrePassword(screen) = &**page
+        {
+            self.calibre_password = screen.password().clone();
+        }
         match outcome {
             crate::networks::Outcome::Nothing => Action::None,
             crate::networks::Outcome::Redraw => self.redraw(renderer, RefreshMode::Fast),
             crate::networks::Outcome::Leave => {
                 self.state = match std::mem::replace(&mut self.state, State::Browser) {
-                    State::Networks(_, reader, edited) => {
-                        let row = settings_wifi_row(&edited);
+                    State::Page(page, reader, edited) => {
+                        let row = page.row(&edited);
                         State::Settings(reader, ListState::at(row), edited)
                     }
                     other => other,
@@ -1393,6 +1467,11 @@ impl Shell {
         format!("/{}", self.settings.books_folder())
     }
 
+    /// The password Calibre asks of wireless devices, set in the settings; empty for none.
+    pub fn calibre_password(&self) -> &crate::CalibrePassword {
+        &self.calibre_password
+    }
+
     /// Books came or went in the books folder: the library lists them, from the books folder
     /// if the folder has just been made.
     fn library_changed(&mut self) {
@@ -1464,9 +1543,9 @@ impl Shell {
             State::App(..) => self.app_input(renderer, crate::apps::AppInput::Back),
             State::BookMenu(..) => self.choose_in_book_menu(renderer, MENU_CONTINUE),
             State::Settings(..) => self.leave_settings(renderer),
-            State::Networks(..) => {
-                let State::Networks(networks, _, edited) = &mut self.state else { return Action::None };
-                let outcome = networks.back(edited.language());
+            State::Page(..) => {
+                let State::Page(page, _, edited) = &mut self.state else { return Action::None };
+                let outcome = page.back(edited.language());
                 self.after_networks(renderer, outcome)
             }
             State::Statistics(..) => self.leave_statistics(renderer),
@@ -1687,6 +1766,9 @@ impl Shell {
                 return self.open_time_sync(renderer);
             } else if selected == settings_wifi_row(edited) {
                 return self.open_networks(renderer);
+            } else if selected == settings_calibre_row(edited) {
+                let screen = crate::calibre_password::PasswordScreen::new(&self.data_root);
+                return self.open_page(renderer, Page::CalibrePassword(screen));
             } else if self.has_front_light
                 && (settings_light_row(edited)..settings_rows(edited, true)).contains(&selected)
             {
@@ -1966,7 +2048,7 @@ impl Shell {
             self.state,
             State::BookMenu(..)
                 | State::Settings(Some(_), ..)
-                | State::Networks(_, Some(_), _)
+                | State::Page(_, Some(_), _)
                 | State::Transfer(_, Some(_), _)
                 | State::GoTo(..)
         )
@@ -1978,7 +2060,7 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
-            | State::Networks(_, Some(reader), _)
+            | State::Page(_, Some(reader), _)
             | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _) => reader.current_section(),
             _ => None,
@@ -1991,7 +2073,7 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
-            | State::Networks(_, Some(reader), _)
+            | State::Page(_, Some(reader), _)
             | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _) => reader.is_complete(),
             _ => false,
@@ -2070,7 +2152,7 @@ impl Shell {
             State::Reader(reader)
             | State::BookMenu(reader, _)
             | State::Settings(Some(reader), ..)
-            | State::Networks(_, Some(reader), _)
+            | State::Page(_, Some(reader), _)
             | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _) => Some((reader.page_index(), reader.pages_known())),
             _ => None,
@@ -2515,10 +2597,76 @@ mod tests {
             press(&mut shell, &mut renderer, DOWN);
         }
         assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
-        assert!(matches!(shell.state, State::Networks(..)));
+        assert!(matches!(&shell.state, State::Page(page, ..) if matches!(**page, Page::Networks(_))));
         assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
         assert!(matches!(shell.state, State::Settings(None, ..)));
         assert_eq!(shell.menu_selection(), Some(row), "back on the row of the networks");
+    }
+
+    #[test]
+    fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
+        let root = card("calibre-password");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        assert!(!shell.calibre_password().is_set());
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, UP);
+        let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+        let row = settings_calibre_row(edited);
+        while shell.menu_selection() != Some(row) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        // Its page opens on "Set": the masked keyboard.
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        press(&mut shell, &mut renderer, POWER);
+        fn keyboard(shell: &mut Shell) -> &mut paperust_ui::KeyboardView {
+            let State::Page(page, ..) = &mut shell.state else { panic!("not on the page") };
+            let Page::CalibrePassword(screen) = &mut **page else { panic!("not the password") };
+            screen.keyboard().expect("the keyboard")
+        }
+        assert!(keyboard(&mut shell).password);
+        for byte in *b"ab" {
+            keyboard(&mut shell).keyboard = Default::default();
+            for _ in 0..(byte - b'a') {
+                press(&mut shell, &mut renderer, DOWN);
+            }
+            press(&mut shell, &mut renderer, POWER);
+        }
+        for _ in 0..3 {
+            shell.handle(&mut renderer, InputEvent::LongPress(UP), clock());
+        }
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        // Kept on the card, and given to Calibre at once, before the page is left.
+        assert_eq!(crate::CalibrePassword::load(&shell.data_root).as_bytes(), b"ab");
+        assert_eq!(shell.calibre_password().as_bytes(), b"ab");
+        assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
+        assert!(matches!(shell.state, State::Settings(None, ..)));
+        assert_eq!(shell.menu_selection(), Some(row), "back on the row of the password");
+        assert_eq!(shell.calibre_password().as_bytes(), b"ab");
+        assert!(!format!("{:?}", shell.calibre_password()).contains("ab"));
+        assert_eq!(Shell::new(&root, "test").calibre_password().as_bytes(), b"ab", "read at start");
+        press(&mut shell, &mut renderer, Button::Back);
+
+        // Calibre refuses it: the screen says so, and Power tries again.
+        open_calibre(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        shell.net_event(&mut renderer, NetEvent::ScanDone(vec![scanned("Open", -50, false)]));
+        press(&mut shell, &mut renderer, POWER);
+        shell.take_net_request();
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.3".into() });
+        assert_eq!(shell.service(), Some(Service::Calibre));
+        let refused = calibre(crate::CalibreStatus::Failed(crate::CalibreFailure::Password));
+        assert_eq!(shell.net_event(&mut renderer, refused), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), None);
+        let before = renderer.framebuffer().clone();
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+        assert!(renderer.framebuffer() == &before, "the refusal is what the screen shows");
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.service(), Some(Service::Calibre));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

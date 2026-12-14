@@ -212,12 +212,24 @@ pub enum KeyboardHit {
 }
 
 /// The text entry screen (`KeyboardView`): a title, the text typed so far and the keyboard.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct KeyboardView {
     pub title: Vec<u8>,
     input: Vec<u8>,
     pub keyboard: KeyboardState,
     pub password: bool,
+}
+
+impl std::fmt::Debug for KeyboardView {
+    // The text may be a password: only its length shows, so that it never reaches a log.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeyboardView")
+            .field("title", &String::from_utf8_lossy(&self.title))
+            .field("input_len", &self.input.len())
+            .field("keyboard", &self.keyboard)
+            .field("password", &self.password)
+            .finish()
+    }
 }
 
 impl KeyboardView {
