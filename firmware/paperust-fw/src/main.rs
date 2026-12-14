@@ -2,6 +2,7 @@
 
 mod battery;
 mod clock;
+mod clock_wake;
 mod heap;
 mod light;
 mod net;
@@ -191,6 +192,14 @@ fn main() -> Result<(), sys::EspError> {
     esp_idf_svc::log::EspLogger::initialize_default();
 
     let peripherals = Peripherals::take()?;
+    // The clock asleep on battery: a timer wake draws the new minute and sleeps again. Every
+    // start takes the kept frame out, so only the wake right after its sleep draws it.
+    let kept_clock = clock_wake::take();
+    if power::woke_by_timer()
+        && let Some(frame) = kept_clock
+    {
+        clock_wake::run(peripherals, frame, boot);
+    }
     let pins = peripherals.pins;
 
     // Power latch: GPIO1, active high. Without it the board loses power on battery.
@@ -213,6 +222,12 @@ fn main() -> Result<(), sys::EspError> {
     // A short touch of the power button must not wake the device.
     if power::woke_by_power_button() && !power::wake_press_confirmed(boot, || power.is_low()) {
         log::info!("power button released too early; sleeping again");
+        // Asleep with the clock: back to it, and the timer redraws it at once.
+        if let Some(frame) = kept_clock {
+            clock_wake::keep(&frame);
+            update::confirm_running();
+            power::deep_sleep_with_timer(Duration::from_secs(1));
+        }
         // Confirmed before any sleep: a wake that sleeps at once must not leave it pending.
         update::confirm_running();
         power::deep_sleep();
@@ -381,6 +396,8 @@ fn main() -> Result<(), sys::EspError> {
     let card_mounted = sd.is_some();
     // The same application runs in the simulator; here its actions drive the panel and power.
     let mut apply = |action: Action, app: &mut Shell, renderer: &mut Renderer<'static>| {
+        // The time of a clock drawn for the sleep was read just before this.
+        let started = Instant::now();
         let refresh_mode = |mode| match mode {
             paperust_platform::RefreshMode::Full => RefreshMode::Full,
             paperust_platform::RefreshMode::Half => RefreshMode::Half,
@@ -430,7 +447,12 @@ fn main() -> Result<(), sys::EspError> {
                 std::thread::sleep(Duration::from_millis(10));
             }
             std::thread::sleep(Duration::from_millis(50));
-            power::deep_sleep();
+            match app.sleep_clock() {
+                // On battery in "Power saving": the timer wakes at the next minute. After a failed
+                // refresh the panel may not show the frame, so only Power wakes.
+                Some(frame) if ok => clock_wake::sleep(&frame, frame.utc_seconds, started.elapsed()),
+                _ => power::deep_sleep(),
+            }
         }
     };
     let update_rules =

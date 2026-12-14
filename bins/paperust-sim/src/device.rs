@@ -33,6 +33,9 @@ pub struct Device {
     wall_clock: Option<(i64, bool)>,
     /// The NTP servers a time sync asks; none: the sync fails.
     ntp_servers: Vec<String>,
+    /// Asleep on battery in "Power saving": the clock on the panel, which a timer wake moves
+    /// on at every new minute, as the firmware does without the shell.
+    sleep_clock: Option<paperust_app::ClockFrame>,
 }
 
 /// How the firmware would end an update from the image at `path` for `board`, and the
@@ -80,6 +83,7 @@ impl Device {
             passed: Vec::new(),
             wall_clock: None,
             ntp_servers: Vec::new(),
+            sleep_clock: None,
         };
         device.app.set_touch_screen(board.has_touch());
         device.app.set_front_light(board.has_front_light());
@@ -98,7 +102,11 @@ impl Device {
         self.clock_ms = now_ms;
         let mut changed = false;
         if let Some((utc_at_zero, plugged)) = self.wall_clock {
-            self.app.set_clock(Some(utc_at_zero + (now_ms / 1000) as i64), plugged);
+            let utc = utc_at_zero + (now_ms / 1000) as i64;
+            if self.asleep {
+                return self.timer_wake(utc);
+            }
+            self.app.set_clock(Some(utc), plugged);
             if self.app.shows_clock() {
                 let action = self.app.tick(&mut self.renderer);
                 changed = self.apply(action);
@@ -106,6 +114,26 @@ impl Device {
             }
         }
         self.auto_sleep(changed)
+    }
+
+    /// The timer wake of the clock asleep on battery at `utc`: a new minute is drawn from the
+    /// kept frame, with a fast refresh, and the device sleeps on. Returns true if the panel
+    /// changed.
+    fn timer_wake(&mut self, utc: i64) -> bool {
+        let Some(frame) = self.sleep_clock else { return false };
+        if utc.div_euclid(60) == frame.utc_seconds.div_euclid(60) {
+            return false;
+        }
+        let battery = u16::try_from(frame.battery_percent).ok();
+        let frame = frame.at(utc, battery);
+        paperust_app::draw_clock_frame(&mut self.renderer, &frame, false);
+        *self.shown.framebuffer_mut() = self.renderer.framebuffer().clone();
+        self.shown_orientation = self.renderer.orientation();
+        self.last_refresh = Some(RefreshMode::Fast);
+        self.last_gray = false;
+        self.gray = None;
+        self.sleep_clock = Some(frame);
+        true
     }
 
     /// The auto-sleep at the current clock, as the firmware looks at it once a pass after the
@@ -179,6 +207,7 @@ impl Device {
                 return false;
             }
             self.asleep = false;
+            self.sleep_clock = None;
             let action = self.app.start(&mut self.renderer, self.clock_ms);
             let changed = self.apply(action);
             return self.settle(changed);
@@ -306,6 +335,7 @@ impl Device {
             Action::RefreshGray { mode, .. } => (mode, true),
             Action::Sleep => {
                 self.asleep = true;
+                self.sleep_clock = self.app.sleep_clock();
                 (RefreshMode::Full, false)
             }
         };
@@ -369,7 +399,12 @@ impl Device {
         } else {
             String::new()
         };
-        format!("refresh {refresh}{gray}{}{light}", if self.asleep { ", asleep" } else { "" })
+        let asleep = match (self.asleep, self.sleep_clock) {
+            (true, Some(_)) => ", asleep with the clock",
+            (true, None) => ", asleep",
+            _ => "",
+        };
+        format!("refresh {refresh}{gray}{asleep}{light}")
     }
 }
 
@@ -527,6 +562,31 @@ mod tests {
         img.resize(((img.len() + 16) & !15) - 1, 0);
         img.push(checksum);
         img
+    }
+
+    #[test]
+    fn a_timer_wake_moves_the_clock_asleep_on_battery() {
+        let root = std::env::temp_dir().join(format!("paperust-sim-clock-sleep-{}", std::process::id()));
+        let data = root.join(".config/paperust");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("settings.txt"), "clock_on_battery=Power saving\n").unwrap();
+        let mut device = Device::new(Board::X4Pro, &root);
+        // 2026-03-07 14:05:09 UTC at the clock's zero, on battery.
+        device.set_wall_clock(1_772_892_309, false);
+        device.set_clock(1000);
+        device.handle(InputEvent::LongPress(Button::Power));
+        assert_eq!(device.status(), "refresh full, asleep with the clock");
+        let first = device.shown_pgm();
+        // The same minute: nothing; the next one: a fast refresh, still asleep.
+        assert!(!device.set_clock(40_000));
+        assert!(device.set_clock(51_000));
+        assert_eq!(device.status(), "refresh fast, asleep with the clock");
+        assert_ne!(device.shown_pgm(), first);
+        // Power wakes as from any sleep; the timer is gone.
+        device.handle(InputEvent::LongPress(Button::Power));
+        assert!(!device.asleep);
+        assert_eq!(device.sleep_clock, None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

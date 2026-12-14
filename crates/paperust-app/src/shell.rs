@@ -389,6 +389,8 @@ pub struct Shell {
     calibre_password: crate::CalibrePassword,
     /// The firmware image to update from, for [`Shell::take_firmware_update`].
     firmware_request: Option<PathBuf>,
+    /// The clock drawn for the sleep last asked for, on battery: see [`Shell::sleep_clock`].
+    sleep_clock: Option<crate::ClockFrame>,
 }
 
 impl Shell {
@@ -436,6 +438,7 @@ impl Shell {
             library_stale: false,
             calibre_password,
             firmware_request: None,
+            sleep_clock: None,
         }
     }
 
@@ -491,6 +494,7 @@ impl Shell {
         self.input_ms = now_ms;
         self.light_timed_out = false;
         self.sleeping = false;
+        self.sleep_clock = None;
         let (width, height) = (renderer.framebuffer().width().into(), renderer.framebuffer().height().into());
         self.screen = (i32::min(width, height), i32::max(width, height));
         if matches!(self.state, State::Home) {
@@ -1306,13 +1310,26 @@ impl Shell {
             _ => self.home.as_ref().map(|book| book.source.clone()),
         };
         self.state = state;
+        let time = self.wall_clock.filter(|utc| *utc >= paperust_platform::rtc::EARLIEST_VALID_UTC);
         if self.external_power
-            && let Some(utc) = self.wall_clock.filter(|utc| *utc >= paperust_platform::rtc::EARLIEST_VALID_UTC)
+            && let Some(utc) = time
         {
             self.standby = Some(utc.div_euclid(60));
             self.draw_clock(renderer, utc);
             return Action::Refresh(RefreshMode::Full);
         }
+        // On battery in the "Power saving" mode the clock is the sleep screen, and the platform
+        // sleeps with a timer for the next minute (`enterStandby`).
+        if self.settings.clock_on_battery()
+            && let Some(utc) = time
+        {
+            let frame = self.clock_frame(utc);
+            crate::draw_clock_frame(renderer, &frame, false);
+            self.sleep_clock = Some(frame);
+            self.sleeping = true;
+            return Action::Sleep;
+        }
+        self.sleep_clock = None;
         if !(self.settings.sleep_cover() && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book))) {
             let language = self.settings.language();
             draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
@@ -2186,32 +2203,31 @@ impl Shell {
         }
     }
 
-    /// The clock of the C++ clock app in its standby form, in the time zone of the settings.
-    fn draw_clock(&self, renderer: &mut Renderer, utc: i64) {
-        let language = self.settings.language();
-        let t = |text: Text| text.get(language).as_bytes();
-        let view = paperust_ui::ClockView {
+    /// The clock at `utc` with the settings and the battery as they are.
+    fn clock_frame(&self, utc: i64) -> crate::ClockFrame {
+        let frame = crate::ClockFrame {
             utc_seconds: utc,
             utc_offset: self.settings.utc_offset(),
             use_24h: self.settings.use_24h(),
             date_format: self.settings.date_format(),
-            battery_percent: self.battery.flatten().map_or(-1, i32::from),
-            external_power: self.external_power,
-            weekdays: [
-                Text::Sunday,
-                Text::Monday,
-                Text::Tuesday,
-                Text::Wednesday,
-                Text::Thursday,
-                Text::Friday,
-                Text::Saturday,
-            ]
-            .map(t),
-            not_set: t(Text::TimeNotSet),
-            hint: t(Text::HoldPowerToWake),
+            russian: self.settings.language() == crate::strings::Language::Russian,
+            battery_percent: -1,
         };
-        renderer.set_orientation(Orientation::Portrait);
-        paperust_ui::draw_clock(renderer, &paperust_ui::Theme::light(), &view);
+        frame.at(utc, self.battery.flatten())
+    }
+
+    /// The clock of the C++ clock app in its standby form, in the time zone of the settings.
+    fn draw_clock(&self, renderer: &mut Renderer, utc: i64) {
+        crate::draw_clock_frame(renderer, &self.clock_frame(utc), self.external_power);
+    }
+
+    /// After [`Action::Sleep`]: the clock it drew, when the device sleeps on battery in the
+    /// "Power saving" mode. The platform then wakes at the next minute
+    /// ([`crate::next_minute_delay`] of its time), draws the frame at the new time
+    /// ([`crate::draw_clock_frame`] of [`crate::ClockFrame::at`]) without starting the shell,
+    /// and sleeps again; the power button wakes as from any sleep. `None`: sleep until Power.
+    pub fn sleep_clock(&self) -> Option<crate::ClockFrame> {
+        if self.sleeping { self.sleep_clock } else { None }
     }
 
     /// The battery charge the status bar of a book shows from its next drawing; `None` while
@@ -3996,6 +4012,59 @@ mod tests {
         assert_eq!(shell.tick(&mut renderer), Action::Sleep);
         assert!(!shell.shows_clock());
         assert_eq!(shell.tick(&mut renderer), Action::None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn asleep_on_battery_in_power_saving_the_clock_sleeps_with_a_timer() {
+        let root = card("clock-battery");
+        let data = root.join(crate::DATA_DIR);
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("settings.txt"), "clock_on_battery=Power saving\nlanguage=Russian\nutc_offset=3\n")
+            .unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        shell.set_battery(Some(57));
+
+        // Without a set clock: the usual sleep, until Power.
+        shell.set_clock(Some(946_684_799), false);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        assert_eq!(shell.sleep_clock(), None);
+        start(&mut shell, &mut renderer);
+
+        // With the time: the clock is the sleep screen, and the frame is for the timer.
+        shell.set_clock(Some(1_772_892_309), false);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        let frame = shell.sleep_clock().expect("a timer sleep");
+        assert_eq!(
+            frame,
+            crate::ClockFrame {
+                utc_seconds: 1_772_892_309,
+                utc_offset: 3,
+                use_24h: true,
+                date_format: 0,
+                russian: true,
+                battery_percent: 57,
+            }
+        );
+        let mut expected = super::tests::renderer();
+        crate::draw_clock_frame(&mut expected, &frame, false);
+        assert!(renderer.framebuffer() == expected.framebuffer(), "the platform draws the same on a timer wake");
+        assert_eq!(crate::next_minute_delay(frame.utc_seconds), Some(51));
+        assert!(!shell.shows_clock(), "asleep, not the clock kept awake");
+
+        // A Power wake starts as from any sleep.
+        start(&mut shell, &mut renderer);
+        assert_eq!(shell.sleep_clock(), None);
+        // On external power the clock stays awake as before.
+        shell.set_clock(Some(1_772_892_309), true);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
+        assert_eq!(shell.sleep_clock(), None);
+        // Unplugged there: the clock sleeps with the timer.
+        shell.set_clock(Some(1_772_892_400), false);
+        assert_eq!(shell.tick(&mut renderer), Action::Sleep);
+        assert_eq!(shell.sleep_clock().map(|frame| frame.utc_seconds), Some(1_772_892_400));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

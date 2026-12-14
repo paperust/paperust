@@ -17,7 +17,7 @@ struct Choice {
     default: usize,
 }
 
-const CHOICES: [Choice; 13] = [
+const CHOICES: [Choice; 14] = [
     Choice {
         key: "font_size",
         label: Text::FontSize,
@@ -128,6 +128,14 @@ const CHOICES: [Choice; 13] = [
         ],
         default: 1,
     },
+    // The clock asleep on battery, `powerMode` of the C++ clock with its values: "Normal" shows
+    // the sleep screen, "Power saving" the clock, woken by a timer every minute.
+    Choice {
+        key: "clock_on_battery",
+        label: Text::ClockOnBattery,
+        values: &[("Normal", Text::Off), ("Power saving", Text::PowerSaving)],
+        default: 0,
+    },
 ];
 
 const FONT_SIZE: usize = 0;
@@ -143,6 +151,7 @@ const SLEEP_SCREEN: usize = 9;
 const CLOCK: usize = 10;
 const DATE_FORMAT: usize = 11;
 const AUTO_SLEEP: usize = 12;
+const CLOCK_ON_BATTERY: usize = 13;
 /// Minutes of each value of the auto-sleep setting; `None` for "Never".
 const AUTO_SLEEP_MINUTES: [Option<u64>; 5] = [Some(5), Some(10), Some(15), Some(30), None];
 
@@ -473,6 +482,12 @@ impl Settings {
     /// The clock shows 24 hours rather than AM and PM.
     pub fn use_24h(&self) -> bool {
         self.chosen[CLOCK] == 0
+    }
+
+    /// Asleep on battery, the clock shows and a timer wakes the device every minute to move it
+    /// on (`PowerMode::PowerSaving` of the C++ clock).
+    pub fn clock_on_battery(&self) -> bool {
+        self.chosen[CLOCK_ON_BATTERY] == 1
     }
 
     /// `dateFmt` of the C++ clock: 0 `YYYY/MM/DD`, 1 `DD/MM/YYYY`, 2 `MM/DD/YYYY`, 3 `DD.MM.YYYY`.

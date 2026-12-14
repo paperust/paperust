@@ -385,8 +385,8 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
 const MAX_CLOCK_SETTINGS: u64 = 4096;
 
 /// The lines of `settings.txt` for the clock settings of the C++ clock app (`decodeSettings`):
-/// the time zone clamped to -12..14, the 24-hour clock and the date format; anything else is
-/// skipped.
+/// the time zone clamped to -12..14, the 24-hour clock, the date format and the power mode;
+/// anything else is skipped.
 pub fn clock_settings_text(text: &[u8]) -> String {
     let mut out = String::new();
     for line in text.split(|byte| *byte == b'\n') {
@@ -405,6 +405,8 @@ pub fn clock_settings_text(text: &[u8]) -> String {
             (b"utcOffset", hours) => out.push_str(&format!("utc_offset={}\n", hours.clamp(-12, 14))),
             (b"use24h", 0) => out.push_str("clock=12h\n"),
             (b"use24h", 1) => out.push_str("clock=24h\n"),
+            (b"powerMode", 0) => out.push_str("clock_on_battery=Normal\n"),
+            (b"powerMode", 1) => out.push_str("clock_on_battery=Power saving\n"),
             (b"dateFmt", 0..=3) => {
                 let format = ["YYYY/MM/DD", "DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY"][number as usize];
                 out.push_str(&format!("date_format={format}\n"));
@@ -563,8 +565,9 @@ mod tests {
 
     #[test]
     fn clock_settings_read_as_decode_settings() {
-        let text = clock_settings_text(b"utcOffset=-20\r\nuse24h=1\ndateFmt=2\nface=9\n");
-        assert_eq!(text, "utc_offset=-12\nclock=24h\ndate_format=MM/DD/YYYY\n");
+        let text = clock_settings_text(b"utcOffset=-20\r\nuse24h=1\ndateFmt=2\nface=9\npowerMode=1\n");
+        assert_eq!(text, "utc_offset=-12\nclock=24h\ndate_format=MM/DD/YYYY\nclock_on_battery=Power saving\n");
+        assert_eq!(clock_settings_text(b"powerMode=0\npowerMode=2"), "clock_on_battery=Normal\n");
         let skipped = b"utcOffset=+3\nutcOffset= 3\nutcOffset=3000000000\nuse24h=2\ndateFmt=4\nnonsense\n=\n\xff=1";
         assert_eq!(clock_settings_text(skipped), "");
         assert_eq!(clock_settings_text(b"utcOffset=99"), "utc_offset=14\n");
@@ -603,7 +606,7 @@ mod tests {
         let expected = "font_size=Large\nalignment=Left\nline_spacing=Wide\nindent=Large\nhyphenation=Off\n\
                         margins=Normal\ntext_smoothing=On\norientation=Landscape CCW\nlanguage=English\n\
                         sleep_screen=Cover\nclock=12h\ndate_format=DD.MM.YYYY\nauto_sleep=30 min\n\
-                        books_folder=/books\nutc_offset=3\nlight_brightness=0\nlight_warmth=50\n\
+                        clock_on_battery=Power saving\nbooks_folder=/books\nutc_offset=3\nlight_brightness=0\nlight_warmth=50\n\
                         light_timer=2 min\nsmooth_light=On\n";
         assert_eq!(settings, crate::settings::Settings::parse(expected));
         assert_eq!(std::fs::read_to_string(data_root.join("settings.txt")).unwrap(), expected);

@@ -232,6 +232,8 @@ texts! {
     Sleeping => "Sleeping", "Сон";
     SleepScreen => "Sleep screen", "Экран сна";
     AutoSleep => "Auto sleep", "Автосон";
+    ClockOnBattery => "Clock on battery", "Часы от батареи";
+    PowerSaving => "Power saving", "Экономия";
     Minutes5 => "5 min", "5 мин";
     Minutes10 => "10 min", "10 мин";
     Minutes15 => "15 min", "15 мин";

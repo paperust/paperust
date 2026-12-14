@@ -48,6 +48,12 @@ pub fn woke_by_power_button() -> bool {
     unsafe { sys::esp_sleep_get_wakeup_cause() == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_EXT1 }
 }
 
+/// True if the timer woke the device from deep sleep: the clock asleep on battery.
+pub fn woke_by_timer() -> bool {
+    // SAFETY: plain query.
+    unsafe { sys::esp_sleep_get_wakeup_cause() == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_TIMER }
+}
+
 /// After a power-button wake: waits up to one second for the button and checks that it stays
 /// pressed until [`HOLD_TO_TOGGLE`] since boot. A short touch must not wake the device.
 pub fn wake_press_confirmed(boot: Instant, pressed: impl Fn() -> bool) -> bool {
@@ -72,6 +78,18 @@ fn hold_output(pin: i32, high: bool) {
         sys::gpio_set_level(pin, u32::from(high));
         sys::gpio_hold_en(pin);
     }
+}
+
+/// As [`deep_sleep`], and the timer wakes the device too, after `delay` (`enterClockDeepSleep`).
+/// Without the timer, only the power button wakes.
+pub fn deep_sleep_with_timer(delay: Duration) -> ! {
+    let micros = u64::try_from(delay.as_micros()).unwrap_or(u64::MAX);
+    // SAFETY: a sleep configuration call with a valid argument.
+    let error = unsafe { sys::esp_sleep_enable_timer_wakeup(micros) };
+    if error != sys::ESP_OK {
+        log::error!("timer wake setup failed ({error}); sleeping until Power");
+    }
+    deep_sleep()
 }
 
 /// Powers the peripherals down and enters deep sleep until the power button is pressed.

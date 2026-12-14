@@ -6,6 +6,7 @@
 pub mod apps;
 mod browser;
 mod calibre_password;
+mod clock_sleep;
 mod firmware_update;
 mod fonts;
 mod library;
@@ -24,6 +25,7 @@ pub mod wifi;
 use paperust_platform::RefreshMode;
 
 pub use calibre_password::CalibrePassword;
+pub use clock_sleep::{ClockFrame, FRAME_WORDS, draw_clock_frame, next_minute_delay};
 pub use firmware_update::{FORCED_FILE as FORCED_FIRMWARE_FILE, FirmwareResult, ForcedEnd, forced_end};
 pub use shell::Shell;
 pub use transfer::{

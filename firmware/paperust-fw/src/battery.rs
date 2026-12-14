@@ -46,6 +46,11 @@ pub fn gauge(i2c: Arc<Mutex<I2cDriver<'_>>>) -> Cw2017<GaugeI2c<'_>> {
     Cw2017::new(GaugeI2c { i2c }, Cw2017Config { profile: Some(&X4PRO_PROFILE), allow_configuration: true })
 }
 
+/// The gauge read once, without repairs, which can take a second: the clock asleep on battery.
+pub fn quick_gauge(i2c: Arc<Mutex<I2cDriver<'_>>>) -> Cw2017<GaugeI2c<'_>> {
+    Cw2017::new(GaugeI2c { i2c }, Cw2017Config { profile: Some(&X4PRO_PROFILE), allow_configuration: false })
+}
+
 /// Keeps a status for `last`.
 pub fn publish(status: Status) {
     let half = |value: Option<u16>| value.map_or(UNKNOWN, u32::from);
