@@ -146,6 +146,16 @@ texts! {
     DeviceName => "Device:", "Устройство:";
     EncryptionOff => "Turn encryption off in LocalSend settings.", "Выключите шифрование в настройках LocalSend.";
     LocalSendFailed => "LocalSend start failed", "Не удалось запустить LocalSend";
+    // The printer.
+    Printer => "Printer", "Принтер";
+    WaitingForPrint => "Waiting for print...", "Ожидание печати...";
+    Printing => "Printing...", "Печать...";
+    PagesPrinted => "Pages printed:", "Напечатано страниц:";
+    Printouts => "Printouts:", "Отпечатков:";
+    PrintFailed => "The last job did not print", "Последнее задание не напечатано";
+    PrinterFailed => "Printer start failed", "Не удалось запустить принтер";
+    InvalidImage => "Invalid image", "Неверное изображение";
+    HintPrintouts => "Up/Down: pages, Back: return", "Вверх/вниз: листать, Назад: вернуться";
     Yes => "Yes", "Да";
     No => "No", "Нет";
     ApplyAndReturn => "Apply and return to the book", "Применить и вернуться к книге";
@@ -357,6 +367,7 @@ mod tests {
                 Text::HintStopServer,
                 Text::HintStopCalibre,
                 Text::HintRestartCalibre,
+                Text::HintPrintouts,
             ] {
                 assert!(width(hint.get(language)) <= room, "{hint:?} in {language:?}");
             }
@@ -433,8 +444,12 @@ mod tests {
             "the reader font is missing",
             "pagination made no progress",
             "[Page ",
-            // Where LocalSend files go.
+            // Where LocalSend files and printouts go, and the printer's uri.
             "/received",
+            "/printouts",
+            "print-",
+            ".bmp",
+            "ipp://{}:{PRINTER_PORT}/ipp/print",
             // The address of the web server, and `Debug` of the requests to the radio.
             "http://{}/",
             // The Wi-Fi network in the QR code of the hotspot.

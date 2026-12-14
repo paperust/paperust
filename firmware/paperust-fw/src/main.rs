@@ -354,8 +354,8 @@ fn main() -> Result<(), sys::EspError> {
         report_reader_state();
         // What interrupted receives left goes before anything receives again.
         let swept = paperust_net::card::sweep(std::path::Path::new(SD_ROOT));
-        if swept > 0 {
-            log::info!("sd: removed {swept} files of interrupted receives");
+        if swept != paperust_net::card::Swept::default() {
+            log::info!("sd: interrupted receives cleared: {swept:?}");
         }
     }
 
@@ -416,7 +416,9 @@ fn main() -> Result<(), sys::EspError> {
     }
 
     // The radio of the file transfer screen; off until the screen asks for it.
-    let mut radio = match net::Radio::new(peripherals.modem, SD_ROOT, boot) {
+    // The printer's page is the screen in portrait.
+    let page = (i32::from(width.min(height)), i32::from(width.max(height)));
+    let mut radio = match net::Radio::new(peripherals.modem, SD_ROOT, page, boot) {
         Ok(radio) => Some(radio),
         Err(error) => {
             log::error!("wifi: no driver: {error}");
@@ -451,12 +453,14 @@ fn main() -> Result<(), sys::EspError> {
                         let service = app.service();
                         let calibre = service == Some(paperust_app::Service::Calibre);
                         let localsend = service == Some(paperust_app::Service::LocalSend);
-                        match radio.calibre(calibre.then(|| app.books_folder())) {
+                        let printer = service == Some(paperust_app::Service::Printer);
+                        let news = radio
+                            .calibre(calibre.then(|| app.books_folder()))
+                            .or_else(|| radio.localsend(localsend))
+                            .or_else(|| radio.printer(printer));
+                        match news {
                             Some(event) => Some(event),
-                            None => match radio.localsend(localsend) {
-                                Some(event) => Some(event),
-                                None => break,
-                            },
+                            None => break,
                         }
                     }
                 },

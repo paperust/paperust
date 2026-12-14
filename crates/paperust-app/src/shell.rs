@@ -34,7 +34,7 @@ use crate::screens::{draw_message, draw_working};
 use crate::settings::Settings;
 use crate::stats::{self, Session};
 use crate::strings::Text;
-use crate::transfer::{CalibreStatus, LocalSendStatus, NetEvent, NetRequest, Service, Transfer};
+use crate::transfer::{CalibreStatus, LocalSendStatus, NetEvent, NetRequest, PrinterStatus, Service, Transfer};
 use crate::{Action, Plane};
 
 /// Identifier of a reader font from the card in the renderer; the built-in ones are hashes.
@@ -97,8 +97,10 @@ const CALIBRE_ROW: usize = TRANSFER_ROW + 1;
 /// Row of "LocalSend", after "Calibre Sync": the first application of C++ after its menu
 /// entries.
 const LOCALSEND_ROW: usize = CALIBRE_ROW + 1;
+/// Row of "Printer", after "LocalSend" as in C++.
+const PRINTER_ROW: usize = LOCALSEND_ROW + 1;
 /// Rows of the list of applications.
-const APPS_ROWS: usize = LOCALSEND_ROW + 1;
+const APPS_ROWS: usize = PRINTER_ROW + 1;
 
 /// Rows of the settings screen.
 fn settings_rows(settings: &Settings) -> usize {
@@ -526,6 +528,7 @@ impl Shell {
                 rows.push(Row::new(t(Text::FileTransfer)));
                 rows.push(Row::new(t(Text::CalibreSync)));
                 rows.push(Row::new(t(Text::LocalSend)));
+                rows.push(Row::new(t(Text::Printer)));
                 list.draw(renderer, t(Text::Apps), &rows, "", t(Text::HintOpen));
                 Ok(())
             }
@@ -1033,10 +1036,11 @@ impl Shell {
             TRANSFER_ROW => Some(Service::Web),
             CALIBRE_ROW => Some(Service::Calibre),
             LOCALSEND_ROW => Some(Service::LocalSend),
+            PRINTER_ROW => Some(Service::Printer),
             _ => None,
         };
         if let Some(service) = service {
-            self.state = State::Transfer(Box::new(Transfer::new(&self.data_root, service)));
+            self.state = State::Transfer(Box::new(Transfer::new(&self.sd_root, &self.data_root, service)));
             return self.redraw(renderer, RefreshMode::Half);
         }
         let seed = self.now_ms;
@@ -1165,6 +1169,7 @@ impl Shell {
                 Service::Web => TRANSFER_ROW,
                 Service::Calibre => CALIBRE_ROW,
                 Service::LocalSend => LOCALSEND_ROW,
+                Service::Printer => PRINTER_ROW,
             },
             _ => TRANSFER_ROW,
         };
@@ -1184,9 +1189,9 @@ impl Shell {
     /// list, wherever the news finds the shell.
     pub fn net_event(&mut self, renderer: &mut Renderer, event: NetEvent) -> Action {
         match &event {
-            NetEvent::Calibre(CalibreStatus::Received) | NetEvent::LocalSend(LocalSendStatus::Received { .. }) => {
-                self.library_stale = true
-            }
+            NetEvent::Calibre(CalibreStatus::Received)
+            | NetEvent::LocalSend(LocalSendStatus::Received { .. })
+            | NetEvent::Printer(PrinterStatus::Printed { .. }) => self.library_stale = true,
             NetEvent::Calibre(CalibreStatus::Deleted { path }) => {
                 self.forget(std::slice::from_ref(path));
                 self.library_stale = true;
@@ -4242,7 +4247,7 @@ mod tests {
         while !matches!(&shell.state, State::Apps(list) if list.selected == LOCALSEND_ROW) {
             press(shell, renderer, DOWN);
         }
-        assert_eq!(LOCALSEND_ROW, APPS_ROWS - 1, "the last row");
+        assert_eq!(PRINTER_ROW, LOCALSEND_ROW + 1, "the printer after LocalSend, as in C++");
         assert_eq!(press(shell, renderer, POWER), Action::Refresh(RefreshMode::Half));
         assert!(transfer(shell).offers_hotspot(), "senders may join the hotspot");
         assert_eq!(shell.take_net_request(), None);
@@ -4329,6 +4334,127 @@ mod tests {
         assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
         assert!(matches!(&shell.state, State::Apps(list) if list.selected == LOCALSEND_ROW));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Opens "Printer" from home through the list of applications.
+    fn open_printer(shell: &mut Shell, renderer: &mut Renderer) {
+        shell.start(renderer, clock());
+        shell.home_choice(renderer, paperust_ui::HomeHit::Apps);
+        while !matches!(&shell.state, State::Apps(list) if list.selected == PRINTER_ROW) {
+            press(shell, renderer, DOWN);
+        }
+        assert_eq!(PRINTER_ROW, APPS_ROWS - 1, "the last row");
+        assert_eq!(press(shell, renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert!(transfer(shell).offers_hotspot(), "clients may join the hotspot");
+        assert_eq!(shell.take_net_request(), None);
+    }
+
+    fn printer(shell: &mut Shell, renderer: &mut Renderer, status: crate::PrinterStatus) -> Action {
+        shell.net_event(renderer, NetEvent::Printer(status))
+    }
+
+    /// A 1-bit BMP of `width` x `height`, all white.
+    fn white_bmp(width: u32, height: u32) -> Vec<u8> {
+        let padded = (width.div_ceil(8) + 3) & !3;
+        let size = 62 + padded * height;
+        let mut out = b"BM".to_vec();
+        for value in [size, 0, 62, 40, width, height] {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&1u16.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes());
+        for value in [0, padded * height, 2835, 2835, 2, 2] {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+        out.extend_from_slice(&[0, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0]);
+        out.resize(size as usize, 0xFF);
+        out
+    }
+
+    #[test]
+    fn the_printer_shows_its_pages_and_pages_through_them() {
+        use crate::PrinterStatus::*;
+        let root = card("printer");
+        saved_networks(&root, &[("Home", "secret")]);
+        std::fs::create_dir_all(root.join("printouts")).unwrap();
+        std::fs::write(root.join("printouts/print-000003.bmp"), white_bmp(100, 50)).unwrap();
+        std::fs::write(root.join("printouts/print-000010.bmp"), b"broken").unwrap();
+        std::fs::write(root.join("printouts/notes.bmp"), b"not a printout").unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        open_printer(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), connect("Home", "secret"));
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
+        assert_eq!(shell.service(), Some(Service::Printer));
+        assert_eq!(printer(&mut shell, &mut renderer, Ready), Action::None);
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+
+        // Paging from the details: the newest first, then older; the broken one says so.
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Half));
+        assert_eq!(transfer(&mut shell).printer_view(), Some((0, Some("print-000010.bmp".into()))));
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::None, "the newest");
+        assert_eq!(press(&mut shell, &mut renderer, Button::Up), Action::Refresh(RefreshMode::Half));
+        assert_eq!(transfer(&mut shell).printer_view(), Some((0, Some("print-000003.bmp".into()))));
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+        // Back returns to the details, not out.
+        assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
+        assert_eq!(transfer(&mut shell).printer_view(), Some((0, None)));
+
+        // A job: the page shows at once.
+        assert_eq!(printer(&mut shell, &mut renderer, Printing), Action::Refresh(RefreshMode::Half));
+        std::fs::write(root.join("printouts/print-000011.bmp"), white_bmp(480, 800)).unwrap();
+        let printed = Printed { path: "/printouts/print-000011.bmp".into() };
+        assert_eq!(printer(&mut shell, &mut renderer, printed), Action::Refresh(RefreshMode::Full));
+        assert_eq!(transfer(&mut shell).printer_view(), Some((1, Some("print-000011.bmp".into()))));
+        assert!(shell.library_stale);
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+        assert_eq!(printer(&mut shell, &mut renderer, PrintFailed), Action::None, "the page stays");
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(transfer(&mut shell).printer_view(), Some((1, None)), "Power: the details");
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+
+        // The link goes: a page told late still counts.
+        shell.net_event(&mut renderer, NetEvent::Lost);
+        assert_eq!(shell.service(), None);
+        assert_eq!(printer(&mut shell, &mut renderer, Printing), Action::None);
+        let late = Printed { path: "/printouts/print-000012.bmp".into() };
+        assert_eq!(printer(&mut shell, &mut renderer, late), Action::Refresh(RefreshMode::Full));
+        assert_eq!(transfer(&mut shell).printer_view(), Some((2, Some("print-000012.bmp".into()))));
+        press(&mut shell, &mut renderer, Button::Back);
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
+        assert_eq!(shell.service(), Some(Service::Printer));
+
+        // A failed start; Power tries again; Power while it runs leaves.
+        assert_eq!(printer(&mut shell, &mut renderer, Failed), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), None);
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.service(), Some(Service::Printer));
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert!(matches!(&shell.state, State::Apps(list) if list.selected == PRINTER_ROW));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_printer_serves_on_the_hotspot() {
+        let root = card("printer-hotspot");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        open_printer(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
+        let started = NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "192.168.4.1".into() };
+        shell.net_event(&mut renderer, started);
+        assert_eq!(shell.service(), Some(Service::Printer));
+        assert_eq!(transfer(&mut shell).printer_view(), Some((0, None)));
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::None, "no printouts yet");
+        assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -5,13 +5,15 @@
 //! Calibre (`SyncMode::CalibreWireless`), the same screens join a network (no hotspot: Calibre
 //! is on the network joined) and lead to the Calibre screen (`CalibreSyncState`). Entered for
 //! LocalSend (`SyncMode::LocalsendSetup`), they join a network or start the hotspot, as for the
-//! web server, and lead to the LocalSend screen (`LocalsendApp`).
+//! web server, and lead to the LocalSend screen (`LocalsendApp`). Entered for the printer
+//! (`SyncMode::PrinterSetup`), the same, to the printer screen (`PrinterApp`).
 //!
 //! The screen does not touch the radio: it asks the platform for a [`NetRequest`] and hears
 //! back a [`NetEvent`]. The platform times a connection out (15 s in C++) with
 //! [`NetEvent::Failed`] and runs the service of [`crate::Shell::service`] while it is given:
 //! the web server, a Calibre session that reports with [`NetEvent::Calibre`], or a LocalSend
-//! receiver that reports with [`NetEvent::LocalSend`].
+//! receiver that reports with [`NetEvent::LocalSend`], or an IPP printer that reports with
+//! [`NetEvent::Printer`].
 
 use std::collections::HashSet;
 
@@ -34,6 +36,17 @@ pub const LOCALSEND_ALIAS: &str = "Paperust";
 
 /// Where LocalSend files go, from the card's root (`RECEIVE_DIR`).
 pub const LOCALSEND_FOLDER: &str = "/received";
+
+/// Where printed pages go, from the card's root (`QUEUE_DIR`).
+pub const PRINTER_FOLDER: &str = "/printouts";
+
+/// The port of the IPP printer (`IPP_PORT`).
+pub const PRINTER_PORT: u16 = 631;
+
+/// Printouts the printer screen pages through, the newest (`MAX_QUEUE_ENTRIES`).
+const MAX_PRINTOUTS: usize = 64;
+/// Entries of the printouts folder read for them.
+const MAX_PRINTOUT_ENTRIES: usize = 4096;
 
 /// Networks listed after a scan (`WifiListView::MAX_NETWORKS`).
 pub const MAX_SCANNED: usize = 16;
@@ -102,6 +115,8 @@ pub enum Service {
     Calibre,
     /// A LocalSend receiver: announces, then files from senders into [`LOCALSEND_FOLDER`].
     LocalSend,
+    /// An IPP printer: advertised over mDNS, its pages stored in [`PRINTER_FOLDER`].
+    Printer,
 }
 
 /// Why a Calibre session failed, as the screen tells it.
@@ -147,6 +162,22 @@ pub enum LocalSendStatus {
     Failed,
 }
 
+/// News of the printer, from the platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrinterStatus {
+    /// Listening and advertised.
+    Ready,
+    /// A page is coming.
+    Printing,
+    /// The page was stored at `path`, a path from the card's root
+    /// (`/printouts/print-000001.bmp`).
+    Printed { path: String },
+    /// A job did not print; the printer goes on.
+    PrintFailed,
+    /// The printer could not start; it is over.
+    Failed,
+}
+
 /// What the radio did, from the platform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetEvent {
@@ -172,6 +203,9 @@ pub enum NetEvent {
     /// News of the receiver the platform runs while [`crate::Shell::service`] is
     /// [`Service::LocalSend`].
     LocalSend(LocalSendStatus),
+    /// News of the printer the platform runs while [`crate::Shell::service`] is
+    /// [`Service::Printer`].
+    Printer(PrinterStatus),
 }
 
 /// What the screen wants after an event.
@@ -357,6 +391,85 @@ impl LocalSendScreen {
     }
 }
 
+/// `print-NNNNNN.bmp` and its number (`parsePrintSequence`).
+fn print_sequence(name: &str) -> Option<u32> {
+    let digits = name.strip_prefix("print-")?.strip_suffix(".bmp")?;
+    if digits.is_empty() || digits.len() > 10 || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse::<u64>().ok().and_then(|value| u32::try_from(value).ok())
+}
+
+/// Adds a printout to the newest [`MAX_PRINTOUTS`], in order (`retainNewestName`); its index,
+/// or `None` if it is older than all of them.
+fn retain_printout(queue: &mut Vec<(u32, String)>, name: &str) -> Option<usize> {
+    let sequence = print_sequence(name)?;
+    if !queue.iter().any(|(_, kept)| kept == name) {
+        if queue.len() >= MAX_PRINTOUTS {
+            let oldest = queue.first().map(|(oldest, _)| *oldest)?;
+            if oldest >= sequence {
+                return None;
+            }
+            queue.remove(0);
+        }
+        queue.push((sequence, name.to_string()));
+        queue.sort();
+    }
+    queue.iter().position(|(_, kept)| kept == name)
+}
+
+/// The printer screen.
+#[derive(Debug)]
+struct PrinterScreen {
+    network: String,
+    ip: String,
+    hotspot: bool,
+    link: bool,
+    /// The printer could not start ("Printer start failed").
+    failed: bool,
+    /// A page is coming.
+    printing: bool,
+    /// The last job did not print.
+    print_failed: bool,
+    /// Pages printed on this screen (`jobsPrinted`).
+    pages: u32,
+    /// The printouts folder on the card, and the newest printouts in it by number.
+    folder: std::path::PathBuf,
+    queue: Vec<(u32, String)>,
+    /// The printout shown, an index of `queue`; `None` on the printer's details.
+    showing: Option<usize>,
+}
+
+impl PrinterScreen {
+    /// The screen on `network`, with the printouts of `card` (`loadQueue`).
+    fn new(card: &std::path::Path, network: String, ip: String, hotspot: bool) -> Self {
+        let folder = card.join(PRINTER_FOLDER.trim_start_matches('/'));
+        let mut queue = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&folder) {
+            for entry in entries.take(MAX_PRINTOUT_ENTRIES).flatten() {
+                if entry.file_type().is_ok_and(|kind| kind.is_file())
+                    && let Some(name) = entry.file_name().to_str()
+                {
+                    retain_printout(&mut queue, name);
+                }
+            }
+        }
+        Self {
+            network,
+            ip,
+            hotspot,
+            link: true,
+            failed: false,
+            printing: false,
+            print_failed: false,
+            pages: 0,
+            folder,
+            queue,
+            showing: None,
+        }
+    }
+}
+
 #[derive(Debug)]
 enum Phase {
     Modes(ListState),
@@ -389,6 +502,7 @@ enum Phase {
     Serving(Serving),
     Calibre(CalibreScreen),
     LocalSend(LocalSendScreen),
+    Printer(PrinterScreen),
 }
 
 /// The screen and the saved networks it tries.
@@ -396,6 +510,8 @@ enum Phase {
 pub struct Transfer {
     /// What the network is joined for.
     service: Service,
+    /// The card's mount point, for the printouts.
+    card: std::path::PathBuf,
     store: WifiStore,
     phase: Phase,
     scan: Scan,
@@ -405,12 +521,13 @@ pub struct Transfer {
 
 impl Transfer {
     /// The mode list on its first choice, as `enter` from the launcher, to join a network
-    /// for `service`.
-    pub fn new(data_root: &std::path::Path, service: Service) -> Self {
+    /// for `service`; the card is mounted at `card`, the reader's data is in `data_root`.
+    pub fn new(card: &std::path::Path, data_root: &std::path::Path, service: Service) -> Self {
         let mut store = WifiStore::new(data_root);
         store.load();
         Self {
             service,
+            card: card.to_path_buf(),
             store,
             phase: Phase::Modes(ListState::at(1)),
             scan: Scan { networks: Vec::new(), status: ScanStatus::Done, retries: 0 },
@@ -436,6 +553,7 @@ impl Transfer {
             Phase::Serving(Serving { running: true, .. }) => Some(Service::Web),
             Phase::Calibre(screen) if screen.link && screen.status.active() => Some(Service::Calibre),
             Phase::LocalSend(screen) if screen.link && !screen.failed => Some(Service::LocalSend),
+            Phase::Printer(screen) if screen.link && !screen.failed => Some(Service::Printer),
             _ => None,
         }
     }
@@ -470,6 +588,10 @@ impl Transfer {
                 self.keep(&ssid, typed);
                 self.phase = Phase::LocalSend(LocalSendScreen::new(network, ip, false));
             }
+            (Service::Printer, typed) => {
+                self.keep(&ssid, typed);
+                self.phase = Phase::Printer(PrinterScreen::new(&self.card, network, ip, false));
+            }
             (Service::Calibre, typed) => {
                 self.keep(&ssid, typed);
                 self.phase = Phase::Calibre(CalibreScreen {
@@ -503,6 +625,39 @@ impl Transfer {
         }
         screen.failed = false;
         Outcome::Redraw(RefreshMode::Half)
+    }
+
+    /// Power on the printer screen: a printout shown gives way to the printer's details, a
+    /// printer that failed starts again, and one that runs stops as Back does.
+    fn printer_power(&mut self) -> Outcome {
+        let Phase::Printer(screen) = &mut self.phase else { return Outcome::Nothing };
+        if screen.showing.take().is_some() {
+            return Outcome::Redraw(RefreshMode::Half);
+        }
+        if !screen.link || !screen.failed {
+            return self.back();
+        }
+        screen.failed = false;
+        Outcome::Redraw(RefreshMode::Half)
+    }
+
+    /// A step through the printouts (`onButton`): from the details to the one last shown or
+    /// the newest, then older or newer.
+    fn printer_step(&mut self, newer: bool) -> Outcome {
+        let Phase::Printer(screen) = &mut self.phase else { return Outcome::Nothing };
+        let last = screen.queue.len().checked_sub(1);
+        let next = match screen.showing {
+            None => last,
+            Some(index) if newer => (index < last.unwrap_or(0)).then_some(index + 1),
+            Some(index) => index.checked_sub(1),
+        };
+        match next {
+            Some(index) if Some(index) != screen.showing => {
+                screen.showing = Some(index);
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            _ => Outcome::Nothing,
+        }
     }
 
     /// Power on the Calibre screen: a session that is over starts again (`restartConnection`),
@@ -673,6 +828,12 @@ impl Transfer {
             },
             Phase::Calibre(_) if short_power => self.calibre_power(),
             Phase::LocalSend(_) if short_power => self.localsend_power(),
+            Phase::Printer(_) => match event {
+                InputEvent::Press(Button::Up | Button::Left) => self.printer_step(false),
+                InputEvent::Press(Button::Down | Button::Right) => self.printer_step(true),
+                _ if short_power => self.printer_power(),
+                _ => Outcome::Nothing,
+            },
             // Without a Back key on some boards, Power does what Back does here.
             _ if short_power => self.back(),
             _ => Outcome::Nothing,
@@ -683,7 +844,14 @@ impl Transfer {
     /// `handlePasswordEntry`, `handleConnecting`, `handleSavePrompt`, `handleServerRunning`).
     pub fn back(&mut self) -> Outcome {
         match &mut self.phase {
-            Phase::Modes(_) | Phase::Serving(_) | Phase::Calibre(_) | Phase::LocalSend(_) => Outcome::Leave,
+            // Back from a printout shows the printer's details.
+            Phase::Printer(screen) if screen.showing.is_some() => {
+                screen.showing = None;
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            Phase::Modes(_) | Phase::Serving(_) | Phase::Calibre(_) | Phase::LocalSend(_) | Phase::Printer(_) => {
+                Outcome::Leave
+            }
             Phase::Networks(_) => self.back_to_modes(Mode::Join),
             Phase::Password { ssid, .. } | Phase::JoinFailed { ssid } => {
                 let ssid = std::mem::take(ssid);
@@ -738,6 +906,7 @@ impl Transfer {
             // A tap anywhere does what Power does.
             Phase::Calibre(_) => self.calibre_power(),
             Phase::LocalSend(_) => self.localsend_power(),
+            Phase::Printer(_) => self.printer_power(),
             _ => Outcome::Nothing,
         }
     }
@@ -803,6 +972,7 @@ impl Transfer {
             (Phase::StartingHotspot, NetEvent::HotspotStarted { ssid, ip }) => {
                 self.phase = match self.service {
                     Service::LocalSend => Phase::LocalSend(LocalSendScreen::new(ssid, ip, true)),
+                    Service::Printer => Phase::Printer(PrinterScreen::new(&self.card, ssid, ip, true)),
                     _ => Phase::Serving(Serving { network: ssid, ip, hotspot: true, running: true }),
                 };
                 Outcome::Redraw(RefreshMode::Half)
@@ -859,6 +1029,22 @@ impl Transfer {
                 Outcome::Redraw(RefreshMode::Half)
             }
             (Phase::LocalSend(screen), NetEvent::LocalSend(status)) => localsend_status(screen, status),
+            (Phase::Printer(screen), NetEvent::Lost) if screen.link => {
+                screen.link = false;
+                screen.printing = false;
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            (Phase::Printer(screen), NetEvent::Connected { ip }) if !screen.link && !screen.hotspot => {
+                screen.ip = ip;
+                screen.link = true;
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            (Phase::Printer(screen), NetEvent::HotspotStarted { ip, .. }) if !screen.link && screen.hotspot => {
+                screen.ip = ip;
+                screen.link = true;
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            (Phase::Printer(screen), NetEvent::Printer(status)) => printer_status(screen, status),
             _ => Outcome::Nothing,
         }
     }
@@ -893,6 +1079,18 @@ impl Transfer {
     #[cfg(test)]
     pub(crate) fn offers_hotspot(&self) -> bool {
         self.modes().contains(&Mode::Hotspot)
+    }
+
+    /// The pages the printer screen counted and the printout it shows, for tests.
+    #[cfg(test)]
+    pub(crate) fn printer_view(&self) -> Option<(u32, Option<String>)> {
+        match &self.phase {
+            Phase::Printer(screen) => Some((
+                screen.pages,
+                screen.showing.and_then(|index| screen.queue.get(index)).map(|(_, name)| name.clone()),
+            )),
+            _ => None,
+        }
     }
 
     /// The files the LocalSend screen counted, for tests.
@@ -971,6 +1169,7 @@ impl Transfer {
             Phase::Serving(serving) => draw_server(renderer, language, serving),
             Phase::Calibre(screen) => draw_calibre(renderer, language, screen),
             Phase::LocalSend(screen) => draw_localsend(renderer, language, screen),
+            Phase::Printer(screen) => draw_printer(renderer, language, screen),
         }
     }
 }
@@ -1006,6 +1205,107 @@ fn calibre_status(screen: &mut CalibreScreen, status: CalibreStatus) -> Outcome 
         CalibreStatus::Failed(failure) => screen.status = Sync::Failed(failure),
     }
     Outcome::Redraw(RefreshMode::Half)
+}
+
+/// News of the printer on its screen (the `PrinterSink` callbacks). A printout stored is
+/// counted and shown even when it is told after the printer stopped; other news of a stopped
+/// printer is late and ignored.
+fn printer_status(screen: &mut PrinterScreen, status: PrinterStatus) -> Outcome {
+    let running = screen.link && !screen.failed;
+    if !running && !matches!(status, PrinterStatus::Printed { .. }) {
+        return Outcome::Nothing;
+    }
+    match status {
+        PrinterStatus::Ready => return Outcome::Nothing,
+        PrinterStatus::Printing => {
+            if screen.printing || screen.showing.is_some() {
+                screen.printing = true;
+                return Outcome::Nothing;
+            }
+            screen.printing = true;
+        }
+        PrinterStatus::Printed { path } => {
+            screen.printing = false;
+            screen.print_failed = false;
+            screen.pages = screen.pages.saturating_add(1);
+            let name = path.rsplit('/').next().unwrap_or_default();
+            if let Some(index) = retain_printout(&mut screen.queue, name) {
+                // The new page shows at once, with a full refresh (`onJobAccepted`).
+                screen.showing = Some(index);
+                return Outcome::Redraw(RefreshMode::Full);
+            }
+        }
+        PrinterStatus::PrintFailed => {
+            screen.printing = false;
+            screen.print_failed = true;
+            if screen.showing.is_some() {
+                return Outcome::Nothing;
+            }
+        }
+        PrinterStatus::Failed => {
+            screen.printing = false;
+            screen.failed = true;
+            screen.showing = None;
+        }
+    }
+    Outcome::Redraw(RefreshMode::Half)
+}
+
+/// The printer screen (`render` of `PrinterApp`): a printout centred on white with its hints,
+/// or the title and the printer's details: network, address, uri, pages printed, printouts
+/// kept, and the state.
+fn draw_printer(renderer: &mut Renderer, language: Language, screen: &PrinterScreen) {
+    let t = |text: Text| text.get(language);
+    let theme = Theme::light();
+    renderer.set_orientation(Orientation::Portrait);
+    renderer.clear_screen(Color::White);
+    let (width, height) = (renderer.screen_width(), renderer.screen_height());
+    let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
+    if let Some((_, name)) = screen.showing.and_then(|index| screen.queue.get(index)) {
+        let bitmap = std::fs::File::open(screen.folder.join(name))
+            .ok()
+            .and_then(|file| paperust_image::BmpReader::new(std::io::BufReader::new(file), false).ok());
+        let drawn = bitmap.is_some_and(|mut bitmap| {
+            let x = ((width - bitmap.width()) / 2).max(0);
+            let y = ((height - bitmap.height()) / 2).max(0);
+            renderer.draw_bitmap_streamed(&mut bitmap, x, y)
+        });
+        if !drawn {
+            paperust_ui::draw_centered_text(renderer, &theme, height / 2, t(Text::InvalidImage));
+        }
+        // The hints over the page, on white.
+        renderer.fill_rect(0, footer_y - 4, width, height - footer_y + 4, Color::White);
+        renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(Text::HintPrintouts), true, Style::Regular);
+        return;
+    }
+    renderer.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::Printer), true, Style::Bold);
+    let line_y = MARGIN + renderer.line_height(builtin::UI) + 4;
+    renderer.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
+
+    let line = renderer.line_height(builtin::UI);
+    let mut y = height / 2 - 140;
+    let mut text = |renderer: &mut Renderer, words: &str| {
+        let lines = paperust_ui::draw_centered_text(renderer, &theme, y, words);
+        y += (lines.max(1) * line).max(30) + 10;
+    };
+    if !screen.link {
+        text(renderer, t(Text::LinkLost));
+    } else if screen.failed {
+        text(renderer, t(Text::PrinterFailed));
+    } else {
+        text(renderer, &format!("{} {}", screen.network, screen.ip));
+        text(renderer, &format!("ipp://{}:{PRINTER_PORT}/ipp/print", screen.ip));
+        if screen.pages > 0 {
+            text(renderer, &format!("{} {}", t(Text::PagesPrinted), screen.pages));
+        }
+        text(renderer, &format!("{} {} ({PRINTER_FOLDER})", t(Text::Printouts), screen.queue.len()));
+        if screen.print_failed {
+            text(renderer, t(Text::PrintFailed));
+        }
+        text(renderer, t(if screen.printing { Text::Printing } else { Text::WaitingForPrint }));
+    }
+    let hint = if screen.link && screen.failed { Text::HintRestartCalibre } else { Text::HintStopCalibre };
+    renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
 }
 
 /// News of the receiver on the LocalSend screen (`serveClient` and `handleUpload`). A file

@@ -3,8 +3,10 @@
 //! and reports [`NetEvent`]s back; while the shell is serving, answers HTTP on port 80 with the
 //! web server of `paperust-net`; while it wants Calibre, runs the Calibre session of
 //! `paperust-net` on the network joined; while it wants LocalSend, runs the LocalSend receiver
-//! of `paperust-net` on the network joined or the hotspot. Port of the radio side of
-//! `NetworkState`, `CalibreSyncState`, `LocalsendApp` and `WifiRadio` of the C++ firmware.
+//! of `paperust-net` on the network joined or the hotspot; while it wants the printer, runs
+//! the IPP printer and its mDNS advertisement of `paperust-net` there. Port of the radio side
+//! of `NetworkState`, `CalibreSyncState`, `LocalsendApp`, `PrinterApp` and `WifiRadio` of the
+//! C++ firmware.
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::time::{Duration, Instant};
@@ -16,12 +18,13 @@ use esp_idf_svc::wifi::config::ScanConfig;
 use esp_idf_svc::wifi::{AccessPointConfiguration, AuthMethod, ClientConfiguration, Configuration, EspWifi};
 use paperust_app::{
     CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,
-    NetEvent, NetRequest, ScannedNetwork,
+    NetEvent, NetRequest, PRINTER_FOLDER, PrinterStatus, ScannedNetwork,
 };
 use paperust_net::calibre;
 use paperust_net::calibre::net::{End, Options, Update};
 use paperust_net::card::FreeSpace;
 use paperust_net::http::Connection;
+use paperust_net::ipp;
 use paperust_net::localsend;
 use paperust_net::server::{Host, Server, Status};
 
@@ -138,6 +141,9 @@ pub struct Radio {
     listen_failed: Option<Instant>,
     calibre: calibre::net::Driver,
     localsend: localsend::net::Driver,
+    printer: ipp::net::Driver,
+    /// The printer's page: the screen in portrait.
+    page: (i32, i32),
     card: &'static str,
     boot: Instant,
 }
@@ -145,7 +151,12 @@ pub struct Radio {
 impl Radio {
     /// The driver is created once and stays stopped until a request. No NVS: the C++ firmware
     /// in the other slot keeps its Wi-Fi data there.
-    pub fn new(modem: Modem<'static>, card: &'static str, boot: Instant) -> Result<Self, sys::EspError> {
+    pub fn new(
+        modem: Modem<'static>,
+        card: &'static str,
+        page: (i32, i32),
+        boot: Instant,
+    ) -> Result<Self, sys::EspError> {
         let sysloop = EspSystemEventLoop::take()?;
         let wifi = EspWifi::new(modem, sysloop, None)?;
         Ok(Self {
@@ -155,6 +166,8 @@ impl Radio {
             listen_failed: None,
             calibre: calibre::net::Driver::default(),
             localsend: localsend::net::Driver::default(),
+            printer: ipp::net::Driver::default(),
+            page,
             card,
             boot,
         })
@@ -294,6 +307,7 @@ impl Radio {
         // What the sessions already did to the card is still told by `calibre` and `localsend`.
         self.calibre.stop();
         self.localsend.stop();
+        self.printer.stop();
         if !matches!(self.link, Link::Off) {
             let _ = self.wifi.stop();
         }
@@ -494,6 +508,53 @@ impl Radio {
             }
         };
         Some(NetEvent::LocalSend(status))
+    }
+
+    /// Runs the IPP printer while `wanted` (the shell wants the printer) and the station or the
+    /// hotspot is up; the next news of it. Pages go to [`PRINTER_FOLDER`].
+    pub fn printer(&mut self, wanted: bool) -> Option<NetEvent> {
+        let ip = match self.link {
+            Link::Station { ip, lost_at: None } | Link::Hotspot { ip } => Some(ip),
+            _ => None,
+        };
+        let (card, wifi, (page_width, page_height)) = (self.card, &self.wifi, self.page);
+        let hotspot = matches!(self.link, Link::Hotspot { .. });
+        let update = self.printer.step(wanted && ip.is_some(), || {
+            let mut options = ipp::net::Options::new(card, ip.unwrap_or(Ipv4Addr::UNSPECIFIED));
+            options.folder = PRINTER_FOLDER.to_string();
+            // One uuid per device, from its MAC address, as C++ forms it.
+            if let Ok(mac) = wifi.sta_netif().get_mac() {
+                options.uuid = ipp::net::uuid_from(mac);
+            }
+            // mDNS answers only its own subnet.
+            let netif = if hotspot { wifi.ap_netif() } else { wifi.sta_netif() };
+            if let Ok(info) = netif.get_ip_info() {
+                let bits = u32::from(info.subnet.mask.0.min(32));
+                options.netmask = Ipv4Addr::from(u32::MAX.checked_shl(32 - bits).unwrap_or(0));
+            }
+            options.page_width = page_width;
+            options.page_height = page_height;
+            options.free_space = Some(FreeSpace::new(move || free_space(card)));
+            log::info!("printer: ipp://{}:{}/ipp/print", options.ip, ipp::net::PORT);
+            options
+        })?;
+        let status = match update {
+            ipp::net::Update::Ready => PrinterStatus::Ready,
+            ipp::net::Update::Printing => PrinterStatus::Printing,
+            ipp::net::Update::Printed { path } => {
+                log::info!("printer: printed {path}");
+                PrinterStatus::Printed { path }
+            }
+            ipp::net::Update::PrintFailed => {
+                log::warn!("printer: a job did not print");
+                PrinterStatus::PrintFailed
+            }
+            ipp::net::Update::Failed => {
+                log::error!("printer: cannot start");
+                PrinterStatus::Failed
+            }
+        };
+        Some(NetEvent::Printer(status))
     }
 }
 
