@@ -62,6 +62,7 @@ impl Device {
             ntp_servers: Vec::new(),
         };
         device.app.set_touch_screen(board.has_touch());
+        device.app.set_front_light(board.has_front_light());
         let action = device.app.start(&mut device.renderer, now_ms);
         let changed = device.apply(action);
         let changed = device.settle(changed);
@@ -319,10 +320,17 @@ impl Device {
         pgm
     }
 
+    /// The last refresh, sleep and the front light when it is on, as the frames are named.
     pub fn status(&self) -> String {
         let refresh = self.last_refresh.map_or("none".to_string(), |mode| format!("{mode:?}").to_lowercase());
         let gray = if self.last_gray { " gray" } else { "" };
-        format!("refresh {refresh}{gray}{}", if self.asleep { ", asleep" } else { "" })
+        let light = self.app.front_light();
+        let light = if light.brightness > 0 {
+            format!(", light {} % warm {} %", light.brightness, light.warmth)
+        } else {
+            String::new()
+        };
+        format!("refresh {refresh}{gray}{}{light}", if self.asleep { ", asleep" } else { "" })
     }
 }
 
@@ -444,6 +452,22 @@ mod tests {
         assert!(!device.set_clock(1_099_999));
         assert!(device.set_clock(1_100_000));
         assert!(device.status().ends_with("asleep"));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_front_light_shows_in_the_status() {
+        let root = std::env::temp_dir().join(format!("paperust-sim-light-{}", std::process::id()));
+        let data = root.join(paperust_app::DATA_DIR);
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("settings.txt"), "light_brightness=40\nlight_warmth=20\n").unwrap();
+        let mut device = Device::new(Board::X4Pro, &root);
+        assert_eq!(device.status(), "refresh full, light 40 % warm 20 %");
+        device.handle(InputEvent::LongPress(Button::Power));
+        assert_eq!(device.status(), "refresh full, asleep");
+        // A board without a light.
+        let other = Device::new(Board::X4, &root);
+        assert_eq!(other.status(), "refresh full");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

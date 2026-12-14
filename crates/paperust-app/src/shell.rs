@@ -49,8 +49,18 @@ const MENU_LIBRARY: usize = 1;
 const MENU_SETTINGS: usize = 2;
 const MENU_GO_TO: usize = 3;
 const MENU_STATISTICS: usize = 4;
+/// Without a front light; with one, its brightness and warmth come first (`MENU_BRIGHTNESS`,
+/// `MENU_WARMTH`), the rows after them move down by [`MENU_LIGHT_ROWS`].
 const MENU_BOOKMARK: usize = 5;
 const MENU_FIRST_BOOKMARK: usize = 6;
+const MENU_BRIGHTNESS: usize = 5;
+const MENU_WARMTH: usize = 6;
+const MENU_LIGHT_ROWS: usize = 2;
+
+/// Rows the front light adds to the book menu before the bookmark row.
+fn menu_light_rows(light: bool) -> usize {
+    if light { MENU_LIGHT_ROWS } else { 0 }
+}
 /// Rows of the "Go to" screen: 0 % to 100 % in steps of this many percent.
 const GO_TO_STEP_PERCENT: usize = 5;
 const GO_TO_ROWS: usize = 100 / GO_TO_STEP_PERCENT + 1;
@@ -64,8 +74,8 @@ fn empty_plane(plane: Plane) -> paperust_platform::Color {
 }
 
 /// First row of the chapters in the book menu.
-fn first_chapter_row(reader: &Reader) -> usize {
-    MENU_FIRST_BOOKMARK + reader.bookmarks().len()
+fn first_chapter_row(reader: &Reader, light: bool) -> usize {
+    MENU_FIRST_BOOKMARK + menu_light_rows(light) + reader.bookmarks().len()
 }
 /// First row of the settings screen; the settings follow it, then the font family.
 const SETTINGS_BACK: usize = 0;
@@ -109,7 +119,13 @@ const PRINTER_ROW: usize = LOCALSEND_ROW + 1;
 const APPS_ROWS: usize = PRINTER_ROW + 1;
 
 /// Rows of the settings screen.
-fn settings_rows(settings: &Settings) -> usize {
+fn settings_rows(settings: &Settings, light: bool) -> usize {
+    settings_light_row(settings) + if light { crate::settings::LIGHT_ROWS } else { 0 }
+}
+
+/// First row of the front light, after the saved networks, on a board with one: brightness,
+/// warmth, the timer and smoothing.
+fn settings_light_row(settings: &Settings) -> usize {
     settings_wifi_row(settings) + 1
 }
 
@@ -286,6 +302,15 @@ pub struct Shell {
     bw_drawn: bool,
     /// The board has a touch screen: games show their touch arrows.
     has_touch: bool,
+    /// The board has a front light: its settings show, and so do its rows in the book menu.
+    has_front_light: bool,
+    /// The platform's clock at the last input (`lastUserActivityMs_` of C++), for the light
+    /// timer.
+    input_ms: u64,
+    /// The light timer ran out: the light is off until the next input.
+    light_timed_out: bool,
+    /// [`Action::Sleep`] was given: the light is off until [`Shell::start`].
+    sleeping: bool,
     /// A request to the radio, for [`Shell::take_net_request`].
     net_request: Option<NetRequest>,
     /// Calibre changed the books folder since the library was last listed: it is listed
@@ -329,6 +354,10 @@ impl Shell {
             turns: 0,
             bw_drawn: false,
             has_touch: false,
+            has_front_light: false,
+            input_ms: 0,
+            light_timed_out: false,
+            sleeping: false,
             net_request: None,
             library_stale: false,
         }
@@ -337,6 +366,37 @@ impl Shell {
     /// Tells whether the board has a touch screen.
     pub fn set_touch_screen(&mut self, present: bool) {
         self.has_touch = present;
+    }
+
+    /// Tells whether the board has a front light.
+    pub fn set_front_light(&mut self, present: bool) {
+        self.has_front_light = present;
+    }
+
+    /// The level the platform should give the front light now, as `FrontLight` of C++ drives
+    /// it: the brightness and warmth of the settings (those being edited, so that a change
+    /// shows at once), off after the light timer until the next input, while the clock shows
+    /// asleep on external power (`ClockStandby` shuts the light down), and from
+    /// [`Action::Sleep`] on. The platform asks after every call it makes and before carrying
+    /// out the action, so that the light is off before the device sleeps.
+    pub fn front_light(&self) -> crate::Light {
+        let settings = self.light_settings();
+        let off = !self.has_front_light || self.light_timed_out || self.sleeping || self.standby.is_some();
+        crate::Light {
+            brightness: if off { 0 } else { settings.brightness() },
+            warmth: settings.warmth(),
+            // The clock goes off at once (`shutdown(false)` in `ClockStandby`).
+            smooth: settings.smooth_light() && self.standby.is_none(),
+        }
+    }
+
+    /// The settings the light follows: those being edited, so that a change shows at once.
+    fn light_settings(&self) -> &Settings {
+        match &self.state {
+            State::Settings(_, _, edited) | State::Networks(_, _, edited) => edited,
+            State::Transfer(_, _, Some(edited)) => edited,
+            _ => &self.settings,
+        }
     }
 
     fn app_context(&self) -> crate::apps::Context<'_> {
@@ -352,6 +412,9 @@ impl Shell {
     pub fn start(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
         self.now_ms = now_ms;
         self.active_ms = now_ms;
+        self.input_ms = now_ms;
+        self.light_timed_out = false;
+        self.sleeping = false;
         let (width, height) = (renderer.framebuffer().width().into(), renderer.framebuffer().height().into());
         self.screen = (i32::min(width, height), i32::max(width, height));
         if matches!(self.state, State::Home) {
@@ -456,14 +519,20 @@ impl Shell {
                     Row::new(t(Text::Settings)),
                     Row::new(t(Text::GoToRow)),
                     Row::new(t(Text::Statistics)),
-                    Row::new(if reader.bookmark_here().is_some() {
-                        t(Text::RemoveBookmark)
-                    } else if reader.bookmarks_full() {
-                        t(Text::BookmarksFull)
-                    } else {
-                        t(Text::AddBookmark)
-                    }),
                 ];
+                if self.has_front_light {
+                    for row in 0..MENU_LIGHT_ROWS {
+                        let (label, value) = self.settings.light_row(row, language);
+                        rows.push(Row::with_note(label, value));
+                    }
+                }
+                rows.push(Row::new(if reader.bookmark_here().is_some() {
+                    t(Text::RemoveBookmark)
+                } else if reader.bookmarks_full() {
+                    t(Text::BookmarksFull)
+                } else {
+                    t(Text::AddBookmark)
+                }));
                 rows.extend(reader.bookmarks().iter().map(|bookmark| {
                     // A page counted in another layout is only known once the bookmark is used.
                     let page = if bookmark.exact { format!("{}", bookmark.page + 1) } else { String::new() };
@@ -505,6 +574,12 @@ impl Shell {
                 rows.push(Row::new(t(Text::SyncTime)));
                 let saved = crate::wifi::saved_count(&self.data_root);
                 rows.push(Row::with_note(t(Text::WifiNetworks), format!("{saved}")));
+                if self.has_front_light {
+                    for row in 0..crate::settings::LIGHT_ROWS {
+                        let (label, value) = edited.light_row(row, language);
+                        rows.push(Row::with_note(label, value));
+                    }
+                }
                 list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
                 Ok(())
             }
@@ -791,6 +866,9 @@ impl Shell {
     pub fn handle(&mut self, renderer: &mut Renderer, event: InputEvent, now_ms: u64) -> Action {
         self.now_ms = now_ms;
         self.active_ms = now_ms;
+        self.input_ms = now_ms;
+        // Any input brings the light back (`FrontLight::update`).
+        self.light_timed_out = false;
         // A long handling (a library scan) counts to its end: the next look of the auto-sleep
         // takes its own clock.
         self.worked = true;
@@ -906,7 +984,7 @@ impl Shell {
             State::BookMenu(reader, list) => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    let rows = first_chapter_row(reader) + reader.sections().len();
+                    let rows = first_chapter_row(reader, self.has_front_light) + reader.sections().len();
                     if list.step(button == Button::Down, rows) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
@@ -922,7 +1000,7 @@ impl Shell {
             State::Settings(_, list, edited) => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    if list.step(button == Button::Down, settings_rows(edited)) {
+                    if list.step(button == Button::Down, settings_rows(edited, self.has_front_light)) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
                         Action::None
@@ -1095,6 +1173,15 @@ impl Shell {
         if self.standby.is_some() {
             return Action::None;
         }
+        // The light timer counts from the last input only, as `userIdleTimeMs` in C++: the
+        // radio and long work keep the device awake, not the light on.
+        let light = self.light_settings();
+        if let Some(timer) = light.light_timer_ms()
+            && light.brightness() > 0
+            && now_ms.saturating_sub(self.input_ms) >= timer
+        {
+            self.light_timed_out = true;
+        }
         let busy = std::mem::take(&mut self.worked)
             || matches!(self.state, State::Working(_))
             || matches!(&self.state, State::Transfer(transfer, ..) if transfer.link_up());
@@ -1151,6 +1238,7 @@ impl Shell {
             let language = self.settings.language();
             draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
         }
+        self.sleeping = true;
         Action::Sleep
     }
 
@@ -1574,7 +1662,9 @@ impl Shell {
     fn open_menu_of_book(&mut self, renderer: &mut Renderer) -> Action {
         let State::Reader(reader) = &self.state else { return Action::None };
         reader.save_position();
-        let selected = reader.current_section().map_or(MENU_CONTINUE, |index| first_chapter_row(reader) + index);
+        let selected = reader
+            .current_section()
+            .map_or(MENU_CONTINUE, |index| first_chapter_row(reader, self.has_front_light) + index);
         self.open_book_menu(renderer, ListState::at(selected))
     }
 
@@ -1597,6 +1687,10 @@ impl Shell {
                 return self.open_time_sync(renderer);
             } else if selected == settings_wifi_row(edited) {
                 return self.open_networks(renderer);
+            } else if self.has_front_light
+                && (settings_light_row(edited)..settings_rows(edited, true)).contains(&selected)
+            {
+                edited.step_light(selected - settings_light_row(edited));
             } else {
                 return Action::None;
             }
@@ -1676,6 +1770,15 @@ impl Shell {
             }
             return self.open_go_to(renderer, reader);
         }
+        let light = self.has_front_light;
+        if light && (selected == MENU_BRIGHTNESS || selected == MENU_WARMTH) {
+            // Applied and kept at once, as the light controls of C++'s reader menu.
+            self.settings.step_light(selected - MENU_BRIGHTNESS);
+            let _ = self.settings.save(&self.data_root);
+            self.state = State::BookMenu(reader, list);
+            return self.redraw(renderer, RefreshMode::Fast);
+        }
+        let selected = if light && selected > MENU_WARMTH { selected - MENU_LIGHT_ROWS } else { selected };
         if selected == MENU_BOOKMARK {
             match reader.toggle_bookmark() {
                 Ok(true) => {}
@@ -1686,14 +1789,16 @@ impl Shell {
                     return Action::None;
                 }
             }
-        } else if (MENU_FIRST_BOOKMARK..first_chapter_row(&reader)).contains(&selected) {
+        } else if (MENU_FIRST_BOOKMARK..first_chapter_row(&reader, false)).contains(&selected) {
             match reader.go_to_bookmark(selected - MENU_FIRST_BOOKMARK) {
                 Ok(_) => reader.save_position(),
                 Err(message) => return self.show_error(renderer, &message),
             }
-        } else if selected >= first_chapter_row(&reader) {
-            let page =
-                reader.sections().get(selected - first_chapter_row(&reader)).map(|section| section.page as usize);
+        } else if selected >= first_chapter_row(&reader, false) {
+            let page = reader
+                .sections()
+                .get(selected - first_chapter_row(&reader, false))
+                .map(|section| section.page as usize);
             match page.map(|page| reader.go_to(page)) {
                 Some(Ok(true)) => reader.save_position(),
                 Some(Err(message)) => return self.show_error(renderer, &message),
@@ -3708,6 +3813,103 @@ mod tests {
         // "Never".
         shell.settings = Settings::parse("auto_sleep=Never\n");
         assert_eq!(shell.idle_sleep(&mut renderer, now() + 100 * TEN_MINUTES), Action::None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
+        let root = card("front-light");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        let off = crate::Light { brightness: 0, warmth: 50, smooth: false };
+        assert_eq!(shell.front_light(), off);
+        shell.set_front_light(true);
+        start(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(matches!(shell.state, State::Reader(_)));
+        // The book menu: brightness and warmth before the bookmark row, applied and kept at once.
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(MENU_BRIGHTNESS) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        for _ in 0..3 {
+            assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Fast));
+        }
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.front_light(), crate::Light { brightness: 30, warmth: 60, smooth: false });
+        assert_eq!(Settings::load(&shell.data_root).brightness(), 30);
+        // The bookmark row comes after them.
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(matches!(shell.state, State::Reader(_)));
+        let State::Reader(reader) = &shell.state else { unreachable!() };
+        assert!(reader.bookmark_here().is_some(), "the bookmark row added one");
+
+        // The settings: the four rows after the saved networks; a change shows while editing.
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(MENU_SETTINGS) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        let first = settings_light_row(&shell.settings);
+        while shell.menu_selection() != Some(first) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.front_light().brightness, 40, "shown while edited");
+        for row in 1..4 {
+            press(&mut shell, &mut renderer, DOWN);
+            assert_eq!(shell.menu_selection(), Some(first + row));
+            press(&mut shell, &mut renderer, POWER);
+        }
+        // The last row: down wraps to the top.
+        press(&mut shell, &mut renderer, DOWN);
+        assert_eq!(shell.menu_selection(), Some(SETTINGS_BACK));
+        press(&mut shell, &mut renderer, POWER);
+        assert!(shell.settings.smooth_light());
+        assert_eq!(shell.settings.light_timer_ms(), Some(30_000));
+        assert_eq!(shell.front_light(), crate::Light { brightness: 40, warmth: 70, smooth: true });
+
+        // The timer: off 30 s after the last input, whatever keeps the device awake; input
+        // brings it back.
+        let pressed = now();
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 29_999), Action::None);
+        assert_eq!(shell.front_light().brightness, 40);
+        assert_eq!(shell.idle_sleep(&mut renderer, pressed + 30_000), Action::None);
+        assert_eq!(shell.front_light().brightness, 0);
+        assert_eq!(shell.front_light().warmth, 70);
+        press(&mut shell, &mut renderer, DOWN);
+        assert_eq!(shell.front_light().brightness, 40);
+        // The timer being edited counts too, as the light shows the edited level.
+        let reader = std::mem::replace(&mut shell.state, State::Browser);
+        let mut edited = shell.settings.clone();
+        for _ in 0..4 {
+            edited.step_light(2);
+        }
+        assert_eq!(edited.light_timer_ms(), None);
+        let mut half_minute = edited.clone();
+        half_minute.step_light(2);
+        shell.state = State::Settings(None, ListState::at(0), edited);
+        let typed = now();
+        assert_eq!(shell.idle_sleep(&mut renderer, typed + 600_000), Action::None);
+        assert_eq!(shell.front_light().brightness, 40, "no timer while edited");
+        shell.state = State::Settings(None, ListState::at(0), half_minute);
+        shell.idle_sleep(&mut renderer, typed + 600_001);
+        assert_eq!(shell.front_light().brightness, 0, "the edited 30 s");
+        shell.state = reader;
+        press(&mut shell, &mut renderer, DOWN);
+
+        // Off from the sleep screen until the device starts again.
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        assert_eq!(shell.front_light().brightness, 0);
+        shell.start(&mut renderer, clock());
+        assert_eq!(shell.front_light().brightness, 40);
+        // And while the clock shows on external power.
+        shell.set_clock(Some(1_797_206_400), true);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
+        assert!(shell.shows_clock());
+        assert_eq!(shell.front_light(), crate::Light { brightness: 0, warmth: 70, smooth: false }, "off at once");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

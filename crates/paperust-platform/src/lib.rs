@@ -8,6 +8,7 @@ pub mod board;
 pub mod display;
 pub mod firmware;
 pub mod framebuffer;
+pub mod frontlight;
 pub mod input;
 pub mod rtc;
 pub mod testcard;

@@ -157,6 +157,10 @@ pub struct CppSettings {
     pub line_spacing: u8,
     /// `autoSleepMinutes`: 5, 10, 15, 30 minutes, never.
     pub auto_sleep: u8,
+    /// `frontLightTimeout`: off, 30 s, 1, 2, 5 minutes.
+    pub light_timer: u8,
+    /// `smoothFrontLight`.
+    pub smooth_light: u8,
     /// The book last read, `/books/a.epub`; empty without one.
     pub last_book: Vec<u8>,
     /// The book the firmware was restarting into (`pendingTransition` 2): it opens at start
@@ -178,6 +182,8 @@ impl Default for CppSettings {
             startup: 0,
             line_spacing: 1,
             auto_sleep: 1,
+            light_timer: 0,
+            smooth_light: 0,
             last_book: Vec::new(),
             pending_book: Vec::new(),
         }
@@ -186,7 +192,7 @@ impl Default for CppSettings {
 
 /// `readSettingsFile`: a magic, a version (3 to 19) and how many fields follow (up to 34); a
 /// field out of its range keeps the default, as `readPodValidated` does. The paths grew with
-/// the versions. Only the fields up to the last book are read: the rest are of no use here.
+/// the versions. Only the fields up to the front light are read: the rest are of no use here.
 pub fn parse_settings(data: &[u8]) -> Option<CppSettings> {
     const FILE_PATH: usize = 1024;
     let mut at = 0;
@@ -239,14 +245,14 @@ pub fn parse_settings(data: &[u8]) -> Option<CppSettings> {
         let bytes = &bytes[..bytes.len().min(FILE_PATH - 1)];
         bytes[..bytes.iter().position(|byte| *byte == 0).unwrap_or(bytes.len())].to_vec()
     };
-    // The fields after the theme, as far as the pending book: (size, what).
+    // The fields after the theme, as far as the front light: (size, what).
     let (dir_size, name_size) = match version {
         ..=10 => (256, 128),
         11 | 12 => (512, 256),
         _ => (FILE_PATH + 6 + 7, 256),
     };
     let mut transition = 0;
-    let rest = [path_size, 1, 1, 1, dir_size, name_size, 2, 1, 1, 1, 1, 1, FILE_PATH];
+    let rest = [path_size, 1, 1, 1, dir_size, name_size, 2, 1, 1, 1, 1, 1, FILE_PATH, 1, 1];
     for (index, size) in rest.into_iter().enumerate() {
         if read == count {
             break;
@@ -258,6 +264,9 @@ pub fn parse_settings(data: &[u8]) -> Option<CppSettings> {
             // `pendingTransition`, read when below 3.
             1 if bytes[0] < 3 => transition = bytes[0],
             12 => settings.pending_book = text(bytes),
+            // `frontLightTimeout` and `smoothFrontLight`, read when in range.
+            13 if bytes[0] < 5 => settings.light_timer = bytes[0],
+            14 if bytes[0] < 2 => settings.smooth_light = bytes[0],
             _ => {}
         }
     }
@@ -303,10 +312,13 @@ pub fn settings_text(cpp: &CppSettings) -> String {
     let orientation = ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"][usize::from(cpp.orientation.min(3))];
     let sleep_screen = if cpp.sleep_screen == 3 { "Cover" } else { "Text" };
     let auto_sleep = ["5 min", "10 min", "15 min", "30 min", "Never"][usize::from(cpp.auto_sleep.min(4))];
+    let light_timer = ["Off", "30 s", "1 min", "2 min", "5 min"][usize::from(cpp.light_timer.min(4))];
+    let smooth_light = if cpp.smooth_light == 0 { "Off" } else { "On" };
     format!(
         "font_size={font_size}\nalignment={alignment}\nline_spacing={line_spacing}\nindent={indent}\n\
          hyphenation={hyphenation}\ntext_smoothing={smoothing}\norientation={orientation}\n\
-         sleep_screen={sleep_screen}\nauto_sleep={auto_sleep}\n"
+         sleep_screen={sleep_screen}\nauto_sleep={auto_sleep}\nlight_timer={light_timer}\n\
+         smooth_light={smooth_light}\n"
     )
 }
 
@@ -591,7 +603,8 @@ mod tests {
         let expected = "font_size=Large\nalignment=Left\nline_spacing=Wide\nindent=Large\nhyphenation=Off\n\
                         margins=Normal\ntext_smoothing=On\norientation=Landscape CCW\nlanguage=English\n\
                         sleep_screen=Cover\nclock=12h\ndate_format=DD.MM.YYYY\nauto_sleep=30 min\n\
-                        books_folder=/books\nutc_offset=3\n";
+                        books_folder=/books\nutc_offset=3\nlight_brightness=0\nlight_warmth=50\n\
+                        light_timer=2 min\nsmooth_light=On\n";
         assert_eq!(settings, crate::settings::Settings::parse(expected));
         assert_eq!(std::fs::read_to_string(data_root.join("settings.txt")).unwrap(), expected);
 
@@ -652,10 +665,25 @@ mod tests {
         // Out-of-range values keep the defaults; cuts and other versions are refused or read.
         let mut wild = current.clone();
         wild[6..22].fill(0xEE);
+        let read = parse_settings(&current).unwrap();
+        assert_eq!((read.light_timer, read.smooth_light), (3, 1));
         assert_eq!(
             parse_settings(&wild).unwrap(),
-            CppSettings { last_book: b"/books/Alice.epub".to_vec(), ..CppSettings::default() }
+            CppSettings {
+                last_book: b"/books/Alice.epub".to_vec(),
+                light_timer: 3,
+                smooth_light: 1,
+                ..CppSettings::default()
+            }
         );
+        // The front light out of range keeps its defaults.
+        let mut dark = current.clone();
+        // Header, sixteen fields, theme, book, three, folder, name, index, five, pending book.
+        let light = 6 + 16 + 32 + 1024 + 3 + (1024 + 13) + 256 + 2 + 5 + 1024;
+        assert_eq!(current[light..light + 2], [3, 1]);
+        dark[light..light + 2].fill(0xEE);
+        let read = parse_settings(&dark).unwrap();
+        assert_eq!((read.light_timer, read.smooth_light), (0, 0));
         for cut in 0..current.len() {
             let _ = parse_settings(&current[..cut]);
         }

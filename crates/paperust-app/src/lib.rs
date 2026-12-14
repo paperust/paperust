@@ -105,6 +105,17 @@ pub enum Plane {
     GrayMsb,
 }
 
+/// The level the front light should have: [`Shell::front_light`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Light {
+    /// Percent; 0 is off.
+    pub brightness: u8,
+    /// Percent of warm light.
+    pub warmth: u8,
+    /// Changes on and off fade, as `smoothFrontLight` of C++.
+    pub smooth: bool,
+}
+
 /// What the platform must do after the application handled an event. The frame to show is in
 /// the renderer's framebuffer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

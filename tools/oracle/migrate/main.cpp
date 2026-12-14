@@ -103,6 +103,8 @@ int main(int argc, char** argv) {
   settings.textAntiAliasing = 1;
   settings.lineSpacing = papyrix::Settings::SpacingRelaxed;
   settings.autoSleepMinutes = papyrix::Settings::Sleep30Min;
+  settings.frontLightTimeout = 3;
+  settings.smoothFrontLight = 1;
   std::strncpy(settings.lastBookPath, "/books/Alice.epub", sizeof(settings.lastBookPath));
   std::strncpy(settings.fileListDir, "/books", sizeof(settings.fileListDir));
   const auto current = written([&](FsFile& file) { papyrix::writeSettingsFile(file, settings); });

@@ -215,6 +215,13 @@ texts! {
     Minutes15 => "15 min", "15 мин";
     Minutes30 => "30 min", "30 мин";
     Never => "Never", "Никогда";
+    Brightness => "Brightness", "Яркость";
+    Warmth => "Warmth", "Теплота";
+    LightTimer => "Light timer", "Таймер подсветки";
+    SmoothLight => "Smooth light", "Плавная подсветка";
+    Seconds30 => "30 s", "30 с";
+    Minutes1 => "1 min", "1 мин";
+    Minutes2 => "2 min", "2 мин";
     SleepCover => "Cover", "Обложка";
     SleepMessage => "Text", "Текст";
     HoldPowerToWake => "Hold Power to wake", "Держите Power, чтобы проснуться";

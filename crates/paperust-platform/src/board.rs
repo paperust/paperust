@@ -19,6 +19,11 @@ impl Board {
         matches!(self, Board::X4Pro)
     }
 
+    /// The board has a front light (`hasFrontLight` of the C++ profile).
+    pub const fn has_front_light(self) -> bool {
+        matches!(self, Board::X4Pro)
+    }
+
     /// Name used on the command line and in the firmware board tag.
     pub const fn name(self) -> &'static str {
         match self {

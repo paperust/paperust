@@ -159,7 +159,48 @@ pub struct Settings {
     books_folder: String,
     /// Hours east of UTC of the clock, from [`MIN_UTC_OFFSET`] to [`MAX_UTC_OFFSET`].
     utc_offset: i8,
+    light: Light,
 }
+
+/// The front light (`FrontLight` and `frontLightTimeout`, `smoothFrontLight` of C++).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Light {
+    /// Percent, 0 for off. C++ keeps brightness and warmth in NVS (`frontlight/x4pro_b`,
+    /// `x4pro_w`), not in `settings.bin`, so `paperust-migrate` does not bring them over:
+    /// whether to read the NVS of the C++ firmware is left to the owner.
+    brightness: u8,
+    /// Percent of warm light.
+    warmth: u8,
+    /// Index of [`LIGHT_TIMERS`].
+    timer: usize,
+    /// Fades on and off.
+    smooth: bool,
+}
+
+impl Default for Light {
+    /// The defaults of C++: off, half warm, no timer, no fading.
+    fn default() -> Self {
+        Self { brightness: 0, warmth: 50, timer: 0, smooth: false }
+    }
+}
+
+const LIGHT_BRIGHTNESS_KEY: &str = "light_brightness";
+const LIGHT_WARMTH_KEY: &str = "light_warmth";
+const LIGHT_TIMER_KEY: &str = "light_timer";
+const SMOOTH_LIGHT_KEY: &str = "smooth_light";
+/// The values of the light timer (`getFrontLightTimeoutMs`): its name in the file, its text
+/// and the seconds without input after which the light goes off; 0 for never.
+const LIGHT_TIMERS: [(&str, Text, u64); 5] = [
+    ("Off", Text::Off, 0),
+    ("30 s", Text::Seconds30, 30),
+    ("1 min", Text::Minutes1, 60),
+    ("2 min", Text::Minutes2, 120),
+    ("5 min", Text::Minutes5, 300),
+];
+/// A press on a light level row adds this many percent, from 100 back to 0.
+const LIGHT_STEP: u8 = 10;
+/// The rows of the front light on the settings screen.
+pub const LIGHT_ROWS: usize = 4;
 
 /// Key of the time zone of the clock, `utcOffset` of the C++ clock.
 const UTC_OFFSET_KEY: &str = "utc_offset";
@@ -197,6 +238,7 @@ impl Default for Settings {
             families: Default::default(),
             books_folder: DEFAULT_BOOKS_FOLDER.to_string(),
             utc_offset: 0,
+            light: Light::default(),
         }
     }
 }
@@ -235,6 +277,31 @@ impl Settings {
                 }
                 continue;
             }
+            let percent = || value.trim().parse::<u8>().ok().filter(|percent| *percent <= 100);
+            match key.trim() {
+                LIGHT_BRIGHTNESS_KEY => {
+                    settings.light.brightness = percent().unwrap_or(settings.light.brightness);
+                    continue;
+                }
+                LIGHT_WARMTH_KEY => {
+                    settings.light.warmth = percent().unwrap_or(settings.light.warmth);
+                    continue;
+                }
+                LIGHT_TIMER_KEY => {
+                    let found = LIGHT_TIMERS.iter().position(|(name, ..)| name.eq_ignore_ascii_case(value.trim()));
+                    settings.light.timer = found.unwrap_or(settings.light.timer);
+                    continue;
+                }
+                SMOOTH_LIGHT_KEY => {
+                    match value.trim() {
+                        "On" => settings.light.smooth = true,
+                        "Off" => settings.light.smooth = false,
+                        _ => {}
+                    }
+                    continue;
+                }
+                _ => {}
+            }
             if let Some(size) = FAMILY_KEYS.iter().position(|family| *family == key.trim()) {
                 let name = value.trim();
                 if crate::fonts::valid_name(name) {
@@ -263,6 +330,11 @@ impl Settings {
             .collect();
         content.push_str(&format!("{BOOKS_FOLDER_KEY}=/{}\n", self.books_folder));
         content.push_str(&format!("{UTC_OFFSET_KEY}={}\n", self.utc_offset));
+        let light = self.light;
+        content.push_str(&format!("{LIGHT_BRIGHTNESS_KEY}={}\n", light.brightness));
+        content.push_str(&format!("{LIGHT_WARMTH_KEY}={}\n", light.warmth));
+        content.push_str(&format!("{LIGHT_TIMER_KEY}={}\n", LIGHT_TIMERS[light.timer].0));
+        content.push_str(&format!("{SMOOTH_LIGHT_KEY}={}\n", if light.smooth { "On" } else { "Off" }));
         for (key, name) in FAMILY_KEYS.iter().zip(&self.families) {
             if !name.is_empty() {
                 content.push_str(&format!("{key}={name}\n"));
@@ -347,6 +419,52 @@ impl Settings {
         self.utc_offset = if self.utc_offset >= MAX_UTC_OFFSET { MIN_UTC_OFFSET } else { self.utc_offset + 1 };
     }
 
+    /// Label and value of the front light row `row` (0 to [`LIGHT_ROWS`]): brightness,
+    /// warmth, the light timer and smoothing, in the order of C++'s screen settings.
+    pub fn light_row(&self, row: usize, language: Language) -> (&'static str, String) {
+        let light = self.light;
+        let (label, value) = match row {
+            0 => (Text::Brightness, format!("{} %", light.brightness)),
+            1 => (Text::Warmth, format!("{} %", light.warmth)),
+            2 => (Text::LightTimer, LIGHT_TIMERS[light.timer].1.get(language).to_string()),
+            _ => (Text::SmoothLight, (if light.smooth { Text::On } else { Text::Off }).get(language).to_string()),
+        };
+        (label.get(language), value)
+    }
+
+    /// Steps the front light row `row`: a level by [`LIGHT_STEP`] percent, from 100 back to
+    /// 0; the timer to its next value; smoothing on or off.
+    pub fn step_light(&mut self, row: usize) {
+        let step = |percent: u8| if percent >= 100 { 0 } else { (percent + LIGHT_STEP).min(100) };
+        let light = &mut self.light;
+        match row {
+            0 => light.brightness = step(light.brightness),
+            1 => light.warmth = step(light.warmth),
+            2 => light.timer = (light.timer + 1) % LIGHT_TIMERS.len(),
+            _ => light.smooth = !light.smooth,
+        }
+    }
+
+    /// Brightness of the front light in percent; 0 is off.
+    pub fn brightness(&self) -> u8 {
+        self.light.brightness
+    }
+
+    /// Percent of warm light.
+    pub fn warmth(&self) -> u8 {
+        self.light.warmth
+    }
+
+    /// How long without input the light goes off (`getFrontLightTimeoutMs`); `None`: never.
+    pub fn light_timer_ms(&self) -> Option<u64> {
+        Some(LIGHT_TIMERS[self.light.timer].2 * 1000).filter(|ms| *ms > 0)
+    }
+
+    /// The light fades on and off (`smoothFrontLight`).
+    pub fn smooth_light(&self) -> bool {
+        self.light.smooth
+    }
+
     /// Hours east of UTC of the clock.
     pub fn utc_offset(&self) -> i8 {
         self.utc_offset
@@ -414,14 +532,14 @@ impl Settings {
         ][self.chosen[ORIENTATION]]
     }
 
-    /// Whether the two differ in a setting that changes the layout of the pages. Turning the
-    /// page by 180 degrees keeps its size.
     /// How long without input the device goes to sleep (`getAutoSleepTimeoutMs`); `None`:
     /// never.
     pub fn auto_sleep_ms(&self) -> Option<u64> {
         AUTO_SLEEP_MINUTES.get(self.chosen[AUTO_SLEEP]).copied().flatten().map(|minutes| minutes * 60_000)
     }
 
+    /// Whether the two differ in a setting that changes the layout of the pages. Turning the
+    /// page by 180 degrees keeps its size.
     pub fn changes_layout(&self, other: &Settings) -> bool {
         let landscape = |settings: &Settings| settings.chosen[ORIENTATION] % 2 == 1;
         landscape(self) != landscape(other)
@@ -446,6 +564,40 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_front_light_settings_are_kept() {
+        let mut settings = Settings::default();
+        assert_eq!((settings.brightness(), settings.warmth()), (0, 50));
+        assert_eq!((settings.light_timer_ms(), settings.smooth_light()), (None, false));
+        let before = settings.clone();
+        settings.step_light(0);
+        settings.step_light(1);
+        settings.step_light(1);
+        for _ in 0..3 {
+            settings.step_light(2);
+        }
+        settings.step_light(3);
+        assert_eq!((settings.brightness(), settings.warmth()), (10, 70));
+        assert_eq!((settings.light_timer_ms(), settings.smooth_light()), (Some(120_000), true));
+        assert_eq!(settings.light_row(0, Language::English), ("Brightness", "10 %".to_string()));
+        assert_eq!(settings.light_row(2, Language::Russian).1, "2 мин");
+        assert!(!settings.changes_layout(&before));
+        assert_eq!(Settings::parse(&settings.text()), settings);
+        // From 100 back to 0; a value off the steps goes on to the next.
+        let mut levels = Settings::parse("light_brightness=95\nlight_warmth=101\nlight_timer=7 min\n");
+        assert_eq!((levels.brightness(), levels.warmth(), levels.light_timer_ms()), (95, 50, None));
+        levels.step_light(0);
+        assert_eq!(levels.brightness(), 100);
+        levels.step_light(0);
+        assert_eq!(levels.brightness(), 0);
+        levels.step_light(2);
+        levels.step_light(2);
+        levels.step_light(2);
+        levels.step_light(2);
+        levels.step_light(2);
+        assert_eq!(levels.light_timer_ms(), None, "back to off");
+    }
 
     #[test]
     fn auto_sleep_has_the_values_of_cpp() {

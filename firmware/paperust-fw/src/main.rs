@@ -3,6 +3,7 @@
 mod battery;
 mod clock;
 mod heap;
+mod light;
 mod net;
 mod power;
 mod probe_io;
@@ -16,6 +17,8 @@ use esp_idf_svc::fs::fatfs::Fatfs;
 use esp_idf_svc::hal::delay::Delay;
 use esp_idf_svc::hal::gpio::{AnyIOPin, PinDriver, Pull};
 use esp_idf_svc::hal::i2c::{I2cConfig, I2cDriver};
+use esp_idf_svc::hal::ledc::config::TimerConfig;
+use esp_idf_svc::hal::ledc::{LedcDriver, LedcTimerDriver, Resolution};
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::sd::mmc::{SdMmcHostConfiguration, SdMmcHostDriver};
 use esp_idf_svc::hal::sd::{SdCardConfiguration, SdCardDriver};
@@ -211,6 +214,17 @@ fn main() -> Result<(), sys::EspError> {
         power::deep_sleep();
     }
 
+    // The front light, off until the shell asks for it.
+    let light_timer = Arc::new(LedcTimerDriver::new(
+        peripherals.ledc.timer0,
+        &TimerConfig::new().frequency(Hertz(paperust_platform::frontlight::PWM_HZ)).resolution(Resolution::Bits10),
+    )?);
+    let mut front_light = light::FrontLight::new(
+        LedcDriver::new(peripherals.ledc.channel0, light_timer.clone(), pins.gpio8)?,
+        LedcDriver::new(peripherals.ledc.channel1, light_timer, pins.gpio9)?,
+        boot,
+    );
+
     // Touch controller (GT911) and battery gauge (CW2017) on one I2C bus: SDA GPIO39, SCL GPIO38.
     let i2c_config = I2cConfig::new().baudrate(Hertz(100_000));
     let i2c = Arc::new(Mutex::new(I2cDriver::new(peripherals.i2c0, pins.gpio39, pins.gpio38, &i2c_config)?));
@@ -349,6 +363,7 @@ fn main() -> Result<(), sys::EspError> {
     let footer = format!("Paperust {} {}", env!("CARGO_PKG_VERSION"), BOARD.name());
     let mut app = Shell::new(SD_ROOT, footer);
     app.set_touch_screen(has_touch);
+    app.set_front_light(BOARD.has_front_light());
     // After `Shell::new`, which moves the data folder of earlier versions.
     if sd.is_some() {
         report_reader_state();
@@ -366,6 +381,11 @@ fn main() -> Result<(), sys::EspError> {
             paperust_platform::RefreshMode::Half => RefreshMode::Half,
             paperust_platform::RefreshMode::Fast => RefreshMode::Fast,
         };
+        // The light follows the shell before the frame; the sleep frame shows first, then the
+        // light fades out (`SleepState`).
+        if action != Action::Sleep {
+            front_light.show(app.front_light());
+        }
         let mode = match action {
             Action::None => return,
             Action::Refresh(mode) => refresh_mode(mode),
@@ -385,6 +405,7 @@ fn main() -> Result<(), sys::EspError> {
         let ok = panel.display(&mut bus, renderer.framebuffer().as_bytes(), mode, true);
         log::info!("refresh {mode:?}: ok={ok}, {} ms", start.elapsed().as_millis());
         if action == Action::Sleep {
+            front_light.off_for_sleep();
             let slept = panel.deep_sleep(&mut bus);
             log::info!("panel deep sleep: {slept}, bus fault={}", bus.faulted());
             // Unmount the card before its rail goes off, once no receiver writes to it.
