@@ -15,7 +15,7 @@ use esp_idf_svc::hal::gpio::{Gpio0, Gpio20};
 use esp_idf_svc::hal::i2c::{I2C0, I2cConfig, I2cDriver};
 use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
-use esp_idf_svc::sys;
+use esp_idf_svc::sys::{self, EspError};
 use paperust_epd::probe::{Report, Verdict};
 use paperust_epd::x3_controller::{self, Controller};
 use paperust_platform::Board;
@@ -54,11 +54,19 @@ fn pass(i2c: &mut I2cDriver<'_>) -> ProbePass {
     ProbePass { bq27220, ds3231, qmi8658 }
 }
 
+/// The I2C bus of X3 (`i2cHz` 400 kHz of the profile): the gauge and the clock.
+pub fn i2c_bus(i2c: I2C0<'static>, sda: Gpio20<'static>, scl: Gpio0<'static>) -> Result<I2cDriver<'static>, EspError> {
+    I2cDriver::new(i2c, sda, scl, &I2cConfig::new().baudrate(Hertz(400_000)))
+}
+
 /// Probes the I2C bus twice; `None` when the answer is unclear. The pins are plain inputs
 /// without pulls afterwards, as `runC3Probe` leaves them (on X4 they are the battery ADC and
-/// the USB detection).
-pub fn probe_i2c(i2c: I2C0<'static>, sda: Gpio20<'static>, scl: Gpio0<'static>) -> Option<Board> {
+/// the USB detection), and the peripherals are free again.
+pub fn probe_i2c(i2c: &mut I2C0<'static>, sda: &mut Gpio20<'static>, scl: &mut Gpio0<'static>) -> Option<Board> {
     let config = I2cConfig::new().baudrate(Hertz(400_000));
+    // SAFETY: the driver made of the reborrowed peripherals is dropped at the end of this
+    // function, never forgotten, so the peripherals are free again afterwards.
+    let (i2c, sda, scl) = unsafe { (i2c.reborrow(), sda.reborrow(), scl.reborrow()) };
     let board = match I2cDriver::new(i2c, sda, scl, &config) {
         Ok(mut driver) => {
             let first = pass(&mut driver);

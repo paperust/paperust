@@ -4,6 +4,7 @@ mod battery;
 mod clock;
 mod clock_wake;
 mod heap;
+mod kept_frame;
 mod light;
 mod net;
 mod planes;
@@ -11,6 +12,7 @@ mod power;
 mod probe_io;
 mod touch;
 mod update;
+mod wall_clock;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -206,7 +208,7 @@ fn main() -> Result<(), sys::EspError> {
     let i2c = Arc::new(Mutex::new(I2cDriver::new(peripherals.i2c0, pins.gpio39, pins.gpio38, &i2c_config)?));
     let mut touch = touch::start(i2c.clone());
     let has_touch = touch.is_some();
-    let mut wall_clock = clock::WallClock::new(i2c.clone());
+    let mut wall_clock = clock::wall_clock(i2c.clone());
     let mut external_power = clock::ExternalPower::new(PinDriver::input(pins.gpio21, Pull::Floating)?);
     let mut gauge = battery::gauge(i2c);
     // The gauge has its own thread: setting it up again can wait about a second, which must
@@ -486,7 +488,7 @@ fn main() -> Result<(), sys::EspError> {
     let drive_radio = |radio: &mut Option<net::Radio>,
                        app: &mut Shell,
                        renderer: &mut Renderer<'static>,
-                       wall_clock: &mut clock::WallClock<'_>| {
+                       wall_clock: &mut clock::Clock<'_>| {
         net::drive(radio, app, renderer, |unix_ms| wall_clock.set(unix_ms))
     };
 

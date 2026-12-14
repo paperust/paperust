@@ -2,12 +2,8 @@
 //! the sleep waits in RTC memory, and a timer wake draws it at the new minute and sleeps again
 //! without the card, the radio, the buttons thread or the shell.
 //!
-//! RTC memory holds only [`FRAME_WORDS`] words, sealed by [`ClockFrame::to_words`] and checked
-//! by [`ClockFrame::from_words`]; every start takes them out, so a stale frame never draws. They
-//! sit at the start of `.rtc.data`, far from the block at the end of RTC memory that the Arduino
-//! bootloader of the C++ build may keep for itself (`BOOTLOADER_RESERVE_RTC_MEM`).
+//! The frame waits in RTC memory: see [`kept_frame`].
 
-use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -19,7 +15,7 @@ use esp_idf_svc::hal::spi::config::{Config as SpiConfig, DriverConfig};
 use esp_idf_svc::hal::spi::{SpiBusDriver, SpiDriver};
 use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::sys::EspError;
-use paperust_app::{ClockFrame, FRAME_WORDS, draw_clock_frame, next_minute_delay};
+use paperust_app::{ClockFrame, draw_clock_frame};
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{Panel, RefreshMode, SpiPanelBus, X4ProDriver};
 use paperust_fonts::builtin;
@@ -27,35 +23,15 @@ use paperust_gfx::Renderer;
 use paperust_platform::Framebuffer;
 
 use crate::probe_io::GpioProbeIo;
-use crate::{BOARD, DISPLAY_PINS, DISPLAY_SPI_HZ, battery, clock, power, update};
+use crate::{BOARD, DISPLAY_PINS, DISPLAY_SPI_HZ, battery, clock, kept_frame, power, update};
 
-#[unsafe(link_section = ".rtc.data")]
-static FRAME: [AtomicU32; FRAME_WORDS] = [const { AtomicU32::new(0) }; FRAME_WORDS];
-
-/// Added to the timer delay: the RC timer of deep sleep may run a little fast.
-const WAKE_MARGIN: Duration = Duration::from_secs(1);
-
-/// Keeps `frame` for the timer wake.
-pub fn keep(frame: &ClockFrame) {
-    for (word, value) in FRAME.iter().zip(frame.to_words()) {
-        word.store(value, Ordering::Relaxed);
-    }
-}
-
-/// The frame kept before the sleep, if it is one; the words are cleared either way.
-pub fn take() -> Option<ClockFrame> {
-    let words: [u32; FRAME_WORDS] = std::array::from_fn(|index| FRAME[index].swap(0, Ordering::Relaxed));
-    ClockFrame::from_words(&words)
-}
+pub use crate::kept_frame::{keep, take};
 
 /// Sleeps with `frame` on the panel: until Power, and until the timer at the start of the
 /// minute after `utc_seconds`, read `spent` ago.
 pub fn sleep(frame: &ClockFrame, utc_seconds: i64, spent: Duration) -> ! {
     keep(frame);
-    // The RC timer drifts: a second of margin wakes after the minute turned, not before it.
-    let delay = Duration::from_secs(next_minute_delay(utc_seconds).unwrap_or(60)) + WAKE_MARGIN;
-    // At least a moment: a minute that passed meanwhile is drawn at once.
-    power::deep_sleep_with_timer(delay.saturating_sub(spent).max(Duration::from_millis(100)))
+    power::deep_sleep_with_timer(kept_frame::timer_delay(utc_seconds, spent))
 }
 
 /// A timer wake with the frame drawn before: the clock at the new minute, then sleep. A held
@@ -113,7 +89,7 @@ fn draw_and_sleep(peripherals: Peripherals, previous: ClockFrame, boot: Instant)
 
     let i2c_config = I2cConfig::new().baudrate(Hertz(100_000));
     let i2c = Arc::new(Mutex::new(I2cDriver::new(peripherals.i2c0, pins.gpio39, pins.gpio38, &i2c_config)?));
-    let mut wall_clock = clock::WallClock::new(i2c.clone());
+    let mut wall_clock = clock::wall_clock(i2c.clone());
     let read_at = Instant::now();
     let Some(utc) = wall_clock.now() else {
         log::warn!("clock wake: the clock lost its time");

@@ -57,11 +57,13 @@ impl ProbePass {
 
 /// BQ27220 address on the X3 bus.
 pub const BQ27220_ADDRESS: u8 = 0x55;
-/// BQ27220 state-of-charge and voltage registers, both 16-bit little-endian.
+/// BQ27220 state-of-charge, voltage and current registers, all 16-bit little-endian; the
+/// current is signed, in mA, positive while charging.
 pub const BQ27220_SOC_REGISTER: u8 = 0x2C;
 pub const BQ27220_VOLTAGE_REGISTER: u8 = 0x08;
+pub const BQ27220_CURRENT_REGISTER: u8 = 0x0C;
 /// DS3231 address and its seconds register.
-pub const DS3231_ADDRESS: u8 = 0x68;
+pub use crate::rtc::DS3231_ADDRESS;
 pub const DS3231_SECONDS_REGISTER: u8 = 0x00;
 /// QMI8658 addresses, identity register and the identity it reads.
 pub const QMI8658_ADDRESSES: [u8; 2] = [0x6B, 0x6A];

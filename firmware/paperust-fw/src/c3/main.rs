@@ -5,10 +5,13 @@
 //! ladders ([`buttons`]); the radio driver starts when a screen asks for the radio and goes
 //! again once nothing uses it, so its RAM is free while reading.
 //!
-//! Not in this image yet (C2, part 1): the battery (ADC on X4, BQ27220 on X3), the DS3231 clock
-//! of X3 and the clock screens, USB detection, the clock asleep on battery. The shell sees no
-//! battery, no time and no external power.
+//! The battery and external power come from [`supply`]: on X4 the ADC of GPIO0 and USB on
+//! GPIO20, on X3 the BQ27220 gauge. X3 keeps time in its DS3231 ([`wall_clock`]), which a time
+//! sync sets; with it the shell shows the clock on external power and, on battery, the clock
+//! asleep ([`clock_wake`]). X4 has no real-time clock: a synced time is not kept, as in C++.
 
+#[path = "../kept_frame.rs"]
+mod kept_frame;
 #[path = "../net.rs"]
 mod net;
 #[path = "../planes.rs"]
@@ -17,27 +20,28 @@ mod planes;
 mod probe_io;
 #[path = "../update.rs"]
 mod update;
+#[path = "../wall_clock.rs"]
+mod wall_clock;
 
 mod board;
 mod buttons;
+mod clock_wake;
 mod panel;
 mod power;
 mod spi;
+mod supply;
 
-use std::sync::Arc;
+use std::cell::Cell;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::fs::fatfs::Fatfs;
-use esp_idf_svc::hal::delay::Delay;
 use esp_idf_svc::hal::gpio::{AnyIOPin, PinDriver, Pull};
 use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::sd::spi::SdSpiHostDriver;
 use esp_idf_svc::hal::sd::{SdCardConfiguration, SdCardDriver};
-use esp_idf_svc::hal::spi::config::{Config as SpiConfig, DriverConfig};
-use esp_idf_svc::hal::spi::{Dma, SpiDeviceDriver, SpiDriver};
-use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys;
@@ -45,11 +49,12 @@ use paperust_app::{Action, Shell};
 use paperust_epd::gray::{self, GrayStart};
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::x3_controller::Controller;
-use paperust_epd::{Panel, RefreshMode, SpiPanelBus};
+use paperust_epd::{Panel, RefreshMode};
 use paperust_fonts::builtin;
 use paperust_gfx::Renderer;
-use paperust_platform::xteink_c3;
+use paperust_platform::rtc::{DS3231_ADDRESS, Ds3231};
 use paperust_platform::{Board, Framebuffer, InputEvent};
+use paperust_platform::{xteink_c3, xteink_c3_power};
 use planes::AppPlanes;
 use probe_io::{GpioProbeIo, ProbePins};
 
@@ -74,6 +79,9 @@ const UPDATED_WAIT: Duration = Duration::from_secs(2);
 const FILE_KEPT_WAIT: Duration = Duration::from_secs(5);
 /// How often the heap is logged: the measurements of RAM on the device.
 const REPORT_EVERY: Duration = Duration::from_secs(30);
+
+/// The wall clock of X3.
+type C3Clock = wall_clock::WallClock<Ds3231<wall_clock::RtcI2c<'static>>>;
 
 /// Free heap, the lowest it has been since start, and the largest free block, in bytes.
 fn heap() -> (usize, usize, usize) {
@@ -122,6 +130,14 @@ fn main() -> Result<(), sys::EspError> {
     esp_idf_svc::log::EspLogger::initialize_default();
 
     let peripherals = Peripherals::take()?;
+    // The clock asleep on battery (X3): a timer wake draws the new minute and sleeps again.
+    // Every start takes the kept frame out, so only the wake right after its sleep draws it.
+    let kept_clock = kept_frame::take();
+    if power::woke_by_timer()
+        && let Some(frame) = kept_clock
+    {
+        clock_wake::run(peripherals, frame, boot);
+    }
     let pins = peripherals.pins;
 
     // GPIO13 first: the battery latch of X4 (without it the board loses power on battery) and
@@ -144,7 +160,8 @@ fn main() -> Result<(), sys::EspError> {
     let partition = EspDefaultNvsPartition::take().inspect_err(|error| log::warn!("nvs: not available: {error}")).ok();
     let stored = board::Stored::open(partition);
     let kept = stored.board();
-    let probed = if kept.is_none() { board::probe_i2c(peripherals.i2c0, pins.gpio20, pins.gpio0) } else { None };
+    let (mut i2c0, mut sda, mut scl) = (peripherals.i2c0, pins.gpio20, pins.gpio0);
+    let probed = if kept.is_none() { board::probe_i2c(&mut i2c0, &mut sda, &mut scl) } else { None };
     // The card's chip select stays high while the panel is probed (`preparePanelProbe`).
     power::deselect_card();
     std::thread::sleep(Duration::from_millis(10));
@@ -157,22 +174,68 @@ fn main() -> Result<(), sys::EspError> {
         log::error!("board unknown (stored {kept:?}, probe {probed:?}, panel {looks:?}); the panel stays off");
         std::thread::sleep(Duration::from_secs(5));
         update::confirm_running();
-        power::deep_sleep(Board::X4);
+        power::deep_sleep(Board::X4, supply::usb_host());
     };
     stored.keep_board(&selection);
     let board = selection.board;
     let (width, height) = board.panel_size();
     log::info!("board {} ({width}x{height}) from {:?}", board.name(), selection.source);
 
-    // A short touch of the power button must not wake the device.
-    if power::woke_by_power_button() && !power::wake_press_confirmed(boot, power::button_down) {
-        log::info!("power button released too early; sleeping again");
+    // The battery and the signs of power: on X3 the I2C bus of the gauge and the clock (GPIO20
+    // and GPIO0), on X4 USB on GPIO20 and the battery on the ADC of GPIO0.
+    let (mut sensors, mut wall_clock, battery_pin) = match board {
+        Board::X3 => match board::i2c_bus(i2c0, sda, scl) {
+            Ok(driver) => {
+                let i2c = Arc::new(Mutex::new(driver));
+                let clock: C3Clock =
+                    wall_clock::WallClock::new(Ds3231::new(wall_clock::RtcI2c::new(i2c.clone(), DS3231_ADDRESS)));
+                (supply::Sensors::gauge(i2c), Some(clock), None)
+            }
+            Err(error) => {
+                log::error!("i2c: no bus for the gauge and the clock: {error}");
+                (supply::Sensors::Absent, None, None)
+            }
+        },
+        _ => match PinDriver::input(sda, Pull::Floating) {
+            Ok(detect) => (supply::Sensors::Detect(detect), None, Some(scl)),
+            Err(error) => {
+                log::error!("usb: no detect pin: {error}");
+                (supply::Sensors::Absent, None, Some(scl))
+            }
+        },
+    };
+    let (_, signs) = sensors.read(boot.elapsed().as_millis() as u32);
+    // External power now, for the levels GPIO13 keeps through a sleep.
+    let external_now = Cell::new(xteink_c3_power::external_power(board, signs));
+    log::info!("power signs at start: {signs:?}");
+
+    // USB plugged into a switched-off device starts the chip: back to sleep, the X4 latch on.
+    if power::usb_cold_boot(external_now.get()) {
+        log::info!("started by USB; sleeping again");
         update::confirm_running();
-        power::deep_sleep(board);
+        power::deep_sleep(board, true);
+    }
+    // A short touch of the power button must not wake the device.
+    if power::woke_by_power_button(external_now.get()) && !power::wake_press_confirmed(boot, power::button_down) {
+        log::info!("power button released too early; sleeping again");
+        // Asleep with the clock: back to it, and the timer redraws it at once.
+        if let Some(frame) = kept_clock {
+            kept_frame::keep(&frame);
+            update::confirm_running();
+            power::deep_sleep_with_timer(board, Duration::from_secs(1));
+        }
+        update::confirm_running();
+        power::deep_sleep(board, external_now.get());
     }
 
     let events = buttons::start(
-        buttons::Pins { adc: peripherals.adc1, ladder_1: pins.gpio1, ladder_2: pins.gpio2, power: pins.gpio3 },
+        buttons::Pins {
+            adc: peripherals.adc1,
+            ladder_1: pins.gpio1,
+            ladder_2: pins.gpio2,
+            power: pins.gpio3,
+            battery: battery_pin,
+        },
         board,
         boot,
         power::HOLD_TO_TOGGLE.as_millis() as u64,
@@ -182,37 +245,19 @@ fn main() -> Result<(), sys::EspError> {
     let mut panel = panel::C3Panel::new(board, x3);
     let timing = panel.timing();
 
-    // The bus of the panel and the card: DMA, which the card driver needs for its blocks.
-    let spi = Arc::new(SpiDriver::new(
-        peripherals.spi2,
-        pins.gpio8,
-        pins.gpio10,
-        Some(pins.gpio7),
-        &DriverConfig::new().dma(Dma::Auto(spi::DMA_BYTES)),
-    )?);
-    let device = SpiDeviceDriver::new(
-        spi.clone(),
-        AnyIOPin::none(),
-        &SpiConfig::new().baudrate(Hertz(timing.spi_hz)).polling(true),
+    let panel::Opened { spi, mut bus, window: panel_window } = panel::open(
+        panel::Pins {
+            spi: peripherals.spi2,
+            sclk: pins.gpio8,
+            mosi: pins.gpio10,
+            miso: pins.gpio7,
+            cs: pins.gpio21,
+            dc: pins.gpio4,
+            reset: pins.gpio5,
+            busy: pins.gpio6,
+        },
+        &timing,
     )?;
-    let panel_spi = spi::PanelSpi::new(device);
-    let panel_window = panel_spi.window();
-    let panel_cs = spi::PanelCs::new(PinDriver::output(pins.gpio21)?, panel_spi.window());
-    let mut bus = SpiPanelBus::new(
-        panel_spi,
-        panel_cs,
-        PinDriver::output(pins.gpio4)?,
-        PinDriver::output(pins.gpio5)?,
-        PinDriver::input(pins.gpio6, Pull::Floating)?,
-        Delay::new_default(),
-        timing.reset_low_ms,
-    );
-    if timing.display_reset {
-        bus = bus.with_display_reset();
-    }
-    if let Some(timeout_ms) = timing.busy_high_ms {
-        bus = bus.with_busy_high(timeout_ms);
-    }
     let began = panel.begin(&mut bus);
     panel_window.close();
     if !began {
@@ -259,6 +304,8 @@ fn main() -> Result<(), sys::EspError> {
 
     let card_mounted = sd.is_some();
     let mut apply = |action: Action, app: &mut Shell, renderer: &mut Renderer<'static>| {
+        // The time of a clock drawn for the sleep was read just before this.
+        let started = Instant::now();
         let refresh_mode = |mode| match mode {
             paperust_platform::RefreshMode::Full => RefreshMode::Full,
             paperust_platform::RefreshMode::Half => RefreshMode::Half,
@@ -303,7 +350,12 @@ fn main() -> Result<(), sys::EspError> {
                 std::thread::sleep(Duration::from_millis(10));
             }
             std::thread::sleep(Duration::from_millis(50));
-            power::deep_sleep(board);
+            match app.sleep_clock() {
+                // On battery in "Power saving" (X3): the timer wakes at the next minute. After a
+                // failed refresh the panel may not show the frame, so only Power wakes.
+                Some(frame) if ok => clock_wake::sleep(board, &frame, frame.utc_seconds, started.elapsed()),
+                _ => power::deep_sleep(board, external_now.get()),
+            }
         }
     };
 
@@ -352,6 +404,7 @@ fn main() -> Result<(), sys::EspError> {
         }
     }
 
+    app.set_battery(sensors.read(boot.elapsed().as_millis() as u32).0.percentage);
     let action = app.start(&mut renderer, boot.elapsed().as_millis() as u64);
     apply(action, &mut app, &mut renderer);
     loop {
@@ -367,23 +420,42 @@ fn main() -> Result<(), sys::EspError> {
     // Reserved for the radio driver, which takes it through `Modem::steal` when it starts.
     let _modem = peripherals.modem;
     let mut radio: Option<net::Radio> = None;
-    // No clock to keep a synced time: the shell hears it once.
-    let drive_radio = |radio: &mut Option<net::Radio>, app: &mut Shell, renderer: &mut Renderer<'static>| {
+    // A time sync sets the X3 clock before the shell hears of it; X4 has no clock to keep it,
+    // so the shell hears it once.
+    let drive_radio = |radio: &mut Option<net::Radio>,
+                       app: &mut Shell,
+                       renderer: &mut Renderer<'static>,
+                       wall_clock: &mut Option<C3Clock>| {
         radio_on_demand(radio, app, page, boot);
-        let shown = net::drive(radio, app, renderer, |unix_ms| unix_ms.div_euclid(1000));
+        let shown = net::drive(radio, app, renderer, |unix_ms| match wall_clock.as_mut() {
+            Some(clock) => clock.set(unix_ms),
+            None => unix_ms.div_euclid(1000),
+        });
         radio_on_demand(radio, app, page, boot);
         shown
     };
 
+    let mut external_power = supply::ExternalPower::new(board);
     let mut last_report = Instant::now();
     loop {
         let mut handled = false;
-        let action = drive_radio(&mut radio, &mut app, &mut renderer);
+        let action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
         apply(action, &mut app, &mut renderer);
+        let (battery, signs) = sensors.read(boot.elapsed().as_millis() as u32);
+        external_now.set(xteink_c3_power::external_power(board, signs));
+        // Shown from the next drawing of a page.
+        app.set_battery(battery.percentage);
+        // Asleep on external power, the clock shows and keeps the time.
+        let powered = external_power.connected(signs);
+        app.set_clock(wall_clock.as_mut().and_then(|clock| clock.now()), powered);
+        if app.shows_clock() {
+            let action = app.tick(&mut renderer);
+            apply(action, &mut app, &mut renderer);
+        }
         while let Ok(event) = events.try_recv() {
             log::info!("{event:?}");
             let action = app.handle(&mut renderer, event, boot.elapsed().as_millis() as u64);
-            let radio_action = drive_radio(&mut radio, &mut app, &mut renderer);
+            let radio_action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
             apply(radio_action, &mut app, &mut renderer);
             apply(action, &mut app, &mut renderer);
             loop {
@@ -419,14 +491,20 @@ fn main() -> Result<(), sys::EspError> {
         let action = app.idle_sleep(&mut renderer, boot.elapsed().as_millis() as u64);
         if action != Action::None {
             log::info!("auto-sleep");
-            let radio_action = drive_radio(&mut radio, &mut app, &mut renderer);
+            let radio_action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
             apply(radio_action, &mut app, &mut renderer);
             apply(action, &mut app, &mut renderer);
         }
 
         if last_report.elapsed() >= REPORT_EVERY {
             last_report = Instant::now();
-            log_heap(&format!("alive {}s", boot.elapsed().as_secs()));
+            log_heap(&format!(
+                "alive {}s, battery {:?}% {:?} mV, utc {:?}, power {signs:?}",
+                boot.elapsed().as_secs(),
+                battery.percentage,
+                battery.millivolts,
+                wall_clock.as_mut().and_then(|clock| clock.now()),
+            ));
         }
         if !handled && !app.idle() {
             std::thread::sleep(Duration::from_millis(buttons::SAMPLE_MS));

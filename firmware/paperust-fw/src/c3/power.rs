@@ -3,13 +3,16 @@
 //! the ESP32-C3 branch of `enterDeepSleepWithHardwareShutdown` and `prepareDeepSleepPins`.
 //!
 //! On battery the X4 latch goes low for sleep, which switches the board off; the power button
-//! switches it on again and the chip starts cold (`ESP_RST_POWERON`), so a cold start counts as
-//! a power-button wake, as in C++.
+//! switches it on again and the chip starts cold (`ESP_RST_POWERON`), so a cold start without
+//! USB counts as a power-button wake, as in C++. With external power, and for the clock's timer
+//! wake, the latch stays high (`prepareSleepPins`). The clock's timer wake keeps the X3 card
+//! power on GPIO13 high too, which the chip needs to start from the timer.
 
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys;
 use paperust_platform::Board;
+use paperust_platform::xteink_c3_power;
 
 pub const POWER_BUTTON: i32 = 3;
 /// X4 battery latch, X3 SD card power.
@@ -63,15 +66,33 @@ pub fn wake_cause() -> u32 {
     unsafe { sys::esp_sleep_get_wakeup_cause() }
 }
 
-/// True if the power button started the chip: a GPIO wake from deep sleep, or a cold start,
-/// which on X4 is the button switching the board on (`getWakeupInfo`). A restart or a reset by
-/// the USB port is not.
-pub fn woke_by_power_button() -> bool {
+fn cold_start() -> bool {
+    // SAFETY: plain queries.
+    let (cause, reason) = unsafe { (sys::esp_sleep_get_wakeup_cause(), sys::esp_reset_reason()) };
+    cause == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_UNDEFINED && reason == sys::esp_reset_reason_t_ESP_RST_POWERON
+}
+
+/// True if the power button started the chip: a GPIO wake from deep sleep, or a cold start
+/// without external power, which on X4 is the button switching the board on (`getWakeupInfo`).
+/// A restart or a reset by the USB port is not.
+pub fn woke_by_power_button(external_power: bool) -> bool {
     // SAFETY: plain queries.
     let (cause, reason) = unsafe { (sys::esp_sleep_get_wakeup_cause(), sys::esp_reset_reason()) };
     (cause == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_GPIO && reason == sys::esp_reset_reason_t_ESP_RST_DEEPSLEEP)
-        || (cause == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_UNDEFINED
-            && reason == sys::esp_reset_reason_t_ESP_RST_POWERON)
+        || (!external_power && cold_start())
+}
+
+/// A cold start with external power: USB plugged into a switched-off device starts the chip
+/// without a press (`usbColdBoot`), and it goes back to sleep.
+pub fn usb_cold_boot(external_power: bool) -> bool {
+    external_power && cold_start()
+}
+
+/// True if the deep-sleep timer started the chip.
+pub fn woke_by_timer() -> bool {
+    // SAFETY: plain queries.
+    let (cause, reason) = unsafe { (sys::esp_sleep_get_wakeup_cause(), sys::esp_reset_reason()) };
+    cause == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_TIMER && reason == sys::esp_reset_reason_t_ESP_RST_DEEPSLEEP
 }
 
 /// After a power-button wake: waits up to one second for the button and checks that it stays
@@ -90,11 +111,31 @@ pub fn wake_press_confirmed(boot: Instant, pressed: impl Fn() -> bool) -> bool {
 }
 
 /// Enters deep sleep until the power button is pressed; on X4 on battery the latch switches
-/// the board off instead.
+/// the board off instead, with `external_power` it stays on.
 ///
 /// The caller must have put the panel to sleep and unmounted the SD card. Restarts the chip if
 /// sleep cannot be entered.
-pub fn deep_sleep(board: Board) -> ! {
+pub fn deep_sleep(board: Board, external_power: bool) -> ! {
+    sleep(board, xteink_c3_power::gpio13_high_in_sleep(board, external_power, false), false)
+}
+
+/// Enters deep sleep until the power button is pressed or `delay` passed (`enterClockDeepSleep`
+/// with `prepareClockSleepPins`): GPIO13 stays high, so the board keeps power.
+pub fn deep_sleep_with_timer(board: Board, delay: Duration) -> ! {
+    let micros = u64::try_from(delay.as_micros()).unwrap_or(u64::MAX);
+    // SAFETY: a sleep configuration call with a valid argument.
+    let error = unsafe { sys::esp_sleep_enable_timer_wakeup(micros) };
+    if error != sys::ESP_OK {
+        log::error!("timer wake setup failed ({error}); sleeping until Power");
+        // Only Power wakes: the card loses its power as at any other sleep.
+        deep_sleep(board, false);
+    }
+    sleep(board, xteink_c3_power::gpio13_high_in_sleep(board, false, true), true)
+}
+
+/// `gpio13_high`: the X4 latch or the X3 card power stays on; `clock`: a timer wake follows, for
+/// which the panel stays out of reset.
+fn sleep(board: Board, gpio13_high: bool, clock: bool) -> ! {
     // SAFETY: GPIO and sleep configuration calls with valid arguments; nothing runs afterwards.
     unsafe {
         for pin in PULL_FREE_PINS {
@@ -111,12 +152,13 @@ pub fn deep_sleep(board: Board) -> ! {
             sys::esp_restart();
         }
 
-        // The card loses power on X3; on X4 the same low releases the latch.
+        // The card loses power on X3 unless the timer wakes the chip; on X4 the same low
+        // releases the latch.
         for pin in SD_PINS {
             sys::gpio_set_direction(pin, sys::gpio_mode_t_GPIO_MODE_INPUT);
         }
-        hold_output(LATCH_OR_SD_POWER, false);
-        if board == Board::X3 {
+        hold_output(LATCH_OR_SD_POWER, gpio13_high);
+        if board == Board::X3 || clock {
             hold_output(DISPLAY_RESET, true);
         }
 

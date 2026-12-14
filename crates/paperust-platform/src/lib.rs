@@ -14,6 +14,7 @@ pub mod rtc;
 pub mod testcard;
 pub mod touch;
 pub mod xteink_c3;
+pub mod xteink_c3_power;
 
 pub use board::Board;
 pub use display::{Display, RefreshMode};

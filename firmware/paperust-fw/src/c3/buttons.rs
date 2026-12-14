@@ -3,6 +3,8 @@
 //! `InputStyle::AdcLadder` with its 20 ms debounce: raw 12-bit readings at the highest
 //! attenuation (11 dB, `DB_12` in ESP-IDF 5), the first reading of a channel thrown away, and
 //! on X4 a possible press read three times.
+//!
+//! On X4 the thread also reads the battery on GPIO0, since it owns ADC1 ([`supply::AdcSampler`]).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -10,12 +12,14 @@ use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::adc::ADC1;
 use esp_idf_svc::hal::adc::attenuation::DB_12;
-use esp_idf_svc::hal::adc::oneshot::config::AdcChannelConfig;
+use esp_idf_svc::hal::adc::oneshot::config::{AdcChannelConfig, Calibration};
 use esp_idf_svc::hal::adc::oneshot::{AdcChannelDriver, AdcDriver};
-use esp_idf_svc::hal::gpio::{Gpio1, Gpio2, Gpio3, PinDriver, Pull};
+use esp_idf_svc::hal::gpio::{Gpio0, Gpio1, Gpio2, Gpio3, PinDriver, Pull};
 use esp_idf_svc::sys::EspError;
 use paperust_platform::xteink_c3::{self, ADC_NO_BUTTON, Debouncer};
 use paperust_platform::{Board, Button, ButtonTracker, InputEvent};
+
+use crate::supply;
 
 /// How often the thread samples the buttons.
 pub const SAMPLE_MS: u64 = 10;
@@ -26,12 +30,13 @@ pub static POWER_HELD: AtomicBool = AtomicBool::new(false);
 /// it, so that repeats do not pile up behind a slow redraw.
 pub static REPEAT_WAITING: AtomicBool = AtomicBool::new(false);
 
-/// The ladder pins and the power button.
+/// The ladder pins, the power button and, on X4, the battery.
 pub struct Pins {
     pub adc: ADC1<'static>,
     pub ladder_1: Gpio1<'static>,
     pub ladder_2: Gpio2<'static>,
     pub power: Gpio3<'static>,
+    pub battery: Option<Gpio0<'static>>,
 }
 
 /// Starts the sampling thread; events wait in the returned channel. A button held at start is
@@ -74,6 +79,25 @@ fn sample(
     let mut ladder_1 = AdcChannelDriver::new(&adc, pins.ladder_1, &config)?;
     let mut ladder_2 = AdcChannelDriver::new(&adc, pins.ladder_2, &config)?;
     let power = PinDriver::input(pins.power, Pull::Up)?;
+    // Millivolts as `analogReadMilliVolts` gives them: calibrated, at 11 dB.
+    let calibrated =
+        AdcChannelConfig { attenuation: DB_12, calibration: Calibration::Curve, ..AdcChannelConfig::new() };
+    let mut battery = pins.battery.and_then(|pin| match AdcChannelDriver::new(&adc, pin, &calibrated) {
+        Ok(channel) => Some(channel),
+        Err(error) => {
+            // Without calibration in eFuse `analogReadMilliVolts` converts by the nominal
+            // curve; so does the channel without calibration.
+            log::warn!("battery: no ADC calibration ({error}); reading uncalibrated");
+            // SAFETY: the driver that took GPIO0 failed to build and is gone; nothing else
+            // owns the pin.
+            let pin = unsafe { Gpio0::steal() };
+            let uncalibrated = AdcChannelConfig { attenuation: DB_12, ..AdcChannelConfig::new() };
+            AdcChannelDriver::new(&adc, pin, &uncalibrated)
+                .inspect_err(|error| log::error!("battery: no ADC channel: {error}"))
+                .ok()
+        }
+    });
+    let mut sampler = supply::AdcSampler::new();
     let filter = board == Board::X4;
     let mut tracker = ButtonTracker::new(hold_ms);
     let mut debouncer: Option<Debouncer> = None;
@@ -87,6 +111,9 @@ fn sample(
             _ => pressed_1 == Some(button),
         });
         let now_ms = boot.elapsed().as_millis() as u64;
+        if let Some(channel) = battery.as_mut() {
+            sampler.poll(now_ms as u32, || channel.read().ok());
+        }
         // A state counts once it held for the debounce time (`DEBOUNCE_DELAY`).
         let stable = match debouncer.as_mut() {
             Some(debouncer) => debouncer.update(raw, now_ms),
