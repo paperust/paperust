@@ -17,9 +17,10 @@ use esp_idf_svc::sys;
 use esp_idf_svc::wifi::config::ScanConfig;
 use esp_idf_svc::wifi::{AccessPointConfiguration, AuthMethod, ClientConfiguration, Configuration, EspWifi};
 use paperust_app::{
-    CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,
-    NetEvent, NetRequest, PRINTER_FOLDER, PrinterStatus, ScannedNetwork,
+    Action, CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus,
+    MAX_SCANNED, NetEvent, NetRequest, PRINTER_FOLDER, PrinterStatus, ScannedNetwork, Service, Shell, TimeStatus,
 };
+use paperust_gfx::Renderer;
 use paperust_net::calibre;
 use paperust_net::calibre::net::{End, Options, Update};
 use paperust_net::card::FreeSpace;
@@ -28,6 +29,92 @@ use paperust_net::ipp;
 use paperust_net::localsend;
 use paperust_net::server::{Host, Server, Status};
 use paperust_net::sntp;
+
+/// News from the radio handled in one pass of the main loop, at most.
+const MAX_NET_EVENTS: usize = 8;
+
+/// The refresh for two screens drawn one after the other and shown once: the last, with the
+/// stronger of two refreshes (a fast refresh after a half one would leave ghosts).
+fn merged(first: Action, then: Action) -> Action {
+    let rank = |mode: paperust_platform::RefreshMode| match mode {
+        paperust_platform::RefreshMode::Fast => 0,
+        paperust_platform::RefreshMode::Half => 1,
+        paperust_platform::RefreshMode::Full => 2,
+    };
+    match (first, then) {
+        (first, Action::None) => first,
+        (Action::Refresh(a), Action::Refresh(b)) => Action::Refresh(if rank(a) > rank(b) { a } else { b }),
+        (_, then) => then,
+    }
+}
+
+/// Carries out what the shell asks of the radio and gives it the answers: every request, and at
+/// most `MAX_NET_EVENTS` pieces of news a pass, so a flood of Calibre or LocalSend progress
+/// cannot hold the loop. The screens drawn on the way are shown once, with the strongest refresh
+/// any of them asked for. Without a radio, requests fail at once. `set_time` keeps the time of
+/// a sync (Unix milliseconds) and returns it in UTC seconds, before the shell hears of it.
+pub fn drive(
+    radio: &mut Option<Radio>,
+    app: &mut Shell,
+    renderer: &mut Renderer<'static>,
+    mut set_time: impl FnMut(i64) -> i64,
+) -> Action {
+    let mut shown = Action::None;
+    let Some(radio) = radio else {
+        while let Some(request) = app.take_net_request() {
+            let event = match request {
+                NetRequest::Stop => continue,
+                NetRequest::Scan => NetEvent::ScanDone(Vec::new()),
+                _ => NetEvent::Failed,
+            };
+            shown = merged(shown, app.net_event(renderer, event));
+        }
+        return shown;
+    };
+    let mut news = 0;
+    loop {
+        let event = match app.take_net_request() {
+            Some(request) => radio.request(request),
+            None if news >= MAX_NET_EVENTS => break,
+            None => match radio.poll() {
+                Some(event) => Some(event),
+                None => {
+                    let service = app.service();
+                    let calibre = service == Some(Service::Calibre);
+                    let localsend = service == Some(Service::LocalSend);
+                    let printer = service == Some(Service::Printer);
+                    let time = service == Some(Service::Time);
+                    let news = radio
+                        .calibre(calibre, || (app.books_folder(), app.calibre_password().clone()))
+                        .or_else(|| radio.localsend(localsend))
+                        .or_else(|| radio.printer(printer))
+                        .or_else(|| {
+                            let status = match radio.time(time)? {
+                                sntp::Update::Synced { unix_ms } => {
+                                    TimeStatus::Synced { utc_seconds: set_time(unix_ms) }
+                                }
+                                sntp::Update::Failed => TimeStatus::Failed,
+                            };
+                            Some(NetEvent::Time(status))
+                        });
+                    match news {
+                        Some(event) => Some(event),
+                        None => break,
+                    }
+                }
+            },
+        };
+        if let Some(event) = event {
+            news += 1;
+            shown = merged(shown, app.net_event(renderer, event));
+        }
+    }
+    let deleted = radio.serve(app.service() == Some(Service::Web));
+    if !deleted.is_empty() {
+        app.forget_deleted(deleted);
+    }
+    shown
+}
 
 /// `updateConnection` gives up on a network after 15 s.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
@@ -151,7 +238,8 @@ pub struct Radio {
 }
 
 impl Radio {
-    /// The driver is created once and stays stopped until a request. No NVS: the C++ firmware
+    /// The driver stays stopped until a request (X4 Pro creates it once; the C3 image when a
+    /// screen asks for the radio, and drops it once [`Radio::is_off`]). No NVS: the C++ firmware
     /// in the other slot keeps its Wi-Fi data there.
     pub fn new(
         modem: Modem<'static>,
@@ -316,6 +404,13 @@ impl Radio {
             let _ = self.wifi.stop();
         }
         self.link = Link::Off;
+    }
+
+    /// True when the radio is off and nothing runs on it, so the driver can go. Only the C3
+    /// image drops its driver; X4 Pro keeps it.
+    #[cfg(feature = "xteink-c3")]
+    pub fn is_off(&self) -> bool {
+        matches!(self.link, Link::Off) && self.server.is_none() && paperust_net::workers_running() == 0
     }
 
     fn station_ip(&self) -> Option<Ipv4Addr> {

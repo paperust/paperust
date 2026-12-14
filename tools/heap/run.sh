@@ -1,0 +1,48 @@
+#!/bin/bash
+# Peak heap of the reader under valgrind massif: the simulator on the X3 and X4 profiles (home,
+# a novel opened cold and warm, pictures, FB2), its web server with a novel uploaded and
+# downloaded, and the Calibre, LocalSend, IPP and web sessions of `paperust-net` against the fake
+# peers of their tests. Runs in the image of `tools/heap/Dockerfile` (`just heap`); the repository
+# is at /work, results go to /out.
+set -eu
+export CARGO_TARGET_DIR=/target
+cd /work
+cargo build -q --release -p paperust-sim
+cargo test -q --release -p paperust-net --no-run 2>/dev/null
+M="valgrind -q --tool=massif --detailed-freq=1 --threshold=0.0"
+SIM=/target/release/paperust-sim
+OUT=/out/massif
+rm -rf "$OUT"; mkdir -p "$OUT"
+python3 /work/tools/heap/genbook.py /tmp/novel.epub
+fresh() { rm -rf /tmp/card /tmp/frames; mkdir -p /tmp/card /tmp/frames; cp "$@" /tmp/card/; }
+run_sim() { # name board script
+  $M --massif-out-file="$OUT/$1" $SIM --board "$2" --sd /tmp/card --out /tmp/frames --script "$3" >/dev/null 2>&1
+}
+for board in x3 x4; do
+  fresh /tmp/novel.epub
+  run_sim "$board-home" $board ""
+  run_sim "$board-novel-cold" $board "power,power,idle,down,down,down"
+  run_sim "$board-novel-warm" $board "power,power,down,down,down-hold,down"
+  fresh testdata/books/images.epub
+  run_sim "$board-images-epub" $board "power,power,idle,down,down,down,down"
+  fresh testdata/books/reference.fb2
+  run_sim "$board-fb2" $board "power,power,idle,down,down"
+done
+for test in "calibre_net a_book_is_received_and_another_deleted" \
+            "localsend_net the_device_announces_itself_and_answers_senders" \
+            "ipp_net jobs_are_printed_to_printouts" \
+            "server uploads_replace_files_safely"; do
+  set -- $test
+  binary=$(find /target/release -type f -perm -u+x -name "$1-*" | grep -v '\.d$' | head -1)
+  $M --massif-out-file="$OUT/test-$1" "$binary" --exact "$2" --test-threads 1 >/dev/null 2>&1
+done
+fresh /tmp/novel.epub
+$M --massif-out-file="$OUT/web" $SIM --board x3 --sd /tmp/card --out /tmp/frames --script "" --web 8080 >/dev/null 2>&1 &
+server=$!
+for _ in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8080/api/status && break; sleep 1; done
+curl -s -H "Expect:" -o /dev/null -F "file=@/tmp/novel.epub;filename=upload.epub" "http://127.0.0.1:8080/upload?path=%2F"
+curl -s -o /dev/null "http://127.0.0.1:8080/api/files?path=%2F"
+curl -s -o /dev/null "http://127.0.0.1:8080/download?path=%2Fnovel.epub"
+sleep 2
+kill -TERM $server; wait $server || true
+python3 /work/tools/heap/analyze.py --top=5 "$OUT"/* | tee /out/heap.txt

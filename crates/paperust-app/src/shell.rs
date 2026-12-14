@@ -1465,6 +1465,12 @@ impl Shell {
         self.net_request.take()
     }
 
+    /// True if a request other than [`NetRequest::Stop`] waits for [`Shell::take_net_request`]:
+    /// a platform that starts its radio driver only when needed (ESP32-C3) looks here first.
+    pub fn wants_radio(&self) -> bool {
+        self.net_request.as_ref().is_some_and(|request| !matches!(request, NetRequest::Stop))
+    }
+
     /// News from the radio, for the file transfer screen; ignored elsewhere. Books Calibre
     /// and LocalSend sent show in the library, and those Calibre deleted leave the recent
     /// list, wherever the news finds the shell.
@@ -4258,7 +4264,9 @@ mod tests {
         // "Create Hotspot": the radio is on, the device stays awake however long.
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, POWER);
+        assert!(shell.wants_radio());
         assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
+        assert!(!shell.wants_radio());
         shell.net_event(&mut renderer, NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "192.168.4.1".into() });
         assert!(serving(&shell));
         let serving_since = now();
@@ -4267,6 +4275,7 @@ mod tests {
         }
         // Back on the mode list the radio is off: sleep comes after the wait from there.
         press(&mut shell, &mut renderer, Button::Back);
+        assert!(!shell.wants_radio(), "a stop needs no radio");
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
         let left = now();
         assert_eq!(shell.idle_sleep(&mut renderer, left), Action::None);

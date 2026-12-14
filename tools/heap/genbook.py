@@ -1,0 +1,22 @@
+# A novel-sized EPUB for heap measurements: 40 chapters of about 25 KB of XHTML each.
+import random, zipfile, sys
+random.seed(7)
+words_en = "the quick brown fox jumps over lazy dog while reading a long book about distant shores and quiet evenings".split()
+words_ru = "тихий вечер над рекой книга лежала на столе и ветер переворачивал страницы одну за другой пока никто не видел".split()
+def para(n):
+    ws = random.choice([words_en, words_ru])
+    return " ".join(random.choice(ws) for _ in range(n)).capitalize() + "."
+out = zipfile.ZipFile(sys.argv[1], "w", compression=zipfile.ZIP_DEFLATED)
+out.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", compress_type=zipfile.ZIP_STORED)
+out.writestr("META-INF/container.xml", '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
+items, spine, nav = [], [], []
+for c in range(1, 41):
+    body = "".join(f"<p>{para(random.randint(40, 120))}</p>\n" for _ in range(40))
+    name = f"ch{c:02}.xhtml"
+    out.writestr("OEBPS/" + name, f'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter {c}</title></head><body><h1>Chapter {c}</h1>\n{body}</body></html>')
+    items.append(f'<item id="c{c}" href="{name}" media-type="application/xhtml+xml"/>')
+    spine.append(f'<itemref idref="c{c}"/>')
+    nav.append(f'<navPoint id="n{c}" playOrder="{c}"><navLabel><text>Chapter {c}</text></navLabel><content src="{name}"/></navPoint>')
+out.writestr("OEBPS/toc.ncx", '<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/><docTitle><text>Measure</text></docTitle><navMap>' + "".join(nav) + "</navMap></ncx>")
+out.writestr("OEBPS/content.opf", '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Measure</dc:title><dc:language>ru</dc:language><dc:identifier id="id">measure</dc:identifier></metadata><manifest>' + "".join(items) + '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="ncx">' + "".join(spine) + "</spine></package>")
+out.close()

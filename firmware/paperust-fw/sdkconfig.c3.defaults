@@ -1,0 +1,6 @@
+# Xteink X3 and X4: ESP32-C3 without PSRAM (about 380 KB of RAM), 16 MB flash in DIO mode,
+# as `board_build.flash_mode = dio` of the C++ build. DIO frees GPIO12 and GPIO13 that the
+# boards use for the SD card chip select and the latch or SD power.
+CONFIG_IDF_TARGET="esp32c3"
+CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y

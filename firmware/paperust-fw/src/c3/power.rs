@@ -1,0 +1,137 @@
+//! Power of X3 and X4: the power button on GPIO3 (active low) wakes the chip from deep sleep,
+//! and GPIO13 is the battery latch of X4 and the SD card power of X3, both active high. Port of
+//! the ESP32-C3 branch of `enterDeepSleepWithHardwareShutdown` and `prepareDeepSleepPins`.
+//!
+//! On battery the X4 latch goes low for sleep, which switches the board off; the power button
+//! switches it on again and the chip starts cold (`ESP_RST_POWERON`), so a cold start counts as
+//! a power-button wake, as in C++.
+
+use std::time::{Duration, Instant};
+
+use esp_idf_svc::sys;
+use paperust_platform::Board;
+
+pub const POWER_BUTTON: i32 = 3;
+/// X4 battery latch, X3 SD card power.
+pub const LATCH_OR_SD_POWER: i32 = 13;
+const DISPLAY_RESET: i32 = 5;
+const SD_CHIP_SELECT: i32 = 12;
+/// SD chip select, SCLK, MISO and MOSI: inputs for sleep, so the unpowered card is not fed.
+const SD_PINS: [i32; 4] = [SD_CHIP_SELECT, 8, 7, 10];
+/// Pins whose pulls are switched off for sleep (`disableGpioPullsForSleep`), all but Power.
+const PULL_FREE_PINS: [i32; 13] = [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 13, 20, 21];
+
+/// How long the power button must be held to wake the device or to send it to sleep.
+pub const HOLD_TO_TOGGLE: Duration = Duration::from_millis(400);
+
+/// Releases the pin holds left by deep sleep. Call once GPIO13 is driven high.
+pub fn release_sleep_holds() {
+    // SAFETY: GPIO calls with pin numbers that exist on the chip.
+    unsafe {
+        sys::gpio_deep_sleep_hold_dis();
+        for pin in [LATCH_OR_SD_POWER, DISPLAY_RESET] {
+            sys::gpio_hold_dis(pin);
+        }
+    }
+}
+
+/// True while the power button is down; for the start, before the input thread owns the pin.
+pub fn button_down() -> bool {
+    // SAFETY: GPIO calls with a pin number that exists on the chip; nothing else owns it yet.
+    unsafe {
+        sys::gpio_set_direction(POWER_BUTTON, sys::gpio_mode_t_GPIO_MODE_INPUT);
+        sys::gpio_pullup_en(POWER_BUTTON);
+        sys::gpio_get_level(POWER_BUTTON) == 0
+    }
+}
+
+/// Drives the SD card's chip select (GPIO12) high, so the card ignores the panel probe
+/// (`prepareSdForDisplayProbe`); the card driver takes the pin afterwards.
+pub fn deselect_card() {
+    // SAFETY: GPIO calls with a pin number that exists on the chip; nothing else owns it yet.
+    unsafe {
+        sys::gpio_hold_dis(SD_CHIP_SELECT);
+        sys::gpio_set_level(SD_CHIP_SELECT, 1);
+        sys::gpio_set_direction(SD_CHIP_SELECT, sys::gpio_mode_t_GPIO_MODE_OUTPUT);
+        sys::gpio_set_level(SD_CHIP_SELECT, 1);
+    }
+}
+
+/// Raw wake-up cause, for the log.
+pub fn wake_cause() -> u32 {
+    // SAFETY: plain query.
+    unsafe { sys::esp_sleep_get_wakeup_cause() }
+}
+
+/// True if the power button started the chip: a GPIO wake from deep sleep, or a cold start,
+/// which on X4 is the button switching the board on (`getWakeupInfo`). A restart or a reset by
+/// the USB port is not.
+pub fn woke_by_power_button() -> bool {
+    // SAFETY: plain queries.
+    let (cause, reason) = unsafe { (sys::esp_sleep_get_wakeup_cause(), sys::esp_reset_reason()) };
+    (cause == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_GPIO && reason == sys::esp_reset_reason_t_ESP_RST_DEEPSLEEP)
+        || (cause == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_UNDEFINED
+            && reason == sys::esp_reset_reason_t_ESP_RST_POWERON)
+}
+
+/// After a power-button wake: waits up to one second for the button and checks that it stays
+/// pressed until [`HOLD_TO_TOGGLE`] since boot. A short touch must not wake the device.
+pub fn wake_press_confirmed(boot: Instant, pressed: impl Fn() -> bool) -> bool {
+    while !pressed() && boot.elapsed() < Duration::from_secs(1) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    while pressed() {
+        if boot.elapsed() >= HOLD_TO_TOGGLE {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+/// Enters deep sleep until the power button is pressed; on X4 on battery the latch switches
+/// the board off instead.
+///
+/// The caller must have put the panel to sleep and unmounted the SD card. Restarts the chip if
+/// sleep cannot be entered.
+pub fn deep_sleep(board: Board) -> ! {
+    // SAFETY: GPIO and sleep configuration calls with valid arguments; nothing runs afterwards.
+    unsafe {
+        for pin in PULL_FREE_PINS {
+            sys::gpio_pullup_dis(pin);
+            sys::gpio_pulldown_dis(pin);
+        }
+        sys::gpio_pullup_en(POWER_BUTTON);
+        let error = sys::esp_deep_sleep_enable_gpio_wakeup(
+            1u64 << POWER_BUTTON,
+            sys::esp_deepsleep_gpio_wake_up_mode_t_ESP_GPIO_WAKEUP_GPIO_LOW,
+        );
+        if error != sys::ESP_OK {
+            log::error!("power wake setup failed ({error}); restarting");
+            sys::esp_restart();
+        }
+
+        // The card loses power on X3; on X4 the same low releases the latch.
+        for pin in SD_PINS {
+            sys::gpio_set_direction(pin, sys::gpio_mode_t_GPIO_MODE_INPUT);
+        }
+        hold_output(LATCH_OR_SD_POWER, false);
+        if board == Board::X3 {
+            hold_output(DISPLAY_RESET, true);
+        }
+
+        sys::gpio_deep_sleep_hold_en();
+        sys::esp_deep_sleep_start();
+    }
+}
+
+fn hold_output(pin: i32, high: bool) {
+    // SAFETY: GPIO calls with pin numbers that exist on the chip.
+    unsafe {
+        sys::gpio_hold_dis(pin);
+        sys::gpio_set_level(pin, u32::from(high));
+        sys::gpio_set_direction(pin, sys::gpio_mode_t_GPIO_MODE_OUTPUT);
+        sys::gpio_set_level(pin, u32::from(high));
+        sys::gpio_hold_en(pin);
+    }
+}

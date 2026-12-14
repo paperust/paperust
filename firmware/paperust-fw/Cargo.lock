@@ -1084,6 +1084,7 @@ dependencies = [
 name = "paperust-fw"
 version = "0.0.0"
 dependencies = [
+ "embedded-hal 1.0.0",
  "embuild",
  "esp-idf-svc",
  "log",

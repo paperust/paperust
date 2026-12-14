@@ -10,8 +10,24 @@ publish = false
 default = ["x4pro"]
 # Xteink X4 Pro (ESP32-S3).
 x4pro = []
+# Xteink X3 and X4 (ESP32-C3): one image that tells the boards apart at start, as in C++.
+# Build for `riscv32imc-esp-espidf` with `sdkconfig.c3.defaults` (`just fw xteink-c3`).
+xteink-c3 = []
+
+[[bin]]
+name = "paperust-fw"
+path = "src/main.rs"
+required-features = ["x4pro"]
+
+[[bin]]
+name = "paperust-fw-c3"
+path = "src/c3/main.rs"
+required-features = ["xteink-c3"]
 
 [dependencies]
+# The SPI bus the C3 panel shares with the SD card implements its traits; the same version
+# `paperust-epd` builds on.
+embedded-hal = "1.0"
 esp-idf-svc = "0.54"
 log = "0.4"
 paperust-app = { path = "../../crates/paperust-app" }

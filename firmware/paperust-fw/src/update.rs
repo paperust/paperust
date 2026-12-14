@@ -124,3 +124,16 @@ pub fn confirm_running() {
         Err(error) => log::warn!("update: the running image is not confirmed: {error}"),
     }
 }
+
+/// The running slot and its address, for the log.
+pub fn running_partition() -> String {
+    // SAFETY: the returned pointer refers to a static partition table entry or is null.
+    let partition = unsafe { sys::esp_ota_get_running_partition() };
+    if partition.is_null() {
+        return "unknown".into();
+    }
+    // SAFETY: non-null entries stay valid for the program lifetime; `label` is NUL-terminated.
+    let partition = unsafe { &*partition };
+    let label = unsafe { std::ffi::CStr::from_ptr(partition.label.as_ptr()) };
+    format!("{} @ {:#x}", label.to_string_lossy(), partition.address)
+}

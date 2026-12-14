@@ -51,6 +51,13 @@ sim board="x4pro" *args="":
 sim-window board="x4pro" *args="":
     cargo run -q -p paperust-sim --features window -- --board {{board}} --window {{args}}
 
+# Peak heap of the reader under valgrind massif in a Linux container (tools/heap/run.sh):
+# the simulator on X3 and X4 and the network sessions; the table goes to out/heap/heap.txt.
+heap:
+    mkdir -p out/heap
+    docker build -q -t paperust-heap tools/heap
+    docker run --rm -v "{{justfile_directory()}}":/work:ro -v "{{justfile_directory()}}/out/heap":/out -v paperust-heap-target:/target paperust-heap /work/tools/heap/run.sh
+
 # C++ oracles in a Linux container: build | screens | pages BOOK | cpp-tests (see tools/oracle/oracle.sh).
 oracle *args="build":
     docker build -q -t paperust-oracle -f docker/oracle.Dockerfile docker
@@ -62,14 +69,19 @@ oracle *args="build":
 
 fw_mounts := '-v "' + justfile_directory() + '":/work -v paperust-fw-target:/work/firmware/paperust-fw/target -v paperust-fw-embuild:/work/firmware/paperust-fw/.embuild -v paperust-cargo-registry:/home/esp/.cargo/registry'
 
+# The C3 image: its own target, chip and sdkconfig; the partition table is the same as for C++.
+fw_c3_env := "-e MCU=esp32c3 -e 'ESP_IDF_SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.c3.defaults'"
+fw_c3_build := "bash -c 'cargo build --release --target riscv32imc-esp-espidf --no-default-features --features xteink-c3 && espflash save-image --chip esp32c3 --flash-size 16mb --partition-table partitions.csv target/riscv32imc-esp-espidf/release/paperust-fw-c3 target/paperust-xteink-c3.bin'"
+
 # Build the firmware in Docker and write the application image to out/fw/paperust-<board>.bin.
+# Boards: x4pro (ESP32-S3), xteink-c3 (X3 and X4 on ESP32-C3, one image for both).
 fw board="x4pro":
     mkdir -p out/fw
     # Named volumes start root-owned; the image builds as user `esp`.
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
       chown esp:esp /work/firmware/paperust-fw/target /work/firmware/paperust-fw/.embuild /home/esp/.cargo/registry
-    docker run --rm {{fw_mounts}} -w /work/firmware/paperust-fw {{fw_image}} \
-      bash -c 'cargo build --release --no-default-features --features {{board}} && espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv target/xtensa-esp32s3-espidf/release/paperust-fw target/paperust-{{board}}.bin'
+    docker run --rm {{fw_mounts}} {{ if board == "xteink-c3" { fw_c3_env } else { "" } }} -w /work/firmware/paperust-fw {{fw_image}} \
+      {{ if board == "xteink-c3" { fw_c3_build } else { "bash -c 'cargo build --release --no-default-features --features " + board + " && espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv target/xtensa-esp32s3-espidf/release/paperust-fw target/paperust-" + board + ".bin'" } }}
     # The build user cannot write to the bind mount on every host; copy the image out as root.
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
       bash -c 'cp /work/firmware/paperust-fw/target/paperust-{{board}}.bin /work/out/fw/ && chown {{uid}} /work/out/fw/paperust-{{board}}.bin'

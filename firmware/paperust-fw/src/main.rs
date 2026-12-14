@@ -6,6 +6,7 @@ mod clock_wake;
 mod heap;
 mod light;
 mod net;
+mod planes;
 mod power;
 mod probe_io;
 mod touch;
@@ -29,14 +30,15 @@ use esp_idf_svc::hal::spi::{SpiBusDriver, SpiDriver};
 use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::sys;
-use paperust_app::{Action, Plane, Shell};
-use paperust_epd::gray::{self, GrayStart, PlaneSource};
+use paperust_app::{Action, Shell};
+use paperust_epd::gray::{self, GrayStart};
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{Panel, RefreshMode, SpiPanelBus, X4ProDriver};
 use paperust_fonts::builtin;
 use paperust_gfx::Renderer;
 use paperust_platform::touch::{TouchConfig, TouchTracker};
 use paperust_platform::{Board, Button, ButtonTracker, Framebuffer, InputEvent};
+use planes::AppPlanes;
 use probe_io::{GpioProbeIo, ProbePins};
 
 const BOARD: Board = Board::X4Pro;
@@ -55,38 +57,6 @@ const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_BOAR
 /// Display pins of X4 Pro. `PinDriver` and `SpiDriver` below take the same pins after the probe.
 const DISPLAY_PINS: ProbePins = ProbePins { sclk: 12, sda: 11, cs: 13, dc: 18, reset: 14, busy: 6 };
 const DISPLAY_SPI_HZ: u32 = 20_000_000;
-
-fn running_partition() -> String {
-    // SAFETY: the returned pointer refers to a static partition table entry or is null.
-    let partition = unsafe { sys::esp_ota_get_running_partition() };
-    if partition.is_null() {
-        return "unknown".into();
-    }
-    // SAFETY: non-null entries stay valid for the program lifetime; `label` is NUL-terminated.
-    let partition = unsafe { &*partition };
-    let label = unsafe { std::ffi::CStr::from_ptr(partition.label.as_ptr()) };
-    format!("{} @ {:#x}", label.to_string_lossy(), partition.address)
-}
-
-/// Draws the planes of a page with anti-aliased text into the one framebuffer, each when the
-/// panel needs it.
-struct AppPlanes<'a, 'f> {
-    app: &'a mut Shell,
-    renderer: &'a mut Renderer<'f>,
-}
-
-impl PlaneSource for AppPlanes<'_, '_> {
-    fn plane(&mut self, plane: gray::Plane) -> &[u8] {
-        let plane = match plane {
-            gray::Plane::Bw => Plane::Bw,
-            gray::Plane::BwWithoutImages => Plane::BwWithoutImages,
-            gray::Plane::GrayLsb => Plane::GrayLsb,
-            gray::Plane::GrayMsb => Plane::GrayMsb,
-        };
-        self.app.draw_plane(self.renderer, plane);
-        self.renderer.framebuffer().as_bytes()
-    }
-}
 
 /// True while the power button is down; kept current by the input thread.
 static POWER_HELD: AtomicBool = AtomicBool::new(false);
@@ -165,26 +135,9 @@ fn report_reader_state() {
     }
 }
 
-/// News from the radio handled in one pass of the main loop, at most.
-const MAX_NET_EVENTS: usize = 8;
 /// Before the card is unmounted for sleep, a receiver thread that a stop could not wait for
 /// (held by a write to the card) gets this long to end.
 const WORKERS_WAIT: Duration = Duration::from_secs(5);
-
-/// The refresh for two screens drawn one after the other and shown once: the last, with the
-/// stronger of two refreshes (a fast refresh after a half one would leave ghosts).
-fn merged(first: Action, then: Action) -> Action {
-    let rank = |mode: paperust_platform::RefreshMode| match mode {
-        paperust_platform::RefreshMode::Fast => 0,
-        paperust_platform::RefreshMode::Half => 1,
-        paperust_platform::RefreshMode::Full => 2,
-    };
-    match (first, then) {
-        (first, Action::None) => first,
-        (Action::Refresh(a), Action::Refresh(b)) => Action::Refresh(if rank(a) > rank(b) { a } else { b }),
-        (_, then) => then,
-    }
-}
 
 fn main() -> Result<(), sys::EspError> {
     sys::link_patches();
@@ -212,7 +165,11 @@ fn main() -> Result<(), sys::EspError> {
     log::info!("tag {}", String::from_utf8_lossy(&PAPYRIX_BOARD_TAG));
     // SAFETY: a plain query.
     let reset_reason = unsafe { sys::esp_reset_reason() };
-    log::info!("running from {}, reset reason {reset_reason}, wake cause {}", running_partition(), power::wake_cause());
+    log::info!(
+        "running from {}, reset reason {reset_reason}, wake cause {}",
+        update::running_partition(),
+        power::wake_cause()
+    );
 
     // Buttons are active low with pull-ups.
     let up = PinDriver::input(pins.gpio0, Pull::Up)?;
@@ -519,71 +476,12 @@ fn main() -> Result<(), sys::EspError> {
             None
         }
     };
-    // Carries out what the shell asks of the radio and gives it the answers: every request,
-    // and at most `MAX_NET_EVENTS` pieces of news a pass, so a flood of Calibre or LocalSend progress
-    // cannot hold the loop. The screens drawn on the way are shown once, with the strongest
-    // refresh any of them asked for.
     // A time sync sets `wall_clock` before the shell hears of it.
     let drive_radio = |radio: &mut Option<net::Radio>,
                        app: &mut Shell,
                        renderer: &mut Renderer<'static>,
                        wall_clock: &mut clock::WallClock<'_>| {
-        let mut shown = Action::None;
-        let Some(radio) = radio else {
-            while let Some(request) = app.take_net_request() {
-                let event = match request {
-                    paperust_app::NetRequest::Stop => continue,
-                    paperust_app::NetRequest::Scan => paperust_app::NetEvent::ScanDone(Vec::new()),
-                    _ => paperust_app::NetEvent::Failed,
-                };
-                shown = merged(shown, app.net_event(renderer, event));
-            }
-            return shown;
-        };
-        let mut news = 0;
-        loop {
-            let event = match app.take_net_request() {
-                Some(request) => radio.request(request),
-                None if news >= MAX_NET_EVENTS => break,
-                None => match radio.poll() {
-                    Some(event) => Some(event),
-                    None => {
-                        let service = app.service();
-                        let calibre = service == Some(paperust_app::Service::Calibre);
-                        let localsend = service == Some(paperust_app::Service::LocalSend);
-                        let printer = service == Some(paperust_app::Service::Printer);
-                        let time = service == Some(paperust_app::Service::Time);
-                        let news = radio
-                            .calibre(calibre, || (app.books_folder(), app.calibre_password().clone()))
-                            .or_else(|| radio.localsend(localsend))
-                            .or_else(|| radio.printer(printer))
-                            .or_else(|| {
-                                let status = match radio.time(time)? {
-                                    paperust_net::sntp::Update::Synced { unix_ms } => {
-                                        let utc_seconds = wall_clock.set(unix_ms);
-                                        paperust_app::TimeStatus::Synced { utc_seconds }
-                                    }
-                                    paperust_net::sntp::Update::Failed => paperust_app::TimeStatus::Failed,
-                                };
-                                Some(paperust_app::NetEvent::Time(status))
-                            });
-                        match news {
-                            Some(event) => Some(event),
-                            None => break,
-                        }
-                    }
-                },
-            };
-            if let Some(event) = event {
-                news += 1;
-                shown = merged(shown, app.net_event(renderer, event));
-            }
-        }
-        let deleted = radio.serve(app.service() == Some(paperust_app::Service::Web));
-        if !deleted.is_empty() {
-            app.forget_deleted(deleted);
-        }
-        shown
+        net::drive(radio, app, renderer, |unix_ms| wall_clock.set(unix_ms))
     };
 
     let mut last_report = Instant::now();
