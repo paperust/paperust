@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use paperust_app::{Action, NetEvent, NetRequest, Plane, ScannedNetwork, Shell};
+use paperust_app::{Action, CalibreStatus, NetEvent, NetRequest, Plane, ScannedNetwork, Service, Shell};
 use paperust_fonts::builtin;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Board, Button, Framebuffer, InputEvent, RefreshMode};
@@ -112,10 +112,23 @@ impl Device {
     }
 
     /// The simulated radio answers every request at once, on 127.0.0.1, and hears three fixed
-    /// networks; it has nothing to stop.
+    /// networks; it has nothing to stop. No Calibre is on its network: a Calibre session is
+    /// over at once with "not found" (the session itself is tested against a fake Calibre in
+    /// `paperust-net`).
     /// `changed`: whether the event already showed a frame.
     fn answer_radio(&mut self, mut changed: bool) -> bool {
-        while let Some(request) = self.app.take_net_request() {
+        loop {
+            let Some(request) = self.app.take_net_request() else {
+                if self.app.service() != Some(Service::Calibre) {
+                    return changed;
+                }
+                let action = self.app.net_event(&mut self.renderer, NetEvent::Calibre(CalibreStatus::NotFound));
+                if action != Action::None && changed {
+                    self.passed.push((self.status(), self.shown_pgm()));
+                }
+                changed |= self.apply(action);
+                continue;
+            };
             let event = match request {
                 NetRequest::Connect { .. } => NetEvent::Connected { ip: "127.0.0.1".into() },
                 NetRequest::StartHotspot => {
@@ -135,7 +148,6 @@ impl Device {
             }
             changed |= self.apply(action);
         }
-        changed
     }
 
     /// Long work that the screen just announced, showing its progress as it goes. `changed`:
@@ -300,7 +312,7 @@ mod tests {
         }
         assert_eq!(device.take_passed().len(), 1, "\"Connecting...\" shows on the way");
         assert_ne!(device.shown_pgm(), modes, "the server screen is shown");
-        assert!(device.app.serving());
+        assert!(device.app.service() == Some(Service::Web));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -319,12 +331,40 @@ mod tests {
             device.handle(event);
         }
         assert_eq!(device.take_passed().len(), 1, "\"Scanning...\" shows on the way");
-        assert!(!device.app.serving());
+        assert_ne!(device.app.service(), Some(Service::Web));
         // Strongest first: "Home" (secured), then "Paperust Cafe" (open).
         for event in press(Button::Down).into_iter().chain(press(Button::Power)) {
             device.handle(event);
         }
-        assert!(device.app.serving(), "the open network joins without a password");
+        assert!(device.app.service() == Some(Service::Web), "the open network joins without a password");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_simulated_network_has_no_calibre() {
+        let root = std::env::temp_dir().join(format!("paperust-sim-calibre-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut device = Device::new(Board::X4Pro, &root);
+        // The applications; down past "File transfer" to "Calibre Sync", open, "Join Network",
+        // then the open network.
+        device.handle(InputEvent::LongPress(Button::Down));
+        for event in press(Button::Down).into_iter().chain(press(Button::Down)).chain(press(Button::Power)) {
+            device.handle(event);
+        }
+        for event in press(Button::Power).into_iter().chain(press(Button::Down)) {
+            device.handle(event);
+        }
+        device.take_passed();
+        for event in press(Button::Power) {
+            device.handle(event);
+        }
+        assert_eq!(device.take_passed().len(), 2, "\"Connecting...\" and \"Waiting for Calibre...\" on the way");
+        assert_eq!(device.app.service(), None, "not found: the session is over");
+        // Power tries again, and again finds none.
+        for event in press(Button::Power) {
+            device.handle(event);
+        }
+        assert_eq!(device.app.service(), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

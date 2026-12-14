@@ -1,8 +1,9 @@
 //! The radio and the web server of the file transfer screen: carries out the shell's
 //! [`NetRequest`]s (joining a network, scanning, the hotspot) with the ESP-IDF Wi-Fi driver
 //! and reports [`NetEvent`]s back; while the shell is serving, answers HTTP on port 80 with the
-//! web server of `paperust-net`. Port of the radio side of `NetworkState` and `WifiRadio` of
-//! the C++ firmware.
+//! web server of `paperust-net`; while it wants Calibre, runs the Calibre session of
+//! `paperust-net` on the network joined. Port of the radio side of `NetworkState`,
+//! `CalibreSyncState` and `WifiRadio` of the C++ firmware.
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::time::{Duration, Instant};
@@ -12,7 +13,9 @@ use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::sys;
 use esp_idf_svc::wifi::config::ScanConfig;
 use esp_idf_svc::wifi::{AccessPointConfiguration, AuthMethod, ClientConfiguration, Configuration, EspWifi};
-use paperust_app::{HOTSPOT_SSID, MAX_SCANNED, NetEvent, NetRequest, ScannedNetwork};
+use paperust_app::{CalibreFailure, CalibreStatus, HOTSPOT_SSID, MAX_SCANNED, NetEvent, NetRequest, ScannedNetwork};
+use paperust_net::calibre;
+use paperust_net::calibre::net::{End, Options, Update};
 use paperust_net::http::Connection;
 use paperust_net::server::{Host, Server, Status};
 
@@ -123,6 +126,9 @@ pub struct Radio {
     wifi: EspWifi<'static>,
     link: Link,
     server: Option<(TcpListener, Server<Device>)>,
+    /// When a station's port could not be opened, to try again later.
+    listen_failed: Option<Instant>,
+    calibre: calibre::net::Driver,
     card: &'static str,
     boot: Instant,
 }
@@ -133,7 +139,15 @@ impl Radio {
     pub fn new(modem: Modem<'static>, card: &'static str, boot: Instant) -> Result<Self, sys::EspError> {
         let sysloop = EspSystemEventLoop::take()?;
         let wifi = EspWifi::new(modem, sysloop, None)?;
-        Ok(Self { wifi, link: Link::Off, server: None, card, boot })
+        Ok(Self {
+            wifi,
+            link: Link::Off,
+            server: None,
+            listen_failed: None,
+            calibre: calibre::net::Driver::default(),
+            card,
+            boot,
+        })
     }
 
     /// Carries out a request; an event if it already has an answer.
@@ -270,6 +284,9 @@ impl Radio {
 
     fn stop(&mut self) {
         self.server = None;
+        self.listen_failed = None;
+        // What the session already did to the card is still told by `calibre`.
+        self.calibre.stop();
         if !matches!(self.link, Link::Off) {
             let _ = self.wifi.stop();
         }
@@ -292,10 +309,6 @@ impl Radio {
                 if let Some(ip) = self.station_ip() {
                     log::info!("wifi: connected, {ip}");
                     self.link = Link::Station { ip, lost_at: None };
-                    if !self.listen(ip, false) {
-                        self.stop();
-                        return Some(NetEvent::Failed);
-                    }
                     return Some(NetEvent::Connected { ip: ip.to_string() });
                 }
                 if since.elapsed() >= CONNECT_TIMEOUT {
@@ -323,11 +336,6 @@ impl Radio {
                 if let Some(ip) = self.station_ip() {
                     log::info!("wifi: link back, {ip}");
                     self.link = Link::Station { ip, lost_at: None };
-                    if !self.listen(ip, false) {
-                        // Shown as stopped; tried again on the next pass.
-                        self.link = Link::Station { ip, lost_at: Some(Instant::now()) };
-                        return None;
-                    }
                     return Some(NetEvent::Connected { ip: ip.to_string() });
                 }
                 // Associated but waiting for DHCP: let it finish.
@@ -366,8 +374,23 @@ impl Radio {
     }
 
     /// Answers one waiting client, if any, while `serving`; the card paths it deleted.
+    /// A station opens port 80 only while serving, so Calibre never has it open; a port that
+    /// would not open is tried again every [`RECONNECT_EVERY`] (the screen shows the address
+    /// meanwhile). The hotspot, which is only for the web server, opens it when it starts.
     pub fn serve(&mut self, serving: bool) -> Vec<String> {
-        let Some((listener, server)) = self.server.as_mut().filter(|_| serving) else { return Vec::new() };
+        if !serving {
+            if matches!(self.link, Link::Station { .. }) {
+                self.server = None;
+            }
+            return Vec::new();
+        }
+        if self.server.is_none()
+            && let Link::Station { ip, lost_at: None } = self.link
+            && self.listen_failed.is_none_or(|at| at.elapsed() >= RECONNECT_EVERY)
+        {
+            self.listen_failed = (!self.listen(ip, false)).then(Instant::now);
+        }
+        let Some((listener, server)) = self.server.as_mut() else { return Vec::new() };
         let Ok((mut stream, peer)) = listener.accept() else { return Vec::new() };
         let configured = stream
             .set_nonblocking(false)
@@ -383,5 +406,41 @@ impl Radio {
         }
         let _ = stream.shutdown(std::net::Shutdown::Both);
         server.take_deleted()
+    }
+
+    /// Runs the Calibre session while `books_folder` is given (the shell wants Calibre) and the
+    /// station is up; the next news of it. Books go to `books_folder` on the card.
+    pub fn calibre(&mut self, books_folder: Option<String>) -> Option<NetEvent> {
+        let up = matches!(self.link, Link::Station { lost_at: None, .. });
+        let wanted = up && books_folder.is_some();
+        let card = self.card;
+        let update = self.calibre.step(wanted, || Options::new(card, books_folder.unwrap_or_default()))?;
+        let status = match update {
+            Update::Connected { library } => {
+                log::info!("calibre: connected, library {library:?}");
+                CalibreStatus::Connected { library }
+            }
+            Update::Receiving { title, received, total } => CalibreStatus::Receiving { title, received, total },
+            Update::Received { path } => {
+                log::info!("calibre: received {path}");
+                CalibreStatus::Received
+            }
+            Update::Deleted { path } => {
+                log::info!("calibre: deleted {path}");
+                CalibreStatus::Deleted { path }
+            }
+            Update::Ended(end) => {
+                log::info!("calibre: ended, {end:?}");
+                match end {
+                    End::NotFound => CalibreStatus::NotFound,
+                    End::Disconnected => CalibreStatus::Disconnected,
+                    End::Failed(calibre::Error::WriteFile | calibre::Error::SdCard) => {
+                        CalibreStatus::Failed(CalibreFailure::Card)
+                    }
+                    End::Failed(_) => CalibreStatus::Failed(CalibreFailure::Network),
+                }
+            }
+        };
+        Some(NetEvent::Calibre(status))
     }
 }

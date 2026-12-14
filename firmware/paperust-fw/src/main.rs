@@ -2,8 +2,8 @@
 
 mod battery;
 mod clock;
-mod net;
 mod heap;
+mod net;
 mod power;
 mod probe_io;
 mod touch;
@@ -152,6 +152,24 @@ fn report_reader_state() {
         for line in read("sections.txt").lines() {
             log::info!("state: section {line:?}");
         }
+    }
+}
+
+/// News from the radio handled in one pass of the main loop, at most.
+const MAX_NET_EVENTS: usize = 8;
+
+/// The refresh for two screens drawn one after the other and shown once: the last, with the
+/// stronger of two refreshes (a fast refresh after a half one would leave ghosts).
+fn merged(first: Action, then: Action) -> Action {
+    let rank = |mode: paperust_platform::RefreshMode| match mode {
+        paperust_platform::RefreshMode::Fast => 0,
+        paperust_platform::RefreshMode::Half => 1,
+        paperust_platform::RefreshMode::Full => 2,
+    };
+    match (first, then) {
+        (first, Action::None) => first,
+        (Action::Refresh(a), Action::Refresh(b)) => Action::Refresh(if rank(a) > rank(b) { a } else { b }),
+        (_, then) => then,
     }
 }
 
@@ -390,9 +408,12 @@ fn main() -> Result<(), sys::EspError> {
             None
         }
     };
-    // Carries out what the shell asks of the radio and gives it the answers.
+    // Carries out what the shell asks of the radio and gives it the answers: every request,
+    // and at most `MAX_NET_EVENTS` pieces of news a pass, so a flood of Calibre progress
+    // cannot hold the loop. The screens drawn on the way are shown once, with the strongest
+    // refresh any of them asked for.
     let drive_radio = |radio: &mut Option<net::Radio>, app: &mut Shell, renderer: &mut Renderer<'static>| {
-        let mut actions = Vec::new();
+        let mut shown = Action::None;
         let Some(radio) = radio else {
             while let Some(request) = app.take_net_request() {
                 let event = match request {
@@ -400,35 +421,43 @@ fn main() -> Result<(), sys::EspError> {
                     paperust_app::NetRequest::Scan => paperust_app::NetEvent::ScanDone(Vec::new()),
                     _ => paperust_app::NetEvent::Failed,
                 };
-                actions.push(app.net_event(renderer, event));
+                shown = merged(shown, app.net_event(renderer, event));
             }
-            return actions;
+            return shown;
         };
+        let mut news = 0;
         loop {
             let event = match app.take_net_request() {
                 Some(request) => radio.request(request),
+                None if news >= MAX_NET_EVENTS => break,
                 None => match radio.poll() {
                     Some(event) => Some(event),
-                    None => break,
+                    None => {
+                        let calibre = app.service() == Some(paperust_app::Service::Calibre);
+                        match radio.calibre(calibre.then(|| app.books_folder())) {
+                            Some(event) => Some(event),
+                            None => break,
+                        }
+                    }
                 },
             };
             if let Some(event) = event {
-                actions.push(app.net_event(renderer, event));
+                news += 1;
+                shown = merged(shown, app.net_event(renderer, event));
             }
         }
-        let deleted = radio.serve(app.serving());
+        let deleted = radio.serve(app.service() == Some(paperust_app::Service::Web));
         if !deleted.is_empty() {
             app.forget_deleted(deleted);
         }
-        actions
+        shown
     };
 
     let mut last_report = Instant::now();
     loop {
         let mut handled = false;
-        for action in drive_radio(&mut radio, &mut app, &mut renderer) {
-            apply(action, &mut app, &mut renderer);
-        }
+        let action = drive_radio(&mut radio, &mut app, &mut renderer);
+        apply(action, &mut app, &mut renderer);
         // Shown from the next drawing of a page.
         app.set_battery(battery::last().percentage);
         // Asleep on external power, the clock shows and keeps the time.
@@ -443,9 +472,8 @@ fn main() -> Result<(), sys::EspError> {
             TOUCH_IGNORED.store(true, Ordering::Relaxed);
             let action = app.handle(&mut renderer, event, boot.elapsed().as_millis() as u64);
             // A request of the screen (such as turning the radio off before sleep) goes first.
-            for radio_action in drive_radio(&mut radio, &mut app, &mut renderer) {
-                apply(radio_action, &mut app, &mut renderer);
-            }
+            let radio_action = drive_radio(&mut radio, &mut app, &mut renderer);
+            apply(radio_action, &mut app, &mut renderer);
             apply(action, &mut app, &mut renderer);
             // Long work that the screen just announced, showing its progress as it goes.
             loop {

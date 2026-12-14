@@ -34,7 +34,7 @@ use crate::screens::{draw_message, draw_working};
 use crate::settings::Settings;
 use crate::stats::{self, Session};
 use crate::strings::Text;
-use crate::transfer::{NetEvent, NetRequest, Transfer};
+use crate::transfer::{CalibreStatus, NetEvent, NetRequest, Service, Transfer};
 use crate::{Action, Plane};
 
 /// Identifier of a reader font from the card in the renderer; the built-in ones are hashes.
@@ -92,8 +92,10 @@ fn settings_wifi_row(settings: &Settings) -> usize {
 
 /// Row of "File transfer" in the list of applications, after "Back" and the applications.
 const TRANSFER_ROW: usize = crate::apps::APPS.len() + 1;
+/// Row of "Calibre Sync", after "File transfer" as in C++.
+const CALIBRE_ROW: usize = TRANSFER_ROW + 1;
 /// Rows of the list of applications.
-const APPS_ROWS: usize = TRANSFER_ROW + 1;
+const APPS_ROWS: usize = CALIBRE_ROW + 1;
 
 /// Rows of the settings screen.
 fn settings_rows(settings: &Settings) -> usize {
@@ -269,6 +271,9 @@ pub struct Shell {
     has_touch: bool,
     /// A request to the radio, for [`Shell::take_net_request`].
     net_request: Option<NetRequest>,
+    /// Calibre changed the books folder since the library was last listed: it is listed
+    /// again when shown, once however many books came.
+    library_stale: bool,
 }
 
 impl Shell {
@@ -306,6 +311,7 @@ impl Shell {
             bw_drawn: false,
             has_touch: false,
             net_request: None,
+            library_stale: false,
         }
     }
 
@@ -391,6 +397,9 @@ impl Shell {
 
     fn redraw(&mut self, renderer: &mut Renderer, mode: RefreshMode) -> Action {
         self.bw_drawn = false;
+        if self.library_stale && matches!(self.state, State::Browser) {
+            self.library_changed();
+        }
         // The page of a book turns with the reading orientation; lists stay in portrait. Touch
         // points are mapped with the orientation of the screen drawn last.
         let orientation = match self.state {
@@ -512,6 +521,7 @@ impl Shell {
                 let mut rows = vec![Row::new(t(Text::Back))];
                 rows.extend(crate::apps::APPS.iter().map(|name| Row::new(*name)));
                 rows.push(Row::new(t(Text::FileTransfer)));
+                rows.push(Row::new(t(Text::CalibreSync)));
                 list.draw(renderer, t(Text::Apps), &rows, "", t(Text::HintOpen));
                 Ok(())
             }
@@ -1015,8 +1025,9 @@ impl Shell {
         if row == 0 {
             return self.go_home(renderer);
         }
-        if row == TRANSFER_ROW {
-            self.state = State::Transfer(Box::new(Transfer::new(&self.data_root)));
+        if row == TRANSFER_ROW || row == CALIBRE_ROW {
+            let service = if row == TRANSFER_ROW { Service::Web } else { Service::Calibre };
+            self.state = State::Transfer(Box::new(Transfer::new(&self.data_root, service)));
             return self.redraw(renderer, RefreshMode::Half);
         }
         let seed = self.now_ms;
@@ -1136,10 +1147,15 @@ impl Shell {
         }
     }
 
-    /// Leaves the file transfer screen for the list of applications, turning the radio off.
+    /// Leaves the file transfer screen for the list of applications, on its row, turning the
+    /// radio off.
     fn leave_transfer(&mut self) {
         self.net_request = Some(NetRequest::Stop);
-        self.state = State::Apps(ListState::at(TRANSFER_ROW));
+        let row = match &self.state {
+            State::Transfer(transfer) if transfer.purpose() == Service::Calibre => CALIBRE_ROW,
+            _ => TRANSFER_ROW,
+        };
+        self.state = State::Apps(ListState::at(row));
     }
 
     /// The request to the radio made since the last call. The platform asks after every
@@ -1150,29 +1166,74 @@ impl Shell {
         self.net_request.take()
     }
 
-    /// News from the radio, for the file transfer screen; ignored elsewhere.
+    /// News from the radio, for the file transfer screen; ignored elsewhere. Books Calibre
+    /// sent show in the library, and those it deleted leave the recent list, wherever the
+    /// news finds the shell.
     pub fn net_event(&mut self, renderer: &mut Renderer, event: NetEvent) -> Action {
+        match &event {
+            NetEvent::Calibre(CalibreStatus::Received) => self.library_stale = true,
+            NetEvent::Calibre(CalibreStatus::Deleted { path }) => {
+                self.forget(std::slice::from_ref(path));
+                self.library_stale = true;
+            }
+            _ => {}
+        }
+        if self.library_stale && matches!(self.state, State::Browser) {
+            self.library_changed();
+        }
         let State::Transfer(transfer) = &mut self.state else { return Action::None };
         let outcome = transfer.event(event);
         self.after_transfer(renderer, outcome)
     }
 
-    /// True while the web server screen is up and so is the link: the platform runs the HTTP
-    /// server only then.
-    pub fn serving(&self) -> bool {
-        matches!(&self.state, State::Transfer(transfer) if transfer.serving())
+    /// The service the platform should run, if any: the HTTP server while the web server
+    /// screen is up and so is the link; a Calibre session while the Calibre screen has a link
+    /// and its session is not over. The platform reports the session with
+    /// [`NetEvent::Calibre`] and stops it when this is no longer [`Service::Calibre`]; a
+    /// session that ended is not started again until this has been something else.
+    pub fn service(&self) -> Option<Service> {
+        match &self.state {
+            State::Transfer(transfer) => transfer.service(),
+            _ => None,
+        }
+    }
+
+    /// The books folder as a path from the card's root (`/books`; `/` for the card itself):
+    /// Calibre's books go there.
+    pub fn books_folder(&self) -> String {
+        format!("/{}", self.settings.books_folder())
+    }
+
+    /// Books came or went in the books folder: the library lists them, from the books folder
+    /// if the folder has just been made.
+    fn library_changed(&mut self) {
+        self.library_stale = false;
+        let root = library_root(&self.sd_root, &self.settings);
+        if root == self.browser.root() {
+            self.browser.refresh();
+        } else {
+            self.browser = Browser::with_library(&self.sd_root, &root, &self.data_root);
+        }
     }
 
     /// Forgets books deleted through the web server (`RecentBooksStore::remove` in C++):
     /// `paths` are web paths from the card's root, as `Server::take_deleted` gives them. They
     /// leave the recent list, and the last book is cleared if it was one of them.
     pub fn forget_deleted(&mut self, paths: Vec<String>) {
+        if self.forget(&paths) {
+            self.browser.refresh();
+        }
+    }
+
+    /// The recent list, the last book and the home book without the deleted `paths`; false
+    /// when no path is on the card.
+    fn forget(&mut self, paths: &[String]) -> bool {
         let deleted: Vec<PathBuf> = paths
             .iter()
             .filter_map(|path| crate::library::on_card(&self.sd_root, path.trim_start_matches('/')))
             .collect();
         if deleted.is_empty() {
-            return;
+            return false;
         }
         let gone = |path: &std::path::Path| deleted.iter().any(|deleted| path.starts_with(deleted));
         let books = self.recent.load();
@@ -1186,7 +1247,7 @@ impl Shell {
         if self.home.as_ref().is_some_and(|book| gone(&book.source.path)) {
             self.home = None;
         }
-        self.browser.refresh();
+        true
     }
 
     /// Returns from the statistics to the book menu.
@@ -3580,6 +3641,11 @@ mod tests {
         }
     }
 
+    /// The web server runs.
+    fn serving(shell: &Shell) -> bool {
+        shell.service() == Some(Service::Web)
+    }
+
     fn connect(ssid: &str, password: &str) -> Option<NetRequest> {
         Some(NetRequest::Connect { ssid: ssid.as_bytes().to_vec(), password: password.as_bytes().to_vec() })
     }
@@ -3594,14 +3660,14 @@ mod tests {
         // Back, "Recent", "Join Network", "Create Hotspot": the saved networks are chosen first.
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.take_net_request(), connect("First", "one"));
-        assert!(!shell.serving());
+        assert!(!serving(&shell));
         // The first one times out: the second is tried.
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Failed), Action::Refresh(RefreshMode::Half));
         assert_eq!(shell.take_net_request(), connect("Second", "two"));
-        assert!(!shell.serving());
+        assert!(!serving(&shell));
         let ip = "192.168.1.7".to_string();
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip }), Action::Refresh(RefreshMode::Half));
-        assert!(shell.serving());
+        assert!(serving(&shell));
         assert_eq!(shell.take_net_request(), None);
         let mut store = crate::wifi::WifiStore::new(&root.join(crate::DATA_DIR));
         store.load();
@@ -3612,17 +3678,17 @@ mod tests {
         assert_eq!(shell.net_event(&mut renderer, NetEvent::HotspotFailed), Action::None);
         // The link drops: the server stops, the screen stays; it comes back, the server too.
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::Refresh(RefreshMode::Half));
-        assert!(!shell.serving());
+        assert!(!serving(&shell));
         assert!(matches!(shell.state, State::Transfer(_)));
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::None);
         shell.net_event(&mut renderer, NetEvent::Connected { ip: "192.168.1.8".into() });
-        assert!(shell.serving());
+        assert!(serving(&shell));
 
         // Back stops the radio once and returns to the list of applications.
         assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
         assert_eq!(shell.take_net_request(), None);
-        assert!(!shell.serving());
+        assert!(!serving(&shell));
         assert!(matches!(&shell.state, State::Apps(list) if list.selected == TRANSFER_ROW));
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.1".into() }), Action::None);
         assert_eq!(shell.take_net_request(), None);
@@ -3642,7 +3708,7 @@ mod tests {
         assert_eq!(shell.take_net_request(), connect("Second", "two"));
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Failed), Action::Refresh(RefreshMode::Half));
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-        assert!(!shell.serving());
+        assert!(!serving(&shell));
         assert!(matches!(shell.state, State::Transfer(_)));
         // Back on the mode list leaves; the radio is told to stop once more.
         press(&mut shell, &mut renderer, Button::Back);
@@ -3662,7 +3728,7 @@ mod tests {
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
         assert_eq!(shell.net_event(&mut renderer, NetEvent::HotspotFailed), Action::Refresh(RefreshMode::Half));
-        assert!(!shell.serving());
+        assert!(!serving(&shell));
         assert_eq!(shell.take_net_request(), None);
         // Power returns to the modes on "Create Hotspot", which tries again.
         press(&mut shell, &mut renderer, POWER);
@@ -3671,13 +3737,13 @@ mod tests {
         assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
         let started = NetEvent::HotspotStarted { ssid: crate::HOTSPOT_SSID.into(), ip: "192.168.4.1".into() };
         assert_eq!(shell.net_event(&mut renderer, started), Action::Refresh(RefreshMode::Half));
-        assert!(shell.serving());
+        assert!(serving(&shell));
 
         // Sleep stops the radio before the device sleeps, and wakes in the list.
         assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
         assert_eq!(shell.take_net_request(), None);
-        assert!(!shell.serving());
+        assert!(!serving(&shell));
         shell.start(&mut renderer, clock());
         assert!(matches!(shell.state, State::Apps(_)));
         assert_eq!(shell.take_net_request(), None);
@@ -3698,7 +3764,7 @@ mod tests {
         assert!(matches!(shell.state, State::Transfer(_)));
         // The answer to the cancelled request is ignored.
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() }), Action::None);
-        assert!(!shell.serving());
+        assert!(!serving(&shell));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -3847,16 +3913,16 @@ mod tests {
         press(&mut shell, &mut renderer, POWER);
         type_password(&mut shell, &mut renderer, "zebra");
         assert_eq!(shell.take_net_request(), connect("Secure", "zebra"));
-        assert!(!shell.serving());
+        assert!(!serving(&shell));
         assert_eq!(
             shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.5".into() }),
             Action::Refresh(RefreshMode::Half)
         );
         assert!(transfer(&mut shell).asks_to_save());
-        assert!(!shell.serving(), "the server waits for the answer");
+        assert!(!serving(&shell), "the server waits for the answer");
         // Yes is marked: the password is saved and goes first, then the server starts.
         assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
-        assert!(shell.serving());
+        assert!(serving(&shell));
         assert_eq!(stored(&root), [("Secure".into(), "zebra".into()), ("Saved".into(), "stored".into())]);
         press(&mut shell, &mut renderer, Button::Back);
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
@@ -3866,7 +3932,7 @@ mod tests {
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.take_net_request(), connect("Secure", "zebra"));
         shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.5".into() });
-        assert!(shell.serving());
+        assert!(serving(&shell));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -3901,7 +3967,7 @@ mod tests {
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.take_net_request(), connect("Open", ""));
         shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.6".into() });
-        assert!(shell.serving(), "no question without a typed password");
+        assert!(serving(&shell), "no question without a typed password");
         press(&mut shell, &mut renderer, Button::Back);
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
 
@@ -3917,9 +3983,9 @@ mod tests {
         assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Fast), "No is marked");
         press(&mut shell, &mut renderer, POWER);
         assert!(matches!(shell.state, State::Transfer(_)));
-        assert!(!shell.serving(), "the link went down during the question");
+        assert!(!serving(&shell), "the link went down during the question");
         shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.7".into() });
-        assert!(shell.serving());
+        assert!(serving(&shell));
         assert_eq!(stored(&root), [("Saved".into(), "stored".into())]);
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -3969,23 +4035,187 @@ mod tests {
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
         shell.start(&mut renderer, clock());
-        assert!(!shell.serving(), "home");
+        assert!(!serving(&shell), "home");
         assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::None);
         open_transfer(&mut shell, &mut renderer);
-        assert!(!shell.serving(), "mode list");
+        assert!(!serving(&shell), "mode list");
         press(&mut shell, &mut renderer, DOWN);
         press(&mut shell, &mut renderer, POWER);
-        assert!(!shell.serving(), "starting the hotspot");
+        assert!(!serving(&shell), "starting the hotspot");
         shell.net_event(&mut renderer, NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "192.168.4.1".into() });
-        assert!(shell.serving(), "server screen, link up");
+        assert!(serving(&shell), "server screen, link up");
         shell.net_event(&mut renderer, NetEvent::Lost);
-        assert!(!shell.serving(), "server screen, link down");
+        assert!(!serving(&shell), "server screen, link down");
         shell.net_event(&mut renderer, NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "192.168.4.1".into() });
-        assert!(shell.serving());
+        assert!(serving(&shell));
         // Power leaves as Back does, for boards without a Back key.
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-        assert!(!shell.serving(), "list of applications");
+        assert!(!serving(&shell), "list of applications");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Opens "Calibre Sync" from home through the list of applications.
+    fn open_calibre(shell: &mut Shell, renderer: &mut Renderer) {
+        shell.start(renderer, clock());
+        shell.home_choice(renderer, paperust_ui::HomeHit::Apps);
+        while !matches!(&shell.state, State::Apps(list) if list.selected == CALIBRE_ROW) {
+            press(shell, renderer, DOWN);
+        }
+        assert_eq!(press(shell, renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert!(!transfer(shell).offers_hotspot(), "Calibre is on the network joined");
+        assert_eq!(shell.take_net_request(), None, "the radio stays off on the mode list");
+    }
+
+    fn calibre(status: crate::CalibreStatus) -> NetEvent {
+        NetEvent::Calibre(status)
+    }
+
+    #[test]
+    fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
+        use crate::CalibreStatus::*;
+        let root = card("calibre");
+        saved_networks(&root, &[("Home", "secret")]);
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        let recent = RecentBook {
+            title: "book.txt".into(),
+            source: paperust_formats::BookSource { path: root.join("book.txt"), entry: None },
+            page: 1,
+            total: 0,
+        };
+        shell.recent.record(recent).unwrap();
+        open_calibre(&mut shell, &mut renderer);
+        assert_eq!(shell.books_folder(), "/books");
+        // Back, "Recent", "Join Network": the saved networks first.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), connect("Home", "secret"));
+        assert_eq!(shell.service(), None, "joining");
+        assert_eq!(calibre_event(&mut shell, &mut renderer, Connected { library: "Lib".into() }), Action::None);
+        assert_eq!(
+            shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() }),
+            Action::Refresh(RefreshMode::Half)
+        );
+        assert_eq!(shell.service(), Some(Service::Calibre), "the session runs; no web server");
+        assert_eq!(shell.take_net_request(), None);
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+
+        assert_eq!(
+            calibre_event(&mut shell, &mut renderer, Connected { library: String::new() }),
+            Action::Refresh(RefreshMode::Half)
+        );
+        assert_eq!(
+            calibre_event(&mut shell, &mut renderer, Connected { library: "Lib".into() }),
+            Action::Refresh(RefreshMode::Half)
+        );
+        assert_eq!(calibre_event(&mut shell, &mut renderer, Connected { library: "Lib".into() }), Action::None);
+        let receiving = |received| Receiving { title: "Book".into(), received, total: 100_000 };
+        assert_eq!(calibre_event(&mut shell, &mut renderer, receiving(0)), Action::Refresh(RefreshMode::Half));
+        assert_eq!(calibre_event(&mut shell, &mut renderer, receiving(50_000)), Action::Refresh(RefreshMode::Fast));
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+
+        // The book made the books folder: the library starts there now.
+        std::fs::create_dir_all(root.join("books")).unwrap();
+        std::fs::write(root.join("books/a.epub"), "epub").unwrap();
+        assert_eq!(calibre_event(&mut shell, &mut renderer, Received), Action::Refresh(RefreshMode::Half));
+        assert_eq!(calibre_event(&mut shell, &mut renderer, Received), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.browser.root(), root, "listed again only when shown");
+        // A deleted book leaves the recent list.
+        std::fs::remove_file(root.join("book.txt")).unwrap();
+        assert_eq!(calibre_event(&mut shell, &mut renderer, Deleted { path: "/book.txt".into() }), Action::None);
+        assert!(shell.recent.load().is_empty());
+
+        // Calibre closes after a book: complete; the session is over.
+        assert_eq!(calibre_event(&mut shell, &mut renderer, Disconnected), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), None);
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+        assert_eq!(calibre_event(&mut shell, &mut renderer, receiving(1)), Action::None, "late news is ignored");
+        // Power starts it again, without a word to the radio.
+        assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), Some(Service::Calibre));
+        assert_eq!(shell.take_net_request(), None);
+        assert_eq!(calibre_event(&mut shell, &mut renderer, NotFound), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), None);
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+
+        // Back leaves for its row and turns the radio off.
+        assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert!(matches!(&shell.state, State::Apps(list) if list.selected == CALIBRE_ROW));
+        assert_eq!(shell.service(), None);
+        shell.open_library(&mut renderer);
+        assert_eq!(shell.browser.root(), root.join("books"));
+        assert_eq!(shell.browser.row_names(), ["a.epub"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn calibre_event(shell: &mut Shell, renderer: &mut Renderer, status: crate::CalibreStatus) -> Action {
+        shell.net_event(renderer, calibre(status))
+    }
+
+    #[test]
+    fn calibre_keeps_a_typed_password_and_follows_the_link() {
+        use crate::CalibreStatus::*;
+        let root = card("calibre-typed");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        open_calibre(&mut shell, &mut renderer);
+        // Without saved networks: Back, "Join Network", which is selected.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Scan));
+        shell.net_event(&mut renderer, NetEvent::ScanDone(vec![scanned("Secure", -50, true)]));
+        press(&mut shell, &mut renderer, POWER);
+        type_password(&mut shell, &mut renderer, "zebra");
+        assert_eq!(shell.take_net_request(), connect("Secure", "zebra"));
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.3".into() });
+        // Kept without asking, as C++ does for Calibre.
+        assert!(!transfer(&mut shell).asks_to_save());
+        assert_eq!(stored(&root), [("Secure".into(), "zebra".into())]);
+        assert_eq!(shell.service(), Some(Service::Calibre));
+
+        // The link drops: the session stops; it returns: Calibre is looked for again.
+        assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), None);
+        assert_eq!(calibre_event(&mut shell, &mut renderer, Connected { library: "L".into() }), Action::None);
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.3".into() });
+        assert_eq!(shell.service(), Some(Service::Calibre));
+
+        // A failure is shown; Power tries again.
+        let failed = calibre(Failed(crate::CalibreFailure::Card));
+        assert_eq!(shell.net_event(&mut renderer, failed), Action::Refresh(RefreshMode::Half));
+        assert_eq!(shell.service(), None);
+        transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.service(), Some(Service::Calibre));
+        // Power while the session runs stops it, as Back does.
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert!(matches!(&shell.state, State::Apps(list) if list.selected == CALIBRE_ROW));
+
+        // Sleep stops the radio before the device sleeps.
+        press(&mut shell, &mut renderer, POWER);
+        press(&mut shell, &mut renderer, POWER);
+        shell.take_net_request();
+        shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.3".into() });
+        assert_eq!(shell.service(), Some(Service::Calibre));
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert_eq!(shell.service(), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn calibre_news_elsewhere_only_keeps_the_library_current() {
+        let root = card("calibre-elsewhere");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        std::fs::create_dir_all(root.join("books")).unwrap();
+        assert_eq!(calibre_event(&mut shell, &mut renderer, crate::CalibreStatus::Received), Action::None);
+        assert_eq!(shell.browser.root(), root.join("books"));
+        assert_eq!(calibre_event(&mut shell, &mut renderer, crate::CalibreStatus::NotFound), Action::None);
+        assert_eq!(shell.service(), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

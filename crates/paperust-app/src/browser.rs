@@ -166,6 +166,11 @@ impl Browser {
         self.list = ListState::default();
     }
 
+    /// The top of the library.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Lists the root or the recent books again after a book was left, as the recent list has
     /// changed, keeping the selected row and the scroll. Other locations stay as they were.
     pub fn refresh(&mut self) {

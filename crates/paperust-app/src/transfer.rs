@@ -1,11 +1,14 @@
 //! The file transfer screen: `NetworkState` of C++ as the app launcher enters it. The mode
 //! list ("Recent" with saved networks, "Join Network", "Create Hotspot"), the networks found
 //! by a scan with the password typed on the on-screen keyboard and the question whether to
-//! keep it, the connection under way, and the web server screen with its address.
+//! keep it, the connection under way, and the web server screen with its address. Entered for
+//! Calibre (`SyncMode::CalibreWireless`), the same screens join a network (no hotspot: Calibre
+//! is on the network joined) and lead to the Calibre screen (`CalibreSyncState`).
 //!
 //! The screen does not touch the radio: it asks the platform for a [`NetRequest`] and hears
 //! back a [`NetEvent`]. The platform times a connection out (15 s in C++) with
-//! [`NetEvent::Failed`] and runs the web server while [`crate::Shell::serving`] is true.
+//! [`NetEvent::Failed`] and runs the service of [`crate::Shell::service`] while it is given:
+//! the web server, or a Calibre session that reports with [`NetEvent::Calibre`].
 
 use std::collections::HashSet;
 
@@ -81,6 +84,43 @@ impl std::fmt::Debug for ScannedNetwork {
     }
 }
 
+/// What runs over the network once it is joined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Service {
+    /// The web server of the card.
+    Web,
+    /// A Calibre session: discovery, then books from Calibre into the books folder.
+    Calibre,
+}
+
+/// Why a Calibre session failed, as the screen tells it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CalibreFailure {
+    /// The connection: refused, broken, or a message that made no sense.
+    Network,
+    /// A book could not be written to the card.
+    Card,
+}
+
+/// News of the Calibre session, from the platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CalibreStatus {
+    /// Connected to Calibre; `library` is the name of its library, empty until Calibre says.
+    Connected { library: String },
+    /// Bytes of the book `title` received so far.
+    Receiving { title: String, received: u64, total: u64 },
+    /// A book was stored in the books folder.
+    Received,
+    /// Calibre deleted the book at `path`, a path from the card's root (`/books/a.epub`).
+    Deleted { path: String },
+    /// No Calibre answered the discovery; the session is over.
+    NotFound,
+    /// Calibre closed the connection; the session is over.
+    Disconnected,
+    /// The session is over.
+    Failed(CalibreFailure),
+}
+
 /// What the radio did, from the platform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetEvent {
@@ -100,6 +140,9 @@ pub enum NetEvent {
     /// The networks heard by the last [`NetRequest::Scan`], in any order and with repeats;
     /// empty if the scan failed.
     ScanDone(Vec<ScannedNetwork>),
+    /// News of the session the platform runs while [`crate::Shell::service`] is
+    /// [`Service::Calibre`].
+    Calibre(CalibreStatus),
 }
 
 /// What the screen wants after an event.
@@ -212,6 +255,43 @@ struct Serving {
     running: bool,
 }
 
+/// Where the Calibre session is (`CalibreView::Status`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Sync {
+    /// "Waiting for Calibre...": discovery.
+    Waiting,
+    Connected,
+    Receiving {
+        title: String,
+        received: u64,
+        total: u64,
+    },
+    NotFound,
+    Disconnected,
+    Failed(CalibreFailure),
+}
+
+impl Sync {
+    /// The session runs: the platform keeps it going.
+    fn active(&self) -> bool {
+        matches!(self, Sync::Waiting | Sync::Connected | Sync::Receiving { .. })
+    }
+}
+
+/// The Calibre screen.
+#[derive(Debug)]
+struct CalibreScreen {
+    /// The network joined and the address on it.
+    network: String,
+    ip: String,
+    /// False after the link was lost.
+    link: bool,
+    status: Sync,
+    library: String,
+    /// Books received in this session (`booksReceived_`).
+    books: u32,
+}
+
 #[derive(Debug)]
 enum Phase {
     Modes(ListState),
@@ -242,11 +322,14 @@ enum Phase {
     StartingHotspot,
     HotspotFailed,
     Serving(Serving),
+    Calibre(CalibreScreen),
 }
 
 /// The screen and the saved networks it tries.
 #[derive(Debug)]
 pub struct Transfer {
+    /// What the network is joined for.
+    service: Service,
     store: WifiStore,
     phase: Phase,
     scan: Scan,
@@ -255,11 +338,13 @@ pub struct Transfer {
 }
 
 impl Transfer {
-    /// The mode list on its first choice, as `enter` from the launcher.
-    pub fn new(data_root: &std::path::Path) -> Self {
+    /// The mode list on its first choice, as `enter` from the launcher, to join a network
+    /// for `service`.
+    pub fn new(data_root: &std::path::Path, service: Service) -> Self {
         let mut store = WifiStore::new(data_root);
         store.load();
         Self {
+            service,
             store,
             phase: Phase::Modes(ListState::at(1)),
             scan: Scan { networks: Vec::new(), status: ScanStatus::Done, retries: 0 },
@@ -272,9 +357,20 @@ impl Transfer {
         self.request.take()
     }
 
-    /// The web server should run: its screen is up and so is the link.
-    pub fn serving(&self) -> bool {
-        matches!(self.phase, Phase::Serving(Serving { running: true, .. }))
+    /// What the network is joined for.
+    pub fn purpose(&self) -> Service {
+        self.service
+    }
+
+    /// The service the platform should run: the web server while its screen is up and so is
+    /// the link; a Calibre session while the Calibre screen has a link and the session is not
+    /// over.
+    pub fn service(&self) -> Option<Service> {
+        match &self.phase {
+            Phase::Serving(Serving { running: true, .. }) => Some(Service::Web),
+            Phase::Calibre(screen) if screen.link && screen.status.active() => Some(Service::Calibre),
+            _ => None,
+        }
     }
 
     fn modes(&self) -> Vec<Mode> {
@@ -283,8 +379,54 @@ impl Transfer {
             modes.push(Mode::Saved);
         }
         modes.push(Mode::Join);
-        modes.push(Mode::Hotspot);
+        // Calibre is found on the network joined; a hotspot has no Calibre on it.
+        if self.service == Service::Web {
+            modes.push(Mode::Hotspot);
+        }
         modes
+    }
+
+    /// Joined `ssid` at `ip`: the server screen, or the Calibre screen for Calibre. A typed
+    /// password of a new network is saved without asking for Calibre, as C++ does.
+    fn joined(&mut self, ssid: Vec<u8>, ip: String, typed: Option<Secret>) -> Outcome {
+        let network = String::from_utf8_lossy(&ssid).into_owned();
+        match (self.service, typed) {
+            (Service::Web, Some(password)) if self.store.find(&ssid).is_none() => {
+                self.phase = Phase::SavePrompt { ssid, password, yes: true, ip, running: true };
+            }
+            (Service::Web, _) => {
+                self.store.promote(&ssid);
+                self.phase = Phase::Serving(Serving { network, ip, hotspot: false, running: true });
+            }
+            (Service::Calibre, typed) => {
+                let new = typed.filter(|_| self.store.find(&ssid).is_none());
+                if new.is_none_or(|password| self.store.add(&ssid, &password.0)) {
+                    self.store.promote(&ssid);
+                }
+                self.phase = Phase::Calibre(CalibreScreen {
+                    network,
+                    ip,
+                    link: true,
+                    status: Sync::Waiting,
+                    library: String::new(),
+                    books: 0,
+                });
+            }
+        }
+        Outcome::Redraw(RefreshMode::Half)
+    }
+
+    /// Power on the Calibre screen: a session that is over starts again (`restartConnection`),
+    /// one that runs stops as Back does.
+    fn calibre_power(&mut self) -> Outcome {
+        let Phase::Calibre(screen) = &mut self.phase else { return Outcome::Nothing };
+        if !screen.link || screen.status.active() {
+            return self.back();
+        }
+        screen.status = Sync::Waiting;
+        screen.library.clear();
+        screen.books = 0;
+        Outcome::Redraw(RefreshMode::Half)
     }
 
     /// Back to the mode list on `mode`, with the radio off.
@@ -440,6 +582,7 @@ impl Transfer {
                 }
                 _ => Outcome::Nothing,
             },
+            Phase::Calibre(_) if short_power => self.calibre_power(),
             // Without a Back key on some boards, Power does what Back does here.
             _ if short_power => self.back(),
             _ => Outcome::Nothing,
@@ -450,7 +593,7 @@ impl Transfer {
     /// `handlePasswordEntry`, `handleConnecting`, `handleSavePrompt`, `handleServerRunning`).
     pub fn back(&mut self) -> Outcome {
         match &mut self.phase {
-            Phase::Modes(_) | Phase::Serving(_) => Outcome::Leave,
+            Phase::Modes(_) | Phase::Serving(_) | Phase::Calibre(_) => Outcome::Leave,
             Phase::Networks(_) => self.back_to_modes(Mode::Join),
             Phase::Password { ssid, .. } | Phase::JoinFailed { ssid } => {
                 let ssid = std::mem::take(ssid);
@@ -502,6 +645,8 @@ impl Transfer {
                     Outcome::Nothing
                 }
             }
+            // A tap anywhere does what Power does.
+            Phase::Calibre(_) => self.calibre_power(),
             _ => Outcome::Nothing,
         }
     }
@@ -524,28 +669,15 @@ impl Transfer {
                 self.phase = Phase::Networks(ListState::at(1));
                 Outcome::Redraw(RefreshMode::Half)
             }
+            // The network that answered is tried first next time.
             (Phase::Connecting { ssid, from: Joining::Saved(_) }, NetEvent::Connected { ip }) => {
-                // The network that answered is tried first next time.
                 let ssid = std::mem::take(ssid);
-                self.store.promote(&ssid);
-                let network = String::from_utf8_lossy(&ssid).into_owned();
-                self.phase = Phase::Serving(Serving { network, ip, hotspot: false, running: true });
-                Outcome::Redraw(RefreshMode::Half)
+                self.joined(ssid, ip, None)
             }
+            // A new network joined with a typed password: keep it?
             (Phase::Connecting { ssid, from: Joining::Scanned { typed } }, NetEvent::Connected { ip }) => {
                 let (ssid, typed) = (std::mem::take(ssid), typed.take());
-                match typed {
-                    // A new network joined with a typed password: keep it?
-                    Some(password) if self.store.find(&ssid).is_none() => {
-                        self.phase = Phase::SavePrompt { ssid, password, yes: true, ip, running: true };
-                    }
-                    _ => {
-                        self.store.promote(&ssid);
-                        let network = String::from_utf8_lossy(&ssid).into_owned();
-                        self.phase = Phase::Serving(Serving { network, ip, hotspot: false, running: true });
-                    }
-                }
-                Outcome::Redraw(RefreshMode::Half)
+                self.joined(ssid, ip, typed)
             }
             (
                 Phase::Connecting { from: Joining::Saved(index), .. },
@@ -600,6 +732,22 @@ impl Transfer {
                 serving.running = true;
                 Outcome::Redraw(RefreshMode::Half)
             }
+            // The session ends with the link; the platform reports nothing more of it.
+            (Phase::Calibre(screen), NetEvent::Lost) if screen.link => {
+                screen.link = false;
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            // The link is back: Calibre is looked for again.
+            (Phase::Calibre(screen), NetEvent::Connected { ip }) if !screen.link => {
+                screen.ip = ip;
+                screen.link = true;
+                screen.status = Sync::Waiting;
+                screen.library.clear();
+                Outcome::Redraw(RefreshMode::Half)
+            }
+            (Phase::Calibre(screen), NetEvent::Calibre(status)) if screen.link && screen.status.active() => {
+                calibre_status(screen, status)
+            }
             _ => Outcome::Nothing,
         }
     }
@@ -628,6 +776,12 @@ impl Transfer {
             Phase::Password { entry, .. } => Some(&mut entry.0),
             _ => None,
         }
+    }
+
+    /// Whether the mode list offers the hotspot, for tests.
+    #[cfg(test)]
+    pub(crate) fn offers_hotspot(&self) -> bool {
+        self.modes().contains(&Mode::Hotspot)
     }
 
     /// Whether "Save Password?" is up, for tests.
@@ -695,8 +849,105 @@ impl Transfer {
             Phase::StartingHotspot => draw_message(renderer, t(Text::Connecting), HOTSPOT_SSID),
             Phase::HotspotFailed => draw_message(renderer, t(Text::HotspotFailed), t(Text::HintReturn)),
             Phase::Serving(serving) => draw_server(renderer, language, serving),
+            Phase::Calibre(screen) => draw_calibre(renderer, language, screen),
         }
     }
+}
+
+/// News of a running session on the Calibre screen (`update` and the callbacks of
+/// `CalibreSyncState`).
+fn calibre_status(screen: &mut CalibreScreen, status: CalibreStatus) -> Outcome {
+    match status {
+        CalibreStatus::Connected { library } => {
+            if screen.status == Sync::Connected && screen.library == library {
+                return Outcome::Nothing;
+            }
+            screen.library = library;
+            screen.status = Sync::Connected;
+        }
+        CalibreStatus::Receiving { title, received, total } => {
+            // The bar of the same book moves with a fast refresh.
+            let same = matches!(&screen.status, Sync::Receiving { title: shown, .. } if *shown == title);
+            screen.status = Sync::Receiving { title, received, total };
+            if same {
+                return Outcome::Redraw(RefreshMode::Fast);
+            }
+        }
+        // "Received N book(s)" while Calibre stays connected.
+        CalibreStatus::Received => {
+            screen.books = screen.books.saturating_add(1);
+            screen.status = Sync::Connected;
+        }
+        // The shell forgets the book; nothing shows.
+        CalibreStatus::Deleted { .. } => return Outcome::Nothing,
+        CalibreStatus::NotFound => screen.status = Sync::NotFound,
+        CalibreStatus::Disconnected => screen.status = Sync::Disconnected,
+        CalibreStatus::Failed(failure) => screen.status = Sync::Failed(failure),
+    }
+    Outcome::Redraw(RefreshMode::Half)
+}
+
+/// The Calibre screen (`render` of `CalibreView`): the title, then the state of the session
+/// centred, the network and its address while Calibre is looked for, with how to make
+/// Calibre visible; the bar of the book being received.
+fn draw_calibre(renderer: &mut Renderer, language: Language, screen: &CalibreScreen) {
+    let t = |text: Text| text.get(language);
+    let theme = Theme::light();
+    renderer.set_orientation(Orientation::Portrait);
+    renderer.clear_screen(Color::White);
+    let (width, height) = (renderer.screen_width(), renderer.screen_height());
+    renderer.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::CalibreSync), true, Style::Bold);
+    let line_y = MARGIN + renderer.line_height(builtin::UI) + 4;
+    renderer.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
+
+    let line = renderer.line_height(builtin::UI);
+    // Lines centred, each block below the last, at most two lines each.
+    let mut y = height / 2 - 60;
+    let mut text = |renderer: &mut Renderer, words: &str| {
+        let lines = paperust_ui::draw_centered_text(renderer, &theme, y, words);
+        y += (lines.max(1) * line).max(30) + 10;
+    };
+    let books = format!("{} {}", t(Text::BooksReceived), screen.books);
+    if !screen.link {
+        text(renderer, t(Text::LinkLost));
+    } else {
+        match &screen.status {
+            Sync::Waiting => {
+                text(renderer, t(Text::WaitingForCalibre));
+                text(renderer, &format!("{} {}", screen.network, screen.ip));
+                text(renderer, t(Text::CalibreHelp));
+            }
+            Sync::Connected => {
+                text(renderer, t(Text::ConnectedToCalibre));
+                if !screen.library.is_empty() {
+                    text(renderer, &screen.library);
+                }
+                if screen.books > 0 {
+                    text(renderer, &books);
+                }
+            }
+            Sync::Receiving { title, received, total } => {
+                text(renderer, if title.is_empty() { t(Text::Receiving) } else { title });
+                // The bar counts in thousandths, which any size of book fits.
+                let done = (*received).min(*total).saturating_mul(1000).checked_div(*total).unwrap_or(0) as i32;
+                paperust_ui::draw_progress(renderer, &theme, y, done, 1000);
+                let size = format!("{} / {} {}", received / 1024, total / 1024, t(Text::Kilobytes));
+                paperust_ui::draw_centered_text(renderer, &theme, y + 50, &size);
+            }
+            Sync::NotFound => {
+                text(renderer, t(Text::CalibreNotFound));
+                text(renderer, t(Text::CalibreHelp));
+            }
+            // After books the session is complete (`setComplete`).
+            Sync::Disconnected if screen.books > 0 => text(renderer, &books),
+            Sync::Disconnected => text(renderer, t(Text::DisconnectedRestart)),
+            Sync::Failed(CalibreFailure::Network) => text(renderer, t(Text::CalibreFailed)),
+            Sync::Failed(CalibreFailure::Card) => text(renderer, t(Text::CalibreCardFailed)),
+        }
+    }
+    let hint = if !screen.link || screen.status.active() { Text::HintStopCalibre } else { Text::HintRestartCalibre };
+    let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
+    renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
 }
 
 /// The web server screen (`render` of `WebServerView`): a QR code centred at y = 80, then the

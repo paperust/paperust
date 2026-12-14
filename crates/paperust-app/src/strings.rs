@@ -123,6 +123,21 @@ texts! {
     WebServer => "Web Server", "Веб-сервер";
     ServerStopped => "Server stopped", "Сервер остановлен";
     HintStopServer => "Back or Power: stop the server", "Назад или Power: остановить сервер";
+    // Calibre.
+    CalibreSync => "Calibre Sync", "Синхронизация с Calibre";
+    WaitingForCalibre => "Waiting for Calibre...", "Ожидание Calibre...";
+    CalibreHelp => "In Calibre: Connect/share > Wireless device", "В Calibre: «Подключить/поделиться» > «Беспроводное устройство»";
+    ConnectedToCalibre => "Connected to Calibre", "Подключено к Calibre";
+    Receiving => "Receiving...", "Получение...";
+    BooksReceived => "Books received:", "Получено книг:";
+    Kilobytes => "KB", "КБ";
+    CalibreNotFound => "Calibre not found", "Calibre не найден";
+    DisconnectedRestart => "Disconnected. Restart?", "Отключено. Начать снова?";
+    CalibreFailed => "Connection to Calibre failed", "Ошибка связи с Calibre";
+    CalibreCardFailed => "Could not save the book", "Не удалось сохранить книгу";
+    LinkLost => "Wi-Fi connection lost", "Связь Wi-Fi потеряна";
+    HintStopCalibre => "Back or Power: stop", "Назад или Power: остановить";
+    HintRestartCalibre => "Power: restart, Back: leave", "Power: заново, Назад: выйти";
     Yes => "Yes", "Да";
     No => "No", "Нет";
     ApplyAndReturn => "Apply and return to the book", "Применить и вернуться к книге";
@@ -327,7 +342,14 @@ mod tests {
         let room = renderer.screen_width() - 2 * crate::list::MARGIN;
         let width = |text: &str| renderer.text_width(builtin::SMALL, text, Style::Regular);
         for language in [Language::English, Language::Russian] {
-            for hint in [Text::HintOpen, Text::HintChange, Text::HintGo, Text::HintStopServer] {
+            for hint in [
+                Text::HintOpen,
+                Text::HintChange,
+                Text::HintGo,
+                Text::HintStopServer,
+                Text::HintStopCalibre,
+                Text::HintRestartCalibre,
+            ] {
                 assert!(width(hint.get(language)) <= room, "{hint:?} in {language:?}");
             }
         }
