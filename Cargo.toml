@@ -3,7 +3,7 @@ resolver = "3"
 members = ["bins/*", "crates/*"]
 # The firmware is a separate workspace: it needs the ESP toolchain and is built in Docker. The
 # fuzz targets are their own workspace, built with instrumentation by cargo-fuzz (`just fuzz`).
-exclude = ["firmware", "crates/paperust-gfx/fuzz"]
+exclude = ["firmware", "crates/paperust-gfx/fuzz", "crates/paperust-web/fuzz"]
 
 [workspace.package]
 version = "0.0.0"
@@ -25,6 +25,7 @@ paperust-builtin-fonts = { path = "crates/paperust-builtin-fonts" }
 paperust-gfx = { path = "crates/paperust-gfx" }
 paperust-platform = { path = "crates/paperust-platform" }
 paperust-ui = { path = "crates/paperust-ui" }
+paperust-web = { path = "crates/paperust-web" }
 # The general-purpose libraries live in their own repositories. A tag or rev is pinned here when
 # they are published; until then `[patch]` in the shared `.cargo/config.toml` above the checkouts
 # builds the sibling checkouts (tools/siblings/config.toml, `just siblings`, docs/PLAN.md 4.8).

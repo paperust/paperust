@@ -39,6 +39,7 @@ paperust-app = { path = "../../crates/paperust-app" }
 paperust-builtin-fonts = { path = "../../crates/paperust-builtin-fonts" }
 paperust-gfx = { path = "../../crates/paperust-gfx" }
 paperust-platform = { path = "../../crates/paperust-platform" }
+paperust-web = { path = "../../crates/paperust-web" }
 # Libraries of the sibling repositories: a tag or rev is pinned when they are published. The
 # Docker build mounts them read-only with the `[patch]` of tools/siblings/config.toml (`just fw`).
 paperust-epd = { git = "https://github.com/paperust/paperust-epd" }

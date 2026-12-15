@@ -11,7 +11,7 @@ use std::path::Path;
 /// 32 symbols: one per five bits of a random byte, so every symbol is equally likely.
 const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-/// Symbols of an access code: 40 bits, against at most `paperust_net::server::MAX_WRONG_CODES`
+/// Symbols of an access code: 40 bits, against at most `paperust_web::MAX_WRONG_CODES`
 /// guesses.
 pub const CODE_LEN: usize = 8;
 /// Symbols of the hotspot password: 50 bits, more than the 8 symbols WPA2 needs.

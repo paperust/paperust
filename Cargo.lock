@@ -428,8 +428,6 @@ dependencies = [
 name = "paperust-net"
 version = "0.0.0"
 dependencies = [
- "miniz_oxide",
- "paperust-formats",
  "paperust-text",
 ]
 
@@ -448,6 +446,7 @@ dependencies = [
  "paperust-gfx",
  "paperust-net",
  "paperust-platform",
+ "paperust-web",
 ]
 
 [[package]]
@@ -464,6 +463,15 @@ dependencies = [
  "paperust-image",
  "paperust-platform",
  "qrcodegen",
+]
+
+[[package]]
+name = "paperust-web"
+version = "0.0.0"
+dependencies = [
+ "miniz_oxide",
+ "paperust-formats",
+ "paperust-net",
 ]
 
 [[package]]

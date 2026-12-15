@@ -1,0 +1,21 @@
+[package]
+name = "paperust-web"
+description = "The web file manager of the Paperust reader"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# A product crate of this repository: not published.
+publish = false
+
+[dependencies]
+paperust-formats.workspace = true
+paperust-net.workspace = true
+
+[build-dependencies]
+miniz_oxide = "0.9"
+
+[lints]
+workspace = true

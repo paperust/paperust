@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use paperust_net::http::serve;
-use paperust_net::server::{Host, Server, Status};
+use paperust_web::{Host, Server, Status};
 
 struct Simulator {
     started: Instant,

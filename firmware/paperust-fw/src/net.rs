@@ -27,7 +27,7 @@ use paperust_net::card::FreeSpace;
 use paperust_net::http::Connection;
 use paperust_net::ipp;
 use paperust_net::localsend;
-use paperust_net::server::{Host, Server, Status};
+use paperust_web::{Host, Server, Status};
 use paperust_net::sntp;
 
 /// News from the radio handled in one pass of the main loop, at most.

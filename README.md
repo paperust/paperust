@@ -1,6 +1,6 @@
 # Paperust
 
-The product: the application, UI, renderer, platform and built-in font crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes.
+The product: the application, UI, renderer, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes.
 
 Paperust is an independent, open-source e-reader firmware in Rust for [Xteink](https://www.xteink.com)
 e-paper readers: the X4 Pro (ESP32-S3) and the X3 / X4 (ESP32-C3). It was written with an eye on
@@ -115,7 +115,7 @@ Rust program could use have repositories of their own:
 
 | Repository | Contents |
 | --- | --- |
-| [paperust](https://github.com/paperust/paperust) | The product: the application, UI, renderer, platform and built-in font crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes |
+| [paperust](https://github.com/paperust/paperust) | The product: the application, UI, renderer, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes |
 | [paperust-formats](https://github.com/paperust/paperust-formats) | Book formats: EPUB 2/3 with CSS, FB2, HTML, Markdown, ZIP, pictures, covers and metadata |
 | [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination, plain text with its encodings, and the `ContentParser` trait |
 | [paperust-hyphen](https://github.com/paperust/paperust-hyphen) | Hyphenation at explicit hyphens and by Liang patterns for seven languages |
@@ -123,7 +123,7 @@ Rust program could use have repositories of their own:
 | [paperust-text](https://github.com/paperust/paperust-text) | UTF-8 decoding of untrusted text, NFC composition, Thai and Arabic shaping, and language detection for hyphenation |
 | [paperust-epd](https://github.com/paperust/paperust-epd) | E-paper panel bus, panel probe and drivers: UC8279 and UC8179 (X4 Pro), UC8279 and UC8253 (X3), SSD1677 (X4) |
 | [paperust-image](https://github.com/paperust/paperust-image) | BMP, baseline and progressive JPEG and PNG decoding, with dithering and scaling row by row |
-| [paperust-net](https://github.com/paperust/paperust-net) | Network services: web server, Calibre wireless device, LocalSend receiver, IPP printer, mDNS and SNTP |
+| [paperust-net](https://github.com/paperust/paperust-net) | Network services: HTTP server core, Calibre wireless device, LocalSend receiver, IPP printer, mDNS and SNTP |
 | [paperust-site](https://github.com/paperust/paperust-site) | The documentation site, built with Astro and Starlight |
 
 The same descriptions open each repository's README and the
@@ -138,6 +138,7 @@ crates/paperust-ui             UI elements, themes, the keyboard, the home and c
 crates/paperust-gfx            the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
 crates/paperust-platform       boards, display, input, touch, battery, RTC, front light, firmware image check
 crates/paperust-builtin-fonts  the fonts built into the firmware
+crates/paperust-web            the web file manager: the routes of the web server and its page (fuzz/: fuzz target)
 firmware/paperust-fw           ESP-IDF firmware (separate Cargo workspace, built in Docker)
 bins/paperust-sim              PC simulator
 bins/paperust-migrate          PapyriX data migration
@@ -226,9 +227,10 @@ Script steps and all screens: [docs/NAVIGATION.md](docs/NAVIGATION.md) and
   checkout next to the repositories (or `PAPYRIX_CPP`). The goldens of the libraries are made in
   their own repositories with `just oracle` and committed, so `just check` needs no Docker; those
   of the crates in `crates/` are frozen snapshots with no generator (architecture review, D2).
-- **Fuzzing.** The parsers and the renderer are fuzzed with `just fuzz`: the renderer here
-  (`crates/paperust-gfx/fuzz`), the parsers in their repositories (paperust-formats,
-  paperust-image, paperust-net).
+- **Fuzzing.** The parsers, the renderer and the web file manager are fuzzed with `just fuzz`:
+  the renderer and the web file manager here (`crates/paperust-gfx/fuzz`,
+  `crates/paperust-web/fuzz`), the parsers and the HTTP core in their repositories
+  (paperust-formats, paperust-image, paperust-net).
 - **Heap.** `nix develop -c just heap` measures the peak heap of the simulator on the X3 and X4
   profiles and of the network sessions under valgrind massif; the table goes to
   `out/heap/heap.txt`.
