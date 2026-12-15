@@ -369,13 +369,13 @@ fn tag_names_board_in_const_context() {
     assert_eq!(esp_chip_id(Board::X3), CHIP_ID_ESP32_C3);
 }
 
-/// Real images, when present: Paperust builds in `out/fw` of the firmware repository checked out
-/// next to this one (`just fw <board>` in `../paperust`) must be tagged;
+/// Real images, when present: Paperust builds in `out/fw` of this repository (`just fw <board>`)
+/// must be tagged;
 /// extra X4 Pro images (for example C++ releases) can be listed in `PAPERUST_FW_IMAGES`,
 /// separated by `:`.
 #[test]
 fn real_images_when_present() {
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../paperust/out/fw");
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/fw");
     let mut images: Vec<(PathBuf, Board, bool)> = Board::ALL
         .into_iter()
         .map(|board| (out.join(format!("paperust-{}.bin", board.name())), board, true))

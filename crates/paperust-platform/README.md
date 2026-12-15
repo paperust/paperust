@@ -92,57 +92,45 @@ println!("{} segments, SHA-256 appended: {}", info.segments, info.sha256_appende
 
 ## Building and testing
 
-All tools come from the Nix dev shell (`flake.nix`); the C++ oracle runs in Docker.
+This crate is part of the workspace of the [paperust](https://github.com/paperust/paperust)
+repository. Run the checks at the repository root (see its
+[Development setup](../../README.md#development-setup)):
 
 ```sh
-nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests
-nix develop -c just test    # tests only
-just oracle                 # BQ27220 writes of the C++ code -> out/oracle/bq27220.txt (Docker)
+nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of the whole workspace
+cargo test -p paperust-platform   # this crate only
 ```
 
-The crate depends on no other Paperust repository and builds on its own, without the sibling
-checkouts. If the shared Cargo configuration is installed as `.cargo/config.toml` in the parent
-directory, Cargo loads its patches, so the other library checkouts must then be present; see
-[Development setup](https://github.com/paperust/paperust#development-setup) and
-[Library repositories](https://paperust-site.paperust.workers.dev/developers/building/#library-repositories).
-The tests read none of the `PAPERUST_*_DIR` test-data directories.
+The crate depends on no other Paperust crate. The tests read none of the `PAPERUST_*_DIR`
+test-data directories.
 
-CI (`.github/workflows/check.yaml`) runs `nix develop -c just check` on a checkout of this
-repository alone, without sibling checkouts.
-
-## Test data and oracles
+## Test data
 
 The tests are unit tests in `src/`; many follow the C++ unit tests of
 [PapyriX](https://github.com/bigbag/papyrix-reader) for the same code (touch transform, CW2017,
 RTC, battery, board selection, firmware updater).
 
-The BQ27220 design-capacity load is compared with the C++ code. `just oracle` (command `bq27220`)
-builds `tools/oracle/bq27220`, which runs the C++ load on the gauge model of its unit test, in a
-Linux container (`docker/oracle.Dockerfile`) against a `papyrix-reader` checkout next to this
-repository, or the one in `PAPYRIX_CPP`. It writes the register writes of each scenario to
-`out/oracle/bq27220.txt`. That file is not committed (`out/` is ignored): its lines are copied
-into the `ORACLE_*` constants of the `xteink_c3_power` tests, which compare them with the writes
-of `DesignCapacityLoad` on the same model.
+The `ORACLE_*` constants of the `xteink_c3_power` tests are the BQ27220 register writes of the
+C++ design-capacity load of PapyriX, recorded once on the gauge model of its unit test; the tests
+compare them with the writes of `DesignCapacityLoad` on the same model. They are frozen: the
+recording program is in the history of the former `paperust-platform` repository, and no
+generator stays in the tree (architecture review, D2).
 
 `firmware::tests::real_images_when_present` also checks real firmware images when they exist:
-those in `out/fw` of a paperust checkout next to this one (`just fw` there), and any listed in
-`PAPERUST_FW_IMAGES`.
+those in `out/fw` of this repository (`just fw`), and any listed in `PAPERUST_FW_IMAGES`.
 
 ## Paperust dependencies
 
 None.
 
-Used by [paperust-gfx](https://github.com/paperust/paperust-gfx),
-[paperust-ui](https://github.com/paperust/paperust-ui),
-[paperust-app](https://github.com/paperust/paperust-app), and in
-[paperust](https://github.com/paperust/paperust) by the firmware (`firmware/paperust-fw`) and the
-simulator (`bins/paperust-sim`).
+Used by [paperust-gfx](../paperust-gfx), [paperust-ui](../paperust-ui),
+[paperust-app](../paperust-app), the firmware (`firmware/paperust-fw`) and the simulator
+(`bins/paperust-sim`).
 
 ## Documentation
 
 - [Architecture: repositories](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
 - [Architecture: the application](https://paperust-site.paperust.workers.dev/developers/architecture/#the-application)
-- [Verification: oracles](https://paperust-site.paperust.workers.dev/developers/verification/#oracles)
 - [Installing: image checks](https://paperust-site.paperust.workers.dev/guides/installing/#image-checks)
 - [Clock](https://paperust-site.paperust.workers.dev/guides/clock/)
 - [Front light](https://paperust-site.paperust.workers.dev/guides/front-light/)
@@ -150,7 +138,7 @@ simulator (`bins/paperust-sim`).
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option. It contains code derived from PapyriX
+Licensed under either of [Apache License, Version 2.0](../../LICENSE-APACHE) or
+[MIT license](../../LICENSE-MIT) at your option. It contains code derived from PapyriX
 (https://github.com/bigbag/papyrix-reader, MIT, Copyright (c) 2026 Pavel Liashkov); see
-[NOTICE](NOTICE).
+[NOTICE](../../NOTICE).

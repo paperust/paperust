@@ -1,6 +1,6 @@
 # Paperust
 
-The ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle and heap tools, and the design notes.
+The product: the application, UI, renderer and platform crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes.
 
 Paperust is an independent, open-source e-reader firmware in Rust for [Xteink](https://www.xteink.com)
 e-paper readers: the X4 Pro (ESP32-S3) and the X3 / X4 (ESP32-C3). It was written with an eye on
@@ -109,15 +109,13 @@ procedure of PapyriX itself: [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md).
 
 ## Repositories
 
-Paperust is split into one repository per layer under [github.com/paperust](https://github.com/paperust):
+Paperust lives under [github.com/paperust](https://github.com/paperust). The crates that are of use
+only inside Paperust are in this repository (`crates/`); the general-purpose libraries that any
+Rust program could use have repositories of their own:
 
 | Repository | Contents |
 | --- | --- |
-| [paperust](https://github.com/paperust/paperust) | The ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle and heap tools, and the design notes |
-| [paperust-app](https://github.com/paperust/paperust-app) | The application: screens, reader, library, settings, apps, network screens and migration logic |
-| [paperust-ui](https://github.com/paperust/paperust-ui) | UI elements, themes, the on-screen keyboard, the home and clock views, the 2048 board and QR codes |
-| [paperust-gfx](https://github.com/paperust/paperust-gfx) | The renderer: lines, text, images and grayscale planes on the 1-bit frame buffer, in four orientations |
-| [paperust-platform](https://github.com/paperust/paperust-platform) | Contracts shared by the simulator and the firmware: boards, display, input, touch, battery, RTC, front light and the firmware image check |
+| [paperust](https://github.com/paperust/paperust) | The product: the application, UI, renderer and platform crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes |
 | [paperust-formats](https://github.com/paperust/paperust-formats) | Book formats: EPUB 2/3 with CSS, FB2, HTML, Markdown, ZIP, pictures, covers and metadata |
 | [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination, the page store, plain text with its encodings, and the `ContentParser` trait |
 | [paperust-hyphen](https://github.com/paperust/paperust-hyphen) | Hyphenation at explicit hyphens and by Liang patterns for seven languages |
@@ -135,6 +133,10 @@ page; `just check-sync` in paperust-site checks that they agree.
 In this repository:
 
 ```text
+crates/paperust-app        the application: screens, reader, library, settings, apps, network screens
+crates/paperust-ui         UI elements, themes, the keyboard, the home and clock views, QR codes
+crates/paperust-gfx        the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
+crates/paperust-platform   boards, display, input, touch, battery, RTC, front light, firmware image check
 firmware/paperust-fw       ESP-IDF firmware (separate Cargo workspace, built in Docker)
 bins/paperust-sim          PC simulator
 bins/paperust-migrate      PapyriX data migration
@@ -164,7 +166,7 @@ repository side by side (Cargo loads every patch, so all library repositories mu
 
 ```sh
 mkdir paperust-src && cd paperust-src
-for r in paperust paperust-app paperust-ui paperust-gfx paperust-platform paperust-formats \
+for r in paperust paperust-formats \
          paperust-layout paperust-hyphen paperust-fonts paperust-text paperust-epd \
          paperust-image paperust-net paperust-site; do
   git clone git@github.com:paperust/$r.git
@@ -221,9 +223,11 @@ Script steps and all screens: [docs/NAVIGATION.md](docs/NAVIGATION.md) and
 - **C++ oracles.** `nix develop -c just oracle build | screens | pages BOOK | cpp-tests` builds
   and runs the reference tools of the whole reader in a Linux container, from a `papyrix-reader`
   checkout next to the repositories (or `PAPYRIX_CPP`). The goldens of the libraries are made in
-  their own repositories with `just oracle` and committed, so `just check` needs no Docker.
-- **Fuzzing.** The parsers and the renderer are fuzzed in their repositories with `just fuzz`
-  (paperust-formats, paperust-gfx, paperust-image, paperust-net).
+  their own repositories with `just oracle` and committed, so `just check` needs no Docker; those
+  of the crates in `crates/` are frozen snapshots with no generator (architecture review, D2).
+- **Fuzzing.** The parsers and the renderer are fuzzed with `just fuzz`: the renderer here
+  (`crates/paperust-gfx/fuzz`), the parsers in their repositories (paperust-formats,
+  paperust-image, paperust-net).
 - **Heap.** `nix develop -c just heap` measures the peak heap of the simulator on the X3 and X4
   profiles and of the network sessions under valgrind massif; the table goes to
   `out/heap/heap.txt`.

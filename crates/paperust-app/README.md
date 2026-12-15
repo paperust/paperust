@@ -109,63 +109,46 @@ loop {
 
 ## Building and testing
 
-All tools come from the Nix dev shell (`flake.nix`); the C++ oracle runs in Docker.
+This crate is part of the workspace of the [paperust](https://github.com/paperust/paperust)
+repository. Run the checks at the repository root (see its
+[Development setup](../../README.md#development-setup)):
 
 ```sh
-nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests
-nix develop -c just test    # tests only
-just oracle                 # regenerate testdata/golden/migrate (Docker, see below)
+nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of the whole workspace
+cargo test -p paperust-app   # this crate only
 ```
 
-The other Paperust libraries are git dependencies on `github.com/paperust/*`. To build this
-crate, check out every library repository next to this one (Cargo loads every patch, so all of
-them must be present) and run `nix develop -c just siblings` once in the
-[paperust](https://github.com/paperust/paperust) checkout. It installs the shared Cargo
-configuration as `.cargo/config.toml` in the parent directory, which patches the git
-dependencies to the sibling checkouts and sets the test-data directories that tests read from
-other repositories. See [Development setup](https://github.com/paperust/paperust#development-setup)
-and [Library repositories](https://paperust-site.paperust.workers.dev/developers/building/#library-repositories).
+The tests read all three test-data directories set by the shared Cargo configuration
+(`tools/siblings/config.toml`): the test books of paperust-formats (`PAPERUST_FORMATS_DIR`), the
+built-in fonts of paperust-fonts loaded as fonts from the card (`PAPERUST_FONTS_DIR`), and the
+test images of paperust-image (`PAPERUST_IMAGE_DIR`).
 
-The tests read all three test-data directories: the test books of paperust-formats
-(`PAPERUST_FORMATS_DIR`), the built-in fonts of paperust-fonts loaded as fonts from the card
-(`PAPERUST_FONTS_DIR`), and the test images of paperust-image (`PAPERUST_IMAGE_DIR`).
-
-CI (`.github/workflows/check.yaml`) checks out every library repository and the `tools/siblings`
-folder of the paperust repository next to this one (with `SIBLINGS_TOKEN`), installs the shared
-configuration and runs `nix develop -c just check`.
-
-## Test data and oracles
+## Test data
 
 | Golden | Produced by | Compared in |
 | --- | --- | --- |
-| `testdata/golden/migrate/card/.papyrix/` | the serialization code of PapyriX (`RecentBooksStore`, `ReadingStatsStore`, the settings, `Game2048Store`, the clock settings), built against the mocks of its unit tests (`tools/oracle/migrate/main.cpp`) | the tests of `src/migrate.rs` |
-| `testdata/golden/migrate/old-settings/.papyrix/settings.bin` | the same oracle: a version 7 settings file, written field by field | the tests of `src/migrate.rs` |
+| `testdata/golden/migrate/card/.papyrix/` | the serialization code of PapyriX (`RecentBooksStore`, `ReadingStatsStore`, the settings, `Game2048Store`, the clock settings), built against the mocks of its unit tests | the tests of `src/migrate.rs` |
+| `testdata/golden/migrate/old-settings/.papyrix/settings.bin` | the same program: a version 7 settings file, written field by field | the tests of `src/migrate.rs` |
 
 The migration tests copy the card to a temporary folder, run `migrate::migrate` on it and check
 what it wrote. The other tests are unit tests in `src/`; they build their cards in temporary
 folders and read the data of the sibling repositories through the directories above.
 
-Goldens are generated, never edited by hand. `just oracle` (command `migrate`) builds the
-oracle in a Linux container (`docker/oracle.Dockerfile`, as the CMake files of PapyriX need GNU
-ld) against a [papyrix-reader](https://github.com/bigbag/papyrix-reader) checkout next to the
-repositories, or `PAPYRIX_CPP`, and rewrites `testdata/golden/migrate`
-(`tools/oracle/oracle.sh`). The goldens are committed, so `just check` needs no Docker.
-
+The goldens are frozen: they were made once by a C++ oracle on the code of
+[PapyriX](https://github.com/bigbag/papyrix-reader) (its program is in the history of the former
+`paperust-app` repository) and are now the project's own snapshots, with no generator in
+the tree (architecture review, D2). A change that alters the output updates them on purpose.
 ## Paperust dependencies
 
-Normal dependencies:
+In this repository: [paperust-gfx](../paperust-gfx), [paperust-platform](../paperust-platform),
+[paperust-ui](../paperust-ui). Libraries of their own repositories:
 [paperust-fonts](https://github.com/paperust/paperust-fonts),
 [paperust-formats](https://github.com/paperust/paperust-formats),
-[paperust-gfx](https://github.com/paperust/paperust-gfx),
 [paperust-image](https://github.com/paperust/paperust-image),
-[paperust-layout](https://github.com/paperust/paperust-layout),
-[paperust-platform](https://github.com/paperust/paperust-platform),
-[paperust-ui](https://github.com/paperust/paperust-ui).
-No dev dependencies on other Paperust repositories.
+[paperust-layout](https://github.com/paperust/paperust-layout).
 
-Used by [paperust](https://github.com/paperust/paperust): the firmware
-(`firmware/paperust-fw`), the simulator (`bins/paperust-sim`) and the migration tool
-(`bins/paperust-migrate`).
+Used by the firmware (`firmware/paperust-fw`), the simulator (`bins/paperust-sim`) and the
+migration tool (`bins/paperust-migrate`).
 
 ## Documentation
 
@@ -177,11 +160,10 @@ Used by [paperust](https://github.com/paperust/paperust): the firmware
 - [Settings](https://paperust-site.paperust.workers.dev/guides/settings/)
 - [Migrating from PapyriX](https://paperust-site.paperust.workers.dev/guides/migrating/)
 - [Simulator](https://paperust-site.paperust.workers.dev/developers/simulator/)
-- [Verification: oracles](https://paperust-site.paperust.workers.dev/developers/verification/#oracles)
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option. It contains code derived from PapyriX
+Licensed under either of [Apache License, Version 2.0](../../LICENSE-APACHE) or
+[MIT license](../../LICENSE-MIT) at your option. It contains code derived from PapyriX
 (https://github.com/bigbag/papyrix-reader, MIT, Copyright (c) 2026 Pavel Liashkov); see
-[NOTICE](NOTICE).
+[NOTICE](../../NOTICE).

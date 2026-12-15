@@ -14,6 +14,9 @@
             # Rust for host crates and the simulator. Firmware is built in Docker (see justfile).
             cargo rustc clippy rustfmt rust-analyzer cargo-nextest
             just
+            # Fuzzing of the renderer (crates/paperust-gfx/fuzz, `just fuzz`); runs on this stable
+            # rustc, see justfile.
+            cargo-fuzz
             # C++ oracles from papyrix-reader (make test, reader-test, screens)
             cmake gnumake pkg-config expat coreutils
             (python3.withPackages (ps: [ ps.pillow ]))

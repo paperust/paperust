@@ -12,10 +12,10 @@ cargo-fuzz = true
 libfuzzer-sys = "0.4"
 paperust-gfx = { path = ".." }
 # The parsers of the other repositories are fuzzed there; these targets reach them through the
-# renderer. A tag or rev is pinned when they are published (see ../Cargo.toml).
+# renderer. A tag or rev is pinned when they are published (see ../../../Cargo.toml).
 paperust-fonts = { git = "https://github.com/paperust/paperust-fonts" }
 paperust-image = { git = "https://github.com/paperust/paperust-image" }
-paperust-platform = { git = "https://github.com/paperust/paperust-platform" }
+paperust-platform = { path = "../../paperust-platform" }
 
 # Its own workspace: the fuzz build needs instrumentation flags the crate must not get.
 [workspace]

@@ -1,12 +1,10 @@
 # Cargo configuration for the Paperust repositories checked out side by side:
 #
-#   <root>/paperust/            the firmware, the simulator and the tools (this repository;
-#                               worktrees may sit deeper inside it)
+#   <root>/paperust/            the product: app, ui, gfx, platform, the firmware, the simulator
+#                               and the tools (this repository; worktrees may sit deeper inside it)
 #   <root>/paperust-epd/        <root>/paperust-image/      <root>/paperust-net/
 #   <root>/paperust-text/       <root>/paperust-fonts/      <root>/paperust-hyphen/
 #   <root>/paperust-layout/     <root>/paperust-formats/
-#   <root>/paperust-platform/   <root>/paperust-gfx/        <root>/paperust-ui/
-#   <root>/paperust-app/
 #   <root>/.cargo/config.toml   this file (`just siblings` in the firmware repository installs it)
 #
 # Cargo reads .cargo/config.toml from every parent of the working directory, and the paths of
@@ -50,21 +48,9 @@ paperust-layout = { path = "paperust-layout" }
 [patch."https://github.com/paperust/paperust-formats"]
 paperust-formats = { path = "paperust-formats" }
 
-[patch."https://github.com/paperust/paperust-platform"]
-paperust-platform = { path = "paperust-platform" }
-
-[patch."https://github.com/paperust/paperust-gfx"]
-paperust-gfx = { path = "paperust-gfx" }
-
-[patch."https://github.com/paperust/paperust-ui"]
-paperust-ui = { path = "paperust-ui" }
-
-[patch."https://github.com/paperust/paperust-app"]
-paperust-app = { path = "paperust-app" }
-
 # Test data that the tests of one repository read from another: the reference books
-# (paperust-layout, paperust-app), the built-in fonts (paperust-app), and the test images with their
-# C++ conversions and frames (paperust-gfx, paperust-app).
+# (paperust-layout and the app of this repository), the built-in fonts (the app), and the test
+# images with their C++ conversions and frames (gfx and the app).
 [env]
 PAPERUST_FONTS_DIR = { value = "paperust-fonts", relative = true }
 PAPERUST_FORMATS_DIR = { value = "paperust-formats", relative = true }

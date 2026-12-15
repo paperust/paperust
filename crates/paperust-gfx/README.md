@@ -77,48 +77,34 @@ let frame: &[u8] = renderer.framebuffer().as_bytes();
 
 ## Building and testing
 
-All tools come from the Nix dev shell (`flake.nix`); the C++ oracle runs in Docker.
+This crate is part of the workspace of the [paperust](https://github.com/paperust/paperust)
+repository. Run the checks at the repository root (see its
+[Development setup](../../README.md#development-setup)):
 
 ```sh
-nix develop -c just check     # cargo fmt --check, clippy -D warnings, tests
-nix develop -c just test      # tests only
-nix develop -c just fuzz 60   # fuzz the bmp and epdfont targets for 60 s each, in parallel
-just oracle                   # regenerate testdata/golden/gfx from the C++ renderer (Docker)
+nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of the whole workspace
+cargo test -p paperust-gfx   # this crate only
 ```
-
-The other Paperust libraries are git dependencies on `github.com/paperust/*`. To build this
-crate, check out every library repository next to this one (Cargo loads every patch, so all of
-them must be present) and run `nix develop -c just siblings` once in the
-[paperust](https://github.com/paperust/paperust) checkout. It installs the shared Cargo
-configuration as `.cargo/config.toml` in the parent directory, which patches the git
-dependencies to the sibling checkouts and sets the test-data directories that tests read from
-other repositories. See [Development setup](https://github.com/paperust/paperust#development-setup)
-and [Library repositories](https://paperust-site.paperust.workers.dev/developers/building/#library-repositories).
 
 `tests/images.rs` reads the test images and the C++ frames of paperust-image through
 `PAPERUST_IMAGE_DIR`, at compile time, so the tests do not build without the shared
 configuration. The built-in fonts come compiled into paperust-fonts.
 
-CI (`.github/workflows/check.yaml`) checks out every library repository and the `tools/siblings`
-directory of paperust next to this one with `SIBLINGS_TOKEN`, installs `tools/siblings/config.toml`
-as `.cargo/config.toml` above them, and runs `nix develop -c just check`.
-
-## Test data and oracles
+## Test data
 
 | Golden | Produced by | Test |
 |---|---|---|
-| `testdata/golden/gfx/*.pbm`: `portrait`, `landscape_ccw`, `landscape_cw`, `portrait_inverted`, `portrait_clipped`, `portrait_white_on_black`, `portrait_gray_lsb`, `portrait_gray_msb` | the text scenarios on the C++ `GfxRenderer` with the built-in fonts (`tools/oracle/gfx`) | `tests/text.rs`: whole frames, byte by byte |
+| `testdata/golden/gfx/*.pbm`: `portrait`, `landscape_ccw`, `landscape_cw`, `portrait_inverted`, `portrait_clipped`, `portrait_white_on_black`, `portrait_gray_lsb`, `portrait_gray_msb` | the text scenarios on the C++ `GfxRenderer` with the built-in fonts | `tests/text.rs`: whole frames, byte by byte |
 | `testdata/golden/gfx/metrics.txt` | the same program: line height, ascender, space and text widths of six fonts in four styles | `tests/text.rs` |
 | `testdata/golden/images/images_*.pbm` of paperust-image | `tools/oracle/image` of paperust-image: `drawBitmap`, `drawBitmapOnWhite` and `drawBitmapStreamed` on its test images and their C++ conversions | `tests/images.rs`, through `PAPERUST_IMAGE_DIR` |
 
 `tests/bitmaps.rs` builds small BMPs in memory and checks row order, scaling, clipping, palettes
 of 1-bit images and white ground.
 
-The goldens are generated, never edited by hand. `just oracle` (command `gfx`) builds
-`tools/oracle/gfx` against a `papyrix-reader` checkout next to this repository (or under
-`PAPERUST_SIBLINGS`), or the one in `PAPYRIX_CPP`, in a Linux container
-(`docker/oracle.Dockerfile`), and rewrites `testdata/golden/gfx`. The image frames are
-regenerated in paperust-image with its own `just oracle`.
+The goldens are frozen: they were made once by a C++ oracle on the code of
+[PapyriX](https://github.com/bigbag/papyrix-reader) (its program is in the history of the former
+`paperust-gfx` repository) and are now the project's own snapshots, with no generator in
+the tree (architecture review, D2). A change that alters the output updates them on purpose.
 
 ## Fuzzing
 
@@ -139,28 +125,24 @@ to `fuzz/logs`.
 
 ## Paperust dependencies
 
-Git dependencies:
-[paperust-fonts](https://github.com/paperust/paperust-fonts),
+In this repository: [paperust-platform](../paperust-platform). Libraries of their own
+repositories: [paperust-fonts](https://github.com/paperust/paperust-fonts),
 [paperust-image](https://github.com/paperust/paperust-image),
-[paperust-platform](https://github.com/paperust/paperust-platform),
 [paperust-text](https://github.com/paperust/paperust-text). The fuzz workspace also uses
 paperust-fonts, paperust-image and paperust-platform directly.
 
-Used by [paperust-ui](https://github.com/paperust/paperust-ui),
-[paperust-app](https://github.com/paperust/paperust-app), and in
-[paperust](https://github.com/paperust/paperust) by the firmware (`firmware/paperust-fw`) and the
-simulator (`bins/paperust-sim`).
+Used by [paperust-ui](../paperust-ui), [paperust-app](../paperust-app), the firmware
+(`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).
 
 ## Documentation
 
 - [Architecture: repositories](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
 - [Architecture: the reading pipeline](https://paperust-site.paperust.workers.dev/developers/architecture/#the-reading-pipeline)
-- [Verification: oracles](https://paperust-site.paperust.workers.dev/developers/verification/#oracles)
 - [Verification: fuzzing](https://paperust-site.paperust.workers.dev/developers/verification/#fuzzing)
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option. It contains code derived from PapyriX
+Licensed under either of [Apache License, Version 2.0](../../LICENSE-APACHE) or
+[MIT license](../../LICENSE-MIT) at your option. It contains code derived from PapyriX
 (https://github.com/bigbag/papyrix-reader, MIT, Copyright (c) 2026 Pavel Liashkov); see
-[NOTICE](NOTICE).
+[NOTICE](../../NOTICE).

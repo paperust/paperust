@@ -6,7 +6,7 @@ The interface layer of [Paperust](https://github.com/paperust/paperust), an inde
 for Xteink e-paper readers: free functions `draw_*(renderer, theme, ...)` that draw plain view
 structures into a `paperust_gfx::Renderer`, and hit tests that use the same geometry. It holds
 no state of the application and touches no hardware; texts are parameters (bytes), so the
-caller chooses the language. [paperust-app](https://github.com/paperust/paperust-app) builds
+caller chooses the language. [paperust-app](../paperust-app) builds
 every screen from these elements.
 
 ## Features
@@ -79,60 +79,44 @@ draw_button_bar(&mut renderer, &theme, [b"Back", b"Open", b"Up", b"Down"], false
 
 ## Building and testing
 
-All tools come from the Nix dev shell (`flake.nix`); the C++ oracle runs in Docker.
+This crate is part of the workspace of the [paperust](https://github.com/paperust/paperust)
+repository. Run the checks at the repository root (see its
+[Development setup](../../README.md#development-setup)):
 
 ```sh
-nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests
-nix develop -c just test    # tests only
-just oracle                 # regenerate testdata/golden/ui (Docker, see below)
+nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of the whole workspace
+cargo test -p paperust-ui   # this crate only
 ```
 
-The other Paperust libraries are git dependencies on `github.com/paperust/*`. To build this
-crate, check out every library repository next to this one (Cargo loads every patch, so all of
-them must be present) and run `nix develop -c just siblings` once in the
-[paperust](https://github.com/paperust/paperust) checkout. It installs the shared Cargo
-configuration as `.cargo/config.toml` in the parent directory, which patches the git
-dependencies to the sibling checkouts and sets the test-data directories that tests read from
-other repositories. See [Development setup](https://github.com/paperust/paperust#development-setup)
-and [Library repositories](https://paperust-site.paperust.workers.dev/developers/building/#library-repositories).
-
-The tests of this crate read only their own goldens; they use none of the test-data directories
+The tests read only their own goldens; they use none of the test-data directories
 (`PAPERUST_FORMATS_DIR`, `PAPERUST_FONTS_DIR`, `PAPERUST_IMAGE_DIR`).
 
-CI (`.github/workflows/check.yaml`) checks out every library repository and the `tools/siblings`
-folder of the paperust repository next to this one (with `SIBLINGS_TOKEN`), installs the shared
-configuration and runs `nix develop -c just check`.
-
-## Test data and oracles
+## Test data
 
 | Golden | Produced by | Compared in |
 | --- | --- | --- |
-| `testdata/golden/ui/*.pbm` | the C++ UI elements and views of PapyriX on the C++ renderer (`tools/oracle/ui/ui.cpp`) | `tests/elements.rs` |
+| `testdata/golden/ui/*.pbm` | the C++ UI elements and views of PapyriX on the C++ renderer | `tests/elements.rs` |
 
 `tests/elements.rs` draws each scene on an 800 × 480 frame buffer with the built-in fonts, in
 the light or dark theme and in portrait or landscape, and compares it with its golden pixel by
-pixel; a scene that differs is written to the temporary folder as a PGM. The scenes are repeated
-in `ui.cpp` and must be kept in step. The oracle also writes five keyboard scenes
-(`keyboard*.pbm`) that no test compares yet. `tests/keyboard.rs` checks the keyboard's moves,
+pixel; a scene that differs is written to the temporary folder as a PGM. Five keyboard scenes
+(`keyboard*.pbm`) are kept that no test compares yet. `tests/keyboard.rs` checks the keyboard's moves,
 keys and touch areas with the cases of the C++ `ServiceViewsTouchTest.cpp`.
 
-Goldens are generated, never edited by hand. `just oracle` (command `ui`) builds the oracle in a
-Linux container (`docker/oracle.Dockerfile`, as the CMake files of PapyriX need GNU ld) against a
-[papyrix-reader](https://github.com/bigbag/papyrix-reader) checkout next to the repositories, or
-`PAPYRIX_CPP`, and rewrites `testdata/golden/ui` (`tools/oracle/oracle.sh`). The goldens are
-committed, so `just check` needs no Docker.
+The goldens are frozen: they were made once by a C++ oracle on the code of
+[PapyriX](https://github.com/bigbag/papyrix-reader) (its program is in the history of the former
+`paperust-ui` repository) and are now the project's own snapshots, with no generator in
+the tree (architecture review, D2). A change that alters the output updates them on purpose.
 
 ## Paperust dependencies
 
-Normal dependencies:
+In this repository: [paperust-gfx](../paperust-gfx), [paperust-platform](../paperust-platform).
+Libraries of their own repositories:
 [paperust-fonts](https://github.com/paperust/paperust-fonts),
-[paperust-gfx](https://github.com/paperust/paperust-gfx),
 [paperust-image](https://github.com/paperust/paperust-image) (the thumbnail size of the home
-card),
-[paperust-platform](https://github.com/paperust/paperust-platform).
-No dev dependencies on other Paperust repositories.
+card).
 
-Used by [paperust-app](https://github.com/paperust/paperust-app).
+Used by [paperust-app](../paperust-app).
 
 ## Documentation
 
@@ -140,11 +124,10 @@ Used by [paperust-app](https://github.com/paperust/paperust-app).
 - [Architecture: the application](https://paperust-site.paperust.workers.dev/developers/architecture/#the-application)
 - [Screen map](https://paperust-site.paperust.workers.dev/interface/screen-map/)
 - [Interface design](https://paperust-site.paperust.workers.dev/interface/)
-- [Verification: oracles](https://paperust-site.paperust.workers.dev/developers/verification/#oracles)
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option. It contains code derived from PapyriX
+Licensed under either of [Apache License, Version 2.0](../../LICENSE-APACHE) or
+[MIT license](../../LICENSE-MIT) at your option. It contains code derived from PapyriX
 (https://github.com/bigbag/papyrix-reader, MIT, Copyright (c) 2026 Pavel Liashkov); see
-[NOTICE](NOTICE).
+[NOTICE](../../NOTICE).
