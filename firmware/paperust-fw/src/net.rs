@@ -703,9 +703,10 @@ impl Radio {
         let status = match update {
             ipp::net::Update::Ready => PrinterStatus::Ready,
             ipp::net::Update::Printing => PrinterStatus::Printing,
-            ipp::net::Update::Printed { path } => {
-                log::info!("printer: printed {path}");
-                PrinterStatus::Printed { path }
+            ipp::net::Update::Printed { paths } => {
+                let first = paths.first().map_or("", String::as_str);
+                log::info!("printer: printed {} page(s) from {first}", paths.len());
+                PrinterStatus::Printed { paths }
             }
             ipp::net::Update::PrintFailed => {
                 log::warn!("printer: a job did not print");

@@ -126,9 +126,10 @@ Key extension points:
   `docs/navigation.html`.
 - **A new reading setting**: a row in `CHOICES` in `settings.rs` and a getter method; if it affects
   layout, a `RenderConfig` field (then the page cache is rebuilt by itself, by fingerprint).
-- **Page golden**: `testdata/golden/pages/<book>.txt` is the output of C++ `reader-test --dump`.
-  For EPUB and HTML the goldens are already there (`reference.epub.txt`, `reference.html.txt`); the books are in
-  `testdata/books`. New books are added in `tools/gen_books.py`, the golden with `just oracle golden`.
+- **Page snapshot**: `testdata/golden/pages/<book>.txt` of paperust-formats is a snapshot of the
+  Rust parsers and layout (first made by C++ `reader-test --dump`; architecture review D2). The
+  books are in its `testdata/books`; new books are added in `tools/gen_books.py` (`just books`),
+  and `just bless` there writes the current pages over the snapshots.
 
 ## 4. Summary table
 

@@ -21,8 +21,10 @@ every screen and page through it; the firmware and the simulator create it for t
 - Text with the font families of paperust-fonts, registered by id (`insert_font`,
   `remove_font`): `draw_text`, `draw_centered_text`, `text_width`, `line_height`, `ascender`,
   `space_width`; black or white ink, combining marks, Thai clusters and shaped Arabic through
-  paperust-text. Text is bytes, as in PapyriX: invalid UTF-8 is decoded leniently and a NUL byte
-  ends it.
+  paperust-text. Text is bytes: invalid UTF-8 is decoded leniently, and a NUL byte is a
+  character like any other (drawn as `?` when the font lacks it). Only the UI helpers
+  `truncated_text`, `wrap_text_with_hyphenation` and `break_word_with_hyphenation` cut their
+  input at a NUL.
 - Fitting text into UI elements: `truncated_text` (cut with `...`),
   `wrap_text_with_hyphenation` (at most `max_lines` lines, long words split with `-`, the last
   line cut with `...`) and `break_word_with_hyphenation`.

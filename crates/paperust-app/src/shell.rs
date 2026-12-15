@@ -5261,7 +5261,7 @@ mod tests {
         // A job: the page shows at once.
         assert_eq!(printer(&mut shell, &mut renderer, Printing), Action::Refresh(RefreshMode::Half));
         std::fs::write(root.join("printouts/print-000011.bmp"), white_bmp(480, 800)).unwrap();
-        let printed = Printed { path: "/printouts/print-000011.bmp".into() };
+        let printed = Printed { paths: vec!["/printouts/print-000011.bmp".into()] };
         assert_eq!(printer(&mut shell, &mut renderer, printed), Action::Refresh(RefreshMode::Full));
         assert_eq!(transfer(&mut shell).printer_view(), Some((1, Some("print-000011.bmp".into()))));
         assert!(shell.library_stale);
@@ -5275,9 +5275,13 @@ mod tests {
         shell.net_event(&mut renderer, NetEvent::Lost);
         assert_eq!(shell.service(), None);
         assert_eq!(printer(&mut shell, &mut renderer, Printing), Action::None);
-        let late = Printed { path: "/printouts/print-000012.bmp".into() };
+        // A job of two pages is one update: both count, the first shows, the second follows.
+        std::fs::write(root.join("printouts/print-000013.bmp"), white_bmp(480, 800)).unwrap();
+        let late = Printed { paths: vec!["/printouts/print-000012.bmp".into(), "/printouts/print-000013.bmp".into()] };
         assert_eq!(printer(&mut shell, &mut renderer, late), Action::Refresh(RefreshMode::Full));
-        assert_eq!(transfer(&mut shell).printer_view(), Some((2, Some("print-000012.bmp".into()))));
+        assert_eq!(transfer(&mut shell).printer_view(), Some((3, Some("print-000012.bmp".into()))));
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Half));
+        assert_eq!(transfer(&mut shell).printer_view(), Some((3, Some("print-000013.bmp".into()))));
         press(&mut shell, &mut renderer, Button::Back);
         shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
         assert_eq!(shell.service(), Some(Service::Printer));

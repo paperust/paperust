@@ -5,8 +5,8 @@
 //! their conversions in its `testdata/golden/images`; they were first drawn by the C++ renderer
 //! and are the project's own snapshots now. The tests read them from the sibling checkout
 //! (`PAPERUST_IMAGE_DIR`, set by the shared `.cargo/config.toml`, see tools/siblings/config.toml).
-//! With the environment variable `PAPERUST_BLESS` set to anything but an empty string
-//! (`just bless`), they write the frames drawn here over the snapshots in that checkout instead.
+//! With the environment variable `PAPERUST_BLESS` set to `1` (`just bless`), they write the
+//! frames drawn here over the snapshots in that checkout instead.
 
 use std::fs::File;
 use std::path::PathBuf;
@@ -78,7 +78,7 @@ fn write_pbm(name: &str, frame: &[u8]) {
 
 #[test]
 fn bitmap_frames_match_their_snapshots() {
-    let bless = std::env::var_os("PAPERUST_BLESS").is_some_and(|bless| !bless.is_empty());
+    let bless = std::env::var_os("PAPERUST_BLESS").is_some_and(|bless| bless == "1");
     for (name, orientation, mode, ground) in [
         ("images_portrait", Orientation::Portrait, RenderMode::Bw, Color::White),
         ("images_portrait_dark", Orientation::Portrait, RenderMode::Bw, Color::Black),

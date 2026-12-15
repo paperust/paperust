@@ -176,9 +176,9 @@ pub enum PrinterStatus {
     Ready,
     /// A page is coming.
     Printing,
-    /// The page was stored at `path`, a path from the card's root
+    /// A job was stored: the paths of its pages in order, from the card's root
     /// (`/printouts/print-000001.bmp`).
-    Printed { path: String },
+    Printed { paths: Vec<String> },
     /// A job did not print; the printer goes on.
     PrintFailed,
     /// The printer could not start; it is over.
@@ -1461,13 +1461,18 @@ fn printer_status(screen: &mut PrinterScreen, status: PrinterStatus) -> Outcome 
             }
             screen.printing = true;
         }
-        PrinterStatus::Printed { path } => {
+        PrinterStatus::Printed { paths } => {
             screen.printing = false;
             screen.print_failed = false;
-            screen.pages = screen.pages.saturating_add(1);
-            let name = path.rsplit('/').next().unwrap_or_default();
-            if let Some(index) = retain_printout(&mut screen.queue, name) {
-                // The new page shows at once, with a full refresh (`onJobAccepted`).
+            screen.pages = screen.pages.saturating_add(u32::try_from(paths.len()).unwrap_or(u32::MAX));
+            let name = |path: &str| path.rsplit('/').next().unwrap_or_default().to_string();
+            for path in &paths {
+                retain_printout(&mut screen.queue, &name(path));
+            }
+            // The first page of the job shows at once, with a full refresh (`onJobAccepted`);
+            // the others follow it in the queue.
+            let first = paths.first().map(|path| name(path)).unwrap_or_default();
+            if let Some(index) = screen.queue.iter().position(|(_, kept)| *kept == first) {
                 screen.showing = Some(index);
                 return Outcome::Redraw(RefreshMode::Full);
             }
