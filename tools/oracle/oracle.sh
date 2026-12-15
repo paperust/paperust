@@ -8,6 +8,8 @@
 #                              scenes testdata/golden/ui
 #   oracle.sh migrate          files of the C++ /.papyrix folder -> testdata/golden/migrate (paperust-migrate)
 #   oracle.sh cpp-tests        build and run the C++ unit tests (in the papyrix-reader tree)
+#   oracle.sh bq27220          writes of the C++ BQ27220 design-capacity load on its test's gauge
+#                              model -> out/oracle/bq27220.txt (xteink_c3_power tests)
 #
 # The goldens of the libraries are made in their repositories (`just oracle` there):
 # paperust-epd (panel traces), paperust-image (conversions and bitmap scenes), paperust-book
@@ -66,6 +68,12 @@ case "${1:-}" in
     rm -rf "$ROOT/testdata/golden/ui"
     mkdir -p "$ROOT/testdata/golden/ui"
     "$BUILD/gfx/ui_oracle" "$ROOT/testdata/golden/ui"
+    ;;
+  bq27220)
+    cmake -S "$ROOT/tools/oracle/bq27220" -B "$BUILD/bq27220" -DROOT="$CPP" -DCMAKE_BUILD_TYPE=Release >/dev/null
+    cmake --build "$BUILD/bq27220" --parallel "$JOBS" | tail -2
+    mkdir -p "$OUT"
+    "$BUILD/bq27220/bq27220_oracle" | tee "$OUT/bq27220.txt"
     ;;
   cpp-tests)
     make -C "$CPP" test-build

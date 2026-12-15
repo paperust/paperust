@@ -31,7 +31,7 @@ mod power;
 mod spi;
 mod supply;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -183,13 +183,13 @@ fn main() -> Result<(), sys::EspError> {
 
     // The battery and the signs of power: on X3 the I2C bus of the gauge and the clock (GPIO20
     // and GPIO0), on X4 USB on GPIO20 and the battery on the ADC of GPIO0.
-    let (mut sensors, mut wall_clock, battery_pin) = match board {
+    let (sensors, mut wall_clock, battery_pin) = match board {
         Board::X3 => match board::i2c_bus(i2c0, sda, scl) {
             Ok(driver) => {
                 let i2c = Arc::new(Mutex::new(driver));
                 let clock: C3Clock =
                     wall_clock::WallClock::new(Ds3231::new(wall_clock::RtcI2c::new(i2c.clone(), DS3231_ADDRESS)));
-                (supply::Sensors::gauge(i2c), Some(clock), None)
+                (supply::Sensors::configured_gauge(i2c, boot), Some(clock), None)
             }
             Err(error) => {
                 log::error!("i2c: no bus for the gauge and the clock: {error}");
@@ -204,7 +204,9 @@ fn main() -> Result<(), sys::EspError> {
             }
         },
     };
-    let (_, signs) = sensors.read(boot.elapsed().as_millis() as u32);
+    // Shared with the sleep in `apply`, which closes the gauge's capacity load.
+    let sensors = RefCell::new(sensors);
+    let (_, signs) = sensors.borrow_mut().read(boot.elapsed().as_millis() as u32);
     // External power now, for the levels GPIO13 keeps through a sleep.
     let external_now = Cell::new(xteink_c3_power::external_power(board, signs));
     log::info!("power signs at start: {signs:?}");
@@ -218,6 +220,7 @@ fn main() -> Result<(), sys::EspError> {
     // A short touch of the power button must not wake the device.
     if power::woke_by_power_button(external_now.get()) && !power::wake_press_confirmed(boot, power::button_down) {
         log::info!("power button released too early; sleeping again");
+        sensors.borrow_mut().finish_design_capacity();
         // Asleep with the clock: back to it, and the timer redraws it at once.
         if let Some(frame) = kept_clock {
             kept_frame::keep(&frame);
@@ -350,6 +353,8 @@ fn main() -> Result<(), sys::EspError> {
                 std::thread::sleep(Duration::from_millis(10));
             }
             std::thread::sleep(Duration::from_millis(50));
+            // The gauge sealed and out of CONFIG UPDATE before the sleep.
+            sensors.borrow_mut().finish_design_capacity();
             match app.sleep_clock() {
                 // On battery in "Power saving" (X3): the timer wakes at the next minute. After a
                 // failed refresh the panel may not show the frame, so only Power wakes.
@@ -404,7 +409,7 @@ fn main() -> Result<(), sys::EspError> {
         }
     }
 
-    app.set_battery(sensors.read(boot.elapsed().as_millis() as u32).0.percentage);
+    app.set_battery(sensors.borrow_mut().read(boot.elapsed().as_millis() as u32).0.percentage);
     let action = app.start(&mut renderer, boot.elapsed().as_millis() as u64);
     apply(action, &mut app, &mut renderer);
     loop {
@@ -441,7 +446,13 @@ fn main() -> Result<(), sys::EspError> {
         let mut handled = false;
         let action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
         apply(action, &mut app, &mut renderer);
-        let (battery, signs) = sensors.read(boot.elapsed().as_millis() as u32);
+        let now_ms = boot.elapsed().as_millis() as u32;
+        let (battery, signs) = {
+            let mut sensors = sensors.borrow_mut();
+            // One short step of the gauge's capacity load per pass (X3).
+            sensors.service_design_capacity(now_ms);
+            sensors.read(now_ms)
+        };
         external_now.set(xteink_c3_power::external_power(board, signs));
         // Shown from the next drawing of a page.
         app.set_battery(battery.percentage);

@@ -17,7 +17,9 @@ use esp_idf_svc::sys;
 use paperust_platform::Board;
 use paperust_platform::battery::Status;
 use paperust_platform::xteink_c3::BQ27220_ADDRESS;
-use paperust_platform::xteink_c3_power::{self, AdcBattery, Bq27220, Bq27220Bus, PowerSigns, RetainedEstimate};
+use paperust_platform::xteink_c3_power::{
+    self, AdcBattery, Bq27220, Bq27220Bus, PowerSigns, RetainedEstimate, X3_DESIGN_CAPACITY_MAH,
+};
 
 /// The BQ27220 transfer timeout (`kBqTimeoutMs`).
 const GAUGE_TIMEOUT_MS: u64 = 6;
@@ -78,6 +80,8 @@ impl AdcSampler {
 /// The BQ27220 on the shared I2C bus.
 pub struct GaugeI2c {
     i2c: Arc<Mutex<I2cDriver<'static>>>,
+    /// The start, the zero of `millis()`.
+    boot: Instant,
 }
 
 impl Bq27220Bus for GaugeI2c {
@@ -89,8 +93,19 @@ impl Bq27220Bus for GaugeI2c {
         Some(u16::from_le_bytes(word))
     }
 
+    fn write_word(&mut self, register: u8, value: u16) -> bool {
+        let Ok(mut i2c) = self.i2c.lock() else { return false };
+        let [low, high] = value.to_le_bytes();
+        let timeout = TickType::new_millis(GAUGE_TIMEOUT_MS).ticks();
+        i2c.write(BQ27220_ADDRESS, &[register, low, high], timeout).is_ok()
+    }
+
     fn delay_ms(&mut self, milliseconds: u32) {
         std::thread::sleep(Duration::from_millis(milliseconds.into()));
+    }
+
+    fn now_ms(&mut self) -> u32 {
+        self.boot.elapsed().as_millis() as u32
     }
 }
 
@@ -111,8 +126,33 @@ pub enum Sensors {
 }
 
 impl Sensors {
-    pub fn gauge(i2c: Arc<Mutex<I2cDriver<'static>>>) -> Self {
-        Self::Gauge(Bq27220::new(GaugeI2c { i2c }))
+    /// The gauge, read only (`allowConfiguration` false), as on a timer wake.
+    pub fn gauge(i2c: Arc<Mutex<I2cDriver<'static>>>, boot: Instant) -> Self {
+        Self::Gauge(Bq27220::new(GaugeI2c { i2c, boot }))
+    }
+
+    /// The gauge with the load of the X3 design capacity, 650 mAh (`allowConfiguration`).
+    pub fn configured_gauge(i2c: Arc<Mutex<I2cDriver<'static>>>, boot: Instant) -> Self {
+        Self::Gauge(Bq27220::with_design_capacity(GaugeI2c { i2c, boot }, X3_DESIGN_CAPACITY_MAH))
+    }
+
+    /// One short step of the design-capacity load, from the main loop
+    /// (`serviceDesignCapacity`).
+    pub fn service_design_capacity(&mut self, now_ms: u32) {
+        if let Self::Gauge(gauge) = self {
+            gauge.service_design_capacity(now_ms);
+        }
+    }
+
+    /// Before sleep (`finishDesignCapacity`): leaves the gauge sealed and out of CONFIG UPDATE.
+    /// A failure is logged and the device sleeps anyway, as in C++; the next start reads the
+    /// gauge and closes it.
+    pub fn finish_design_capacity(&mut self) {
+        if let Self::Gauge(gauge) = self
+            && !gauge.finish_design_capacity()
+        {
+            log::error!("gauge: close-out of the capacity load failed; sleeping anyway");
+        }
     }
 
     /// The battery and the signs of external power at `now_ms`.

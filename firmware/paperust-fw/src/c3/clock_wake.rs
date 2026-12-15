@@ -81,7 +81,7 @@ fn draw_and_sleep(
     }
 
     let i2c = Arc::new(Mutex::new(board::i2c_bus(peripherals.i2c0, pins.gpio20, pins.gpio0)?));
-    let mut sensors = supply::Sensors::gauge(i2c.clone());
+    let mut sensors = supply::Sensors::gauge(i2c.clone(), boot);
     let (battery, signs) = sensors.read(boot.elapsed().as_millis() as u32);
     // External power keeps the clock awake (`usbConnected` of C++): the reader starts and shows it.
     if xteink_c3_power::external_power(Board::X3, signs) {
