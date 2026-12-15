@@ -539,7 +539,7 @@ mod tests {
 
     /// A copy of the card the C++ oracle wrote (`just oracle migrate`).
     fn card(name: &str) -> PathBuf {
-        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/golden/migrate/card");
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/golden/migrate/card");
         let root = std::env::temp_dir().join(format!("paperust-migrate-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         copy(&golden, &root);
@@ -652,7 +652,7 @@ mod tests {
 
     #[test]
     fn old_settings_files_read_as_cpp_reads_them() {
-        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/golden/migrate");
+        let golden = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/golden/migrate");
         let old = std::fs::read(golden.join("old-settings/.papyrix/settings.bin")).unwrap();
         let settings = parse_settings(&old).unwrap();
         // Version 7: Small then is Medium now; the later fields keep their defaults.

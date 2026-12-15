@@ -3022,8 +3022,7 @@ mod tests {
         let root = card("cardfont");
         let family = root.join(crate::DATA_DIR).join("fonts/Big");
         std::fs::create_dir_all(&family).unwrap();
-        let large =
-            include_bytes!(concat!(env!("PAPERUST_BOOK_DIR"), "/crates/paperust-fonts/assets/reader_large.epdfont"));
+        let large = include_bytes!(concat!(env!("PAPERUST_FONTS_DIR"), "/assets/reader_large.epdfont"));
         std::fs::write(family.join("regular.epdfont"), large).unwrap();
         // Not a font: never offered as the size's family loads.
         std::fs::create_dir_all(root.join(crate::DATA_DIR).join("fonts/Broken")).unwrap();
@@ -3781,7 +3780,7 @@ mod tests {
     #[test]
     fn a_page_with_a_picture_is_shown_in_two_steps() {
         let root = card("smoothpicture");
-        let books = std::path::Path::new(env!("PAPERUST_BOOK_DIR")).join("testdata/books");
+        let books = std::path::Path::new(env!("PAPERUST_FORMATS_DIR")).join("testdata/books");
         for entry in std::fs::read_dir(&root).unwrap() {
             std::fs::remove_file(entry.unwrap().path()).unwrap();
         }
@@ -4396,7 +4395,7 @@ mod tests {
     #[test]
     fn reads_books_from_archives() {
         let root = card("archives");
-        let books = std::path::Path::new(concat!(env!("PAPERUST_BOOK_DIR"), "/testdata/books"));
+        let books = std::path::Path::new(concat!(env!("PAPERUST_FORMATS_DIR"), "/testdata/books"));
         for file in std::fs::read_dir(&root).unwrap().flatten() {
             std::fs::remove_file(file.path()).unwrap();
         }
