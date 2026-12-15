@@ -3,10 +3,9 @@
 # espressif/idf-rust:all_1.95.0.0 (amd64 + arm64), pinned by digest.
 fw_image := "espressif/idf-rust@sha256:1e78286d8e88da2624ad003b7c05c8db0a75e6a819b1e45662a1011a0d6d18c0"
 # The directory that holds this repository's main checkout and its siblings (the library
-# repositories in `libraries` below and papyrix-reader). Found through the git common directory, so
+# repositories in `libraries` below). Found through the git common directory, so
 # a worktree nested anywhere inside the checkout resolves to the same place.
 siblings := env("PAPERUST_SIBLINGS", parent_directory(`dirname "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "$PWD/.git")"`))
-cpp_dir := env("PAPYRIX_CPP", siblings / "papyrix-reader")
 port := env("PAPERUST_PORT", "")
 uid := `id -u`
 port_arg := if port == "" { "" } else { "--port " + port }
@@ -95,15 +94,6 @@ heap:
     docker build -q -t paperust-heap tools/heap
     docker run --rm -v "{{justfile_directory()}}":/work:ro {{sibling_mounts}} -v "{{justfile_directory()}}/out/heap":/out -v paperust-heap-target:/target paperust-heap /work/tools/heap/run.sh
 
-# C++ oracles in a Linux container: build | screens | pages BOOK | cpp-tests (see
-# tools/oracle/oracle.sh). The goldens of the libraries are made in their repositories.
-oracle *args="build":
-    docker build -q -t paperust-oracle -f docker/oracle.Dockerfile docker
-    docker run --rm \
-      -v "{{justfile_directory()}}":/work/paperust \
-      -v "{{cpp_dir}}":/work/papyrix-reader \
-      -e PAPYRIX_CPP=/work/papyrix-reader \
-      paperust-oracle tools/oracle/oracle.sh {{args}}
 
 fw_mounts := '-v "' + justfile_directory() + '":/work ' + sibling_mounts + ' -v paperust-fw-target:/work/firmware/paperust-fw/target -v paperust-fw-embuild:/work/firmware/paperust-fw/.embuild -v paperust-cargo-registry:/home/esp/.cargo/registry'
 

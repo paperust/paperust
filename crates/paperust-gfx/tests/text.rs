@@ -1,7 +1,7 @@
 //! Compares text rendering with the C++ renderer.
 //!
-//! `tools/oracle/gfx/main.cpp` draws the same samples with `GfxRenderer` and the built-in fonts
-//! and writes the frames to `testdata/golden/gfx` (`just oracle gfx`).
+//! The frames in `testdata/golden/gfx` were drawn once from the same samples by `GfxRenderer`
+//! with the built-in fonts, and are frozen snapshots now.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;

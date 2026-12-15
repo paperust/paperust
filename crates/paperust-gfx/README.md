@@ -97,7 +97,7 @@ configuration. The built-in fonts come compiled into paperust-fonts.
 |---|---|---|
 | `testdata/golden/gfx/*.pbm`: `portrait`, `landscape_ccw`, `landscape_cw`, `portrait_inverted`, `portrait_clipped`, `portrait_white_on_black`, `portrait_gray_lsb`, `portrait_gray_msb` | the text scenarios on the C++ `GfxRenderer` with the built-in fonts | `tests/text.rs`: whole frames, byte by byte |
 | `testdata/golden/gfx/metrics.txt` | the same program: line height, ascender, space and text widths of six fonts in four styles | `tests/text.rs` |
-| `testdata/golden/images/images_*.pbm` of paperust-image | `tools/oracle/image` of paperust-image: `drawBitmap`, `drawBitmapOnWhite` and `drawBitmapStreamed` on its test images and their C++ conversions | `tests/images.rs`, through `PAPERUST_IMAGE_DIR` |
+| `testdata/golden/images/images_*.pbm` of paperust-image | the C++ image program of paperust-image (in its history): `drawBitmap`, `drawBitmapOnWhite` and `drawBitmapStreamed` on its test images and their C++ conversions | `tests/images.rs`, through `PAPERUST_IMAGE_DIR` |
 
 `tests/bitmaps.rs` builds small BMPs in memory and checks row order, scaling, clipping, palettes
 of 1-bit images and white ground.

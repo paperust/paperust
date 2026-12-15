@@ -21,9 +21,10 @@ Goals:
 - **Safe on hostile input.** Books, images, fonts and network peers are treated as hostile. Every
   buffer that depends on input has a fixed limit; parsers are fuzzed and run against a corpus of
   broken books.
-- **Checked against reference output.** Layout, panel drivers, images and UI scenes are compared
-  with the output of C++ oracles built from the PapyriX sources on a PC: page breaks line by line,
-  panel bus traffic byte by byte, images and UI scenes pixel by pixel.
+- **Checked against snapshots.** Layout, panel drivers, images and UI scenes are compared with
+  committed snapshots: page breaks line by line, panel bus traffic byte by byte, images and UI
+  scenes pixel by pixel. The first snapshots were made from the PapyriX sources; they are the
+  project's own now.
 
 This project is not affiliated with Xteink or with the authors of PapyriX, CrossPoint or
 CrossInk.
@@ -142,7 +143,6 @@ crates/paperust-web            the web file manager: the routes of the web serve
 firmware/paperust-fw           ESP-IDF firmware (separate Cargo workspace, built in Docker)
 bins/paperust-sim              PC simulator
 bins/paperust-migrate          PapyriX data migration
-tools/oracle                   builds and runs the C++ reference tools of the whole reader
 tools/heap                     heap measurements under valgrind
 tools/otadata.py               builds and decodes the OTA boot-slot selector
 tools/web                      HTTP limit and load checks of the web server on a reader
@@ -158,13 +158,11 @@ All tools come from Nix (with flakes) or Docker; nothing is installed system-wid
 | --- | --- |
 | Host build, tests, simulator | Nix dev shell (`flake.nix`) |
 | Firmware build | Docker, `espressif/idf-rust` pinned by digest in the `justfile` |
-| C++ oracles | Docker, `docker/oracle.Dockerfile` |
 | Heap measurements | Docker, valgrind massif (`tools/heap`) |
 | Flashing and USB log | host, `esptool` and `espflash` from the Nix shell |
 
 The libraries are git dependencies on `github.com/paperust/*`. To build anything, clone every
-repository side by side (Cargo loads every patch, so all library repositories must be present;
-`papyrix-reader` is needed only for the oracles):
+repository side by side (Cargo loads every patch, so all library repositories must be present):
 
 ```sh
 mkdir paperust-src && cd paperust-src
@@ -173,7 +171,6 @@ for r in paperust paperust-formats \
          paperust-image paperust-net paperust-site; do
   git clone git@github.com:paperust/$r.git
 done
-git clone https://github.com/bigbag/papyrix-reader.git   # optional: C++ sources for the oracles
 cd paperust && nix develop -c just siblings
 ```
 
@@ -222,11 +219,9 @@ Script steps and all screens: [docs/NAVIGATION.md](docs/NAVIGATION.md) and
 
 ## Verification
 
-- **C++ oracles.** `nix develop -c just oracle build | screens | pages BOOK | cpp-tests` builds
-  and runs the reference tools of the whole reader in a Linux container, from a `papyrix-reader`
-  checkout next to the repositories (or `PAPYRIX_CPP`). The goldens of the libraries are made in
-  their own repositories with `just oracle` and committed, so `just check` needs no Docker; those
-  of the crates in `crates/` are frozen snapshots with no generator (architecture review, D2).
+- **Snapshots.** The goldens of every repository are committed snapshots that the tests compare
+  with; there is no C++ oracle any more (architecture review, D2). The first ones were made from
+  the PapyriX sources; a change that alters the output updates them on purpose.
 - **Fuzzing.** The parsers, the renderer and the web file manager are fuzzed with `just fuzz`:
   the renderer and the web file manager here (`crates/paperust-gfx/fuzz`,
   `crates/paperust-web/fuzz`), the parsers and the HTTP core in their repositories
@@ -237,8 +232,8 @@ Script steps and all screens: [docs/NAVIGATION.md](docs/NAVIGATION.md) and
 
 See [Verification and fuzzing](https://paperust-site.paperust.workers.dev/developers/verification/).
 
-Rules that matter most: match the oracle first, change behaviour only after it matches, and
-record the difference in [docs/PLAN.md](docs/PLAN.md) (page numbers depend on pixel widths); no
+Rules that matter most: a change that alters a snapshot updates it on purpose and says why (page
+numbers depend on pixel widths); no
 platform calls in library crates; every buffer that depends on input has a documented limit, and
 there is no `unwrap` or unchecked index on file data. Work is split into tasks in
 [docs/TASKS.md](docs/TASKS.md). Contributor rules for keeping the READMEs and the site in sync:
@@ -266,7 +261,7 @@ this repository and installs the same configuration.
 - [CrossInk](https://github.com/uxjulia/CrossInk): a fork of CrossPoint.
 - [PapyriX](https://github.com/bigbag/papyrix-reader): C++ firmware for Xteink readers and other
   ESP32 e-paper boards. Paperust shares its partition layout, board tag and SD card, migrates its
-  data, and checks its output against oracles built from its sources.
+  data; the first snapshots of the tests were made from its sources.
 
 More on the [Related projects](https://paperust-site.paperust.workers.dev/related/) page.
 

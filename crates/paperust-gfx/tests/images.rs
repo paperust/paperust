@@ -1,6 +1,6 @@
 //! Compares bitmap drawing with the C++ renderer.
 //!
-//! `tools/oracle/image/main.cpp` of paperust-image (`just oracle images` there) draws the same
+//! The frozen frames of paperust-image were drawn once by the C++ renderer: the same
 //! scene with `GfxRenderer::drawBitmap`, `drawBitmapOnWhite` and `drawBitmapStreamed` from the
 //! BMPs in its `testdata/images` and their conversions in its `testdata/golden/images`. The
 //! tests read them from the sibling checkout (`PAPERUST_IMAGE_DIR`, set by the shared

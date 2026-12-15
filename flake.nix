@@ -1,5 +1,5 @@
 {
-  description = "Paperust e-reader firmware: host dev shell (PC build, tests, simulator, C++ oracles, USB flashing)";
+  description = "Paperust e-reader firmware: host dev shell (PC build, tests, simulator, USB flashing)";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 
@@ -17,8 +17,8 @@
             # Fuzzing of the renderer (crates/paperust-gfx/fuzz, `just fuzz`); runs on this stable
             # rustc, see justfile.
             cargo-fuzz
-            # C++ oracles from papyrix-reader (make test, reader-test, screens)
-            cmake gnumake pkg-config expat coreutils
+            # The Python tools (tools/*.py) and their images.
+            coreutils
             (python3.withPackages (ps: [ ps.pillow ]))
             # Device access from the host: Docker on macOS cannot pass USB through.
             esptool espflash

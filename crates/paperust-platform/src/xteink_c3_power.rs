@@ -986,8 +986,8 @@ mod tests {
         gauge.bus
     }
 
-    /// The writes of the C++ load on the same model, from `just oracle bq27220`
-    /// (`tools/oracle/bq27220`): scenarios "fresh" (and "fcc_too_high_dc_3000"),
+    /// The writes of the C++ load on the same model, recorded once from the C++ code and frozen:
+    /// scenarios "fresh" (and "fcc_too_high_dc_3000"),
     /// "fcc_too_high_dc_650" and "aged_fcc".
     const ORACLE_FRESH: &str = "W00=0414 W00=3672 W00=FFFF W00=FFFF W00=0090 W3E=929D W3E=929D W40=8A02 W60=241F \
                                 W3E=929F W3E=929F W40=8A02 W60=2403 W00=0091 W00=0030";
@@ -1033,7 +1033,7 @@ mod tests {
         rest.set(BQ27220_DM_LEARNED_FCC, 3000);
         rest.set(BQ27220_DM_DESIGN_CAPACITY, 3000);
         assert_eq!(rest.dm, ModelGauge::new().dm, "rest of the block unchanged");
-        // The keys and the blocks as C++ sends them (`just oracle bq27220`, scenario "fresh").
+        // The keys and the blocks as C++ sent them (the frozen scenario "fresh").
         assert_eq!(writes(&model), ORACLE_FRESH);
 
         // The next start reads the right values and writes nothing.
