@@ -780,7 +780,7 @@ mod tests {
 
     fn renderer() -> Renderer<'static> {
         let mut renderer = Renderer::new(paperust_platform::Framebuffer::new(800, 480));
-        for (id, family) in paperust_fonts::builtin::families() {
+        for (id, family) in paperust_builtin_fonts::families() {
             renderer.insert_font(*id, family.clone());
         }
         renderer

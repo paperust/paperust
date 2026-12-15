@@ -16,5 +16,8 @@ paperust-image.workspace = true
 paperust-platform.workspace = true
 paperust-text.workspace = true
 
+[dev-dependencies]
+paperust-builtin-fonts.workspace = true
+
 [lints]
 workspace = true

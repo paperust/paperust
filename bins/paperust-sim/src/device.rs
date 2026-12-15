@@ -5,7 +5,7 @@ use std::path::Path;
 use paperust_app::{
     Action, CalibreStatus, FirmwareResult, NetEvent, NetRequest, Plane, ScannedNetwork, Service, Shell, TimeStatus,
 };
-use paperust_fonts::builtin;
+use paperust_builtin_fonts as builtin;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Board, Button, Framebuffer, InputEvent, RefreshMode};
 

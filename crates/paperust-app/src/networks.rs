@@ -563,7 +563,7 @@ mod tests {
         }
         let mut networks = Networks::new(&root);
         let mut renderer = paperust_gfx::Renderer::new(paperust_platform::Framebuffer::new(480, 800));
-        for (id, family) in paperust_fonts::builtin::families() {
+        for (id, family) in paperust_builtin_fonts::families() {
             renderer.insert_font(*id, family.clone());
         }
         networks.draw(&mut renderer, EN);

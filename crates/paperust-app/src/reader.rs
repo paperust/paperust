@@ -9,7 +9,9 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 
-use paperust_fonts::{FontFamily, Style, builtin};
+use paperust_builtin_fonts as builtin;
+
+use paperust_fonts::{FontFamily, Style};
 use paperust_formats::BookSource;
 use paperust_gfx::{Orientation, RenderMode, Renderer};
 use paperust_image::BmpReader;

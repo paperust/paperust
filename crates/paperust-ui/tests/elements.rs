@@ -1,7 +1,7 @@
 //! The UI elements against the C++ ones: the scenes of `tools/oracle/ui/ui.cpp`, compared
 //! pixel by pixel with `testdata/golden/ui/*.pbm` (`just oracle ui`).
 
-use paperust_fonts::builtin;
+use paperust_builtin_fonts as builtin;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Color, Framebuffer};
 use paperust_ui::*;

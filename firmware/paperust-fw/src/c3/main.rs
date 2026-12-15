@@ -50,7 +50,7 @@ use paperust_epd::gray::{self, GrayStart};
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::x3_controller::Controller;
 use paperust_epd::{Panel, RefreshMode};
-use paperust_fonts::builtin;
+use paperust_builtin_fonts as builtin;
 use paperust_gfx::Renderer;
 use paperust_platform::rtc::{DS3231_ADDRESS, Ds3231};
 use paperust_platform::{Board, Framebuffer, InputEvent};

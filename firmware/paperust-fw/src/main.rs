@@ -36,7 +36,7 @@ use paperust_app::{Action, Shell};
 use paperust_epd::gray::{self, GrayStart};
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{Panel, RefreshMode, SpiPanelBus, X4ProDriver};
-use paperust_fonts::builtin;
+use paperust_builtin_fonts as builtin;
 use paperust_gfx::Renderer;
 use paperust_platform::touch::{TouchConfig, TouchTracker};
 use paperust_platform::{Board, Button, ButtonTracker, Framebuffer, InputEvent};

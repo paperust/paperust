@@ -1,6 +1,6 @@
 # Paperust
 
-The product: the application, UI, renderer and platform crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes.
+The product: the application, UI, renderer, platform and built-in font crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes.
 
 Paperust is an independent, open-source e-reader firmware in Rust for [Xteink](https://www.xteink.com)
 e-paper readers: the X4 Pro (ESP32-S3) and the X3 / X4 (ESP32-C3). It was written with an eye on
@@ -115,11 +115,11 @@ Rust program could use have repositories of their own:
 
 | Repository | Contents |
 | --- | --- |
-| [paperust](https://github.com/paperust/paperust) | The product: the application, UI, renderer and platform crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes |
+| [paperust](https://github.com/paperust/paperust) | The product: the application, UI, renderer, platform and built-in font crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes |
 | [paperust-formats](https://github.com/paperust/paperust-formats) | Book formats: EPUB 2/3 with CSS, FB2, HTML, Markdown, ZIP, pictures, covers and metadata |
 | [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination, the page store, plain text with its encodings, and the `ContentParser` trait |
 | [paperust-hyphen](https://github.com/paperust/paperust-hyphen) | Hyphenation at explicit hyphens and by Liang patterns for seven languages |
-| [paperust-fonts](https://github.com/paperust/paperust-fonts) | The `.epdfont` font format, font families and the built-in fonts |
+| [paperust-fonts](https://github.com/paperust/paperust-fonts) | The `.epdfont` font format and font families |
 | [paperust-text](https://github.com/paperust/paperust-text) | UTF-8 decoding of untrusted text, NFC composition, Thai and Arabic shaping, and language detection for hyphenation |
 | [paperust-epd](https://github.com/paperust/paperust-epd) | E-paper panel bus, panel probe and drivers: UC8279 and UC8179 (X4 Pro), UC8279 and UC8253 (X3), SSD1677 (X4) |
 | [paperust-image](https://github.com/paperust/paperust-image) | BMP, baseline and progressive JPEG and PNG decoding, with dithering and scaling row by row |
@@ -133,19 +133,20 @@ page; `just check-sync` in paperust-site checks that they agree.
 In this repository:
 
 ```text
-crates/paperust-app        the application: screens, reader, library, settings, apps, network screens
-crates/paperust-ui         UI elements, themes, the keyboard, the home and clock views, QR codes
-crates/paperust-gfx        the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
-crates/paperust-platform   boards, display, input, touch, battery, RTC, front light, firmware image check
-firmware/paperust-fw       ESP-IDF firmware (separate Cargo workspace, built in Docker)
-bins/paperust-sim          PC simulator
-bins/paperust-migrate      PapyriX data migration
-tools/oracle               builds and runs the C++ reference tools of the whole reader
-tools/heap                 heap measurements under valgrind
-tools/otadata.py           builds and decodes the OTA boot-slot selector
-tools/web                  HTTP limit and load checks of the web server on a reader
-tools/siblings             the shared Cargo [patch] and [env] configuration for side-by-side checkouts
-docs/                      plan, task list, navigation, firmware update notes, interface design
+crates/paperust-app            the application: screens, reader, library, settings, apps, network screens
+crates/paperust-ui             UI elements, themes, the keyboard, the home and clock views, QR codes
+crates/paperust-gfx            the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
+crates/paperust-platform       boards, display, input, touch, battery, RTC, front light, firmware image check
+crates/paperust-builtin-fonts  the fonts built into the firmware
+firmware/paperust-fw           ESP-IDF firmware (separate Cargo workspace, built in Docker)
+bins/paperust-sim              PC simulator
+bins/paperust-migrate          PapyriX data migration
+tools/oracle                   builds and runs the C++ reference tools of the whole reader
+tools/heap                     heap measurements under valgrind
+tools/otadata.py               builds and decodes the OTA boot-slot selector
+tools/web                      HTTP limit and load checks of the web server on a reader
+tools/siblings                 the shared Cargo [patch] and [env] configuration for side-by-side checkouts
+docs/                          plan, task list, navigation, firmware update notes, interface design
 ```
 
 ## Development setup
@@ -178,7 +179,7 @@ cd paperust && nix develop -c just siblings
 `just siblings` installs [tools/siblings/config.toml](tools/siblings/config.toml) as
 `.cargo/config.toml` in the parent directory. It redirects every git dependency to the local
 checkout with `[patch]` and sets the test-data directories that tests read from other
-repositories (`PAPERUST_FORMATS_DIR`, `PAPERUST_FONTS_DIR`, `PAPERUST_IMAGE_DIR`). The same file
+repositories (`PAPERUST_FORMATS_DIR`, `PAPERUST_IMAGE_DIR`). The same file
 serves this checkout, any worktree inside it and every library repository; it refuses to
 overwrite a different existing file. Until the repositories are published, `Cargo.lock` must
 already hold the patched packages. More in

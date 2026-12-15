@@ -109,7 +109,7 @@ mod tests {
     use super::*;
 
     fn builtin_bytes() -> &'static [u8] {
-        include_bytes!(concat!(env!("PAPERUST_FONTS_DIR"), "/assets/reader_small.epdfont"))
+        include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../paperust-builtin-fonts/assets/reader_small.epdfont"))
     }
 
     #[test]

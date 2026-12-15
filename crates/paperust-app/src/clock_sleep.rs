@@ -196,7 +196,7 @@ mod tests {
     #[test]
     fn the_frame_draws_the_minute_it_holds() {
         let mut renderer = Renderer::new(paperust_platform::Framebuffer::new(480, 800));
-        for (id, family) in paperust_fonts::builtin::families() {
+        for (id, family) in paperust_builtin_fonts::families() {
             renderer.insert_font(*id, family.clone());
         }
         draw_clock_frame(&mut renderer, &frame(), false);

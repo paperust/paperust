@@ -36,6 +36,7 @@ esp-idf-svc = "0.54"
 log = "0.4"
 # The product crates of this repository.
 paperust-app = { path = "../../crates/paperust-app" }
+paperust-builtin-fonts = { path = "../../crates/paperust-builtin-fonts" }
 paperust-gfx = { path = "../../crates/paperust-gfx" }
 paperust-platform = { path = "../../crates/paperust-platform" }
 # Libraries of the sibling repositories: a tag or rev is pinned when they are published. The

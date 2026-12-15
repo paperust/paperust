@@ -795,11 +795,11 @@ impl Shell {
             }
         }
         let id = self.settings.font_id();
-        let family = paperust_fonts::builtin::families()
+        let family = paperust_builtin_fonts::families()
             .iter()
             .find(|(builtin, _)| *builtin == id)
             .map(|(_, family)| family.clone())
-            .unwrap_or_else(|| paperust_fonts::builtin::families()[0].1.clone());
+            .unwrap_or_else(|| paperust_builtin_fonts::families()[0].1.clone());
         ReaderFont { id, key: String::new(), family }
     }
 
@@ -2320,7 +2320,7 @@ mod tests {
 
     /// First chapter row of a book without bookmarks.
     const FIRST_CHAPTER: usize = MENU_FIRST_BOOKMARK;
-    use paperust_fonts::builtin;
+    use paperust_builtin_fonts as builtin;
     use paperust_platform::Framebuffer;
 
     fn renderer() -> Renderer<'static> {
@@ -3062,7 +3062,10 @@ mod tests {
         let root = card("cardfont");
         let family = root.join(crate::DATA_DIR).join("fonts/Big");
         std::fs::create_dir_all(&family).unwrap();
-        let large = include_bytes!(concat!(env!("PAPERUST_FONTS_DIR"), "/assets/reader_large.epdfont"));
+        let large = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../paperust-builtin-fonts/assets/reader_large.epdfont"
+        ));
         std::fs::write(family.join("regular.epdfont"), large).unwrap();
         // Not a font: never offered as the size's family loads.
         std::fs::create_dir_all(root.join(crate::DATA_DIR).join("fonts/Broken")).unwrap();
@@ -3269,7 +3272,7 @@ mod tests {
         assert_eq!(shown, Action::Refresh(RefreshMode::Fast));
         // Black pixels across the middle of the bar, which `draw_working` puts below the hint.
         let filled = |renderer: &Renderer| {
-            let y = renderer.screen_height() / 2 + renderer.line_height(paperust_fonts::builtin::UI) + 24 + 10;
+            let y = renderer.screen_height() / 2 + renderer.line_height(paperust_builtin_fonts::UI) + 24 + 10;
             (0..renderer.screen_width())
                 .filter(|x| renderer.pixel(*x, y) == Some(paperust_platform::Color::Black))
                 .count()

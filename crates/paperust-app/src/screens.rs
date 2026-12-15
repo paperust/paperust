@@ -1,6 +1,8 @@
 //! Simple full-screen messages.
 
-use paperust_fonts::{Style, builtin};
+use paperust_builtin_fonts as builtin;
+
+use paperust_fonts::Style;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::Color;
 

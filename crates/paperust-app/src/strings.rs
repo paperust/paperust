@@ -308,7 +308,8 @@ mod tests {
 
     #[test]
     fn the_interface_fonts_have_every_letter() {
-        use paperust_fonts::{Style, builtin};
+        use paperust_builtin_fonts as builtin;
+        use paperust_fonts::Style;
         let family =
             |id: i32| builtin::families().iter().find(|(font, _)| *font == id).map(|(_, family)| family).unwrap();
         // Lists use the UI font (titles in bold), footers the small one, message titles the
@@ -395,7 +396,8 @@ mod tests {
     /// length; the English one was too long before this table and is left as it was.
     #[test]
     fn hints_fit_the_footer() {
-        use paperust_fonts::{Style, builtin};
+        use paperust_builtin_fonts as builtin;
+        use paperust_fonts::Style;
         let mut renderer = paperust_gfx::Renderer::new(paperust_platform::Framebuffer::new(800, 480));
         for (id, family) in builtin::families() {
             renderer.insert_font(*id, family.clone());

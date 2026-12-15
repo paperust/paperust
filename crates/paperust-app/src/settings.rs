@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use paperust_fonts::builtin;
+use paperust_builtin_fonts as builtin;
 use paperust_gfx::Orientation;
 use paperust_layout::BlockStyle;
 

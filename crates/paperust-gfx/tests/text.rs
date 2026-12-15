@@ -6,7 +6,9 @@
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use paperust_fonts::{Style, builtin};
+use paperust_builtin_fonts as builtin;
+
+use paperust_fonts::Style;
 use paperust_gfx::{Orientation, RenderMode, Renderer};
 use paperust_platform::{Color, Framebuffer};
 

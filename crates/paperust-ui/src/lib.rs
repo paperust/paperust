@@ -18,7 +18,8 @@ pub use home::{
 pub use keyboard::{
     CTRL_BACKSPACE, CTRL_CONFIRM, KeyboardHit, KeyboardState, KeyboardView, draw_keyboard, draw_keyboard_view,
 };
-use paperust_fonts::{Style, builtin};
+use paperust_builtin_fonts as builtin;
+use paperust_fonts::Style;
 use paperust_gfx::Renderer;
 use paperust_platform::Color;
 pub use qr::{QR_MODULE_SIZE, QR_MODULES, QR_PADDING, QR_SIZE, QR_VERSION, draw_qr_code};

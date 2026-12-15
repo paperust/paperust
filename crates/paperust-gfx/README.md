@@ -49,7 +49,8 @@ every screen and page through it; the firmware and the simulator create it for t
 ## Usage
 
 ```rust
-use paperust_fonts::{Style, builtin};
+use paperust_builtin_fonts as builtin;
+use paperust_fonts::Style;
 use paperust_gfx::{Orientation, RenderMode, Renderer};
 use paperust_platform::{Color, Framebuffer};
 
@@ -125,7 +126,8 @@ to `fuzz/logs`.
 
 ## Paperust dependencies
 
-In this repository: [paperust-platform](../paperust-platform). Libraries of their own
+In this repository: [paperust-platform](../paperust-platform); the tests also use
+[paperust-builtin-fonts](../paperust-builtin-fonts). Libraries of their own
 repositories: [paperust-fonts](https://github.com/paperust/paperust-fonts),
 [paperust-image](https://github.com/paperust/paperust-image),
 [paperust-text](https://github.com/paperust/paperust-text). The fuzz workspace also uses

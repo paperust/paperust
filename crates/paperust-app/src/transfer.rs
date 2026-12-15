@@ -17,7 +17,9 @@
 
 use std::collections::HashSet;
 
-use paperust_fonts::{Style, builtin};
+use paperust_builtin_fonts as builtin;
+
+use paperust_fonts::Style;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Button, Color, InputEvent, RefreshMode};
 use paperust_ui::{KeyboardView, QR_PADDING, QR_SIZE, Theme};

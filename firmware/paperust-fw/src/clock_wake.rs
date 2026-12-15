@@ -18,7 +18,7 @@ use esp_idf_svc::sys::EspError;
 use paperust_app::{ClockFrame, draw_clock_frame};
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{Panel, RefreshMode, SpiPanelBus, X4ProDriver};
-use paperust_fonts::builtin;
+use paperust_builtin_fonts as builtin;
 use paperust_gfx::Renderer;
 use paperust_platform::Framebuffer;
 

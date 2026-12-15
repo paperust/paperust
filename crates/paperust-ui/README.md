@@ -60,7 +60,7 @@ logos of the network screens.
 ## Usage
 
 ```rust
-use paperust_fonts::builtin;
+use paperust_builtin_fonts as builtin;
 use paperust_gfx::Renderer;
 use paperust_platform::Framebuffer;
 use paperust_ui::{Theme, draw_button_bar, draw_menu_item, draw_title};
@@ -89,7 +89,7 @@ cargo test -p paperust-ui   # this crate only
 ```
 
 The tests read only their own goldens; they use none of the test-data directories
-(`PAPERUST_FORMATS_DIR`, `PAPERUST_FONTS_DIR`, `PAPERUST_IMAGE_DIR`).
+(`PAPERUST_FORMATS_DIR`, `PAPERUST_IMAGE_DIR`).
 
 ## Test data
 
@@ -110,7 +110,8 @@ the tree (architecture review, D2). A change that alters the output updates them
 
 ## Paperust dependencies
 
-In this repository: [paperust-gfx](../paperust-gfx), [paperust-platform](../paperust-platform).
+In this repository: [paperust-builtin-fonts](../paperust-builtin-fonts),
+[paperust-gfx](../paperust-gfx), [paperust-platform](../paperust-platform).
 Libraries of their own repositories:
 [paperust-fonts](https://github.com/paperust/paperust-fonts),
 [paperust-image](https://github.com/paperust/paperust-image) (the thumbnail size of the home

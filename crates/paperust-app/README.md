@@ -85,7 +85,7 @@ leaves the previous version.
 
 ```rust,ignore
 use paperust_app::{Action, Shell};
-use paperust_fonts::builtin;
+use paperust_builtin_fonts as builtin;
 use paperust_gfx::Renderer;
 use paperust_platform::{Button, Framebuffer, InputEvent};
 
@@ -118,10 +118,10 @@ nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of th
 cargo test -p paperust-app   # this crate only
 ```
 
-The tests read all three test-data directories set by the shared Cargo configuration
-(`tools/siblings/config.toml`): the test books of paperust-formats (`PAPERUST_FORMATS_DIR`), the
-built-in fonts of paperust-fonts loaded as fonts from the card (`PAPERUST_FONTS_DIR`), and the
-test images of paperust-image (`PAPERUST_IMAGE_DIR`).
+The tests read both test-data directories set by the shared Cargo configuration
+(`tools/siblings/config.toml`): the test books of paperust-formats (`PAPERUST_FORMATS_DIR`) and
+the test images of paperust-image (`PAPERUST_IMAGE_DIR`). They also load the faces of
+[paperust-builtin-fonts](../paperust-builtin-fonts) as fonts from the card.
 
 ## Test data
 
@@ -141,7 +141,8 @@ the tree (architecture review, D2). A change that alters the output updates them
 
 ## Paperust dependencies
 
-In this repository: [paperust-gfx](../paperust-gfx), [paperust-platform](../paperust-platform),
+In this repository: [paperust-builtin-fonts](../paperust-builtin-fonts),
+[paperust-gfx](../paperust-gfx), [paperust-platform](../paperust-platform),
 [paperust-ui](../paperust-ui). Libraries of their own repositories:
 [paperust-fonts](https://github.com/paperust/paperust-fonts),
 [paperust-formats](https://github.com/paperust/paperust-formats),

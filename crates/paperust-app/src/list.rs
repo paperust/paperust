@@ -1,6 +1,8 @@
 //! A full-screen list with a title, a selected row and a footer line.
 
-use paperust_fonts::{Style, builtin};
+use paperust_builtin_fonts as builtin;
+
+use paperust_fonts::Style;
 use paperust_gfx::Renderer;
 use paperust_platform::Color;
 

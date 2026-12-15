@@ -11,6 +11,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+paperust-builtin-fonts.workspace = true
 paperust-fonts.workspace = true
 paperust-gfx.workspace = true
 paperust-image.workspace = true

@@ -9,7 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
-use paperust_fonts::{Style, builtin};
+use paperust_builtin_fonts as builtin;
+
+use paperust_fonts::Style;
 use paperust_gfx::Renderer;
 use paperust_platform::{Button, Color, InputEvent};
 use paperust_ui::Theme;
