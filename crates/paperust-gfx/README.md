@@ -120,7 +120,7 @@ libraries through the renderer:
 `just fuzz [SECONDS] [TARGET...]` runs every target (default) or the named ones for `SECONDS`
 (default 300) in parallel, on the stable `rustc` of the dev shell through `RUSTC_BOOTSTRAP=1` and
 without a sanitizer (`-s none`), with `-rss_limit_mb=256` and `-timeout=10`. The test images of
-paperust-image (`testdata/images`) and the built-in fonts of paperust-fonts (`assets`) seed every
+paperust-image (`testdata/images`) and the built-in fonts (`crates/paperust-builtin-fonts/assets`) seed every
 target; new inputs go to `fuzz/corpus/<target>`, findings to `fuzz/artifacts/<target>` and logs
 to `fuzz/logs`.
 

@@ -59,7 +59,7 @@ fuzz seconds="300" *targets=fuzz_targets:
     for target in {{targets}}; do
       mkdir -p corpus/$target
       # The test images of paperust-image and the built-in fonts seed every target; new inputs go to corpus/<target>.
-      RUSTC_BOOTSTRAP=1 cargo fuzz run -s none $target corpus/$target "{{siblings}}/paperust-image/testdata/images" "{{siblings}}/paperust-fonts/assets" -- \
+      RUSTC_BOOTSTRAP=1 cargo fuzz run -s none $target corpus/$target "{{siblings}}/paperust-image/testdata/images" ../../paperust-builtin-fonts/assets -- \
         -max_total_time={{seconds}} -rss_limit_mb=256 -timeout=10 > logs/$target.log 2>&1 &
     done
     status=0
