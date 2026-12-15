@@ -373,6 +373,11 @@ both images.
 1. Repository layout (D1). Move the product crates into this repository first: the product
    refactors below cross them. The general-purpose crates get their own CI without siblings and
    tagged versions as each one becomes independent (formats, layout and doc only after stage 3).
+   Done in December 2026: app, ui, gfx and platform in `crates/`; the built-in faces in
+   `paperust-builtin-fonts`; `PageStore` in paperust-app; the web routes and page in
+   `paperust-web`. Left for later steps: the cover search of formats and `RenderConfig` of layout
+   move with D4 (stage 3), when the parsers no longer need them; the paths of the reader's data
+   folder in `card.rs` of net become configuration with the `Storage` trait (step 5).
 2. Leave PapyriX behind (D2): freeze the goldens as the project's own snapshots, delete the
    Docker oracles and the parity modes, replace `migrate.rs` and `paperust-migrate` with the
    one-time settings import, and use Paperust's own board descriptor and NVS namespace.
