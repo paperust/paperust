@@ -2295,11 +2295,11 @@ mod tests {
         let root = std::env::temp_dir().join(format!("paperust-shell-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let paragraph = "Съешь же ещё этих мягких французских булок, да выпей чаю. The quick brown fox jumps.\n\n";
+        let paragraph = "Лорем ипсум долор сит амет, жёщ консектетур адиписцинг элит. Lorem ipsum dolor amet.\n\n";
         std::fs::write(root.join("book.txt"), paragraph.repeat(400)).unwrap();
         std::fs::write(root.join("empty.txt"), "").unwrap();
         let section =
-            "<section><title><p>Глава</p></title><p>Текст <emphasis>курсивом</emphasis> и обычный.</p></section>";
+            "<section><title><p>Глава</p></title><p>Лорем <emphasis>ипсумом</emphasis> и долор.</p></section>";
         let fb2 = format!(
             "<?xml version=\"1.0\"?><FictionBook><description><title-info><lang>ru</lang></title-info></description><body>{}</body></FictionBook>",
             section.repeat(3)
@@ -3321,7 +3321,7 @@ mod tests {
         let chapter = |title: &str| {
             format!(
                 "<section><title><p>{title}</p></title>{}</section>",
-                "<p>Абзац текста главы, достаточно длинный, чтобы занять несколько строк на экране читалки.</p>"
+                "<p>Эиусмод циллум жюрем оккаекат нулла цыфэлю эа долоре лаборум дуис инцидидунт цыфэлю.</p>"
                     .repeat(60)
             )
         };
@@ -3381,7 +3381,7 @@ mod tests {
         let chapter = |title: &str| {
             format!(
                 "<section><title><p>{title}</p></title>{}</section>",
-                "<p>Абзац текста главы, достаточно длинный, чтобы занять несколько строк на экране читалки.</p>"
+                "<p>Эиусмод циллум жюрем оккаекат нулла цыфэлю эа долоре лаборум дуис инцидидунт цыфэлю.</p>"
                     .repeat(60)
             )
         };
@@ -3462,7 +3462,7 @@ mod tests {
         let chapter = |title: &str| {
             format!(
                 "<section><title><p>{title}</p></title>{}</section>",
-                "<p>Абзац текста главы, достаточно длинный, чтобы занять несколько строк на экране читалки.</p>"
+                "<p>Эиусмод циллум жюрем оккаекат нулла цыфэлю эа долоре лаборум дуис инцидидунт цыфэлю.</p>"
                     .repeat(80)
             )
         };
@@ -3519,7 +3519,7 @@ mod tests {
         let chapter = |title: &str| {
             format!(
                 "<section><title><p>{title}</p></title>{}</section>",
-                "<p>Абзац текста главы, достаточно длинный, чтобы занять несколько строк на экране читалки.</p>"
+                "<p>Эиусмод циллум жюрем оккаекат нулла цыфэлю эа долоре лаборум дуис инцидидунт цыфэлю.</p>"
                     .repeat(80)
             )
         };

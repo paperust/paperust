@@ -1,8 +1,8 @@
 # A novel-sized EPUB for heap measurements: 40 chapters of about 25 KB of XHTML each.
 import random, zipfile, sys
 random.seed(7)
-words_en = "the quick brown fox jumps over lazy dog while reading a long book about distant shores and quiet evenings".split()
-words_ru = "тихий вечер над рекой книга лежала на столе и ветер переворачивал страницы одну за другой пока никто не видел".split()
+words_en = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua".split()
+words_ru = "лорем ипсум долор сит амет консектетур адиписцинг элит сед до эиусмод темпор инцидидунт ут лаборе эт долоре магна".split()
 def para(n):
     ws = random.choice([words_en, words_ru])
     return " ".join(random.choice(ws) for _ in range(n)).capitalize() + "."

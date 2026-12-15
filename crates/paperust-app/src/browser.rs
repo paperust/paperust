@@ -478,18 +478,18 @@ mod tests {
 
         assert!(matches!(open(&mut browser, "library.zip"), Opened::Folder));
         // Files that are not books and service folders are not listed.
-        assert_eq!(names(&browser), ["..", "Проза", "reference.fb2"]);
-        assert!(matches!(open(&mut browser, "Проза"), Opened::Folder));
-        assert_eq!(names(&browser), ["..", "Сборник", "reference.txt"]);
-        assert!(matches!(open(&mut browser, "Сборник"), Opened::Folder));
-        assert_eq!(browser.title(Language::English), "Книги/Сборник/library.zip/Проза/Сборник");
+        assert_eq!(names(&browser), ["..", "Лорем", "reference.fb2"]);
+        assert!(matches!(open(&mut browser, "Лорем"), Opened::Folder));
+        assert_eq!(names(&browser), ["..", "Ипсум", "reference.txt"]);
+        assert!(matches!(open(&mut browser, "Ипсум"), Opened::Folder));
+        assert_eq!(browser.title(Language::English), "Книги/Сборник/library.zip/Лорем/Ипсум");
         let zip = root.join("Книги/Сборник/library.zip");
         match open(&mut browser, "features.md") {
-            Opened::Book(source) => assert_eq!(source, BookSource::zip_entry(&zip, "Проза/Сборник/features.md")),
+            Opened::Book(source) => assert_eq!(source, BookSource::zip_entry(&zip, "Лорем/Ипсум/features.md")),
             _ => panic!("a book inside the archive opens"),
         }
         // Back out, level by level, landing on the row we came from each time.
-        for expected in ["Сборник", "Проза", "library.zip"] {
+        for expected in ["Ипсум", "Лорем", "library.zip"] {
             assert!(matches!(open(&mut browser, ".."), Opened::Folder));
             assert_eq!(browser.entries[browser.list.selected].name, expected);
         }

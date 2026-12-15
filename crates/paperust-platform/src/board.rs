@@ -1,6 +1,6 @@
 //! Supported boards and their panel geometry.
 
-/// Boards targeted by the Rust port.
+/// Boards Paperust runs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Board {
     /// Xteink X4 Pro: ESP32-S3, 800x480, touch, front light.

@@ -508,7 +508,7 @@ mod tests {
     fn laying_out_counts_up_to_its_end() {
         let root = std::env::temp_dir().join(format!("paperust-sim-auto-sleep-book-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        let paragraph = "The quick brown fox jumps over the lazy dog, again and again and again.\n\n";
+        let paragraph = "Lorem ipsum dolor sit amet consectetur adipiscing, elit sed do eiusmod.\n\n";
         std::fs::write(root.join("book.txt"), paragraph.repeat(3000)).unwrap();
         let mut device = Device::new(Board::X4Pro, &root);
         // Home: the library, then the book.

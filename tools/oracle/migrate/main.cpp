@@ -58,16 +58,16 @@ int main(int argc, char** argv) {
 
   // Recent books, newest first: a book in a folder, one at the root, one with a Cyrillic name.
   std::vector<papyrix::RecentBook> recent = {
-      {"/books/Alice.epub", "Alice's Adventures in Wonderland", "Lewis Carroll"},
+      {"/books/Lorem.epub", "Lorem's Ipsum Dolor Sit Amet", "Consectetur Adipiscing"},
       {"/notes.md", "notes", ""},
-      {"/books/Псионик 2.fb2", "Псионик 2", "Автор"},
+      {"/books/Лорем 2.fb2", "Лорем 2", "Ипсум"},
   };
   ok &= write(papyrix / "recent.bin", papyrix::RecentBooksStore::serializeList(recent));
 
   // Reading statistics, as sessions add them.
   std::vector<papyrix::ReadingStatsRecord> stats;
-  papyrix::ReadingStatsStore::applySession(stats, "/books/Alice.epub", 3725, true, 42);
-  papyrix::ReadingStatsStore::applySession(stats, "/books/Alice.epub", 60, true, 47);
+  papyrix::ReadingStatsStore::applySession(stats, "/books/Lorem.epub", 3725, true, 42);
+  papyrix::ReadingStatsStore::applySession(stats, "/books/Lorem.epub", 60, true, 47);
   papyrix::ReadingStatsStore::applySession(stats, "/notes.md", 15, false, 0);
   ok &= write(papyrix / "reading-stats.bin", papyrix::ReadingStatsStore::serializeRecords(stats));
 
@@ -105,7 +105,7 @@ int main(int argc, char** argv) {
   settings.autoSleepMinutes = papyrix::Settings::Sleep30Min;
   settings.frontLightTimeout = 3;
   settings.smoothFrontLight = 1;
-  std::strncpy(settings.lastBookPath, "/books/Alice.epub", sizeof(settings.lastBookPath));
+  std::strncpy(settings.lastBookPath, "/books/Lorem.epub", sizeof(settings.lastBookPath));
   std::strncpy(settings.fileListDir, "/books", sizeof(settings.fileListDir));
   const auto current = written([&](FsFile& file) { papyrix::writeSettingsFile(file, settings); });
   ok &= write(papyrix / "settings.bin", current.data(), current.size());
