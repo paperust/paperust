@@ -21,16 +21,10 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-/// Writes a file so that either the old or the new content survives a power loss.
+/// Writes a small file of the data folder so that a power loss leaves the old or the new content
+/// (see [`crate::store`]).
 pub(crate) fn write_atomically(path: &Path, content: &str) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let temporary = path.with_extension("tmp");
-    std::fs::write(&temporary, content)?;
-    // FAT cannot rename over an existing file.
-    let _ = std::fs::remove_file(path);
-    std::fs::rename(&temporary, path)
+    crate::store::write(path, content.as_bytes())
 }
 
 /// A path read from a file of the card, relative to its root: only plain names, so that it
@@ -42,7 +36,7 @@ pub(crate) fn on_card(sd_root: &Path, relative: &str) -> Option<PathBuf> {
 }
 
 fn read_value(path: &Path, key: &str) -> Option<String> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = crate::store::read_to_string(path)?;
     text.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('=').map(str::to_string))
 }
 
@@ -112,7 +106,7 @@ impl BookFiles {
 
     /// The chapters found so far: one `page<TAB>title` line each.
     pub fn sections(&self) -> Vec<Section> {
-        let text = std::fs::read_to_string(self.sections_path()).unwrap_or_default();
+        let text = crate::store::read_to_string(&self.sections_path()).unwrap_or_default();
         let mut sections: Vec<Section> = text
             .lines()
             .filter_map(|line| {
@@ -142,7 +136,7 @@ impl BookFiles {
     /// for no chapter and `~` before a page that is only a guess.
     pub fn bookmarks(&self) -> Vec<Bookmark> {
         let mut bytes = Vec::new();
-        if let Ok(file) = std::fs::File::open(self.bookmarks_path()) {
+        if let Ok(file) = crate::store::open(&self.bookmarks_path()) {
             // A failed read leaves what was read.
             let _ = io::Read::read_to_end(&mut io::Read::take(file, MAX_BOOKMARKS_FILE_BYTES), &mut bytes);
         }
@@ -218,7 +212,8 @@ impl BookFiles {
 /// [`BookFiles::start_percent`]). A saved place is kept.
 pub fn write_start_percent(data_root: &Path, source: &BookSource, percent: u8) -> io::Result<bool> {
     let path = book_dir(data_root, source).join("position.txt");
-    if path.try_exists().unwrap_or(true) {
+    // The backup of an interrupted write is a saved place too.
+    if crate::store::open(&path).is_ok() || path.try_exists().unwrap_or(true) {
         return Ok(false);
     }
     write_atomically(&path, &format!("percent={}\n", percent.min(100)))?;
@@ -305,7 +300,8 @@ impl LastBook {
     }
 
     pub fn clear(&self) {
-        let _ = std::fs::remove_file(&self.path);
+        // With its backup, which would bring the book back.
+        let _ = crate::store::remove(&self.path);
     }
 }
 
@@ -353,7 +349,7 @@ impl RecentBooks {
     pub fn load(&self) -> Vec<RecentBook> {
         use std::io::Read as _;
         let mut bytes = Vec::new();
-        let read = std::fs::File::open(&self.path)
+        let read = crate::store::open(&self.path)
             .and_then(|file| file.take(MAX_RECENT_FILE_BYTES + 1).read_to_end(&mut bytes));
         if read.is_err() || bytes.len() as u64 > MAX_RECENT_FILE_BYTES {
             return Vec::new();
@@ -603,6 +599,20 @@ mod tests {
         assert_eq!(last.load(), None);
         last.clear();
         assert!(!data.join("last-book.txt").exists());
+
+        // A power loss between the two renames of a write leaves only the backup: it is still the
+        // saved place and the last book, and clearing takes it too.
+        std::fs::write(&source.path, "text").unwrap();
+        last.save(&source).unwrap();
+        let last_path = data.join("last-book.txt");
+        std::fs::rename(&last_path, crate::store::backup_path(&last_path)).unwrap();
+        assert_eq!(last.load(), Some(source.clone()));
+        last.clear();
+        assert_eq!(last.load(), None);
+        let position = files.dir().join("position.txt");
+        std::fs::rename(&position, crate::store::backup_path(&position)).unwrap();
+        assert!(!write_start_percent(&data, &source, 50).unwrap(), "the backup is a saved place");
+        assert_eq!(files.position(), Some(in_chapter));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

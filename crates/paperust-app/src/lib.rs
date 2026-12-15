@@ -18,6 +18,7 @@ mod screens;
 mod settings;
 mod shell;
 mod stats;
+mod store;
 mod strings;
 mod transfer;
 pub mod wifi;

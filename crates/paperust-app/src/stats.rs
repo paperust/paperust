@@ -147,7 +147,7 @@ impl Store {
     pub fn load(&self) -> Vec<(BookSource, Record)> {
         let mut bytes = Vec::new();
         let read =
-            std::fs::File::open(&self.path).and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes));
+            crate::store::open(&self.path).and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes));
         if read.is_err() || bytes.len() as u64 > MAX_FILE_BYTES {
             return Vec::new();
         }

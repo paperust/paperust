@@ -159,7 +159,7 @@ pub fn load(data_root: &Path) -> Load {
     let path = save_path(data_root);
     let mut result = read(&path);
     if !matches!(result, Load::Loaded(_)) {
-        let backup = read(&path.with_extension("bak"));
+        let backup = read(&crate::store::backup_path(&path));
         if matches!(backup, Load::Loaded(_)) || result == Load::Missing || backup == Load::IoError {
             result = backup;
         }
@@ -184,7 +184,7 @@ pub fn save(data_root: &Path, game: &Game) -> bool {
     // A broken save with a good backup: the backup comes back first, so that a failed write
     // cannot lose it (`Game2048Store.cpp`).
     let path = save_path(data_root);
-    let backup = path.with_extension("bak");
+    let backup = crate::store::backup_path(&path);
     if !matches!(read(&path), Load::Loaded(_)) && matches!(read(&backup), Load::Loaded(_)) {
         let _ = std::fs::remove_file(&path);
         if std::fs::rename(&backup, &path).is_err() {
@@ -745,14 +745,15 @@ mod tests {
         assert_eq!(load(&root), Load::Loaded(game));
         assert!(save(&root, &Game { score: 7, ..game }), "a second save replaces the first");
         assert_eq!(load(&root), Load::Loaded(Game { score: 7, ..game }));
-        assert!(!root.join("apps/2048.bak").exists() && !root.join("apps/2048.tmp").exists());
+        let path = save_path(&root);
+        assert!(!crate::store::backup_path(&path).exists() && !crate::store::temporary_path(&path).exists());
 
         // A broken save falls back to the backup, or is reported.
         let path = save_path(&root);
-        std::fs::copy(&path, path.with_extension("bak")).unwrap();
+        std::fs::copy(&path, crate::store::backup_path(&path)).unwrap();
         std::fs::write(&path, "cells=1 1\nscore=0\nwon=0\n").unwrap();
         assert_eq!(load(&root), Load::Loaded(Game { score: 7, ..game }));
-        std::fs::remove_file(path.with_extension("bak")).unwrap();
+        std::fs::remove_file(crate::store::backup_path(&path)).unwrap();
         for broken in [
             "cells=1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0\nscore=0\n",
             "cells=1 18 0 0 0 0 0 0 0 0 0 0 0 0 0 0\nscore=0\nwon=0\n",
@@ -885,7 +886,7 @@ mod tests {
         assert_eq!(app.prompt, Prompt::None);
         assert_eq!(*app.game(), game);
         // A good backup under a broken save survives a save.
-        std::fs::rename(save_path(&root), save_path(&root).with_extension("bak")).unwrap();
+        std::fs::rename(save_path(&root), crate::store::backup_path(&save_path(&root))).unwrap();
         std::fs::write(save_path(&root), "junk").unwrap();
         assert!(save(&root, &Game { score: 8, ..game }));
         assert_eq!(load(&root), Load::Loaded(Game { score: 8, ..game }));

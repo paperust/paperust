@@ -508,6 +508,9 @@ mod tests {
             "secured",
             "Secret(..)",
             "PasswordEntry(..)",
+            // The suffixes of the temporary file and the backup of a data file (`store.rs`).
+            ".tmp",
+            ".bak",
             // The firmware images on the card, as C++ names them.
             "firmware.bin",
             "force_update.bin",

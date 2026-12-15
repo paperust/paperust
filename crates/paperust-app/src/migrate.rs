@@ -510,7 +510,7 @@ pub fn migrate(sd_root: &Path, dry_run: bool) -> Vec<Step> {
 
     let source = cpp.join("apps").join("2048.bin");
     let target = game2048::save_path(&data_root);
-    let (backup, kept) = (Some(with_suffix(&source, ".bak")), Some(target.with_extension("bak")));
+    let (backup, kept) = (Some(with_suffix(&source, ".bak")), Some(crate::store::backup_path(&target)));
     steps.push(step(sd_root, source, backup, target, kept, dry_run, |data| {
         let game = parse_2048(data)?;
         // A finished game is not kept, as the C++ store clears it on loading.
@@ -747,7 +747,7 @@ mod tests {
         assert_eq!(migrate(&root, true)[4].outcome, Outcome::Moved(1));
         // A Paperust backup counts as Paperust's file.
         std::fs::create_dir_all(root.join(crate::DATA_DIR).join("apps")).unwrap();
-        std::fs::write(root.join(crate::DATA_DIR).join("apps/2048.bak"), "").unwrap();
+        std::fs::write(root.join(crate::DATA_DIR).join("apps/2048.txt.bak"), "").unwrap();
         assert_eq!(migrate(&root, false)[4].outcome, Outcome::Kept);
 
         // Paths that leave the card, or that a line cannot hold, and repeats are dropped.

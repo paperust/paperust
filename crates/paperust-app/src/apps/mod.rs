@@ -106,42 +106,15 @@ impl Random {
     }
 }
 
-/// Writes `data` to `path` through a temporary file, keeping the previous file as `.bak` until
-/// the new one is in place (`publishCheckedFile`).
+/// Writes `data` to `path` so that a power loss leaves the old or the new save (see
+/// [`crate::store`]).
 pub(crate) fn publish(path: &Path, data: &[u8]) -> bool {
-    let Some(dir) = path.parent() else { return false };
-    if std::fs::create_dir_all(dir).is_err() {
-        return false;
-    }
-    let temporary = path.with_extension("tmp");
-    let backup = path.with_extension("bak");
-    if std::fs::write(&temporary, data).is_err() {
-        let _ = std::fs::remove_file(&temporary);
-        return false;
-    }
-    if path.exists() {
-        let _ = std::fs::remove_file(&backup);
-        if std::fs::rename(path, &backup).is_err() {
-            let _ = std::fs::remove_file(&temporary);
-            return false;
-        }
-    }
-    if std::fs::rename(&temporary, path).is_err() {
-        let _ = std::fs::rename(&backup, path);
-        return false;
-    }
-    let _ = std::fs::remove_file(&backup);
-    true
+    crate::store::write(path, data).is_ok()
 }
 
 /// Removes a save, its temporary file and its backup. False when one stays.
 pub(crate) fn remove_save(path: &Path) -> bool {
-    [path.with_extension("tmp"), path.with_extension("bak"), path.to_path_buf()].iter().all(|file| {
-        match std::fs::remove_file(file) {
-            Ok(()) => true,
-            Err(error) => error.kind() == std::io::ErrorKind::NotFound,
-        }
-    })
+    crate::store::remove(path).is_ok()
 }
 
 /// Reads a save of at most `limit` bytes: `None` when missing, `Some(Err)` when unreadable or

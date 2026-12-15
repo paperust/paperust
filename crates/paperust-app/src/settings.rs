@@ -259,7 +259,7 @@ impl Settings {
 
     /// Reads the settings; anything missing or unknown keeps its default.
     pub fn load(data_root: &Path) -> Self {
-        Self::parse(&std::fs::read_to_string(Self::path(data_root)).unwrap_or_default())
+        Self::parse(&crate::store::read_to_string(&Self::path(data_root)).unwrap_or_default())
     }
 
     /// The settings of the text of `settings.txt`.
@@ -353,14 +353,7 @@ impl Settings {
     }
 
     pub fn save(&self, data_root: &Path) -> std::io::Result<()> {
-        let content = self.text();
-        std::fs::create_dir_all(data_root)?;
-        let path = Self::path(data_root);
-        let temporary = path.with_extension("tmp");
-        std::fs::write(&temporary, content)?;
-        // FAT cannot rename over an existing file.
-        let _ = std::fs::remove_file(&path);
-        std::fs::rename(&temporary, &path)
+        crate::store::write(&Self::path(data_root), self.text().as_bytes())
     }
 
     /// Number of settings.

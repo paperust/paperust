@@ -62,7 +62,7 @@ impl CalibrePassword {
     /// damaged, its backup; none when neither reads.
     pub fn load(data_root: &Path) -> Self {
         let path = data_root.join(FILE);
-        read(&path).or_else(|| read(&path.with_extension("txt.bak"))).map(Self).unwrap_or_default()
+        read(&path).or_else(|| read(&crate::store::backup_path(&path))).map(Self).unwrap_or_default()
     }
 
     /// Keeps `password` in the data folder, or removes the file for an empty one.
@@ -72,53 +72,15 @@ impl CalibrePassword {
         }
         let path = data_root.join(FILE);
         if password.is_empty() {
-            // The backup first, so that it cannot bring the password back.
-            let remove = |path: &Path| match std::fs::remove_file(path) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
-                _ => Ok(()),
-            };
-            remove(&path.with_extension("txt.bak"))?;
-            remove(&path)?;
+            crate::store::remove(&path)?;
             return Ok(Self::default());
         }
-        std::fs::create_dir_all(data_root)?;
-        replace(&path, &format!("{HEADER}version={VERSION}\npassword={}\n", base64_encode(password)))?;
+        crate::store::write(
+            &path,
+            format!("{HEADER}version={VERSION}\npassword={}\n", base64_encode(password)).as_bytes(),
+        )?;
         Ok(Self(password.to_vec()))
     }
-}
-
-/// Puts `text` in place of the file at `path` as `wifi.rs` saves: a temporary file, the old
-/// file to `.bak`, the new one in place, then the backup goes. A failure leaves the old file
-/// (or its backup, which loading falls back to) as it was.
-fn replace(path: &Path, text: &str) -> io::Result<()> {
-    let temporary = path.with_extension("txt.tmp");
-    let backup = path.with_extension("txt.bak");
-    let written = std::fs::File::create(&temporary).and_then(|mut file| {
-        io::Write::write_all(&mut file, text.as_bytes())?;
-        file.sync_all()
-    });
-    if let Err(error) = written {
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error);
-    }
-    // FAT cannot rename over an existing file: the old one steps aside first.
-    let had_file = path.exists();
-    if had_file {
-        let _ = std::fs::remove_file(&backup);
-        if let Err(error) = std::fs::rename(path, &backup) {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error);
-        }
-    }
-    if let Err(error) = std::fs::rename(&temporary, path) {
-        if had_file {
-            let _ = std::fs::rename(&backup, path);
-        }
-        let _ = std::fs::remove_file(&temporary);
-        return Err(error);
-    }
-    let _ = std::fs::remove_file(&backup);
-    Ok(())
 }
 
 /// The password of a `calibre.txt`; `None` unless it is version 1 with one valid password.

@@ -186,11 +186,7 @@ impl WifiStore {
     }
 
     fn backup(&self) -> PathBuf {
-        self.path.with_extension("txt.bak")
-    }
-
-    fn temporary(&self) -> PathBuf {
-        self.path.with_extension("txt.tmp")
+        crate::store::backup_path(&self.path)
     }
 
     pub fn credentials(&self) -> &[Credential] {
@@ -214,9 +210,6 @@ impl WifiStore {
 
     /// `saveToFile`: the temporary file, the old one to `.bak`, the new one in place.
     fn save(&self) -> io::Result<()> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let mut text = HEADER.to_string();
         for credential in &self.credentials {
             text.push_str(&format!(
@@ -225,33 +218,7 @@ impl WifiStore {
                 base64_encode(&credential.password)
             ));
         }
-        let temporary = self.temporary();
-        let written = std::fs::File::create(&temporary).and_then(|mut file| {
-            io::Write::write_all(&mut file, text.as_bytes())?;
-            file.sync_all()
-        });
-        if let Err(error) = written {
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error);
-        }
-        let backup = self.backup();
-        let had_file = self.path.exists();
-        if had_file {
-            let _ = std::fs::remove_file(&backup);
-            if let Err(error) = std::fs::rename(&self.path, &backup) {
-                let _ = std::fs::remove_file(&temporary);
-                return Err(error);
-            }
-        }
-        if let Err(error) = std::fs::rename(&temporary, &self.path) {
-            if had_file {
-                let _ = std::fs::rename(&backup, &self.path);
-            }
-            let _ = std::fs::remove_file(&temporary);
-            return Err(error);
-        }
-        let _ = std::fs::remove_file(&backup);
-        Ok(())
+        crate::store::write(&self.path, text.as_bytes())
     }
 
     /// Applies `change` and saves; if saving fails, memory goes back to how it was.
