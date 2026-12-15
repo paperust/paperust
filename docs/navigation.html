@@ -501,7 +501,7 @@ function screenHtml() {
       const c = chapterOf(S.page), size = [9, 11, 13, 15][S.values[0]], align = S.values[1] ? "left" : "justify";
       const head = c >= 0 && CHAPTERS[c][1] === S.page ? `<b>${esc(CHAPTERS[c][0])}</b><br>` : "";
       const style = `font-size:${size}px;text-align:${align};line-height:${[1.2, 1.35, 1.55][S.values[2]]};text-indent:${S.values[3] * 8}px;hyphens:${S.values[4] ? "none" : "auto"}`;
-      return `<div class="text" style="${style}">${head}${"The quick brown fox jumps over the lazy dog, then has some tea. ".repeat(9)}</div>
+      return `<div class="text" style="${style}">${head}${"Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod. ".repeat(9)}</div>
         <div class="zones"><button data-zone="0">← back</button><button data-zone="1">menu</button><button data-zone="2">forward →</button></div>
         <div class="foot"><span>${S.page + 1} / ${PAGES}</span><span>${esc(S.book)}</span></div>`;
     }

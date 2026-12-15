@@ -1,5 +1,5 @@
 {
-  description = "PapyriX firmware port to Rust: host dev shell (PC build, tests, simulator, C++ oracles, USB flashing)";
+  description = "Paperust e-reader firmware: host dev shell (PC build, tests, simulator, C++ oracles, USB flashing)";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
 

@@ -1,4 +1,4 @@
-# PapyriX Rust port. Host recipes run inside `nix develop`; firmware builds run in Docker.
+# Paperust: firmware, simulator and tools. Host recipes run inside `nix develop`; firmware builds run in Docker.
 
 # espressif/idf-rust:all_1.95.0.0 (amd64 + arm64), pinned by digest.
 fw_image := "espressif/idf-rust@sha256:1e78286d8e88da2624ad003b7c05c8db0a75e6a819b1e45662a1011a0d6d18c0"

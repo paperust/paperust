@@ -1,10 +1,18 @@
 # Paperust
 
-Firmware for the Xteink X4 Pro (ESP32-S3) and Xteink X3 / X4 (ESP32-C3) e-paper readers,
-written in Rust. It is a port of [PapyriX](https://github.com/bigbag/papyrix-reader), the C++
-firmware by Pavel Liashkov. The same application code runs on the device and in a PC simulator.
+Open-source e-reader firmware for the [Xteink](https://www.xteink.com) X4 Pro (ESP32-S3) and
+X3 / X4 (ESP32-C3), written in Rust. The same application code runs on the device and in a PC
+simulator.
 
-Project site (coming soon).
+Paperust is an independent project, written with an eye on the existing firmwares for these
+devices: [PapyriX](https://github.com/bigbag/papyrix-reader),
+[CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader) and its fork
+[CrossInk](https://github.com/uxjulia/CrossInk). It shares the SD card, the partition layout and
+the board tag with PapyriX, so both can be installed side by side, and it contains code derived
+from PapyriX (see [License](#license)).
+
+Documentation, guides and the roadmap: https://paperust-site.paperust.workers.dev (source in
+[paperust-site](https://github.com/paperust/paperust-site)).
 
 Goals:
 
@@ -13,43 +21,23 @@ Goals:
 - **Safe on hostile input.** Books, images, fonts and network peers are treated as hostile. Every
   buffer that depends on input has a fixed limit; parsers are fuzzed and run against a corpus of
   broken books.
-- **Verified against the C++ original.** Layout, panel drivers, images and UI scenes are compared
-  with output of the real PapyriX code ("oracles"): page breaks line by line, panel bus traffic
-  byte by byte, images and UI scenes pixel by pixel.
+- **Checked against reference output.** Layout, panel drivers, images and UI scenes are compared
+  with the output of PapyriX code built on a PC ("oracles"): page breaks line by line, panel bus
+  traffic byte by byte, images and UI scenes pixel by pixel.
 
-This project is not affiliated with Xteink or with PapyriX.
+This project is not affiliated with Xteink or with the authors of PapyriX, CrossPoint or
+CrossInk.
 
 ## Status
 
-Early development. Most features are written and tested on a PC, but **not yet checked on the
-device**. Do not use Paperust as your only firmware. Install it in the spare slot (see
-[Flashing](#flashing-safely)) and keep PapyriX next to it.
+Early development. Most features are written and tested on a PC; only some are verified on a
+device, and only on one X4 Pro with a UC8279 panel. Nothing has run on an X3 or an X4 yet. Do not
+use Paperust as your only firmware: install it in the spare slot (see
+[Flashing](#flashing-safely)) and keep your current firmware next to it.
 
-Checked on an X4 Pro (UC8279 panel) by the owner:
-
-- the image boots from the spare slot `app1` with the bootloader of the C++ firmware; PSRAM is
-  found; switching between `app0` (C++) and `app1` works both ways;
-- panel probe and the UC8279 driver: the picture is visible;
-- buttons Up / Down / Power, touch navigation (GT911);
-- SD card over SDMMC (FAT), long UTF-8 file names;
-- deep sleep and wake on Power;
-- file browser, opening a book and turning pages; an 837 KB FB2 is laid out in the background
-  and its page cache survives a reboot;
-- the same book and page after sleep or power loss; chapter jumps; book menu with table of
-  contents;
-- battery reading (CW2017).
-
-Not checked on the device yet:
-
-- the second X4 Pro panel driver (UC8179) and exFAT cards;
-- images on pages, grayscale (smoothed) text, orientation, sleep screen with the book cover;
-- clock on external power and the deep-sleep clock, front light, auto-sleep;
-- Wi-Fi, web server, Calibre, LocalSend, IPP printer, NTP;
-- firmware update from the SD card, boot confirmation and rollback;
-- the whole `xteink-c3` image (X3 and X4): it builds, but nobody has run it on a board.
-
-Detailed status: [docs/PLAN.md](docs/PLAN.md) (section 8) and
-[docs/TASKS.md](docs/TASKS.md).
+What is done, what is verified on a device and what is planned: the
+[roadmap](https://paperust-site.paperust.workers.dev/roadmap/) on the site, built from
+[docs/PLAN.md](docs/PLAN.md) (section 8) and [docs/TASKS.md](docs/TASKS.md).
 
 ## Features
 
@@ -94,10 +82,12 @@ Maintenance
   taken over automatically at first start.
 - PC simulator: headless with a button script (frames written as PGM) or in a window.
 
-## Differences from PapyriX
+## Compared with PapyriX
 
-Paperust aims at the same behaviour as PapyriX and copies quirks where page layout depends on
-them. The list below is the deliberate differences recorded in [docs/PLAN.md](docs/PLAN.md).
+Paperust shares the SD card and the partition layout with PapyriX and keeps its behaviour, quirks
+included, where page numbers depend on it. The list below is the deliberate differences recorded
+in [docs/PLAN.md](docs/PLAN.md); the site has them in more detail
+([Compared with other firmwares](https://paperust-site.paperust.workers.dev/differences/)).
 
 ### Added
 
@@ -125,11 +115,11 @@ them. The list below is the deliberate differences recorded in [docs/PLAN.md](do
 
 ### Removed or deferred
 
-- Boards: only X4 Pro, X3 and X4. Classic, Sticky and Murphy M4 are not ported.
+- Boards: only X4 Pro, X3 and X4. Classic, Sticky and Murphy M4 are not supported.
 - Apps: only 2048. Lights Out, Sokoban and Go are deferred. There is no interactive Clock app,
   no other clock faces, no scheduled NTP sync and no NTP server list in settings.
-- Formats: XTC / XTCH are not ported yet. Knuth-Plass line breaking is not ported (no PapyriX
-  parser calls it).
+- Formats: XTC / XTCH are not supported yet. Knuth-Plass line breaking is not implemented (no
+  PapyriX parser calls it).
 - Sleep screens: only Cover and Text, out of five PapyriX modes.
 - Join Network: no intermediate "Connected" screen with Done, no Retry after a failure (pick the
   network again), signal shown as a percentage, Power also cancels a scan.
@@ -137,7 +127,6 @@ them. The list below is the deliberate differences recorded in [docs/PLAN.md](do
 - Firmware update: no cancel during the write; the slot is switched with
   `esp_ota_set_boot_partition` instead of the PapyriX `otadata` writer.
 - No CPU frequency reduction when idle; no "sunlight fading fix" setting.
-- C3 (X3 / X4): the BQ27220 design-capacity write is not ported.
 - Hotspot and web server have no password, as in PapyriX; a password is in the backlog.
 
 ### Changed behaviour
@@ -165,7 +154,7 @@ them. The list below is the deliberate differences recorded in [docs/PLAN.md](do
   - LocalSend and IPP check free space (16 MiB reserve) before accepting a file or page.
   - XML parsers keep at most 10 000 open elements (64 KiB of names); PapyriX has no limit.
 - **Images.** Interlaced PNG is refused as unsupported (PapyriX decodes it into garbage). The
-  PNG decoder is a literal port of pngle 1.0.2 and its tinfl, streaming with memory independent
+  PNG decoder is a Rust version of pngle 1.0.2 and its tinfl, streaming with memory independent
   of image height, on both boards; there is no largest-free-block check before conversion. JPEG
   4:4:0 decodes correctly (PapyriX draws the bottom 8 rows of each MCU row black). Covers are
   always 1-bit.
@@ -181,38 +170,52 @@ them. The list below is the deliberate differences recorded in [docs/PLAN.md](do
 
 ## Repository layout
 
-This repository holds the application, the firmware and the tools. Reusable parts live in their
-own repositories:
+Paperust is split into one repository per layer under
+[github.com/paperust](https://github.com/paperust):
 
 | Repository | Contents |
 | --- | --- |
+| [paperust](https://github.com/paperust/paperust) | this repository: the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle and heap tools, the plan and design notes |
+| [paperust-app](https://github.com/paperust/paperust-app) | the application: screens, reader, library, settings, apps, network screens, migration logic |
+| [paperust-ui](https://github.com/paperust/paperust-ui) | UI elements, themes, keyboard, home and clock views |
+| [paperust-gfx](https://github.com/paperust/paperust-gfx) | renderer: orientations, text, images, grayscale planes |
+| [paperust-platform](https://github.com/paperust/paperust-platform) | contracts shared by simulator and firmware: boards, display, input, touch, battery, RTC, front light, firmware image check |
+| [paperust-formats](https://github.com/paperust/paperust-formats) | EPUB 2/3 with CSS, FB2, HTML, Markdown, TXT, ZIP, covers |
+| [paperust-layout](https://github.com/paperust/paperust-layout) | line breaking, justification, pagination, encodings |
+| [paperust-hyphen](https://github.com/paperust/paperust-hyphen) | hyphenation by Liang patterns for seven languages |
+| [paperust-fonts](https://github.com/paperust/paperust-fonts) | the `.epdfont` format, font families, built-in fonts |
+| [paperust-text](https://github.com/paperust/paperust-text) | UTF-8 of untrusted text, NFC, Thai and Arabic shaping |
 | [paperust-epd](https://github.com/paperust/paperust-epd) | panel bus, panel probe, drivers UC8279 / UC8179 (X4 Pro), UC8279 / UC8253 (X3), SSD1677 (X4) |
 | [paperust-image](https://github.com/paperust/paperust-image) | BMP, JPEG (baseline and progressive), PNG; dithering and scaling |
-| [paperust-book](https://github.com/paperust/paperust-book) | text (UTF-8, NFC, Thai, Arabic), fonts, hyphenation, layout, book formats |
 | [paperust-net](https://github.com/paperust/paperust-net) | web server, Calibre, LocalSend, IPP, mDNS, SNTP |
+| [paperust-site](https://github.com/paperust/paperust-site) | the documentation site |
+
+The split is in progress. Until it is done, `paperust-app`, `paperust-ui`, `paperust-gfx` and
+`paperust-platform` are crates in `crates/` of this repository, and `paperust-text`,
+`paperust-fonts`, `paperust-hyphen`, `paperust-layout` and `paperust-formats` are crates of the
+[paperust-book](https://github.com/paperust/paperust-book) repository, which goes away
+afterwards.
 
 In this repository:
 
 ```text
-crates/paperust-platform   contracts shared by simulator and firmware: boards, display, input,
-                           touch, battery, RTC, front light, firmware image check
-crates/paperust-gfx        renderer: orientation, text, grayscale planes
-crates/paperust-ui         UI elements, themes, keyboard, home and clock views
-crates/paperust-app        the application: screens, reader, library, settings, apps, migration
+firmware/paperust-fw       ESP-IDF firmware (separate Cargo workspace, built in Docker)
 bins/paperust-sim          PC simulator
 bins/paperust-migrate      PapyriX data migration
-firmware/paperust-fw       ESP-IDF firmware (separate Cargo workspace, built in Docker)
-fuzz/                      cargo-fuzz targets
+crates/                    paperust-platform, -gfx, -ui, -app until they move to their repositories
+fuzz/                      cargo-fuzz targets through the renderer (bmp, epdfont)
 tools/oracle               builds and runs the C++ reference tools
 tools/heap                 heap measurements under valgrind
 tools/otadata.py           builds and decodes the OTA boot-slot selector
-testdata/                  test books (including hostile ones), images, and golden outputs
+tools/siblings             the shared Cargo [patch] configuration for side-by-side checkouts
+testdata/golden            golden outputs of the renderer, UI scenes and migration
 docs/                      plan, task list, navigation, firmware update notes, interface design
 ```
 
-The module repositories are regular Cargo dependencies. To work on a module and this repository
-together, check the module out next to this one and redirect the dependency to the local copy
-with a Cargo `[patch]` section.
+The library repositories are git dependencies. To build against local checkouts, put them next
+to this one and run `nix develop -c just siblings`: it installs `tools/siblings/config.toml` as
+`.cargo/config.toml` in the parent directory, which redirects every git dependency to the local
+copy with `[patch]`.
 
 ## Building
 
@@ -283,7 +286,7 @@ Work is split into tasks in [docs/TASKS.md](docs/TASKS.md); design notes are in
 
 Rules that matter most:
 
-- Port literally first. Change behaviour only after the oracle matches, and record the
+- Match the oracle first. Change behaviour only after the oracle matches, and record the
   difference in `docs/PLAN.md`. Layout must not be "improved": page numbers depend on pixel
   widths.
 - No platform calls in library crates: time, files and restarts come in as parameters or traits.
@@ -292,37 +295,34 @@ Rules that matter most:
 
 ### C++ oracles
 
-The C++ firmware is the reference. Clone `papyrix-reader` next to this repository, or set
-`PAPYRIX_CPP`. The oracles build in a Linux container (their CMake files need GNU ld).
+PapyriX code built on a PC is the reference. Clone `papyrix-reader` next to this repository, or
+set `PAPYRIX_CPP`. The oracles build in a Linux container (their CMake files need GNU ld).
 
 ```sh
 nix develop -c just oracle build       # reader-test and papyrix-screens
-nix develop -c just oracle golden      # page layout of testdata/books -> testdata/golden/pages
-nix develop -c just oracle pages BOOK  # page dump of one book
 nix develop -c just oracle screens     # UI scenes for each profile
-nix develop -c just oracle epd-trace   # panel bus traces -> testdata/golden/epd
-nix develop -c just oracle gfx         # fonts, reference frames and UI scenes
-nix develop -c just oracle images      # BMP, JPEG and PNG conversions -> testdata/golden/images
-nix develop -c just oracle hyphen      # hyphenation tries and reference breaks
-nix develop -c just oracle text        # NFC, Thai and Arabic reference results
+nix develop -c just oracle pages BOOK  # page dump of one book
+nix develop -c just oracle gfx         # text scenarios and UI element scenes -> testdata/golden
 nix develop -c just oracle migrate     # PapyriX data files for the migration tests
+nix develop -c just oracle bq27220     # the BQ27220 design-capacity writes
 nix develop -c just oracle cpp-tests   # the C++ unit tests
 ```
 
-Goldens are committed under `testdata/golden`; tests compare against them, so `just check` does
-not need Docker.
+The goldens of the libraries (page layout, fonts, hyphenation, text helpers, panel traces, image
+conversions) are made in their repositories with `just oracle` there. Goldens are committed;
+tests compare against them, so `just check` does not need Docker.
 
 ### Fuzzing
 
 ```sh
 nix develop -c just fuzz               # every target for 300 s in parallel
-nix develop -c just fuzz 60 css png    # named targets for 60 s
+nix develop -c just fuzz 60 bmp        # named targets for 60 s
 ```
 
-Targets: zip, fb2, markdown, txt, html_normalizer, html_chapter, opf, toc, css, epub, bmp, jpeg,
-png, epdfont, http. Seeds come from the test books (including `testdata/books/hostile`), images
-and fonts. Findings land in `fuzz/artifacts/<target>`. Memory is capped at 256 MB and each input
-at 10 s.
+Targets here: `bmp` and `epdfont`, through the renderer. The parsers are fuzzed in their
+repositories: zip, fb2, markdown, txt, html_normalizer, html_chapter, opf, toc, css and epub in
+`paperust-book`, jpeg and png in `paperust-image`, http in `paperust-net`. Findings land in
+`fuzz/artifacts/<target>`. Memory is capped at 256 MB and each input at 10 s.
 
 ### Heap
 
@@ -338,6 +338,6 @@ Licensed under either of
 
 at your option.
 
-Paperust is derived from [PapyriX](https://github.com/bigbag/papyrix-reader),
-Copyright (c) 2026 Pavel Liashkov, licensed under the MIT License. The PapyriX copyright and
-permission notice must be kept with copies of Paperust.
+Paperust contains code derived from [PapyriX](https://github.com/bigbag/papyrix-reader),
+Copyright (c) 2026 Pavel Liashkov, licensed under the MIT License (see [NOTICE](NOTICE)). The
+PapyriX copyright and permission notice must be kept with copies of Paperust.

@@ -8,7 +8,7 @@ and [`../NAVIGATION.md`](../NAVIGATION.md).
 | Document | About |
 |---|---|
 | [`screen-graph.md`](screen-graph.md) | graph of every screen and control as in the code now, and its weak spots |
-| [`research.md`](research.md) | sources, contradictions between them and our documents, decisions taken |
+| [`research.md`](research.md) | reference documents (Xteink, M3, US Army), contradictions between the Xteink documents, design rules taken from them |
 | [`touch.md`](touch.md) | variant A: touch screen + 3 buttons + the `Back` key (X4 Pro) |
 | [`buttons.md`](buttons.md) | variant B: 7 buttons, no touch (X4, X3) |
 | [`three-buttons.md`](three-buttons.md) | variant C: 3 buttons only (X4 Pro without touch, or with touch locked) |

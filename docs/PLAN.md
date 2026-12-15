@@ -1,4 +1,4 @@
-# PapyriX → Rust: firmware analysis and porting plan
+# Paperust: firmware analysis and development plan
 
 Date: 2026-12-11. Basis of the analysis: `papyrix-reader` v1.38.2 (`c12383e`). Target device for checks: Xteink X4 Pro (ESP32-S3, 16 MB flash, 8 MB PSRAM).
 
