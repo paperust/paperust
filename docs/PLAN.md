@@ -353,7 +353,7 @@ Left in phase 1:
 
 Done:
 
-- `paperust-hyphen`: hyphenation at explicit hyphens and by Liang patterns for seven languages (en, fr, de, ru, es, it, uk). The break points match the C++ library on 270 words in 12 language settings, with and without the fallback mode (6480 cases).
+- `paperust-hyphen`: hyphenation at explicit hyphens and by Liang patterns for seven languages (en, fr, de, ru, es, it, uk). The break points match the C++ library on 309 words in 12 language settings, with and without the fallback mode (7416 cases).
 - `paperust-text`: NFC normalisation by the table of the C++ firmware (782 pairs), matches on 296 cases, including broken UTF-8.
 - `paperust-layout`: breaking a block into lines (greedy fill, hyphenating a word at the end of a line, splitting words wider than the page, justification, first-line indent, RTL, windows of 512 words, resuming after an interruption), pages, encoding detection (UTF-8, Windows-1251, KOI8-R, Windows-1252) and a text file parser that resumes in batches.
 - The pagination of `testdata/books/reference.txt` matches the C++ reference (39 pages) and does not depend on the batch size (1, 5 or unlimited).
