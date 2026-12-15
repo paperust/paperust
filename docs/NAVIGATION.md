@@ -1,7 +1,7 @@
 # Paperust: screens and navigation
 
 This document describes every screen of the application, every kind of input and every transition
-between screens. The source of truth is `paperust-app/src/shell.rs` (the state machine),
+between screens. The source of truth is `crates/paperust-app/src/shell.rs` (the state machine),
 `browser.rs`, `reader.rs`, `list.rs`, `settings.rs`. Interactive version:
 [`navigation.html`](navigation.html) (opens in a browser without a network). The graph of all
 screens in one picture, including the network, services, the update and the clock, and the
@@ -9,7 +9,7 @@ interface variants for boards with and without touch are in [`ui/`](ui/README.md
 
 State as of 2026-12-13, device Xteink X4 Pro. On-screen labels are in English or in Russian
 (the `Language` setting); here they are given in English, the Russian ones are in the table in
-`paperust-app/src/strings.rs`. Error reasons that carry system text (`cannot open: …`,
+`crates/paperust-app/src/strings.rs`. Error reasons that carry system text (`cannot open: …`,
 `cache: …`, `cannot open the archive: …`) and the label of a bookmark on a page without words
 (`[Page N]`) are technical text, always English. The settings screen is drawn in the language
 being chosen, so that the choice is visible at once.

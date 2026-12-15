@@ -1,0 +1,20 @@
+[package]
+name = "paperust-gfx"
+description = "Renderer for the one-bit framebuffer: orientation, primitives, text, bitmaps"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# A product crate of this repository: not published.
+publish = false
+
+[dependencies]
+paperust-fonts.workspace = true
+paperust-image.workspace = true
+paperust-platform.workspace = true
+paperust-text.workspace = true
+
+[lints]
+workspace = true

@@ -11,7 +11,7 @@ port := env("PAPERUST_PORT", "")
 uid := `id -u`
 port_arg := if port == "" { "" } else { "--port " + port }
 # The library repositories: every one of them is patched in tools/siblings/config.toml.
-libraries := "paperust-epd paperust-image paperust-net paperust-text paperust-fonts paperust-hyphen paperust-layout paperust-formats paperust-platform paperust-gfx paperust-ui paperust-app"
+libraries := "paperust-epd paperust-image paperust-net paperust-text paperust-fonts paperust-hyphen paperust-layout paperust-formats"
 
 default:
     @just --list
@@ -43,6 +43,29 @@ siblings:
     fi
     cp tools/siblings/config.toml "$target"
     echo "$target"
+
+fuzz_targets := "bmp epdfont"
+
+# cargo-fuzz wants nightly; RUSTC_BOOTSTRAP lets the stable rustc of the dev shell take its flags.
+# Without a sanitizer: the crates have no unsafe code, the fuzzer looks for panics, hangs and
+# memory growth (rss_limit_mb; libFuzzer checks single allocations only under a sanitizer).
+# Findings land in crates/paperust-gfx/fuzz/artifacts/<target>, logs in crates/paperust-gfx/fuzz/logs.
+# Fuzz the renderer with bitmaps and fonts from the card: every target for SECONDS in parallel, or only the named ones (`just fuzz 60 bmp`).
+fuzz seconds="300" *targets=fuzz_targets:
+    #!/usr/bin/env sh
+    set -e
+    cd crates/paperust-gfx/fuzz
+    mkdir -p logs
+    for target in {{targets}}; do
+      mkdir -p corpus/$target
+      # The test images of paperust-image and the built-in fonts seed every target; new inputs go to corpus/<target>.
+      RUSTC_BOOTSTRAP=1 cargo fuzz run -s none $target corpus/$target "{{siblings}}/paperust-image/testdata/images" "{{siblings}}/paperust-fonts/assets" -- \
+        -max_total_time={{seconds}} -rss_limit_mb=256 -timeout=10 > logs/$target.log 2>&1 &
+    done
+    status=0
+    for job in $(jobs -p); do wait $job || status=1; done
+    for target in {{targets}}; do printf '%-16s %s\n' $target "$(grep -E '^Done|^SUMMARY|panicked' logs/$target.log | head -1)"; done
+    exit $status
 
 # Run the simulator headless: applies a script of button events and writes frames to out/sim.
 sim board="x4pro" *args="":

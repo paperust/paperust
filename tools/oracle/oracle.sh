@@ -8,9 +8,9 @@
 #
 # The goldens of the libraries are made in their repositories (`just oracle` there):
 # paperust-epd (panel traces), paperust-image (conversions and bitmap scenes), paperust-text (text
-# helpers), paperust-fonts (built-in fonts), paperust-hyphen (hyphenation), paperust-formats (pages),
-# paperust-platform (BQ27220 gauge), paperust-gfx (text scenarios), paperust-ui (UI element scenes)
-# and paperust-app (files of the C++ card for the migration).
+# helpers), paperust-fonts (built-in fonts), paperust-hyphen (hyphenation) and paperust-formats
+# (pages). The goldens of the crates in crates/ are frozen snapshots with no generator
+# (docs/ARCHITECTURE_REVIEW.md, D2).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

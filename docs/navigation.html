@@ -273,7 +273,7 @@ const SCREENS = {
     notes: ["Reasons: cannot open, the book has no text, cache, cannot open the archive."] },
 };
 
-// ----- The mock: the same state machine as paperust-app/src/shell.rs ---
+// ----- The mock: the same state machine as crates/paperust-app/src/shell.rs ---
 const START = "The device is asleep. Hold Power (the Power⏵ button).";
 const fresh = () => ({ screen: "sleep", sel: 0, page: 0, book: "Psionic 2.fb2", lastBook: false, turns: 0,
   values: SETTINGS.map(s => s[2]), edited: null, marks: [], complete: false, recent: [], pagesTurned: 0, sessions: 0, readMs: 0, sessionMs: 0, place: "library", trail: ["Sleep"] });

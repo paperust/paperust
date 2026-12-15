@@ -1,0 +1,21 @@
+[package]
+name = "paperust-ui"
+description = "UI elements and themes of the Paperust reader"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# A product crate of this repository: not published.
+publish = false
+
+[dependencies]
+paperust-fonts.workspace = true
+paperust-gfx.workspace = true
+paperust-image.workspace = true
+paperust-platform.workspace = true
+qrcodegen = "1.8"
+
+[lints]
+workspace = true

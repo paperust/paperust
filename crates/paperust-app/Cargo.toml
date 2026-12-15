@@ -1,0 +1,23 @@
+[package]
+name = "paperust-app"
+description = "Application logic shared by the simulator and the firmware"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# A product crate of this repository: not published.
+publish = false
+
+[dependencies]
+paperust-fonts.workspace = true
+paperust-formats.workspace = true
+paperust-gfx.workspace = true
+paperust-image.workspace = true
+paperust-layout.workspace = true
+paperust-platform.workspace = true
+paperust-ui.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,509 @@
+//! Ports `test/unit/firmware/FirmwareBoardTagTest.cpp` (for the X4 Pro target) and the validation
+//! cases of `FirmwareUpdaterTest.cpp`; the flashing cases belong to the firmware. Images are built
+//! as in the C++ test, but with the real SHA-256 instead of its XOR-fold mock.
+
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+use super::*;
+
+const MATCHING: &str = "PAPYRIX-BOARD-V1:x4pro;";
+const WRONG: &str = "PAPYRIX-BOARD-V1:sticky;";
+const PREFIX: &str = "PAPYRIX-BOARD-V1:";
+const FOREIGN_CHIP: u16 = CHIP_ID_ESP32_C3;
+
+fn rules() -> ImageRules<'static> {
+    ImageRules::for_board(Board::X4Pro, MATCHING.as_bytes()).unwrap()
+}
+
+/// `buildValidFirmware`: one segment of `size` pattern bytes with `tags` at 4090 (across the
+/// 4 KB read boundary) or at 0, checksum, padding, and the SHA-256 when `hash`.
+fn build(size: usize, hash: bool, chip: u16, tags: &str) -> Vec<u8> {
+    let mut img = vec![0u8; HEADER_SIZE];
+    img[0] = IMAGE_MAGIC;
+    img[1] = 1;
+    img[12..14].copy_from_slice(&chip.to_le_bytes());
+    img[23] = u8::from(hash);
+    img.extend_from_slice(&[0, 0, 0, 0]);
+    img.extend_from_slice(&(size as u32).to_le_bytes());
+    let start = img.len();
+    img.extend((0..size).map(|i| i as u8));
+    let tag_offset = if size > 4096 { 4090 } else { 0 };
+    img[start + tag_offset..start + tag_offset + tags.len()].copy_from_slice(tags.as_bytes());
+    let checksum = img[start..].iter().fold(CHECKSUM_SEED, |acc, byte| acc ^ byte);
+    let pad_end = (img.len() + 16) & !15;
+    img.resize(pad_end - 1, 0);
+    img.push(checksum);
+    if hash {
+        append_sha(&mut img);
+    }
+    img
+}
+
+fn append_sha(img: &mut Vec<u8>) {
+    let mut sha = Sha256::new();
+    sha.update(img);
+    img.extend_from_slice(&sha.finish());
+}
+
+fn min_size(hash: bool, chip: u16) -> Vec<u8> {
+    build(64 * 1024, hash, chip, MATCHING)
+}
+
+fn verify(img: &[u8]) -> Result<ImageInfo, ImageError> {
+    verify_image(img, img.len() as u64, &rules())
+}
+
+/// Yields at most a few bytes per call, to exercise partial reads.
+struct Trickle<'a> {
+    data: &'a [u8],
+    step: usize,
+}
+
+impl Read for Trickle<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.step = self.step % 7 + 1;
+        let n = self.step.min(buf.len()).min(self.data.len());
+        buf[..n].copy_from_slice(&self.data[..n]);
+        self.data = &self.data[n..];
+        Ok(n)
+    }
+}
+
+struct Failing;
+
+impl Read for Failing {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::other("card removed"))
+    }
+}
+
+fn scan(chunks: &[&[u8]], segment_ends: bool) -> BoardTagScanner<'static> {
+    let mut scanner = BoardTagScanner::new(MATCHING.as_bytes());
+    for chunk in chunks {
+        scanner.feed(chunk);
+        if segment_ends {
+            scanner.end_segment();
+        }
+    }
+    scanner.end_segment();
+    scanner
+}
+
+// --- FirmwareBoardTagTest ---
+
+#[test]
+fn matching_tag_survives_chunk_split() {
+    let tag = MATCHING.as_bytes();
+    for split in 0..=tag.len() {
+        let scanner = scan(&[&tag[..split], &tag[split..]], false);
+        assert!(scanner.compatible() && scanner.found(), "split {split}");
+    }
+}
+
+#[test]
+fn untagged_image_is_compatible() {
+    let scanner = scan(&[b"plain image bytes"], false);
+    assert!(scanner.compatible());
+    assert!(!scanner.found());
+}
+
+#[test]
+fn foreign_duplicate_or_malformed_tag_is_rejected() {
+    let long = format!("{PREFIX}{};", "x".repeat(80));
+    let cases = [
+        WRONG.to_string(),
+        format!("{MATCHING}{MATCHING}"),
+        format!("{MATCHING}{WRONG}"),
+        long,
+        MATCHING[..MATCHING.len() - 1].to_string(),
+        format!("{PREFIX};"),
+        format!("{PREFIX}\0;"),
+    ];
+    for bytes in &cases {
+        assert!(!scan(&[bytes.as_bytes()], false).compatible(), "{bytes:?}");
+    }
+}
+
+#[test]
+fn separate_segments_cannot_synthesize_a_tag() {
+    let tag = MATCHING.as_bytes();
+    for split in PREFIX.len()..tag.len() {
+        assert!(!scan(&[&tag[..split], &tag[split..]], true).compatible(), "split {split}");
+    }
+}
+
+#[test]
+fn overlapping_prefix_candidate_keeps_the_tag() {
+    let bytes = format!("PA{MATCHING}");
+    assert!(scan(&[bytes.as_bytes()], false).found());
+    let bytes = format!("PAPYRIX-BOARD-PAPYRIX-BOARD-V{MATCHING}");
+    assert!(scan(&[bytes.as_bytes()], false).found());
+}
+
+#[test]
+fn partial_prefix_is_ordinary_data() {
+    let scanner = scan(&[MATCHING.as_bytes(), b"PAPYR"], true);
+    assert!(scanner.found());
+}
+
+#[test]
+fn duplicate_tag_in_another_segment_is_rejected() {
+    assert!(!scan(&[MATCHING.as_bytes(), MATCHING.as_bytes()], true).compatible());
+}
+
+// --- FirmwareUpdaterTest: validation ---
+
+#[test]
+fn valid_images_pass() {
+    for (tags, tagged) in [(MATCHING, true), ("", false)] {
+        let img = build(64 * 1024, true, CHIP_ID_ESP32_S3, tags);
+        let info = verify(&img).unwrap();
+        assert_eq!(info, ImageInfo { len: img.len() as u64, segments: 1, sha256_appended: true, board_tagged: tagged });
+    }
+}
+
+#[test]
+fn image_without_sha_passes() {
+    let info = verify(&min_size(false, CHIP_ID_ESP32_S3)).unwrap();
+    assert!(!info.sha256_appended);
+    assert!(info.board_tagged);
+}
+
+#[test]
+fn too_small() {
+    assert_eq!(verify(&build(100, true, CHIP_ID_ESP32_S3, MATCHING)), Err(ImageError::TooSmall));
+}
+
+#[test]
+fn bad_magic() {
+    let mut img = min_size(true, CHIP_ID_ESP32_S3);
+    img[0] = 0;
+    assert_eq!(verify(&img), Err(ImageError::BadMagic));
+}
+
+#[test]
+fn foreign_or_invalid_chip() {
+    assert_eq!(verify(&min_size(true, FOREIGN_CHIP)), Err(ImageError::BadChip));
+    assert_eq!(verify(&min_size(true, 0xFFFF)), Err(ImageError::BadChip));
+}
+
+#[test]
+fn unknown_target_chip_rejects_everything() {
+    let rules = ImageRules::new(0, APP_SLOT_SIZE, MATCHING.as_bytes()).unwrap();
+    let img = build(64 * 1024, true, 0, MATCHING);
+    assert_eq!(verify_image(&img[..], img.len() as u64, &rules), Err(ImageError::BadChip));
+}
+
+#[test]
+fn incompatible_identity_is_rejected() {
+    let long = format!("{PREFIX}{};", "x".repeat(80));
+    let cases = [
+        WRONG.to_string(),
+        format!("{MATCHING}{MATCHING}"),
+        format!("{MATCHING}{WRONG}"),
+        long,
+        MATCHING[..22].to_string(),
+    ];
+    for tags in &cases {
+        let img = build(64 * 1024, true, CHIP_ID_ESP32_S3, tags);
+        assert_eq!(verify(&img), Err(ImageError::BadBoard), "{tags:?}");
+    }
+}
+
+#[test]
+fn segment_boundary_cannot_join_a_tag() {
+    let mut img = min_size(false, CHIP_ID_ESP32_S3);
+    let checksum = *img.last().unwrap();
+    let first: u32 = 4110;
+    let second: u32 = 64 * 1024 - first;
+    let mut segment_header = [0u8; 8];
+    segment_header[4..].copy_from_slice(&second.to_le_bytes());
+    img[1] = 2;
+    img[28..32].copy_from_slice(&first.to_le_bytes());
+    let at = 32 + first as usize;
+    img.splice(at..at, segment_header);
+    img.resize((24 + 16 + 64 * 1024 + 16) & !15, 0);
+    *img.last_mut().unwrap() = checksum;
+    assert_eq!(verify(&img), Err(ImageError::BadBoard));
+}
+
+#[test]
+fn untagged_images_still_need_a_checksum() {
+    let mut img = build(64 * 1024, false, CHIP_ID_ESP32_S3, "");
+    img[32] ^= 1;
+    assert_eq!(verify(&img), Err(ImageError::BadChecksum));
+}
+
+#[test]
+fn bad_checksum() {
+    let mut img = min_size(false, CHIP_ID_ESP32_S3);
+    img[50] ^= 0xFF;
+    assert_eq!(verify(&img), Err(ImageError::BadChecksum));
+}
+
+#[test]
+fn bad_sha() {
+    let mut img = min_size(true, CHIP_ID_ESP32_S3);
+    *img.last_mut().unwrap() ^= 0xFF;
+    assert_eq!(verify(&img), Err(ImageError::BadSha));
+}
+
+#[test]
+fn slot_overflow_and_truncation() {
+    let img = min_size(true, CHIP_ID_ESP32_S3);
+    let small_slot = ImageRules::new(CHIP_ID_ESP32_S3, img.len() as u64 - 1, MATCHING.as_bytes()).unwrap();
+    assert_eq!(verify_image(&img[..], img.len() as u64, &small_slot), Err(ImageError::TooLarge));
+    assert_eq!(verify(&img[..img.len() - 8]), Err(ImageError::BadSize));
+}
+
+// --- Beyond the C++ tests: hostile layouts and readers ---
+
+#[test]
+fn segment_lengths_past_the_end() {
+    let mut img = min_size(true, CHIP_ID_ESP32_S3);
+    img[28..32].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(verify(&img), Err(ImageError::BadSegments));
+    let mut img = min_size(true, CHIP_ID_ESP32_S3);
+    img[1] = 255;
+    assert_eq!(verify(&img), Err(ImageError::BadSegments));
+}
+
+#[test]
+fn image_size_beyond_the_slot() {
+    let img = min_size(true, CHIP_ID_ESP32_S3);
+    assert_eq!(verify_image(&img[..], APP_SLOT_SIZE + 1, &rules()), Err(ImageError::TooLarge));
+    assert_eq!(verify_image(&img[..], u64::MAX, &rules()), Err(ImageError::TooLarge));
+}
+
+#[test]
+fn reader_shorter_or_longer_than_declared() {
+    let img = min_size(true, CHIP_ID_ESP32_S3);
+    let short = &img[..img.len() - 1];
+    assert_eq!(verify_image(short, img.len() as u64, &rules()), Err(ImageError::Read(io::ErrorKind::UnexpectedEof)));
+    let mut long = img.clone();
+    long.push(0);
+    assert_eq!(verify_image(&long[..], img.len() as u64, &rules()), Err(ImageError::BadSize));
+}
+
+#[test]
+fn reader_errors_and_partial_reads() {
+    assert_eq!(verify_image(Failing, 70_000, &rules()), Err(ImageError::Read(io::ErrorKind::Other)));
+    let img = build(100_000, true, CHIP_ID_ESP32_S3, MATCHING);
+    assert!(verify_image(Trickle { data: &img, step: 0 }, img.len() as u64, &rules()).unwrap().board_tagged);
+}
+
+#[test]
+fn several_segments_and_padding_lengths() {
+    // Two segments whose end lands on every offset mod 16: the padding runs from 1 to 16 bytes.
+    for extra in 0..16usize {
+        let sizes = [40_000 + extra, 30_000];
+        let mut img = vec![0u8; HEADER_SIZE];
+        img[0] = IMAGE_MAGIC;
+        img[1] = 2;
+        img[12..14].copy_from_slice(&CHIP_ID_ESP32_S3.to_le_bytes());
+        img[23] = 1;
+        let mut checksum = CHECKSUM_SEED;
+        for (n, size) in sizes.into_iter().enumerate() {
+            img.extend_from_slice(&[0; 4]);
+            img.extend_from_slice(&(size as u32).to_le_bytes());
+            let start = img.len();
+            img.extend((0..size).map(|i| (i * 31 + n) as u8));
+            if n == 1 {
+                img[start + 100..start + 100 + MATCHING.len()].copy_from_slice(MATCHING.as_bytes());
+            }
+            checksum = img[start..].iter().fold(checksum, |acc, byte| acc ^ byte);
+        }
+        let pad_end = (img.len() + 16) & !15;
+        img.resize(pad_end - 1, 0);
+        img.push(checksum);
+        append_sha(&mut img);
+        let info = verify(&img).unwrap();
+        assert_eq!((info.segments, info.board_tagged), (2, true), "extra {extra}");
+    }
+}
+
+#[test]
+fn mutations_never_panic_and_are_caught_by_the_sha() {
+    let img = build(64 * 1024 + 7, true, CHIP_ID_ESP32_S3, MATCHING);
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for _ in 0..200 {
+        let mut bad = img.clone();
+        let at = (next() % bad.len() as u64) as usize;
+        bad[at] ^= (next() % 255 + 1) as u8;
+        assert!(verify(&bad).is_err(), "flip at {at}");
+        let cut = (next() % bad.len() as u64) as usize;
+        let _ = verify(&bad[..cut]);
+        let _ = verify_image(&bad[..cut], bad.len() as u64, &rules());
+    }
+}
+
+#[test]
+fn rules_reject_malformed_tags() {
+    for tag in ["", ";", "PAPYRIX-BOARD-V1:", "PAPYRIX-BOARD-V1:;", "no-colon;", "PAPYRIX:a;b;", "PAPYRIX:a:b;"] {
+        assert_eq!(ImageRules::new(CHIP_ID_ESP32_S3, APP_SLOT_SIZE, tag.as_bytes()), None, "{tag:?}");
+    }
+    let long_prefix = format!("{}:x4pro;", "P".repeat(40));
+    assert_eq!(ImageRules::new(CHIP_ID_ESP32_S3, APP_SLOT_SIZE, long_prefix.as_bytes()), None);
+    assert_eq!(ImageRules::for_board(Board::X4Pro, WRONG.as_bytes()), None);
+    assert_eq!(ImageRules::for_board(Board::X4, MATCHING.as_bytes()), None);
+    assert!(ImageRules::for_board(Board::X4, b"PAPYRIX-BOARD-V1:xteink_c3;").is_some());
+}
+
+#[test]
+fn tag_names_board_in_const_context() {
+    const { assert!(tag_names_board(b"PAPYRIX-BOARD-V1:x4pro;", Board::X4Pro)) };
+    assert!(!tag_names_board(b"PAPYRIX-BOARD-V1:x4pro", Board::X4Pro));
+    assert!(!tag_names_board(b"PAPYRIX-BOARD-V1-x4pro;", Board::X4Pro));
+    assert!(!tag_names_board(b"x4pro;", Board::X4Pro));
+    assert!(!tag_names_board(b"PAPYRIX-BOARD-V1:xx4pro;", Board::X4Pro));
+    assert!(!tag_names_board(b"PAPYRIX-BOARD-V2:x4pro;", Board::X4Pro));
+    assert!(!tag_names_board(b"PAPYRIX-BORD-V1:x4pro;", Board::X4Pro));
+    assert_eq!(esp_chip_id(Board::X4Pro), CHIP_ID_ESP32_S3);
+    assert_eq!(esp_chip_id(Board::X3), CHIP_ID_ESP32_C3);
+}
+
+/// Real images, when present: Paperust builds in `out/fw` of this repository (`just fw <board>`)
+/// must be tagged;
+/// extra X4 Pro images (for example C++ releases) can be listed in `PAPERUST_FW_IMAGES`,
+/// separated by `:`.
+#[test]
+fn real_images_when_present() {
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/fw");
+    let mut images: Vec<(PathBuf, Board, bool)> = Board::ALL
+        .into_iter()
+        .map(|board| (out.join(format!("paperust-{}.bin", board.name())), board, true))
+        .filter(|(path, _, _)| path.is_file())
+        .collect();
+    if let Ok(list) = std::env::var("PAPERUST_FW_IMAGES") {
+        images.extend(list.split(':').filter(|p| !p.is_empty()).map(|p| (PathBuf::from(p), Board::X4Pro, false)));
+    }
+    for (path, board, must_be_tagged) in images {
+        let tag = format!("{PREFIX}{};", board.firmware_tag());
+        let rules = ImageRules::for_board(board, tag.as_bytes()).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let len = file.metadata().unwrap().len();
+        let info = verify_image(io::BufReader::new(file), len, &rules)
+            .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        eprintln!("{}: {info:?}", path.display());
+        assert!(info.board_tagged || !must_be_tagged, "{} has no board tag", path.display());
+    }
+}
+
+// --- Writing while verifying ---
+
+/// How a fake slot ended, and what it held.
+type SlotEnd = Option<(&'static str, Vec<u8>)>;
+
+/// The spare slot: what was written, and how it ended.
+#[derive(Debug, Default)]
+struct FakeSlot {
+    data: Vec<u8>,
+    /// Writes fail once this many bytes are in.
+    fail_after: Option<usize>,
+    fail_activate: bool,
+    end: std::rc::Rc<std::cell::RefCell<SlotEnd>>,
+}
+
+impl UpdateSlot for FakeSlot {
+    fn write(&mut self, data: &[u8]) -> io::Result<()> {
+        if self.fail_after.is_some_and(|limit| self.data.len() + data.len() > limit) {
+            return Err(io::Error::other("flash"));
+        }
+        self.data.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn activate(self) -> io::Result<()> {
+        let end = if self.fail_activate { "activate failed" } else { "activated" };
+        *self.end.borrow_mut() = Some((end, self.data));
+        if self.fail_activate { Err(io::Error::other("otadata")) } else { Ok(()) }
+    }
+
+    fn abort(self) {
+        *self.end.borrow_mut() = Some(("aborted", self.data));
+    }
+}
+
+fn write(img: &[u8], reader: impl Read, slot: FakeSlot) -> (Result<ImageInfo, UpdateError>, SlotEnd, Vec<(u64, u64)>) {
+    let end = slot.end.clone();
+    let mut heard = Vec::new();
+    let result = write_update(reader, img.len() as u64, &rules(), slot, |done, total| heard.push((done, total)));
+    let end = end.borrow_mut().take();
+    (result, end, heard)
+}
+
+#[test]
+fn a_valid_image_is_written_whole_then_activated() {
+    let img = build(200_000, true, CHIP_ID_ESP32_S3, MATCHING);
+    let (result, end, heard) = write(&img, Trickle { data: &img, step: 0 }, FakeSlot::default());
+    assert!(result.unwrap().board_tagged);
+    let (end, data) = end.unwrap();
+    assert_eq!(end, "activated");
+    assert!(data == img, "the bytes verified are the bytes written");
+    assert_eq!(heard.last(), Some(&(img.len() as u64, img.len() as u64)));
+    assert!(heard.windows(2).all(|pair| pair[1].0 - pair[0].0 <= 4096), "progress every 4 KB");
+}
+
+#[test]
+fn a_corrupt_image_never_reaches_the_boot_slot() {
+    let good = build(100_000, true, CHIP_ID_ESP32_S3, MATCHING);
+    let mut flipped = good.clone();
+    flipped[5000] ^= 1;
+    let mut checksum = build(100_000, false, CHIP_ID_ESP32_S3, MATCHING);
+    let last = checksum.len() - 1;
+    checksum[last] ^= 0xFF;
+    let foreign = build(100_000, true, CHIP_ID_ESP32_S3, WRONG);
+    let chip = build(100_000, true, FOREIGN_CHIP, MATCHING);
+    for (img, error) in [
+        (&flipped, ImageError::BadChecksum),
+        (&checksum, ImageError::BadChecksum),
+        (&foreign, ImageError::BadBoard),
+        (&chip, ImageError::BadChip),
+    ] {
+        let (result, end, _) = write(img, img.as_slice(), FakeSlot::default());
+        assert_eq!(result, Err(UpdateError::Image(error)));
+        assert_eq!(end.unwrap().0, "aborted");
+    }
+    // A reader that gives more than the declared size, or breaks off.
+    let mut longer = good.clone();
+    longer.push(0);
+    let (result, end, _) = write(&good, longer.as_slice(), FakeSlot::default());
+    assert_eq!(result, Err(UpdateError::Image(ImageError::BadSize)));
+    assert_eq!(end.unwrap().0, "aborted");
+    let (result, end, _) = write(&good, Failing, FakeSlot::default());
+    assert_eq!(result, Err(UpdateError::Image(ImageError::Read(io::ErrorKind::Other))));
+    assert_eq!(end.unwrap().0, "aborted");
+}
+
+#[test]
+fn a_failed_write_or_switch_keeps_the_boot_slot() {
+    let img = build(100_000, true, CHIP_ID_ESP32_S3, MATCHING);
+    let slot = FakeSlot { fail_after: Some(50_000), ..FakeSlot::default() };
+    let (result, end, _) = write(&img, img.as_slice(), slot);
+    assert_eq!(result, Err(UpdateError::Flash));
+    let (end, data) = end.unwrap();
+    assert_eq!(end, "aborted");
+    assert!(data.len() <= 50_000);
+    // The tail after the last whole 4 KB fails to write.
+    let slot = FakeSlot { fail_after: Some(img.len() - 1), ..FakeSlot::default() };
+    let (result, end, _) = write(&img, img.as_slice(), slot);
+    assert_eq!(result, Err(UpdateError::Flash));
+    assert_eq!(end.unwrap().0, "aborted");
+    let slot = FakeSlot { fail_activate: true, ..FakeSlot::default() };
+    let (result, end, _) = write(&img, img.as_slice(), slot);
+    assert_eq!(result, Err(UpdateError::Flash));
+    assert_eq!(end.unwrap().0, "activate failed");
+}
+
+#[test]
+fn the_board_tag_is_built_for_the_board() {
+    assert_eq!(board_tag(Board::X4Pro), MATCHING.as_bytes());
+    assert!(ImageRules::for_board(Board::X4Pro, &board_tag(Board::X4Pro)).is_some());
+}

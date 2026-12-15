@@ -206,6 +206,11 @@ To check in phase 0: the current `espressif/idf-rust` tag with ESP-IDF 5.5 suppo
 
 ### 4.8 Repositories and `[patch]`
 
+Since stage 1 of the architecture review ([ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md), D1), the
+product crates `paperust-app`, `paperust-ui`, `paperust-gfx` and `paperust-platform` are in this
+repository under `crates/`, with their history; the rows of the table below for them describe the
+state before the move. The rest of this section still holds for the general-purpose libraries.
+
 Owner's decisions (2026-12-14 and 2026-12-15): every library is a repository of its own next to this one, one crate per repository at the repository root, with the history of its paths (`git filter-repo`, then squashed into large blocks) and the `MIT OR Apache-2.0` license (each has `LICENSE-MIT`, `LICENSE-APACHE` and a `NOTICE` with the PapyriX license). What stays here: the firmware, the simulator, `paperust-migrate`, the tools about the whole reader (`tools/oracle` for `screens`, `pages`, `cpp-tests`; `tools/heap`, `tools/otadata.py`, `tools/web`, `tools/siblings`) and the docs. The interim `paperust-book` repository (text, fonts, hyphenation, layout and formats in one workspace) is no longer used.
 
 | Repository | Depends on | References, oracles, fuzzing |
