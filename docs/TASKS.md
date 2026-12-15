@@ -1,885 +1,885 @@
-# Paperust: детальный план работ для исполнителей
+# Paperust: detailed work plan for executors
 
-Этот документ разбивает оставшуюся работу на задачи, которые можно отдавать по одной моделям
-Claude Opus и Claude Sonnet. Общая картина и обоснования — в [`PLAN.md`](PLAN.md); здесь только то,
-что нужно исполнителю: что прочитать, что написать, как проверить и где остановиться.
+This document splits the remaining work into tasks that can be handed one at a time to the
+Claude Opus and Claude Sonnet models. The overall picture and the reasoning are in [`PLAN.md`](PLAN.md); here is only
+what an executor needs: what to read, what to write, how to check it and where to stop.
 
-Состояние на 2026-12-12. C++-оригинал лежит рядом с репозиторием: `../papyrix-reader`
-(переменная `PAPYRIX_CPP` в `justfile`). Пути вида `lib/…` и `src/…` ниже — в нём; пути вида
-`crates/…`, `bins/…`, `firmware/…` — в этом репозитории.
+State as of 2026-12-12. The C++ original lies next to the repository: `../papyrix-reader`
+(the `PAPYRIX_CPP` variable in the `justfile`). Paths like `lib/…` and `src/…` below are in it; paths like
+`crates/…`, `bins/…`, `firmware/…` are in this repository.
 
-## 1. Как пользоваться документом
+## 1. How to use this document
 
-1. Задачи выполняются по одной, в порядке раздела 5, если у задачи выполнены зависимости.
-2. Исполнителю передаётся: раздел 2 целиком (правила), раздел 3 (карта кода) и карточка задачи.
-   Шаблон запроса — в разделе 7.
-3. Одна задача — один коммит в локальном `main`. Отправку в `origin` делает владелец.
-4. После задачи исполнитель дописывает строку в раздел «Состояние» файла `PLAN.md` и ставит
-   отметку в таблице раздела 4 этого файла.
+1. Tasks are done one at a time, in the order of section 5, when the task's dependencies are done.
+2. The executor is given: section 2 in full (the rules), section 3 (the code map) and the task card.
+   The prompt template is in section 7.
+3. One task is one commit in the local `main`. The owner pushes to `origin`.
+4. After a task the executor adds a line to section 8 (the status section) of `PLAN.md` and puts
+   a mark in the table of section 4 of this file.
 
-Кому отдавать:
+Who gets what:
 
-| Метка | Кому | Признаки задачи |
+| Label | Who | Signs of the task |
 |---|---|---|
-| **S** | Sonnet | есть готовый образец в репозитории, эталон или тесты C++; мало решений; ошибка видна в `just check` |
-| **O** | Opus | перенос алгоритма на сотни строк, сверка с эталоном, несколько модулей, нужен разбор расхождений |
-| **X** | не передавать: сильная модель или владелец | ошибка может обесточить устройство, испортить разделы flash или карту; нужны решения по продукту; проверяется только на железе |
+| **S** | Sonnet | there is a ready sample in the repository, a golden or C++ tests; few decisions; a mistake shows in `just check` |
+| **O** | Opus | a port of an algorithm of hundreds of lines, comparison with a golden, several modules, differences need analysis |
+| **X** | do not hand off: a strong model or the owner | a mistake can cut power to the device, damage flash partitions or the card; product decisions are needed; can be checked only on hardware |
 
-Задачи **X** в плане описаны, но выполняются только с устройством на столе и с владельцем на связи.
+**X** tasks are described in the plan, but are done only with the device on the desk and the owner available.
 
-## 2. Правила для исполнителя
+## 2. Rules for the executor
 
-Эти правила — часть каждой задачи. Нарушение любого из них — причина остановиться и спросить.
+These rules are part of every task. Breaking any of them is a reason to stop and ask.
 
-### 2.1. Окружение и команды
+### 2.1. Environment and commands
 
-- Инструменты запускаются только через Nix или Docker. Ничего не ставить в систему
-  (`brew`, `cargo install`, `rustup`, `pip install` — нельзя).
-- Все проверки на компьютере: `nix develop -c just check` (fmt, clippy `-D warnings`, все тесты).
-  Это критерий выхода каждой задачи. Вывод длинный — смотреть ошибки, а не листать целиком.
-- Один крейт: `nix develop -c cargo test -p paperust-formats`.
-- Симулятор: `nix develop -c just sim x4pro --script down,power,idle` — кадры пишутся в
-  `out/sim/*.pgm`, карта памяти — папка `out/sdcard`. Шаги сценария описаны в
-  `docs/NAVIGATION.md`, раздел 7.
-- Эталоны из C++: `nix develop -c just oracle <команда>`; команды: `build`, `pages`, `screens`,
-  `golden`, `epd-trace`, `gfx`, `images`, `hyphen`, `text`, `cpp-tests`. Работают в Docker, первый запуск долгий. В worktree путь к C++ задаётся явно: `PAPYRIX_CPP=/путь/к/papyrix-reader`.
-- Прошивка: `nix develop -c just fw x4pro` (сборка в Docker, 3–10 минут). Прошивать устройство
-  (`just flash-app1`) исполнитель S и O **не должен** — только собрать и убедиться, что собирается.
+- Tools run only through Nix or Docker. Install nothing into the system
+  (`brew`, `cargo install`, `rustup`, `pip install` are not allowed).
+- All checks on the PC: `nix develop -c just check` (fmt, clippy `-D warnings`, all tests).
+  This is the exit criterion of every task. The output is long: look at the errors, do not scroll through all of it.
+- One crate: `nix develop -c cargo test -p paperust-formats`.
+- Simulator: `nix develop -c just sim x4pro --script down,power,idle`. Frames are written to
+  `out/sim/*.pgm`; the SD card is the folder `out/sdcard`. Script steps are described in
+  `docs/NAVIGATION.md`, section 7.
+- Goldens from C++: `nix develop -c just oracle <command>`; commands: `build`, `pages`, `screens`,
+  `golden`, `epd-trace`, `gfx`, `images`, `hyphen`, `text`, `cpp-tests`. They run in Docker; the first run is slow. In a worktree the path to the C++ code is set explicitly: `PAPYRIX_CPP=/path/to/papyrix-reader`.
+- Firmware: `nix develop -c just fw x4pro` (built in Docker, 3–10 minutes). An S or O executor
+  **must not** flash the device (`just flash-app1`): only build and make sure it builds.
 
 ### 2.2. Git
 
-- Веток и pull request не создавать. Работать в `main` локально.
-- Одна задача — один коммит. Промежуточные коммиты перед сдачей схлопнуть
-  (`git reset --soft origin/main` и один `git commit`, если поверх `origin/main` только эта задача).
-- `git push`, `--force`, слияния — запрещены. Отправляет владелец.
-- Сообщение коммита: первая строка — что сделано, по-английски, до 60 знаков; затем абзац «что и
-  зачем». Не писать «phase», номера задач и историю правок.
+- Do not create branches or pull requests. Work in `main` locally.
+- One task is one commit. Squash intermediate commits before handing in
+  (`git reset --soft origin/main` and one `git commit`, if only this task is on top of `origin/main`).
+- `git push`, `--force` and merges are forbidden. The owner pushes.
+- Commit message: the first line says what was done, in English, up to 60 characters; then a paragraph on "what and
+  why". Do not write "phase", task numbers or the history of edits.
 
-### 2.3. Код
+### 2.3. Code
 
-- Перенос — буквальный. Сначала повторить поведение C++ (включая странности), и только если
-  эталон совпал — упрощать. «Улучшения» алгоритма раскладки запрещены: от ширин в пикселях зависят
-  номера страниц.
-- Никаких вызовов платформы в крейтах `crates/*`: время, файлы карты, перезагрузка приходят
-  параметрами или через трейты. `std::fs` разрешён (на устройстве это FAT), `std::time::Instant` и
-  `SystemTime` в логике — нет.
-- Память: на входе из файла всегда есть предел. Любая строка, список, буфер, зависящие от
-  содержимого книги, ограничены константой с комментарием (образцы: `MAX_SECTIONS`,
-  `MAX_SECTION_TITLE_BYTES`, `EventLimit` в `fb2.rs`, предел 64 МиБ в распаковке zip). Файл на
-  карте считается враждебным: никаких `unwrap` на данных из файла, никаких индексов без проверки.
-- Без `unsafe` в `crates/*`. В `firmware/` — только вызовы `esp_idf_svc::sys` с комментарием `SAFETY`.
-- Новые зависимости — только из таблицы 4.4 в `PLAN.md`. Другие — спросить.
-- Комментарии — на английском, объясняют «почему», а не «что». Документация в `docs/` — на русском.
-- Тесты пишутся вместе с кодом: модульные в том же файле, сверка с эталоном — в `tests/`.
-  Если в `../papyrix-reader/test/unit` есть тест на переносимый модуль — перенести его случаи.
-- Не трогать то, что не относится к задаче: никаких попутных переименований и форматирования.
+- The port is literal. First repeat the C++ behaviour (quirks included), and simplify only after
+  the golden matches. "Improvements" to the layout algorithm are forbidden: page numbers depend on
+  pixel widths.
+- No platform calls in the `crates/*` crates: time, card files and restart come in as
+  parameters or through traits. `std::fs` is allowed (on the device it is FAT); `std::time::Instant` and
+  `SystemTime` in logic are not.
+- Memory: input from a file always has a limit. Any string, list or buffer that depends on
+  the book's content is limited by a constant with a comment (samples: `MAX_SECTIONS`,
+  `MAX_SECTION_TITLE_BYTES`, `EventLimit` in `fb2.rs`, the 64 MiB limit in zip decompression). A file on
+  the card is treated as hostile: no `unwrap` on file data, no unchecked indexes.
+- No `unsafe` in `crates/*`. In `firmware/`, only calls into `esp_idf_svc::sys` with a `SAFETY` comment.
+- New dependencies come only from table 4.4 in `PLAN.md`. For any other, ask.
+- Comments are in English and explain "why", not "what". Documentation in `docs/` is in English, like everything else in the repository.
+- Tests are written together with the code: unit tests in the same file, golden comparison in `tests/`.
+  If `../papyrix-reader/test/unit` has a test for the module being ported, port its cases.
+- Do not touch what does not belong to the task: no drive-by renames or formatting.
 
-### 2.4. Когда остановиться и спросить
+### 2.4. When to stop and ask
 
-- эталон не совпадает, и за два подхода причина не найдена — описать расхождение (книга, страница,
-  строка, что ожидалось и что вышло) и остановиться;
-- задача требует изменить публичный интерфейс, которым пользуются другие крейты, шире, чем
-  написано в карточке;
-- нужно менять `firmware/paperust-fw/src/power.rs`, `tools/otadata.py`, `sdkconfig*`, таблицу
-  разделов — это всегда **X**;
-- `just check` падал до начала работы (сначала сообщить).
+- the golden does not match and the cause is not found in two attempts: describe the difference (book, page,
+  line, what was expected and what came out) and stop;
+- the task requires changing a public interface used by other crates more widely than
+  the card says;
+- `firmware/paperust-fw/src/power.rs`, `tools/otadata.py`, `sdkconfig*` or the partition
+  table need changing: this is always **X**;
+- `just check` failed before the work started (report it first).
 
-### 2.5. Сдача
+### 2.5. Handing in
 
-Отчёт исполнителя: что сделано; какие файлы; что показали проверки (вывод хвоста `just check`);
-что **не** проверено; расхождения с C++, оставленные намеренно. Фраза «должно работать» без
-запуска проверки — не сдача.
+The executor's report: what was done; which files; what the checks showed (the tail of the `just check` output);
+what was **not** checked; differences from C++ left on purpose. The phrase "it should work" without
+running the check is not a hand-in.
 
-## 3. Карта кода
+## 3. Code map
 
-Что уже есть (всё собирается и тестируется на компьютере, кроме `firmware/`):
+What already exists (everything builds and is tested on the PC, except `firmware/`):
 
-| Крейт | Что в нём | Образец для |
+| Crate | What is in it | A sample for |
 |---|---|---|
-| `paperust-platform` | `Framebuffer`, `Display`, `Button`, `InputEvent`, `ButtonTracker`, `touch` (GT911, `TapClassifier`) | перенос драйвера с записывающим моком шины |
-| `paperust-epd` | драйверы панелей X4 Pro, зонд, `Bus` | сверка последовательности команд с C++ (`testdata/golden/epd`) |
-| `paperust-text` | UTF-8 как в C++, NFC | таблицы, сгенерированные скриптом из `tools/` |
-| `paperust-fonts` | `.epdfont`, встроенные шрифты | разбор двоичного формата без копирования |
-| `paperust-gfx` | `Renderer`: ориентации, текст, прямоугольники, серые проходы | попиксельная сверка (`testdata/golden/gfx`) |
-| `paperust-hyphen` | переносы Лианга | сверка на 6480 словах |
-| `paperust-layout` | `ParsedText`, `Page`, `PageStore`, `ContentParser`, `PlainTextParser`, кодировки | раскладка, резюмируемый парсер |
-| `paperust-formats` | `zip`, `fb2`, `markdown`, `Utf8Source`, `open()` | потоковый парсер формата с пределами памяти |
-| `paperust-image` | `BmpReader`, `convert_bmp`, `RowScaler`, ditherers, `write_header` | обработка изображения строками, сверка байт в байт с `just oracle images` |
-| `paperust-app` | `Shell` (автомат экранов), `Browser`, `Reader`, `ListState`, `Settings`, `BookFiles` | экран, список, хранилище на карте |
-| `bins/paperust-sim` | симулятор: сценарии и окно | — |
-| `firmware/paperust-fw` | прошивка X4 Pro: питание, SD, панель, кнопки, сенсор | — |
+| `paperust-platform` | `Framebuffer`, `Display`, `Button`, `InputEvent`, `ButtonTracker`, `touch` (GT911, `TapClassifier`) | porting a driver with a recording bus mock |
+| `paperust-epd` | X4 Pro panel drivers, probe, `Bus` | comparing the command sequence with C++ (`testdata/golden/epd`) |
+| `paperust-text` | UTF-8 as in C++, NFC | tables generated by a script from `tools/` |
+| `paperust-fonts` | `.epdfont`, built-in fonts | parsing a binary format without copying |
+| `paperust-gfx` | `Renderer`: orientations, text, rectangles, gray passes | pixel-by-pixel comparison (`testdata/golden/gfx`) |
+| `paperust-hyphen` | Liang hyphenation | comparison on 6480 words |
+| `paperust-layout` | `ParsedText`, `Page`, `PageStore`, `ContentParser`, `PlainTextParser`, encodings | layout, a resumable parser |
+| `paperust-formats` | `zip`, `fb2`, `markdown`, `Utf8Source`, `open()` | a streaming format parser with memory limits |
+| `paperust-image` | `BmpReader`, `convert_bmp`, `RowScaler`, ditherers, `write_header` | processing an image row by row, byte-for-byte comparison with `just oracle images` |
+| `paperust-app` | `Shell` (the screen state machine), `Browser`, `Reader`, `ListState`, `Settings`, `BookFiles` | a screen, a list, a store on the card |
+| `bins/paperust-sim` | simulator: scripts and window | — |
+| `firmware/paperust-fw` | X4 Pro firmware: power, SD, panel, buttons, touch | — |
 
-Ключевые точки расширения:
+Key extension points:
 
-- **Новый формат книги**: тип, реализующий `paperust_layout::ContentParser`
+- **A new book format**: a type that implements `paperust_layout::ContentParser`
   (`parse_pages(measure, on_page, max_pages, should_abort)`, `has_more_content`, `progress`,
-  `sections`), ветка в `paperust_formats::open` и в `Format::of_name`. Образец — `fb2.rs`.
-  Парсер обязан давать одинаковые страницы при любом размере порции (`max_pages` 1, 2, 5, 0) —
-  на это есть тест-образец `batch size` в `tests/fb2.rs`.
-- **Новый элемент страницы**: вариант `PageElement` в `crates/paperust-layout/src/page.rs`,
-  его запись и чтение в `page_store.rs`, отрисовка в `Reader::draw`. При изменении формата
-  записи поднять `CACHE_VERSION` в `crates/paperust-app/src/library.rs`.
-- **Новый экран**: вариант `State` в `shell.rs`, ветки в `redraw`, `handle`, `tap`, `swipe`,
-  `back`, `idle`; список — через `ListState` и `Row`. После — обновить `docs/NAVIGATION.md` и
+  `sections`), a branch in `paperust_formats::open` and in `Format::of_name`. The sample is `fb2.rs`.
+  The parser must give the same pages for any batch size (`max_pages` 1, 2, 5, 0);
+  the sample test for this is `batch size` in `tests/fb2.rs`.
+- **A new page element**: a `PageElement` variant in `crates/paperust-layout/src/page.rs`,
+  its writing and reading in `page_store.rs`, drawing in `Reader::draw`. When the record format
+  changes, raise `CACHE_VERSION` in `crates/paperust-app/src/library.rs`.
+- **A new screen**: a `State` variant in `shell.rs`, branches in `redraw`, `handle`, `tap`, `swipe`,
+  `back`, `idle`; a list goes through `ListState` and `Row`. Afterwards update `docs/NAVIGATION.md` and
   `docs/navigation.html`.
-- **Новая настройка чтения**: строка в `CHOICES` в `settings.rs` и метод-геттер; если влияет на
-  раскладку — поле `RenderConfig` (тогда кэш страниц пересобирается сам, по отпечатку).
-- **Эталон страниц**: `testdata/golden/pages/<книга>.txt` — вывод C++ `reader-test --dump`.
-  Для EPUB и HTML эталоны уже лежат (`reference.epub.txt`, `reference.html.txt`), книги — в
-  `testdata/books`. Новые книги добавляются в `tools/gen_books.py`, эталон — `just oracle golden`.
+- **A new reading setting**: a row in `CHOICES` in `settings.rs` and a getter method; if it affects
+  layout, a `RenderConfig` field (then the page cache is rebuilt by itself, by fingerprint).
+- **Page golden**: `testdata/golden/pages/<book>.txt` is the output of C++ `reader-test --dump`.
+  For EPUB and HTML the goldens are already there (`reference.epub.txt`, `reference.html.txt`); the books are in
+  `testdata/books`. New books are added in `tools/gen_books.py`, the golden with `just oracle golden`.
 
-## 4. Сводная таблица
+## 4. Summary table
 
-`✔` — сделано, пусто — не начато. Обновлять при сдаче.
+`✔` means done, empty means not started. Update when handing in.
 
-| № | Задача | Кому | Зависит от | Статус |
+| No. | Task | Who | Depends on | Status |
 |---|---|---|---|---|
-| F1 | Проверка CRC в zip | S | — | ✔ |
-| F2 | Язык переносов для TXT и Markdown | S | — | ✔ |
-| F3 | HTML-сущности и нормализатор разметки | O | — | ✔ |
-| F4 | Разбор HTML главы в блоки текста | O | F3 | ✔ |
-| F5 | Формат HTML (одиночный файл) | S | F4 | ✔ |
-| F6 | EPUB: контейнер, OPF, порядок чтения | O | F1 |✔ |
-| F7 | EPUB: оглавление NCX и NAV | S | F6 |✔ |
-| F8 | EPUB: книга из глав, сверка с эталоном | O | F4, F6, F7 |✔ |
-| F9 | CSS: разбор и применение к блокам | O | F8 |✔ |
-| F10 | Корпус «плохих» книг и фаззинг парсеров | O | F8 | ✔ |
-| I1 | Крейт изображений: BMP и дизеринг | O | — | ✔ |
-| I2 | JPEG построчно | O | I1 | ✔ |
-| I3 | PNG построчно | S | I1 | ✔ |
-| I4 | Картинки на странице | O | I1, F8 | ✔ |
-| I6 | Картинки FB2 | O | I4 | ✔ |
-| I5 | Обложка книги | S | I2, I3, F6 | ✔ |
-| R1 | Поля страницы в настройках | S | — | ✔ |
-| R2 | Повтор шага при удержании в списках | S | — | ✔ |
-| R3 | Закладки | S | — | ✔ |
-| R4 | Переход на страницу и по проценту | S | — | ✔ |
-| R5 | Сглаженный текст (серый проход) | O | — | ✔ |
-| R6 | Ориентация экрана | O | — | ✔ |
-| R7 | Русские подписи и таблица строк | S | — | ✔ |
-| R8 | Тайский и арабский шейперы | O | — | ✔ |
-| R9 | Внешние шрифты с карты | O | — |✔ |
-| D1 | Список недавних книг | S | — | ✔ |
-| D2 | Статистика чтения | S | D1 | ✔ |
-| D3 | Автосон по бездействию | X | — | ◐ |
-| U1 | Крейт UI: элементы и темы, сверка сцен | O | — | ✔ |
-| U2 | Домашний экран | O | U1, D1, I5 | ✔ |
-| U3 | Экран сна с обложкой | S | U1, I5 | ◐ |
-| U4 | Экранная клавиатура | S | U1 | ✔ |
-| H1 | Датчик батареи CW2017 | O | — | ✔ |
-| H2 | Подсветка | X | — | ◐ |
-| H3 | Проверка второго драйвера панели и exFAT | X | — | |
-| N1 | Хранилище сетей Wi-Fi | S | U4 | ✔ |
-| N2 | Ядро веб-сервера и проверка имён файлов | O | — | ✔ |
-| N3 | Wi-Fi и веб-сервер на устройстве | X | N1, N2 | ◐ |
-| N4 | Обновление прошивки | X | N3 | ◐ |
+| F1 | CRC check in zip | S | — | ✔ |
+| F2 | Hyphenation language for TXT and Markdown | S | — | ✔ |
+| F3 | HTML entities and the markup normalizer | O | — | ✔ |
+| F4 | Parsing a chapter's HTML into text blocks | O | F3 | ✔ |
+| F5 | HTML format (single file) | S | F4 | ✔ |
+| F6 | EPUB: container, OPF, reading order | O | F1 |✔ |
+| F7 | EPUB: NCX and NAV table of contents | S | F6 |✔ |
+| F8 | EPUB: a book from chapters, comparison with the golden | O | F4, F6, F7 |✔ |
+| F9 | CSS: parsing and applying to blocks | O | F8 |✔ |
+| F10 | Corpus of "bad" books and parser fuzzing | O | F8 | ✔ |
+| I1 | Image crate: BMP and dithering | O | — | ✔ |
+| I2 | JPEG row by row | O | I1 | ✔ |
+| I3 | PNG row by row | S | I1 | ✔ |
+| I4 | Images on the page | O | I1, F8 | ✔ |
+| I6 | FB2 images | O | I4 | ✔ |
+| I5 | Book cover | S | I2, I3, F6 | ✔ |
+| R1 | Page margins in settings | S | — | ✔ |
+| R2 | Step repeat on hold in lists | S | — | ✔ |
+| R3 | Bookmarks | S | — | ✔ |
+| R4 | Go to a page and by percent | S | — | ✔ |
+| R5 | Smoothed text (gray pass) | O | — | ✔ |
+| R6 | Screen orientation | O | — | ✔ |
+| R7 | Russian labels and the string table | S | — | ✔ |
+| R8 | Thai and Arabic shapers | O | — | ✔ |
+| R9 | External fonts from the card | O | — |✔ |
+| D1 | Recent books list | S | — | ✔ |
+| D2 | Reading statistics | S | D1 | ✔ |
+| D3 | Auto-sleep on inactivity | X | — | ◐ |
+| U1 | UI crate: elements and themes, scene comparison | O | — | ✔ |
+| U2 | Home screen | O | U1, D1, I5 | ✔ |
+| U3 | Sleep screen with the cover | S | U1, I5 | ◐ |
+| U4 | On-screen keyboard | S | U1 | ✔ |
+| H1 | CW2017 battery gauge | O | — | ✔ |
+| H2 | Front light | X | — | ◐ |
+| H3 | Check of the second panel driver and exFAT | X | — | |
+| N1 | Wi-Fi network store | S | U4 | ✔ |
+| N2 | Web server core and file name validation | O | — | ✔ |
+| N3 | Wi-Fi and web server on the device | X | N1, N2 | ◐ |
+| N4 | Firmware update | X | N3 | ◐ |
 | N5 | Calibre | O | N3 | ◐ |
-| N6 | LocalSend и принтер IPP | O | N3 | ◐ |
-| A1 | Каркас мини-приложений и 2048 | S | U1 | ✔ |
-| A3 | Игры Lights Out, Sokoban, Go (далёкий бэклог) | S | A1 | |
-| N7 | Пароль точки доступа и код доступа на экране (бэклог) | S | N3 | |
-| A2 | Часы | X | A1, D3 | |
-| C1 | Платы ESP32-C3: драйверы панелей | O | — | ✔ |
-| C2 | Образ `xteink-c3` и замеры памяти | X | C1 | ◐ |
-| M1 | Конвертер `paperust-migrate` | O | D1, D2, R3 | ✔ |
+| N6 | LocalSend and IPP printer | O | N3 | ◐ |
+| A1 | Mini-app framework and 2048 | S | U1 | ✔ |
+| A3 | Games Lights Out, Sokoban, Go (far backlog) | S | A1 | |
+| N7 | Hotspot password and access code on screen (backlog) | S | N3 | |
+| A2 | Clock | X | A1, D3 | |
+| C1 | ESP32-C3 boards: panel drivers | O | — | ✔ |
+| C2 | `xteink-c3` image and memory measurements | X | C1 | ◐ |
+| M1 | `paperust-migrate` converter | O | D1, D2, R3 | ✔ |
 
-## 5. Карточки задач
+## 5. Task cards
 
-Формат карточки: **Цель** — что получит пользователь; **Читать** — файлы до начала; **Сделать** —
-шаги; **Приёмка** — что должно выполняться; **Ловушки** — известные грабли; **Вне задачи** — чего
-не делать.
-
----
-
-### F1. Проверка CRC в zip — S
-
-**Цель.** Повреждённый файл в архиве даёт ошибку, а не мусор на экране.
-
-**Читать.** `crates/paperust-formats/src/zip.rs` (целиком), `lib/ZipFile/ZipFile.cpp` (поиск `crc`).
-
-**Сделать.**
-1. `ZipEntry` уже несёт поля центрального каталога; добавить `crc32`, если его нет.
-2. В `ZipEntryReader` считать CRC-32 по мере чтения: своя табличная реализация на 256 значений
-   в этом же файле (многочлен 0xEDB88320), без новой зависимости.
-3. Когда прочитан последний байт, сравнить; при несовпадении вернуть `io::ErrorKind::InvalidData`
-   из того вызова `read`, который дочитал файл.
-
-**Приёмка.** Тесты: целый архив читается; архив с одним изменённым байтом сжатых данных даёт
-ошибку; с изменённым полем CRC — ошибку; запись «без сжатия» тоже проверяется. `just check`.
-
-**Ловушки.** Читатель может бросить чтение раньше конца — тогда проверки нет, и это нормально.
-Не читать файл дважды. Тестовый сборщик архивов в `zip.rs` сейчас пишет CRC = 0 — его нужно
-научить писать настоящую сумму, иначе упадут существующие тесты; так же `tools/gen_books.py`
-уже пишет верные суммы (он использует `zipfile` из Python).
-
-**Вне задачи.** zip64, шифрование, проверка локальных заголовков.
+Card format: **Goal** is what the user gets; **Read** is the files to read before starting; **Do** is
+the steps; **Acceptance** is what must hold; **Pitfalls** are known traps; **Out of scope** is what
+not to do.
 
 ---
 
-### F2. Язык переносов для TXT и Markdown — S
+### F1. CRC check in zip — S
 
-**Цель.** В текстовых книгах слова переносятся, как в FB2.
+**Goal.** A corrupt file in an archive gives an error, not garbage on the screen.
 
-**Читать.** `crates/paperust-formats/src/fb2.rs` (как язык из `<lang>` попадает в
+**Read.** `crates/paperust-formats/src/zip.rs` (in full), `lib/ZipFile/ZipFile.cpp` (search for `crc`).
+
+**Do.**
+1. `ZipEntry` already carries the central directory fields; add `crc32` if it is missing.
+2. In `ZipEntryReader` compute CRC-32 while reading: an own table implementation with 256 values
+   in the same file (polynomial 0xEDB88320), without a new dependency.
+3. When the last byte is read, compare; on a mismatch return `io::ErrorKind::InvalidData`
+   from the `read` call that finished the file.
+
+**Acceptance.** Tests: an intact archive reads; an archive with one changed byte of compressed data gives
+an error; with a changed CRC field, an error; a "stored" (uncompressed) entry is checked too. `just check`.
+
+**Pitfalls.** The reader may stop reading before the end; then there is no check, and that is fine.
+Do not read the file twice. The test archive builder in `zip.rs` currently writes CRC = 0; it has to
+learn to write the real sum, otherwise existing tests fail; likewise `tools/gen_books.py`
+already writes correct sums (it uses `zipfile` from Python).
+
+**Out of scope.** zip64, encryption, checking local headers.
+
+---
+
+### F2. Hyphenation language for TXT and Markdown — S
+
+**Goal.** In text books words are hyphenated as in FB2.
+
+**Read.** `crates/paperust-formats/src/fb2.rs` (how the language from `<lang>` gets into
 `Hyphenator::for_language`), `crates/paperust-layout/src/plain_text.rs`,
-`crates/paperust-formats/src/markdown/mod.rs`, `lib/ScriptDetector` в C++.
+`crates/paperust-formats/src/markdown/mod.rs`, `lib/ScriptDetector` in C++.
 
-**Сделать.**
-1. Функция `detect_language(sample: &[u8]) -> Option<&'static str>` в `paperust-text`: по первым
-   4 КиБ текста считает буквы по письменностям; кириллица → `ru`, латиница → `en`, иначе `None`.
-   Украинские `їієґ` → `uk`, если для него есть trie в `assets/hyphenation`.
-2. `PlainTextParser` и `MarkdownParser` вызывают её на первом прочитанном блоке и создают
-   переносчик так же, как `Fb2Parser`.
+**Do.**
+1. A function `detect_language(sample: &[u8]) -> Option<&'static str>` in `paperust-text`: on the first
+   4 KiB of text it counts letters by script; Cyrillic → `ru`, Latin → `en`, otherwise `None`.
+   The Ukrainian-only letters (U+0457, U+0456, U+0454, U+0491) → `uk`, if there is a trie for it in `assets/hyphenation`.
+2. `PlainTextParser` and `MarkdownParser` call it on the first block read and create
+   the hyphenator the same way as `Fb2Parser`.
 
-**Приёмка.** Модульные тесты функции. Эталон: `testdata/golden/pages/reference.txt.txt` и
-`reference.md.txt` **не должны измениться** — C++ в `reader-test` для них переносы не включает.
-Поэтому переносы включаются только когда `RenderConfig.hyphenation == true` **и** источник — не
-эталонный прогон: добавить в `RenderConfig` поле `plain_text_hyphenation: bool` (в тестах
-эталона `false`, в `Reader::open` — значение настройки `hyphenation`). Тест: одна и та же книга
-с переносами даёт не больше страниц, чем без.
+**Acceptance.** Unit tests of the function. Golden: `testdata/golden/pages/reference.txt.txt` and
+`reference.md.txt` **must not change**: C++ in `reader-test` does not enable hyphenation for them.
+So hyphenation is enabled only when `RenderConfig.hyphenation == true` **and** the source is not
+a golden run: add a field `plain_text_hyphenation: bool` to `RenderConfig` (`false` in the golden
+tests, the value of the `hyphenation` setting in `Reader::open`). Test: the same book
+with hyphenation gives no more pages than without.
 
-**Ловушки.** Новое поле `RenderConfig` должно входить в отпечаток кэша (`library.rs`, хеш
-конфигурации) — иначе старые страницы останутся.
-
----
-
-### F3. HTML-сущности и нормализатор разметки — O
-
-**Цель.** Основа для EPUB и HTML: текст с `&nbsp;`, `&mdash;` и незакрытыми тегами читается.
-
-**Читать.** `lib/Html5/Html5Normalizer.cpp` (383 строки), его тесты `test/unit/html5`,
-как `fb2.rs` использует `quick-xml` и `EventLimit`.
-
-**Сделать.**
-1. `crates/paperust-formats/src/html/entities.rs`: таблица именованных сущностей (взять список
-   из C++; если он в expat-DTD — найти `grep -rn "nbsp" lib/Epub lib/Html5`), числовые
-   `&#N;`, `&#xN;`; неизвестная сущность остаётся текстом как есть.
-2. `html/normalizer.rs`: потоковый преобразователь «грязный HTML → корректный XML» с теми же
-   правилами, что `Html5Normalizer` (пустые элементы `br`, `img`, `hr`, `meta`, `link`; атрибуты
-   без кавычек; регистр тегов). Интерфейс: `impl Read`, оборачивающий `impl Read`, с пределом
-   на размер одного тега (128 КиБ, как `EventLimit`).
-
-**Приёмка.** Все случаи из `test/unit/html5/*.cpp` перенесены и проходят. Свойство: на любом
-входе (включая случайные байты — тест с 1000 псевдослучайных буферов с фиксированным зерном)
-нет паники и выход не длиннее `4 × вход + 64` байт.
-
-**Ловушки.** Нормализатор работает по кускам: тег может быть разрезан границей буфера.
+**Pitfalls.** The new `RenderConfig` field must be part of the cache fingerprint (`library.rs`, the
+configuration hash); otherwise old pages stay.
 
 ---
 
-### F4. Разбор HTML главы в блоки текста — O
+### F3. HTML entities and the markup normalizer — O
 
-**Цель.** Глава XHTML превращается в страницы тем же способом, что в C++.
+**Goal.** The base for EPUB and HTML: text with `&nbsp;`, `&mdash;` and unclosed tags is readable.
 
-**Читать.** `lib/Epub/ChapterHtmlSlimParser.cpp` (1583 строки — главный файл), его тесты в
-`test/unit/epub`, `lib/PageCache/EpubChapterParser.cpp`, `fb2.rs` целиком (образец структуры:
-состояние, `flush_word_bounded`, раскладка длинных абзацев полными строками, `pending_text`).
+**Read.** `lib/Html5/Html5Normalizer.cpp` (383 lines), its tests `test/unit/html5`,
+how `fb2.rs` uses `quick-xml` and `EventLimit`.
 
-**Сделать.**
-1. `html/chapter.rs`: `HtmlChapterParser`, реализующий `ContentParser` над `impl Read`.
-   Перенести по списку: блочные теги (`p`, `div`, `h1`–`h6`, `li`, `blockquote`, `pre`, `br`,
-   `hr`), строчные стили (`b`, `strong`, `i`, `em`), пропуск `head`, `script`, `style`, таблицы —
-   как в C++ (выписать поведение из исходника, не придумывать), пробелы и неразрывный пробел,
-   заголовки как границы разделов (`sections`).
-2. Картинки пока пропускаются с пометкой `TODO(I4)` в одном месте.
-3. CSS не учитывается (задача F9): классы и `style` игнорируются.
+**Do.**
+1. `crates/paperust-formats/src/html/entities.rs`: a table of named entities (take the list
+   from C++; if it is in the expat DTD, find it with `grep -rn "nbsp" lib/Epub lib/Html5`), numeric
+   `&#N;`, `&#xN;`; an unknown entity stays as text, as is.
+2. `html/normalizer.rs`: a streaming converter "dirty HTML → well-formed XML" with the same
+   rules as `Html5Normalizer` (void elements `br`, `img`, `hr`, `meta`, `link`; attributes
+   without quotes; tag case). Interface: an `impl Read` that wraps an `impl Read`, with a limit
+   on the size of one tag (128 KiB, like `EventLimit`).
 
-**Приёмка.** Перенесённые случаи тестов C++. Независимость от размера порции (1, 2, 5, 0).
-Предел памяти: тест с абзацем в 2 МБ без пробелов и с 100 000 вложенных `<div>` — без паники,
-память ограничена (глубина вложенности — счётчик, не стек тегов).
+**Acceptance.** All cases from `test/unit/html5/*.cpp` are ported and pass. Property: on any
+input (including random bytes: a test with 1000 pseudo-random buffers with a fixed seed)
+there is no panic and the output is no longer than `4 × input + 64` bytes.
 
-**Ловушки.** Не хранить стек открытых тегов неограниченной глубины. Текст внутри `pre`
-сохраняет переводы строк. Сущности — через F3.
-
-**Вне задачи.** CSS, картинки, таблицы сверх поведения C++, MathML, SVG.
+**Pitfalls.** The normalizer works in chunks: a tag can be cut by a buffer boundary.
 
 ---
 
-### F5. Формат HTML (одиночный файл) — S
+### F4. Parsing a chapter's HTML into text blocks — O
 
-**Цель.** Файлы `.html`, `.htm`, `.xhtml` открываются как книги.
+**Goal.** An XHTML chapter turns into pages the same way as in C++.
 
-**Читать.** `lib/Html/Html.cpp`, `lib/PageCache/HtmlParser.cpp`, `crates/paperust-formats/src/lib.rs`
-(`Format`, `open`), тесты `tests/markdown.rs` (образец сверки с эталоном).
+**Read.** `lib/Epub/ChapterHtmlSlimParser.cpp` (1583 lines, the main file), its tests in
+`test/unit/epub`, `lib/PageCache/EpubChapterParser.cpp`, `fb2.rs` in full (the sample for structure:
+state, `flush_word_bounded`, layout of long paragraphs in full lines, `pending_text`).
 
-**Сделать.** Вариант `Format::Html`, расширения в `of_name`, ветка в `open` (нормализатор F3 →
-парсер F4, кодировка через `Utf8Source` с учётом `<meta charset>` в первых 1024 байтах),
-`*.html.zip` по правилу архивов.
+**Do.**
+1. `html/chapter.rs`: `HtmlChapterParser`, implementing `ContentParser` over an `impl Read`.
+   Port by the list: block tags (`p`, `div`, `h1`–`h6`, `li`, `blockquote`, `pre`, `br`,
+   `hr`), inline styles (`b`, `strong`, `i`, `em`), skipping `head`, `script`, `style`, tables
+   as in C++ (write the behaviour down from the source, do not invent it), spaces and the non-breaking space,
+   headings as section boundaries (`sections`).
+2. Images are skipped for now, with a `TODO(I4)` mark in one place.
+3. CSS is not taken into account (task F9): classes and `style` are ignored.
 
-**Приёмка.** `tests/html.rs`: страницы `testdata/books/reference.html` совпадают с
-`testdata/golden/pages/reference.html.txt` слово в слово (функция сравнения — как в
-`tests/fb2.rs`). Симулятор открывает файл.
+**Acceptance.** The ported C++ test cases. Independence from the batch size (1, 2, 5, 0).
+Memory limit: a test with a 2 MB paragraph without spaces and with 100 000 nested `<div>`: no panic,
+memory is bounded (nesting depth is a counter, not a tag stack).
+
+**Pitfalls.** Do not keep a stack of open tags of unbounded depth. Text inside `pre`
+keeps its line breaks. Entities go through F3.
+
+**Out of scope.** CSS, images, tables beyond the C++ behaviour, MathML, SVG.
 
 ---
 
-### F6. EPUB: контейнер, OPF, порядок чтения — O
+### F5. HTML format (single file) — S
 
-**Цель.** Из файла `.epub` получается список глав в порядке чтения и метаданные.
+**Goal.** Files `.html`, `.htm`, `.xhtml` open as books.
 
-**Читать.** `lib/Epub/Epub.cpp`, `ContentOpfParser.cpp`, `BookMetadataCache.cpp`,
+**Read.** `lib/Html/Html.cpp`, `lib/PageCache/HtmlParser.cpp`, `crates/paperust-formats/src/lib.rs`
+(`Format`, `open`), the tests `tests/markdown.rs` (the sample for golden comparison).
+
+**Do.** A `Format::Html` variant, extensions in `of_name`, a branch in `open` (the F3 normalizer →
+the F4 parser, encoding through `Utf8Source` with `<meta charset>` in the first 1024 bytes taken into account),
+`*.html.zip` by the archive rule.
+
+**Acceptance.** `tests/html.rs`: the pages of `testdata/books/reference.html` match
+`testdata/golden/pages/reference.html.txt` word for word (the comparison function is as in
+`tests/fb2.rs`). The simulator opens the file.
+
+---
+
+### F6. EPUB: container, OPF, reading order — O
+
+**Goal.** An `.epub` file yields a list of chapters in reading order and the metadata.
+
+**Read.** `lib/Epub/Epub.cpp`, `ContentOpfParser.cpp`, `BookMetadataCache.cpp`,
 `CoverLinkParser.cpp`; `crates/paperust-formats/src/zip.rs`.
 
-**Сделать.** `epub/package.rs`:
-1. `META-INF/container.xml` → путь к OPF.
+**Do.** `epub/package.rs`:
+1. `META-INF/container.xml` → the path to the OPF.
 2. OPF: `metadata` (title, creator, language), `manifest` (id → href, media-type, properties),
-   `spine` (порядок, `linear="no"` — как в C++), ссылка на оглавление (`toc` в spine, `nav` в
-   manifest), обложка (`meta name="cover"`, `properties="cover-image"`).
-3. Разрешение относительных путей и `%XX` в href относительно папки OPF.
-4. Структура `EpubPackage { title, author, language, spine: Vec<SpineItem>, toc: Option<TocRef>, cover: Option<String> }`
-   с пределами: до 10 000 элементов manifest, строки до 1 КиБ.
+   `spine` (order, `linear="no"` as in C++), the link to the table of contents (`toc` in spine, `nav` in
+   manifest), the cover (`meta name="cover"`, `properties="cover-image"`).
+3. Resolving relative paths and `%XX` in href relative to the OPF folder.
+4. A structure `EpubPackage { title, author, language, spine: Vec<SpineItem>, toc: Option<TocRef>, cover: Option<String> }`
+   with limits: up to 10 000 manifest items, strings up to 1 KiB.
 
-**Приёмка.** Тесты на `testdata/books/reference.epub` и на 6–8 маленьких архивах, собранных в
-тесте в памяти (нет container.xml; OPF в подпапке; href с `%20`; нет spine; spine ссылается на
-отсутствующий id; EPUB 2 с NCX; EPUB 3 с NAV). Ошибки — текстом, без паники.
+**Acceptance.** Tests on `testdata/books/reference.epub` and on 6–8 small archives built in
+the test in memory (no container.xml; OPF in a subfolder; href with `%20`; no spine; spine refers to
+a missing id; EPUB 2 with NCX; EPUB 3 with NAV). Errors come as text, without a panic.
 
-**Ловушки.** Имена в zip сравниваются с учётом регистра, но C++ может искать без учёта —
-проверить в `Epub.cpp` и повторить. `mimetype` не проверяется.
+**Pitfalls.** Names in a zip are compared case-sensitively, but C++ may search case-insensitively:
+check in `Epub.cpp` and repeat it. `mimetype` is not checked.
 
-**Вне задачи.** DRM, шрифты из книги, `encryption.xml`.
-
----
-
-### F7. EPUB: оглавление NCX и NAV — S
-
-**Цель.** Названия глав для меню книги.
-
-**Читать.** `lib/Epub/TocNcxParser.cpp`, `TocNavParser.cpp` (по 200 строк), F6.
-
-**Сделать.** `epub/toc.rs`: функция `read_toc(archive, package) -> Vec<TocEntry { title, href, fragment, depth }>`
-с пределом `MAX_SECTIONS`; NCX (`navPoint`/`navLabel/text`/`content@src`) и NAV
-(`nav[epub:type=toc] ol li a`). Вложенность сплющивается, глубина сохраняется.
-
-**Приёмка.** Тесты на обоих видах оглавления, на пустом, на оглавлении с 5000 пунктов (обрезка).
+**Out of scope.** DRM, fonts from the book, `encryption.xml`.
 
 ---
 
-### F8. EPUB: книга из глав, сверка с эталоном — O
+### F7. EPUB: NCX and NAV table of contents — S
 
-**Цель.** EPUB открывается в читалке, оглавление работает.
+**Goal.** Chapter titles for the book menu.
 
-**Читать.** `lib/PageCache/EpubChapterParser.cpp`, `src/content` (поиск `Epub`), F4, F6, F7;
-`crates/paperust-formats/src/lib.rs` (`open`, как FB2 читается потоком из zip).
+**Read.** `lib/Epub/TocNcxParser.cpp`, `TocNavParser.cpp` (200 lines each), F6.
 
-**Сделать.**
-1. `epub/mod.rs`: `EpubParser`, реализующий `ContentParser`: идёт по spine, для каждой главы
-   открывает запись zip потоком и гонит через F3 + F4; новая глава начинается с новой страницы
-   (как в C++ — проверить); `has_more_content`, `progress` — по сумме несжатых размеров глав.
-2. `sections`: по оглавлению F7 — страница, на которой начинается файл главы; пункты с `#fragment`
-   внутри файла привязываются к началу файла (как в C++ — проверить в `EpubChapterParser`).
-3. `Format::Epub`, ветка в `open`. Язык для переносов — из OPF.
+**Do.** `epub/toc.rs`: a function `read_toc(archive, package) -> Vec<TocEntry { title, href, fragment, depth }>`
+with the `MAX_SECTIONS` limit; NCX (`navPoint`/`navLabel/text`/`content@src`) and NAV
+(`nav[epub:type=toc] ol li a`). Nesting is flattened, depth is kept.
 
-**Приёмка.** `tests/epub.rs`: совпадение с `testdata/golden/pages/reference.epub.txt`;
-независимость от размера порции; резюмирование посреди главы. В симуляторе: открыть, перейти по
-главе через меню. Сборка прошивки проходит.
-
-**Ловушки.** Один открытый читатель zip за раз: парсер главы владеет читателем, архив
-переоткрывается для следующей главы. Глава в 5 МБ не читается в память целиком.
+**Acceptance.** Tests on both kinds of table of contents, on an empty one, on one with 5000 items (truncation).
 
 ---
 
-### F9. CSS: разбор и применение к блокам — O
+### F8. EPUB: a book from chapters, comparison with the golden — O
 
-**Цель.** Выравнивание, отступы, курсив и жирный из стилей книги.
+**Goal.** An EPUB opens in the reader, the table of contents works.
 
-**Читать.** `lib/Epub/CssParser.cpp` (776 строк), его тесты `test/unit/css`, места использования в
+**Read.** `lib/PageCache/EpubChapterParser.cpp`, `src/content` (search for `Epub`), F4, F6, F7;
+`crates/paperust-formats/src/lib.rs` (`open`, how FB2 is read as a stream from a zip).
+
+**Do.**
+1. `epub/mod.rs`: `EpubParser`, implementing `ContentParser`: it walks the spine, for each chapter
+   opens the zip entry as a stream and runs it through F3 + F4; a new chapter starts on a new page
+   (as in C++, check it); `has_more_content`, `progress` by the sum of uncompressed chapter sizes.
+2. `sections`: by the F7 table of contents, the page on which the chapter file starts; items with a `#fragment`
+   inside a file are bound to the start of the file (as in C++, check it in `EpubChapterParser`).
+3. `Format::Epub`, a branch in `open`. The hyphenation language comes from the OPF.
+
+**Acceptance.** `tests/epub.rs`: a match with `testdata/golden/pages/reference.epub.txt`;
+independence from the batch size; resuming in the middle of a chapter. In the simulator: open, jump to
+a chapter through the menu. The firmware build passes.
+
+**Pitfalls.** One open zip reader at a time: the chapter parser owns the reader, the archive
+is reopened for the next chapter. A 5 MB chapter is not read into memory whole.
+
+---
+
+### F9. CSS: parsing and applying to blocks — O
+
+**Goal.** Alignment, indents, italic and bold from the book's styles.
+
+**Read.** `lib/Epub/CssParser.cpp` (776 lines), its tests `test/unit/css`, the places where it is used in
 `ChapterHtmlSlimParser.cpp`.
 
-**Сделать.** `epub/css.rs`: разбор только тех свойств и селекторов, которые понимает C++
-(выписать список из исходника в комментарий модуля): по тегу, классу, `tag.class`; свойства
-`text-align`, `font-style`, `font-weight`, `text-indent`, `margin-*`, `display: none` — если они
-там есть. Таблица стилей с пределами (число правил, длина селектора). Применение — в F4 через
-трейт `StyleSource`, чтобы HTML без CSS не зависел от EPUB.
+**Do.** `epub/css.rs`: parsing of only those properties and selectors that C++ understands
+(write the list from the source into the module comment): by tag, class, `tag.class`; properties
+`text-align`, `font-style`, `font-weight`, `text-indent`, `margin-*`, `display: none`, if they are
+there. A style table with limits (number of rules, selector length). It is applied in F4 through
+a `StyleSource` trait, so that HTML without CSS does not depend on EPUB.
 
-**Приёмка.** Перенесённые тесты C++; эталон `reference.epub.txt` по-прежнему совпадает;
-файл CSS в 10 МБ с мусором — без паники и не дольше секунды в тесте.
-
----
-
-### F10. Корпус «плохих» книг и фаззинг парсеров — O
-
-**Цель.** Ни один файл с карты не роняет устройство.
-
-**Сделать.** Каталог `fuzz/` (`cargo fuzz`, запуск через Nix: добавить `cargo-fuzz` в
-`flake.nix`), цели: zip, fb2, markdown, html-нормализатор, html-глава, opf, ncx, css. В
-`tools/gen_books.py` — 15–20 испорченных книг (обрезанные, с бомбой сжатия, с циклом в spine,
-с вложенностью 1 млн, с BOM и без, в UTF-16). Тест `tests/hostile.rs`: каждая даёт ошибку или
-книгу, без паники, за ограниченное время.
-
-**Приёмка.** Каждая цель фаззинга отработала 5 минут без находок; найденное — исправлено и
-добавлено в корпус как тест.
+**Acceptance.** The ported C++ tests; the `reference.epub.txt` golden still matches;
+a 10 MB CSS file of garbage: no panic and no longer than a second in the test.
 
 ---
 
-### I1. Крейт изображений: BMP и дизеринг — O
+### F10. Corpus of "bad" books and parser fuzzing — O
 
-**Читать.** `lib/ImageConverter/ImageConverter.cpp`, `lib/JpegToBmpConverter`, тесты
-`test/unit/gfxrenderer/Bmp*`, `crates/paperust-gfx` (как рисуется битовая карта, если уже есть).
+**Goal.** No file from the card crashes the device.
 
-**Сделать.** Новый крейт `crates/paperust-image`: типы строки пикселей (серый 8 бит), запись BMP
-1 и 2 бита на пиксель построчно в `impl Write`, масштабирование до заданных размеров и дизеринг
-Аткинсона — с теми же коэффициентами и порогами, что в C++. Чтение такого BMP и отрисовка в
+**Do.** A `fuzz/` directory (`cargo fuzz`, run through Nix: add `cargo-fuzz` to
+`flake.nix`), targets: zip, fb2, markdown, html normalizer, html chapter, opf, ncx, css. In
+`tools/gen_books.py`, 15–20 broken books (truncated, with a compression bomb, with a cycle in the spine,
+with nesting of 1 million, with and without a BOM, in UTF-16). A test `tests/hostile.rs`: each gives an error or
+a book, without a panic, in bounded time.
+
+**Acceptance.** Every fuzz target has run for 5 minutes without findings; what was found is fixed and
+added to the corpus as a test.
+
+---
+
+### I1. Image crate: BMP and dithering — O
+
+**Read.** `lib/ImageConverter/ImageConverter.cpp`, `lib/JpegToBmpConverter`, the tests
+`test/unit/gfxrenderer/Bmp*`, `crates/paperust-gfx` (how a bitmap is drawn, if that exists already).
+
+**Do.** A new crate `crates/paperust-image`: pixel row types (8-bit gray), writing BMP at
+1 and 2 bits per pixel row by row into an `impl Write`, scaling to given dimensions and Atkinson
+dithering, with the same coefficients and thresholds as in C++. Reading such a BMP and drawing it in
 `Renderer::draw_bitmap`.
 
-**Приёмка.** Перенесённые тесты C++; попиксельное совпадение с эталоном: добавить в
-`tools/oracle` сцену, которая конвертирует 3 тестовых изображения C++-кодом, и сравнить выход
-байт в байт.
+**Acceptance.** The ported C++ tests; a pixel-by-pixel match with the golden: add to
+`tools/oracle` a scene that converts 3 test images with the C++ code, and compare the output
+byte for byte.
 
-**Ловушки.** Память: работа строками, буфер ошибок дизеринга — две строки. Никакого кадра целиком.
-
----
-
-### I2. JPEG построчно — O
-
-**Читать.** `lib/picojpeg`, `lib/ProgressiveJpeg/ProgressiveJpeg.cpp`, таблица 4.4 в `PLAN.md`.
-
-**Сделать.** Базовый JPEG: перенос picojpeg (или крейт из таблицы 4.4, если он декодирует
-блоками MCU без кадра в памяти — проверить замером: пик кучи на изображении 2000×3000 не больше
-200 КиБ). Прогрессивный — отдельным шагом, перенос `ProgressiveJpeg.cpp`.
-
-**Приёмка.** Набор из 10 изображений (базовые 4:4:4, 4:2:0, серые, прогрессивные, с EXIF, битые):
-результат после I1 совпадает с C++ байт в байт или отличается не более чем на 1 уровень серого до
-дизеринга (тогда сравнивать до дизеринга). Битые — ошибка без паники.
+**Pitfalls.** Memory: work by rows; the dithering error buffer is two rows. No whole frame.
 
 ---
 
-### I3. PNG построчно — S
+### I2. JPEG row by row — O
 
-**Сделать.** Крейт `png` с построчным чтением; палитра, альфа (на белый фон), 16 бит, чересстрочные
-(если память позволяет; иначе ошибка «не поддерживается», как в C++ — проверить `PngToBmpConverter`).
-Предел размеров изображения — как в C++.
+**Read.** `lib/picojpeg`, `lib/ProgressiveJpeg/ProgressiveJpeg.cpp`, table 4.4 in `PLAN.md`.
 
-**Приёмка.** 8 изображений разных типов, сверка как в I2.
+**Do.** Baseline JPEG: a port of picojpeg (or the crate from table 4.4, if it decodes
+by MCU blocks without a frame in memory; check by measurement: peak heap on a 2000×3000 image is no more than
+200 KiB). Progressive is a separate step, a port of `ProgressiveJpeg.cpp`.
 
-Позже (2026-12-14, решение владельца): крейт `png` заменён переносом pngle и его tinfl —
-потоково, ~43 КиБ вместо ~320; 59 конвертаций PNG совпадают с C++ байт в байт, включая отказы
-на битых файлах. См. PLAN, «PNG потоком».
-
----
-
-### I4. Картинки на странице — O
-
-**Читать.** `lib/RenderTypes/ImageBlock.cpp`, `Page.cpp`, обработка `img` в
-`ChapterHtmlSlimParser.cpp`; раздел 3 этого файла («Новый элемент страницы»).
-
-**Сделать.** `PageElement::Image { path, x, y, width, height }`; конвертация картинки книги в BMP
-в папке кэша книги при раскладке; размеры и перенос на новую страницу — как в C++; отрисовка в
-`Reader::draw`; `CACHE_VERSION` + 1. FB2 — в I6.
-
-**Приёмка.** Эталон: книга с картинками в `tools/gen_books.py`, `just oracle golden`, совпадение
-страниц (в выводе `reader-test` картинки помечены — посмотреть формат). В симуляторе картинка видна.
+**Acceptance.** A set of 10 images (baseline 4:4:4, 4:2:0, gray, progressive, with EXIF, broken):
+the result after I1 matches C++ byte for byte or differs by no more than 1 gray level before
+dithering (then compare before dithering). Broken ones give an error without a panic.
 
 ---
 
-### I6. Картинки FB2 — O
+### I3. PNG row by row — S
 
-**Читать.** `lib/Fb2/src/Fb2.cpp` (как ищется `<binary>` обложки по смещению), `Base64Decoder.h`;
-`crates/paperust-formats/src/fb2.rs`, `html/images.rs` и `add_image` в `html/chapter.rs`.
+**Do.** The `png` crate with row-by-row reading; palette, alpha (onto a white background), 16 bits, interlaced
+(if memory allows; otherwise an "unsupported" error, as in C++; check `PngToBmpConverter`).
+The image size limit is as in C++.
 
-**Сделать.** C++ картинки FB2 пропускает («Skip images in v1»), так что эталона нет — это
-расширение. `<image l:href="#id">` в теле: найти `<binary id="id">` (они в конце файла; индекс
-смещений — один проход при открытии, не больше `MAX_SECTIONS` записей), декодировать base64
-потоком во временный файл, конвертировать как в EPUB, разместить тем же `add_image`.
-FB2 в zip — то же через второй читатель записи.
+**Acceptance.** 8 images of different types, compared as in I2.
 
-**Приёмка.** Книга с картинками в `tools/gen_books.py`; страницы без картинок совпадают с
-эталоном C++ до первой картинки; одинаковые страницы при любом размере порции; битый base64 —
-плейсхолдер без паники.
+Later (2026-12-14, the owner's decision): the `png` crate was replaced by a port of pngle and its tinfl:
+streaming, ~43 KiB instead of ~320; 59 PNG conversions match C++ byte for byte, including refusals
+on broken files. See PLAN, section 8, the entry on streaming PNG.
 
 ---
 
-### I5. Обложка книги — S
+### I4. Images on the page — O
 
-**Сделать.** `paperust_formats::cover(source) -> Option<impl Read>` для EPUB (из OPF) и FB2
-(`coverpage`); кэш миниатюры в папке кэша книги. Использование — в U2 и U3.
+**Read.** `lib/RenderTypes/ImageBlock.cpp`, `Page.cpp`, the handling of `img` in
+`ChapterHtmlSlimParser.cpp`; section 3 of this file ("A new page element").
 
-**Сделано иначе.** Вместо `cover(source) -> Option<impl Read>` —
-`paperust_formats::cover::{book_cover, book_thumbnail}`: файлы `cover.bmp` и `thumb.bmp` в
-рабочей папке книги, как в C++ (`generateCoverBmp`, `home_thumbnail`); картинка рядом с книгой —
-для всех форматов.
+**Do.** `PageElement::Image { path, x, y, width, height }`; conversion of the book's image to BMP
+in the book's cache folder during layout; sizes and the move to a new page as in C++; drawing in
+`Reader::draw`; `CACHE_VERSION` + 1. FB2 is in I6.
 
----
-
-### R1. Поля страницы в настройках — S
-
-**Читать.** `crates/paperust-app/src/settings.rs`, `reader.rs` (константы `MARGIN_*`).
-
-**Сделать.** Настройка `Margins`: `Narrow`, `Normal`, `Wide` → боковые поля 4, 8, 16; верхнее и
-нижнее не менять. Поля входят в `RenderConfig` (ширина области текста), значит кэш
-пересобирается сам.
-
-**Приёмка.** Тест в `settings.rs`; тест в `shell.rs`: после смены полей книга открыта на том же
-месте главы (образец — `changing_the_font_size_keeps_the_place_in_the_chapter`).
-Обновить `docs/NAVIGATION.md` (таблица настроек) и массив `SETTINGS` в `docs/navigation.html`.
+**Acceptance.** Golden: a book with images in `tools/gen_books.py`, `just oracle golden`, the pages
+match (images are marked in the `reader-test` output; look at the format). The image is visible in the simulator.
 
 ---
 
-### R2. Повтор шага при удержании в списках — S
+### I6. FB2 images — O
 
-**Читать.** `crates/paperust-platform/src/input.rs` (`ButtonTracker`), `shell.rs` (`handle`).
+**Read.** `lib/Fb2/src/Fb2.cpp` (how the cover `<binary>` is found by offset), `Base64Decoder.h`;
+`crates/paperust-formats/src/fb2.rs`, `html/images.rs` and `add_image` in `html/chapter.rs`.
 
-**Сделать.** Новое событие `InputEvent::Repeat(Button)`: после долгого нажатия каждые 150 мс,
-пока кнопка удерживается. В списках `Repeat(Up|Down)` двигает выделение; в книге не используется
-(там удержание — переход по главам). Перерисовка — быстрая.
+**Do.** C++ skips FB2 images ("Skip images in v1"), so there is no golden: this is
+an extension. `<image l:href="#id">` in the body: find `<binary id="id">` (they are at the end of the file; the offset
+index is one pass on opening, no more than `MAX_SECTIONS` entries), decode base64
+as a stream into a temporary file, convert as in EPUB, place with the same `add_image`.
+FB2 in a zip: the same through a second entry reader.
 
-**Приёмка.** Тесты `ButtonTracker` (времена), тест `shell`. Симулятор: шаг сценария
-`down-repeat:5`. Документы навигации обновлены.
-
-**Ловушки.** Power не повторяется. Очередь событий на устройстве не должна копить повторы, пока
-идёт перерисовка: трекер выдаёт следующий `Repeat` только если предыдущий отдан не раньше 150 мс
-назад — это уже так, если считать от времени, а не от числа вызовов.
-
----
-
-### R3. Закладки — S
-
-**Читать.** `src/content/BookmarkManager.cpp` и тесты `test/unit/bookmark`, `crates/paperust-app/src/library.rs` (`BookFiles`,
-`Position`, атомарная запись).
-
-**Сделать.** `bookmarks.txt` в папке кэша книги: строки `глава<TAB>доля<TAB>страница<TAB>первые слова`;
-до 50 закладок. В меню книги: строка `Add bookmark` / `Remove bookmark` и раздел закладок перед
-главами. Переход — как к главе, но по `Position` (после смены настроек — по главе и доле).
-
-**Приёмка.** Тесты хранилища и `shell`: поставить, уйти, вернуться, сменить шрифт, перейти —
-страница содержит те же первые слова. Документы навигации обновлены.
+**Acceptance.** A book with images in `tools/gen_books.py`; pages without images match
+the C++ golden up to the first image; the same pages for any batch size; broken base64 gives
+a placeholder without a panic.
 
 ---
 
-### R4. Переход на страницу и по проценту — S
+### I5. Book cover — S
 
-**Сделать.** Строка меню `Go to…` → экран со шкалой 0–100 % шагом 5 % (список `ListState`);
-выбор раскладывает книгу до нужного места с сообщением, как при смене настроек
-(`State::Reopening` — обобщить до «долгая работа с сообщением»).
+**Do.** `paperust_formats::cover(source) -> Option<impl Read>` for EPUB (from the OPF) and FB2
+(`coverpage`); a thumbnail cache in the book's cache folder. It is used in U2 and U3.
 
-**Приёмка.** Тест `shell` на книге из трёх глав. Документы навигации обновлены.
-
----
-
-### R5. Сглаженный текст (серый проход) — O
-
-**Читать.** `lib/GfxRenderer/src/GfxRenderer.cpp` (режимы серого), `src/states/ReaderState.cpp`
-(поиск `grayscale`, `antialias`), `crates/paperust-gfx` (режимы `GrayLsb`, `GrayMsb` уже есть),
-`crates/paperust-epd/src/uc8279_x4pro.rs` (серые таблицы).
-
-**Сделать.** `Action::RefreshGray` — приложение рисует страницу трижды (ЧБ, младший и старший
-биты серого), платформа отдаёт три буфера драйверу в порядке C++. Настройка `Text smoothing: On/Off`.
-
-**Приёмка.** Последовательность команд панели для серого кадра совпадает с эталоном
-`just oracle epd-trace` (добавить сценарий серого кадра в `tools/oracle/epd_trace.cpp`).
-На устройстве проверяет владелец.
+**Done differently.** Instead of `cover(source) -> Option<impl Read>` there is
+`paperust_formats::cover::{book_cover, book_thumbnail}`: the files `cover.bmp` and `thumb.bmp` in
+the book's working folder, as in C++ (`generateCoverBmp`, `home_thumbnail`); an image next to the book
+works for all formats.
 
 ---
 
-### R6. Ориентация экрана — O
+### R1. Page margins in settings — S
 
-**Сделать.** Настройка `Orientation` (4 значения `Renderer::Orientation`); область текста и
-`RenderConfig` — от логических размеров; зоны касаний уже считаются через `from_panel`.
-Тесты `shell` для альбомной ориентации; сцены симулятора.
+**Read.** `crates/paperust-app/src/settings.rs`, `reader.rs` (the `MARGIN_*` constants).
 
----
+**Do.** A `Margins` setting: `Narrow`, `Normal`, `Wide` → side margins 4, 8, 16; do not change the top and
+bottom ones. The margins are part of `RenderConfig` (the width of the text area), so the cache
+is rebuilt by itself.
 
-### R7. Русские подписи и таблица строк — S
-
-**Читать.** `lib/I18n` в C++, все строковые литералы в `crates/paperust-app/src/*.rs`.
-
-**Сделать.** Модуль `strings.rs`: перечисление ключей и две таблицы (`en`, `ru`); настройка
-`Language`; ни одного литерала интерфейса вне таблицы. Проверить, что во встроенном шрифте UI
-есть кириллица (есть — имена файлов уже рисуются).
-
-**Приёмка.** Тест: у каждого ключа есть обе строки; каждая строка помещается в 480 точек шрифтом
-UI (тест меряет `text_width`). Документы навигации: подписи на двух языках.
+**Acceptance.** A test in `settings.rs`; a test in `shell.rs`: after the margins change the book is open at the same
+place in the chapter (the sample is `changing_the_font_size_keeps_the_place_in_the_chapter`).
+Update `docs/NAVIGATION.md` (the settings table) and the `SETTINGS` array in `docs/navigation.html`.
 
 ---
 
-### R8. Тайский и арабский шейперы — O
+### R2. Step repeat on hold in lists — S
 
-**Читать.** `lib/ThaiShaper`, `lib/ArabicShaper`, их тесты, места вызова в `ParsedText.cpp` и
+**Read.** `crates/paperust-platform/src/input.rs` (`ButtonTracker`), `shell.rs` (`handle`).
+
+**Do.** A new event `InputEvent::Repeat(Button)`: after a long press, every 150 ms
+while the button is held. In lists `Repeat(Up|Down)` moves the selection; in a book it is not used
+(there a hold is a chapter jump). The redraw is a fast one.
+
+**Acceptance.** `ButtonTracker` tests (timings), a `shell` test. Simulator: the script step
+`down-repeat:5`. The navigation documents are updated.
+
+**Pitfalls.** Power does not repeat. The event queue on the device must not pile up repeats while
+a redraw is running: the tracker gives the next `Repeat` only if the previous one was given at least 150 ms
+ago; this already holds if it counts from time, not from the number of calls.
+
+---
+
+### R3. Bookmarks — S
+
+**Read.** `src/content/BookmarkManager.cpp` and the tests `test/unit/bookmark`, `crates/paperust-app/src/library.rs` (`BookFiles`,
+`Position`, atomic write).
+
+**Do.** `bookmarks.txt` in the book's cache folder: lines `chapter<TAB>fraction<TAB>page<TAB>first words`;
+up to 50 bookmarks. In the book menu: a row `Add bookmark` / `Remove bookmark` and a bookmarks section before
+the chapters. The jump is like a jump to a chapter, but by `Position` (after a settings change, by chapter and fraction).
+
+**Acceptance.** Tests of the store and of `shell`: set one, leave, come back, change the font, jump:
+the page contains the same first words. The navigation documents are updated.
+
+---
+
+### R4. Go to a page and by percent — S
+
+**Do.** A menu row `Go to…` → a screen with a 0–100 % scale in 5 % steps (a `ListState` list);
+the choice lays the book out up to the needed place with a message, as on a settings change
+(`State::Reopening`: generalize it to "long work with a message").
+
+**Acceptance.** A `shell` test on a book of three chapters. The navigation documents are updated.
+
+---
+
+### R5. Smoothed text (gray pass) — O
+
+**Read.** `lib/GfxRenderer/src/GfxRenderer.cpp` (the gray modes), `src/states/ReaderState.cpp`
+(search for `grayscale`, `antialias`), `crates/paperust-gfx` (the `GrayLsb`, `GrayMsb` modes already exist),
+`crates/paperust-epd/src/uc8279_x4pro.rs` (the gray tables).
+
+**Do.** `Action::RefreshGray`: the application draws the page three times (black and white, the low and the high
+gray bits), the platform gives the three buffers to the driver in the C++ order. A setting `Text smoothing: On/Off`.
+
+**Acceptance.** The panel command sequence for a gray frame matches the golden of
+`just oracle epd-trace` (add a gray frame scenario to `tools/oracle/epd_trace.cpp`).
+The owner checks on the device.
+
+---
+
+### R6. Screen orientation — O
+
+**Do.** An `Orientation` setting (the 4 values of `Renderer::Orientation`); the text area and
+`RenderConfig` come from the logical dimensions; touch zones are already computed through `from_panel`.
+`shell` tests for the landscape orientation; simulator scenes.
+
+---
+
+### R7. Russian labels and the string table — S
+
+**Read.** `lib/I18n` in C++, all string literals in `crates/paperust-app/src/*.rs`.
+
+**Do.** A module `strings.rs`: an enum of keys and two tables (`en`, `ru`); a `Language`
+setting; no UI literal outside the table. Check that the built-in UI font
+has Cyrillic (it does: file names are already drawn).
+
+**Acceptance.** Test: every key has both strings; every string fits into 480 pixels in the UI
+font (the test measures `text_width`). Navigation documents: labels in both languages.
+
+---
+
+### R8. Thai and Arabic shapers — O
+
+**Read.** `lib/ThaiShaper`, `lib/ArabicShaper`, their tests, the call sites in `ParsedText.cpp` and
 `GfxRenderer.cpp`.
 
-**Сделать.** Перенос в `paperust-text` с тестами C++; подключение в раскладке и отрисовке там же,
-где в C++. Эталон: добавить строки в `tools/oracle/text` и книгу в `gen_books.py`.
+**Do.** A port into `paperust-text` with the C++ tests; hooked into layout and drawing in the same places
+as in C++. Golden: add strings to `tools/oracle/text` and a book to `gen_books.py`.
 
 ---
 
-### R9. Внешние шрифты с карты — O
+### R9. External fonts from the card — O
 
-**Читать.** `lib/ExternalFont`, `lib/EpdFont` (потоковый кэш глифов), `crates/paperust-fonts`.
+**Read.** `lib/ExternalFont`, `lib/EpdFont` (the streaming glyph cache), `crates/paperust-fonts`.
 
-**Сделать.** Чтение `.epdfont` с карты с кэшем глифов ограниченного размера (на S3 — до 2 МБ);
-настройка `Font` со списком из `/fonts`. Битый файл шрифта — ошибка, не паника (фаззинг-цель).
-
----
-
-### D1. Список недавних книг — S
-
-**Читать.** `src/content/RecentBooksStore.cpp`, тесты `test/unit/recent`, `library.rs` (`LastBook`).
-
-**Сделать.** `/.config/paperust/recent.txt`: до 20 записей `путь<TAB>запись в архиве<TAB>название<TAB>страница<TAB>всего`;
-обновляется при открытии и при выходе из книги. Строка `Recent` первой в корне Библиотеки →
-список; книга, которой больше нет на карте, из списка убирается при показе.
-
-**Приёмка.** Тесты хранилища (порядок, вытеснение, битые строки игнорируются) и `shell`.
-Документы навигации обновлены.
+**Do.** Reading `.epdfont` from the card with a glyph cache of bounded size (on the S3, up to 2 MB);
+a `Font` setting with a list from `/fonts`. A broken font file is an error, not a panic (a fuzz target).
 
 ---
 
-### D2. Статистика чтения — S
+### D1. Recent books list — S
 
-**Читать.** `src/content/ReadingStatsStore.cpp`, тесты `test/unit/readingstats`.
+**Read.** `src/content/RecentBooksStore.cpp`, the tests `test/unit/recent`, `library.rs` (`LastBook`).
 
-**Сделать.** Счётчики на книгу: перевёрнутые страницы, время чтения (сумма интервалов между
-перелистываниями, каждый не длиннее 5 минут). Время приходит параметром `now_ms` в
-`Shell::handle` — **не** `Instant::now()`; для этого `Shell::handle` получает `now_ms: u64`
-(изменить прошивку, симулятор и тесты). Экран `Statistics` в меню книги.
+**Do.** `/.config/paperust/recent.txt`: up to 20 records `path<TAB>archive entry<TAB>title<TAB>page<TAB>total`;
+it is updated on opening and on leaving a book. A row `Recent` comes first in the root of the Library →
+the list; a book that is no longer on the card is removed from the list when it is shown.
 
----
-
-### D3. Автосон по бездействию — X
-
-Таймер бездействия → тот же путь, что `Power⏵`. Затрагивает `firmware/.../main.rs` и питание;
-проверяется только на устройстве (сон, пробуждение, сохранение позиции, отсутствие ложного сна
-во время вёрстки).
-
-Сделано (2026-12-14): настройка «Автосон» (5/10/15/30 мин, никогда; по умолчанию 10 мин, как в C++, переносится из `settings.bin`), `Shell::idle_sleep` и вызов в главном цикле прошивки — см. PLAN, «Автосон (D3)». Остаётся проверка на устройстве владельцем.
+**Acceptance.** Tests of the store (order, eviction, broken lines are ignored) and of `shell`.
+The navigation documents are updated.
 
 ---
 
-### U1. Крейт UI: элементы и темы, сверка сцен — O
+### D2. Reading statistics — S
 
-**Читать.** `src/ui/Elements.cpp` (842 строки), `tools/screens` в C++ (43 сцены, режим
-`--check`), `tools/oracle/oracle.sh` (команда `screens`), `crates/paperust-app/src/list.rs`.
+**Read.** `src/content/ReadingStatsStore.cpp`, the tests `test/unit/readingstats`.
 
-**Сделать.** `crates/paperust-ui`: элементы из `Elements.cpp` (заголовок, строка списка, кнопка,
-полоса прогресса, значок батареи, всплывающее сообщение) как свободные функции
-`draw_*(renderer, theme, &view)`; структура темы. Бинарник или тест, который рисует те же сцены
-элементов, что `tools/screens`, и сравнивает с PGM C++ попиксельно.
-
-**Приёмка.** Сцены элементов (не экранов целиком) совпадают попиксельно; список несовпавших
-сцен пуст либо каждая описана в отчёте с причиной.
-
-**Вне задачи.** Перевод существующих экранов `paperust-app` на новый UI — отдельным шагом в U2.
+**Do.** Counters per book: pages turned, reading time (the sum of intervals between
+page turns, each no longer than 5 minutes). Time comes in as the `now_ms` parameter of
+`Shell::handle`, **not** `Instant::now()`; for this `Shell::handle` takes `now_ms: u64`
+(change the firmware, the simulator and the tests). A `Statistics` screen in the book menu.
 
 ---
 
-### U2. Домашний экран — O
+### D3. Auto-sleep on inactivity — X
 
-**Читать.** `src/states/HomeState.cpp`, `src/ui/HomeView.h`, сцены `home*` в `tools/screens`.
+An inactivity timer → the same path as `Power⏵`. It touches `firmware/.../main.rs` and power;
+it can be checked only on the device (sleep, wake, saving the position, no false sleep
+during layout).
 
-**Сделать.** Экран `Home`: текущая книга с обложкой и прогрессом, пункты `Library`, `Recent`,
-`Settings`. Запуск без последней книги ведёт на `Home`, а не в Библиотеку. Сцены совпадают с C++.
-Документы навигации обновлены (новый корень дерева).
-
----
-
-### U3. Экран сна с обложкой — S
-
-Вместо текста «Sleeping» — обложка открытой книги во весь экран (настройка `Sleep screen: Cover / Text`).
-Читать `src/states/SleepState.cpp`. Проверка на устройстве — владельцем.
+Done (2026-12-14): the `Auto sleep` setting (5/10/15/30 min, never; 10 min by default, as in C++, migrated from `settings.bin`), `Shell::idle_sleep` and the call in the firmware main loop; see PLAN, section 8, the entry on auto-sleep (D3). What remains is the check on the device by the owner.
 
 ---
 
-### U4. Экранная клавиатура — S
+### U1. UI crate: elements and themes, scene comparison — O
 
-**Читать.** `src/ui` (поиск `Keyboard`), сцены клавиатуры в `tools/screens`.
+**Read.** `src/ui/Elements.cpp` (842 lines), `tools/screens` in C++ (43 scenes, the
+`--check` mode), `tools/oracle/oracle.sh` (the `screens` command), `crates/paperust-app/src/list.rs`.
 
-**Сделать.** Виджет в `paperust-ui`: раскладки латиница / цифры / символы, ввод касанием и
-кнопками (Up/Down — по клавишам, Power — нажать). Возвращает строку до 64 знаков.
+**Do.** `crates/paperust-ui`: the elements from `Elements.cpp` (title, list row, button,
+progress bar, battery icon, popup message) as free functions
+`draw_*(renderer, theme, &view)`; a theme structure. A binary or a test that draws the same element
+scenes as `tools/screens` and compares them with the C++ PGM pixel by pixel.
 
----
+**Acceptance.** The element scenes (not whole screens) match pixel by pixel; the list of mismatched
+scenes is empty, or each one is described in the report with the cause.
 
-### H1. Датчик батареи CW2017 — O
-
-**Читать.** `lib/BatteryMonitor/Cw2017Backend.cpp`, `Cw2017Policy.h`, тесты `test/unit/hal/Cw2017*`,
-`firmware/paperust-fw/src/touch.rs` (общая шина I2C: SDA 39, SCL 38; адрес датчика 0x63),
-`crates/paperust-platform/src/touch.rs` (образец: трейт `RegisterBus`, мок, тесты).
-
-**Сделать.** `paperust-platform::battery`: драйвер над трейтом шины с 8-битными регистрами,
-политика из `Cw2017Policy.h`, тесты C++ перенесены. В прошивке шина I2C делится между сенсором и
-датчиком (один поток ввода опрашивает оба: датчик раз в 30 с). Процент — в подвале книги и
-в журнале.
-
-**Приёмка.** Тесты на компьютере; сборка прошивки. На устройстве проверяет владелец
-(значение правдоподобно, сенсор не сломался).
-
-**Ловушки.** Запись профиля батареи в датчик (`kCw2017BatteryProfile`) — **не делать** без
-владельца: это запись в энергонезависимую память датчика. Только чтение.
+**Out of scope.** Moving the existing `paperust-app` screens to the new UI is a separate step in U2.
 
 ---
 
-### H2. Подсветка — X
+### U2. Home screen — O
 
-GPIO 8 и 9, ШИМ; `src/hal/FrontLight.cpp`. Удержания пинов во сне уже в `power.rs`. Только с
-устройством.
+**Read.** `src/states/HomeState.cpp`, `src/ui/HomeView.h`, the `home*` scenes in `tools/screens`.
 
-Сделано (2026-12-14): яркость, теплота, таймер и плавность в настройках, строки в меню книги, гашение по бездействию, LEDC в прошивке — см. PLAN, «Подсветка (H2)». Остаётся проверка на устройстве владельцем.
-
-### H3. Проверка второго драйвера панели и exFAT — X
-
-`uc8179_x4pro.rs` на железе не проверен; exFAT в ESP-IDF выключен. Требует устройства с другой
-панелью и карты exFAT.
+**Do.** A `Home` screen: the current book with its cover and progress, the items `Library`, `Recent`,
+`Settings`. A start without a last book leads to `Home`, not to the Library. The scenes match C++.
+The navigation documents are updated (a new root of the tree).
 
 ---
 
-### N1. Хранилище сетей Wi-Fi — S
+### U3. Sleep screen with the cover — S
 
-**Читать.** `src/network/WifiCredentialStore.cpp` и его тесты.
-
-**Сделать.** `/.config/paperust/wifi.txt`: до 8 сетей, имя и пароль в base64 (решение владельца 2026-12-13:
-маскировка, не шифрование); атомарная запись; перенос из `wifi.bin` C++, если он есть. Пароли не выводить в журнал. Экран списка сетей и ввод
-пароля клавиатурой U4 — только логика и симулятор; радио — N3.
+Instead of the text "Sleeping", the cover of the open book on the full screen (a setting `Sleep screen: Cover / Text`).
+Read `src/states/SleepState.cpp`. The check on the device is done by the owner.
 
 ---
 
-### N2. Ядро веб-сервера и проверка имён файлов — O
+### U4. On-screen keyboard — S
 
-**Читать.** `src/network/PapyrixWebServer.cpp` (14 маршрутов), `WebFileNameValidation.cpp`,
-`UploadState.h`, тесты `test/unit/webserver` и `test/unit/network`, скрипт `WebServerSmoke.py`
-(найти: `find ../papyrix-reader -name WebServerSmoke.py`).
+**Read.** `src/ui` (search for `Keyboard`), the keyboard scenes in `tools/screens`.
 
-**Сделать.** Крейт `crates/paperust-net`: маршруты как чистые функции
-`handle(request, &mut storage) -> Response` над трейтом транспорта; проверка имён и путей
-(никаких `..`, абсолютных путей, скрытых и служебных папок, длины и символы — как в C++);
-загрузка файла потоком во временный файл с переименованием. В симуляторе — транспорт на
-`std::net::TcpListener`, только `127.0.0.1`.
-
-**Приёмка.** Перенесённые тесты C++; `WebServerSmoke.py` проходит против симулятора; отдельные
-тесты на обход каталога (`..%2f`, `%2e%2e`, обратная косая, нулевой байт, имя длиной 10 000).
-
-**Ловушки.** Сервер без пароля и TLS (как в C++): слушает только пока открыт экран сети.
-Ничего вне корня карты и ничего из `/.config/paperust`.
+**Do.** A widget in `paperust-ui`: layouts Latin / digits / symbols, input by touch and
+by buttons (Up/Down move over the keys, Power presses). It returns a string of up to 64 characters.
 
 ---
 
-### N3. Wi-Fi и веб-сервер на устройстве — X
+### H1. CW2017 battery gauge — O
 
-`esp-idf-svc` Wi-Fi и HTTP-сервер поверх N2. Меняет `sdkconfig`, память, питание радио.
-Часть 1 сделана (2026-12-14): экран передачи файлов в `paperust-app` и API для платформы (`NetRequest`/`NetEvent`, `serving` — с N5 `service`, `forget_deleted`), симулятор отвечает сразу. Часть 2 сделана (2026-12-14): `Join Network` — поиск сетей (`NetRequest::Scan`/`NetEvent::ScanDone`, в прошивке без блокировки), ввод пароля экранной клавиатурой и вопрос о сохранении. Осталось: QR-код; на железе экран не проверялся.
+**Read.** `lib/BatteryMonitor/Cw2017Backend.cpp`, `Cw2017Policy.h`, the tests `test/unit/hal/Cw2017*`,
+`firmware/paperust-fw/src/touch.rs` (the shared I2C bus: SDA 39, SCL 38; the gauge address is 0x63),
+`crates/paperust-platform/src/touch.rs` (the sample: the `RegisterBus` trait, a mock, tests).
 
-### N4. Обновление прошивки — X
+**Do.** `paperust-platform::battery`: a driver over a bus trait with 8-bit registers,
+the policy from `Cw2017Policy.h`, the C++ tests ported. In the firmware the I2C bus is shared between the touch controller and
+the gauge (one input thread polls both: the gauge once every 30 s). The percentage goes to the book footer and
+to the log.
 
-**Читать.** `src/core/FirmwareUpdater.cpp`, `docs/FIRMWARE_UPDATE.md`, `tools/otadata.py`.
-Проверка образа (magic, чип, контрольная сумма, SHA-256, тег `PAPYRIX-BOARD-V1:x4pro;`) пишется и
-тестируется на компьютере как чистая функция — эту часть можно отдать **O**. Запись во flash,
-переключение слота и подтверждение загрузки — только владелец с устройством: ошибка оставляет
-устройство без рабочей прошивки. Проверка образа перенесена (2026-12-14): `paperust_platform::firmware::verify_image` (потоковая, с тестами C++ и проверкой настоящих образов); осталось подключение к SD и веб-серверу, запись слота и `otadata` — владелец. Часть 2 написана (2026-12-14, с разрешения владельца; проверяет на устройстве владелец): строка `Firmware update` в настройках и `/force_update.bin` при старте, запись через `EspOta` с проверкой тех же байтов (`write_update`), слот загрузки — только после полной проверки, подтверждение загрузки после первого экрана, симулятор только проверяет. Осталось: проверка владельцем на X4 Pro по списку в PLAN (N4, часть 2); включать ли откат в загрузчике — решение владельца.
+**Acceptance.** Tests on the PC; the firmware build. The owner checks on the device
+(the value is plausible, touch is not broken).
+
+**Pitfalls.** Writing the battery profile into the gauge (`kCw2017BatteryProfile`): **do not do it** without
+the owner: it is a write into the gauge's non-volatile memory. Read only.
+
+---
+
+### H2. Front light — X
+
+GPIO 8 and 9, PWM; `src/hal/FrontLight.cpp`. The pin holds during sleep are already in `power.rs`. Only with
+the device.
+
+Done (2026-12-14): brightness, warmth, timer and fade in settings, rows in the book menu, switching off on inactivity, LEDC in the firmware; see PLAN, section 8, the entry on the front light (H2). What remains is the check on the device by the owner.
+
+### H3. Check of the second panel driver and exFAT — X
+
+`uc8179_x4pro.rs` is not checked on hardware; exFAT is switched off in ESP-IDF. It needs a device with the other
+panel and an exFAT card.
+
+---
+
+### N1. Wi-Fi network store — S
+
+**Read.** `src/network/WifiCredentialStore.cpp` and its tests.
+
+**Do.** `/.config/paperust/wifi.txt`: up to 8 networks, name and password in base64 (the owner's decision of 2026-12-13:
+masking, not encryption); atomic write; migration from the C++ `wifi.bin`, if it exists. Do not print passwords to the log. The network list screen and password
+entry with the U4 keyboard: logic and simulator only; the radio is N3.
+
+---
+
+### N2. Web server core and file name validation — O
+
+**Read.** `src/network/PapyrixWebServer.cpp` (14 routes), `WebFileNameValidation.cpp`,
+`UploadState.h`, the tests `test/unit/webserver` and `test/unit/network`, the script `WebServerSmoke.py`
+(find it: `find ../papyrix-reader -name WebServerSmoke.py`).
+
+**Do.** A crate `crates/paperust-net`: routes as pure functions
+`handle(request, &mut storage) -> Response` over a transport trait; validation of names and paths
+(no `..`, absolute paths, hidden and service folders; lengths and characters as in C++);
+file upload as a stream into a temporary file with a rename. In the simulator the transport is on
+`std::net::TcpListener`, `127.0.0.1` only.
+
+**Acceptance.** The ported C++ tests; `WebServerSmoke.py` passes against the simulator; separate
+tests for directory traversal (`..%2f`, `%2e%2e`, backslash, null byte, a name 10 000 long).
+
+**Pitfalls.** The server has no password and no TLS (as in C++): it listens only while the network screen is open.
+Nothing outside the card root and nothing from `/.config/paperust`.
+
+---
+
+### N3. Wi-Fi and web server on the device — X
+
+`esp-idf-svc` Wi-Fi and an HTTP server on top of N2. It changes `sdkconfig`, memory, radio power.
+Part 1 is done (2026-12-14): the file transfer screen in `paperust-app` and the API for the platform (`NetRequest`/`NetEvent`, `serving`; with N5, `service`, `forget_deleted`); the simulator answers at once. Part 2 is done (2026-12-14): `Join Network`: network scan (`NetRequest::Scan`/`NetEvent::ScanDone`, non-blocking in the firmware), password entry with the on-screen keyboard and the question about saving. What remains: the QR code; the screen has not been checked on hardware.
+
+### N4. Firmware update — X
+
+**Read.** `src/core/FirmwareUpdater.cpp`, `docs/FIRMWARE_UPDATE.md`, `tools/otadata.py`.
+The image check (magic, chip, checksum, SHA-256, the tag `PAPYRIX-BOARD-V1:x4pro;`) is written and
+tested on the PC as a pure function; this part can be given to **O**. Writing to flash,
+switching the slot and confirming the boot are only for the owner with the device: a mistake leaves
+the device without working firmware. The image check is ported (2026-12-14): `paperust_platform::firmware::verify_image` (streaming, with the C++ tests and a check of real images); what remained was hooking it to the SD card and the web server, and writing the slot and `otadata`, which is for the owner. Part 2 is written (2026-12-14, with the owner's permission; the owner checks on the device): a `Firmware update` row in settings and `/force_update.bin` at start, writing through `EspOta` with a check of the same bytes (`write_update`), the boot slot is set only after the full check, the boot is confirmed after the first screen, the simulator only checks. What remains: the owner's check on an X4 Pro by the list in PLAN, section 8 (N4, part 2); whether to enable rollback in the bootloader is the owner's decision.
 
 ### N5. Calibre — O
 
-Перенос `lib/Calibre` (протокол — чистый C, 2 000 строк) в `paperust-net` с тестами на записанных
-обменах; транспорт — трейт. Подключение к Wi-Fi — после N3. Ядро перенесено (2026-12-13): `paperust_net::calibre`. Часть 2 сделана (2026-12-14): строка `Calibre Sync` в «Приложениях», подключение через те же экраны Wi-Fi (без точки доступа), экран Calibre, `Shell::service()` вместо `serving()` и `NetEvent::Calibre`; сокеты и запись на карту — `paperust_net::calibre::net` (поток на сеанс, общий для прошивки и симулятора), тест с поддельным Calibre на localhost. Пароль Calibre в настройках и постоянный uuid сделаны (2026-12-14). Осталось: проверка с настоящим Calibre и на железе.
+A port of `lib/Calibre` (the protocol is pure C, 2 000 lines) into `paperust-net` with tests on recorded
+exchanges; the transport is a trait. Connecting to Wi-Fi comes after N3. The core is ported (2026-12-13): `paperust_net::calibre`. Part 2 is done (2026-12-14): a `Calibre Sync` row in `Apps`, connecting through the same Wi-Fi screens (without the hotspot), the Calibre screen, `Shell::service()` instead of `serving()` and `NetEvent::Calibre`; sockets and writing to the card are in `paperust_net::calibre::net` (a thread per session, shared by the firmware and the simulator), a test with a fake Calibre on localhost. The Calibre password in settings and the permanent uuid are done (2026-12-14). What remains: a check with a real Calibre and on hardware.
 
-### N6. LocalSend и принтер IPP — O
+### N6. LocalSend and IPP printer — O
 
-Ядра `lib/Localsend`, `lib/Ipp` — чистые; перенос с тестами C++ (`test/unit/localsend`, `ipp`). Ядра перенесены (2026-12-13): `paperust_net::localsend`, `paperust_net::ipp`. LocalSend подключён к сети (2026-12-14): строка `LocalSend` в «Приложениях» после `Calibre Sync`, те же экраны Wi-Fi с точкой доступа, экран LocalSend, `Service::LocalSend` и `NetEvent::LocalSend`; сокеты — `paperust_net::localsend::net` (многоадресные объявления и HTTP на 53317 в своём потоке, общий для прошивки и симулятора), файлы — в `/received` через временный файл; тест с поддельным отправителем на localhost. Принтер подключён к сети (2026-12-14): строка `Printer` после `LocalSend`, те же экраны Wi-Fi с точкой доступа, экран принтера с просмотром отпечатков, `Service::Printer` и `NetEvent::Printer`; сокет и запись страниц — `paperust_net::ipp::net` (страница — 1-битный BMP в `/printouts` через временный файл, проверка места), объявление — собственный ответчик mDNS `paperust_net::mdns` (`_ipp._tcp` с подтипом `_universal`); тест с поддельным клиентом на localhost. Осталось: проверка с настоящими LocalSend и клиентами печати (macOS/iOS/CUPS) и на железе.
-
----
-
-### A1. Каркас мини-приложений и 2048 — S
-
-**Читать.** `src/apps/MiniApp.h`, `AppRegistry.cpp`, `Game2048*.cpp`, `LightsOut*.cpp`,
-`Sokoban*.cpp`, `lib/GoGame`, тесты `test/unit/go` и игр.
-
-**Сделать.** Трейт `MiniApp { handle(event) , draw(renderer) }` в `paperust-app`, экран запуска и
-2048 — демонстрация и образец для других приложений. Логика чистая, тесты C++ переносятся.
-Сохранения — в `/.config/paperust/apps/<имя>.txt`.
-
-### A3. Игры Lights Out, Sokoban, Go — S, далёкий бэклог
-
-Решение владельца (2026-12-13): остальные игры не переносить, пока не сделано всё остальное.
-Образец — 2048 (`crates/paperust-app/src/apps/game2048.rs`). Читать `LightsOut*.cpp`,
-`Sokoban*.cpp`, `lib/GoGame`, тесты `test/unit/go` и игр; по игре на коммит.
-
-### N7. Пароль точки доступа и код доступа на экране — S, бэклог
-
-Решение владельца (2026-12-14): в бэклог. Сейчас точка доступа `Paperust` открыта, а веб-сервер
-без пароля, как в C++ (N2, N3). Задача: пароль WPA2 точки доступа (в QR-коде `WIFI:` — с ним) и
-код доступа к веб-серверу, показанный на экране сервера.
-
-### A2. Часы — X
-
-Сон с пробуждением по таймеру (`ClockPower.cpp`, `ClockStandby.cpp`) — питание, только с устройством.
-
-Сделано (2026-12-13, по просьбе владельца): часы, дата и день недели во сне при внешнем питании без глубокого сна — см. PLAN, «Часы во сне при внешнем питании». Остаются: сон с пробуждением по таймеру на батарее, другие циферблаты, приложение часов.
-
-Сделано (2026-12-14): время по сети — пункт «Синхронизировать время» в настройках после часового пояса, только станция, клиент SNTP `paperust_net::sntp`, запись в BM8563 — см. PLAN, «Время по сети (A2, часть 2)». Фоновой синхронизации после других подключений в C++ нет — не делалась. На железе не проверялось.
-
-Сделано (2026-12-14, проверяет на устройстве владелец): часы в глубоком сне от батареи с пробуждением по таймеру каждую минуту — настройка «Часы от батареи» (`Power saving`, перенос `powerMode` из `clock.txt`), кадр в RTC-памяти, короткий путь пробуждения без карты и оболочки, симуляция в симуляторе — см. PLAN, «Часы в глубоком сне (A2, часть 3)». Остаются: проверка на X4 Pro по списку там, NTP по таймеру, другие циферблаты, приложение часов.
+The cores `lib/Localsend`, `lib/Ipp` are pure; a port with the C++ tests (`test/unit/localsend`, `ipp`). The cores are ported (2026-12-13): `paperust_net::localsend`, `paperust_net::ipp`. LocalSend is connected to the network (2026-12-14): a `LocalSend` row in `Apps` after `Calibre Sync`, the same Wi-Fi screens with the hotspot, the LocalSend screen, `Service::LocalSend` and `NetEvent::LocalSend`; the sockets are in `paperust_net::localsend::net` (multicast announcements and HTTP on 53317 in its own thread, shared by the firmware and the simulator), files go to `/received` through a temporary file; a test with a fake sender on localhost. The printer is connected to the network (2026-12-14): a `Printer` row after `LocalSend`, the same Wi-Fi screens with the hotspot, the printer screen with a view of the printouts, `Service::Printer` and `NetEvent::Printer`; the socket and the writing of pages are in `paperust_net::ipp::net` (a page is a 1-bit BMP in `/printouts` through a temporary file, with a free space check), the announcement is an own mDNS responder `paperust_net::mdns` (`_ipp._tcp` with the `_universal` subtype); a test with a fake client on localhost. What remains: a check with the real LocalSend and print clients (macOS/iOS/CUPS) and on hardware.
 
 ---
 
-### C1. Платы ESP32-C3: драйверы панелей — O
+### A1. Mini-app framework and 2048 — S
 
-**Читать.** `lib/EInkDisplay` (UC8253, UC8279, SSD1677 для X3/X4), `crates/paperust-epd`
-(как сделаны драйверы X4 Pro и их сверка), `tools/oracle/epd_trace.cpp`.
+**Read.** `src/apps/MiniApp.h`, `AppRegistry.cpp`, `Game2048*.cpp`, `LightsOut*.cpp`,
+`Sokoban*.cpp`, `lib/GoGame`, the tests `test/unit/go` and of the games.
 
-**Сделать.** Драйверы над `Bus`, сценарии в `epd_trace.cpp` для этих панелей, сверка
-последовательностей команд байт в байт. Зонд панели для C3.
+**Do.** A trait `MiniApp { handle(event) , draw(renderer) }` in `paperust-app`, a launcher screen and
+2048 as a demonstration and a sample for other apps. The logic is pure, the C++ tests are ported.
+Saves go to `/.config/paperust/apps/<name>.txt`.
 
-**Приёмка.** Трассы совпадают. На железе не проверяется (плат нет под рукой) — так и написать
-в отчёте.
+### A3. Games Lights Out, Sokoban, Go — S, far backlog
 
-### C2. Образ `xteink-c3` и замеры памяти — X
+The owner's decision (2026-12-13): do not port the other games until everything else is done.
+The sample is 2048 (`crates/paperust-app/src/apps/game2048.rs`). Read `LightsOut*.cpp`,
+`Sokoban*.cpp`, `lib/GoGame`, the tests `test/unit/go` and of the games; one game per commit.
 
-Цель `riscv32imc-esp-espidf`, общая шина SPI дисплея и карты, АЦП-кнопки, 380 КБ ОЗУ. Требует
-решений по объёму функций (решение 5 в `PLAN.md`).
+### N7. Hotspot password and access code on screen — S, backlog
 
-Сделано, часть 1 (2026-12-14, проверяет на устройстве владелец): `just fw xteink-c3` собирает
-образ для X3 и X4 (выбор платы в NVS и по I2C со сверкой по панели, кнопки на АЦП, общая шина
-SPI панели и карты, драйверы C1, сон, Wi-Fi по запросу, обновление); `just heap` — замеры кучи
-под valgrind massif — см. PLAN, «Образ xteink-c3 (C2, часть 1)».
+The owner's decision (2026-12-14): to the backlog. Now the `Paperust` hotspot is open and the web server
+has no password, as in C++ (N2, N3). The task: a WPA2 password for the hotspot (included in the `WIFI:` QR code) and
+an access code for the web server, shown on the server screen.
 
-Сделано, часть 2 (2026-12-14, без проверки на устройстве): батарея (АЦП GPIO0 у X4 со
-сглаживанием, BQ27220 у X3), часы DS3231 у X3 (синхронизация пишет их, часы на внешнем питании,
-часы в глубоком сне A2), внешнее питание (GPIO20 у X4, ток заряда у X3, USB Serial/JTAG),
-защёлка X4 высокая во сне на внешнем питании, холодный старт от USB — см. PLAN, «Образ
-xteink-c3 (C2, часть 2)», там же список проверок владельца. Запись ёмкости 650 мА·ч в BQ27220
-(`serviceDesignCapacity`) перенесена 2026-12-15 по решению владельца. Остаются: решение 5 по
-замерам (книга с картинками PNG после «PNG потоком» — 140,5 КиБ сверх кадра) и проверка на X3 и
-X4.
+### A2. Clock — X
+
+Sleep with a timer wake (`ClockPower.cpp`, `ClockStandby.cpp`) is power; only with the device.
+
+Done (2026-12-13, at the owner's request): time, date and day of the week during sleep on external power, without deep sleep; see PLAN, section 8, the entry on the clock during sleep on external power. What remains: sleep with a timer wake on battery, other clock faces, the clock app.
+
+Done (2026-12-14): network time: a `Sync time` item in settings after the time zone, station only, the SNTP client `paperust_net::sntp`, a write to the BM8563; see PLAN, section 8, the entry on network time (A2, part 2). C++ has no background sync after other connections, so none was made. Not checked on hardware.
+
+Done (2026-12-14, the owner checks on the device): the clock in deep sleep on battery with a timer wake every minute: the `Clock on battery` setting (`Power saving`, migration of `powerMode` from `clock.txt`), the frame in RTC memory, a short wake path without the card and the shell, simulation in the simulator; see PLAN, section 8, the entry on the deep-sleep clock (A2, part 3). What remains: the check on an X4 Pro by the list there, NTP on a timer, other clock faces, the clock app.
 
 ---
 
-### M1. Конвертер `paperust-migrate` — O
+### C1. ESP32-C3 boards: panel drivers — O
 
-**Читать.** раздел 3.3 в `PLAN.md`, `src/core/SettingsSerialization.cpp`, `src/content/*Store*`,
+**Read.** `lib/EInkDisplay` (UC8253, UC8279, SSD1677 for X3/X4), `crates/paperust-epd`
+(how the X4 Pro drivers and their comparison are made), `tools/oracle/epd_trace.cpp`.
+
+**Do.** Drivers over `Bus`, scenarios in `epd_trace.cpp` for these panels, comparison of
+the command sequences byte for byte. A panel probe for the C3.
+
+**Acceptance.** The traces match. It is not checked on hardware (no boards at hand); say so
+in the report.
+
+### C2. `xteink-c3` image and memory measurements — X
+
+The `riscv32imc-esp-espidf` target, a shared SPI bus for the display and the card, ADC buttons, 380 KB of RAM. It needs
+decisions on the feature set (decision 5 in `PLAN.md`).
+
+Done, part 1 (2026-12-14, the owner checks on the device): `just fw xteink-c3` builds
+an image for the X3 and the X4 (board selection in NVS and over I2C, verified against the panel, buttons on the ADC, a shared
+SPI bus for the panel and the card, the C1 drivers, sleep, Wi-Fi on request, update); `just heap` is heap measurement
+under valgrind massif; see PLAN, section 8, the entry on the xteink-c3 image (C2, part 1).
+
+Done, part 2 (2026-12-14, without a check on the device): battery (ADC on GPIO0 on the X4 with
+smoothing, BQ27220 on the X3), the DS3231 clock on the X3 (time sync writes it, the clock on external power,
+the deep-sleep clock of A2), external power (GPIO20 on the X4, charge current on the X3, USB Serial/JTAG),
+the X4 latch is high during sleep on external power, cold start from USB; see PLAN, section 8, the entry on the
+xteink-c3 image (C2, part 2); the list of the owner's checks is there too. The write of the 650 mAh capacity into the BQ27220
+(`serviceDesignCapacity`) was ported on 2026-12-15 by the owner's decision. What remains: decision 5 by
+the measurements (a book with PNG images after the streaming PNG change is 140.5 KiB on top of the frame) and a check on the X3 and
+the X4.
+
+---
+
+### M1. `paperust-migrate` converter — O
+
+**Read.** section 3.3 in `PLAN.md`, `src/core/SettingsSerialization.cpp`, `src/content/*Store*`,
 `ProgressManager.cpp`, `BookmarkManager.cpp`.
 
-**Сделать.** `bins/paperust-migrate`: читает `/.papyrix` с карты (или её копии), пишет
-`/.config/paperust`; `--dry-run` печатает, что будет перенесено. Ничего не удаляет и не меняет в
-`/.papyrix`. Прогресс чтения переносится как «глава и доля», номера страниц не переносятся.
+**Do.** `bins/paperust-migrate`: it reads `/.papyrix` from the card (or a copy of it) and writes
+`/.config/paperust`; `--dry-run` prints what will be migrated. It deletes and changes nothing in
+`/.papyrix`. Reading progress is migrated as "chapter and fraction"; page numbers are not migrated.
 
-**Приёмка.** Тесты на двоичных файлах, созданных C++ (добавить в `tools/oracle` генератор).
-Запуск на копии настоящей карты — владелец.
+**Acceptance.** Tests on binary files created by C++ (add a generator to `tools/oracle`).
+A run on a copy of a real card is for the owner.
 
-## 6. Чего исполнителю делать нельзя никогда
+## 6. What an executor must never do
 
-- прошивать устройство, менять слоты загрузки, писать в разделы flash;
-- менять последовательности питания и сна (`power.rs`), таблицы форм сигнала панели (`lut.rs`),
-  уже сверенные драйверы панелей;
-- править эталоны в `testdata/golden` руками, чтобы тест прошёл (эталон меняется только
-  перегенерацией из C++ и с объяснением в отчёте);
-- ослаблять проверки: `#[allow(...)]`, `#[ignore]`, удаление падающего теста, расширение допусков;
-- отправлять что-либо в сеть, кроме загрузки зависимостей сборкой;
-- `git push`, ветки, переписывание уже отправленной истории.
+- flash the device, change boot slots, write to flash partitions;
+- change the power and sleep sequences (`power.rs`), the panel waveform tables (`lut.rs`),
+  or panel drivers that are already verified;
+- edit goldens in `testdata/golden` by hand to make a test pass (a golden changes only by
+  regeneration from C++ and with an explanation in the report);
+- weaken checks: `#[allow(...)]`, `#[ignore]`, deleting a failing test, widening tolerances;
+- send anything to the network, except dependency downloads by the build;
+- `git push`, branches, rewriting history that is already pushed.
 
-## 7. Шаблон запроса исполнителю
+## 7. Prompt template for an executor
 
 ```text
-Ты работаешь в репозитории paperust (перенос прошивки читалки с C++ на Rust).
-C++-оригинал лежит в ../papyrix-reader — только для чтения.
+You work in the paperust repository (a port of e-reader firmware from C++ to Rust).
+The C++ original is in ../papyrix-reader, read-only.
 
-Прочитай docs/TASKS.md: разделы 2 («Правила»), 3 («Карта кода»), 6 и карточку задачи <№>.
-Затем прочитай файлы из пункта «Читать» карточки — целиком, до написания кода.
+Read docs/TASKS.md: sections 2 (the rules), 3 (the code map), 6 and the card of task <ID>.
+Then read the files from the card's "Read" item, in full, before writing code.
 
-Выполни задачу <№>. Требования:
-- критерий выхода — пункт «Приёмка» карточки и чистый `nix develop -c just check`;
-- один коммит в локальном main, без push;
-- если сработало условие из раздела 2.4 — остановись и опиши, что нашёл;
-- в конце дай отчёт по разделу 2.5 и отметь задачу в таблице раздела 4.
+Do task <ID>. Requirements:
+- the exit criterion is the card's "Acceptance" item and a clean `nix develop -c just check`;
+- one commit in the local main, without a push;
+- if a condition from section 2.4 is met, stop and describe what you found;
+- at the end give a report by section 2.5 and mark the task in the table of section 4.
 ```
 
-Для задач **O** добавить: «Перед кодом напиши план в 5–10 строк: какие функции C++ переносишь,
-в какие модули, какими тестами сверяешь» — и проверить план до запуска.
+For **O** tasks add: "Before the code, write a plan of 5–10 lines: which C++ functions you port,
+into which modules, with which tests you compare", and check the plan before the run.
 
-После сдачи любой задачи — проверка свежим взглядом: отдельный запуск с запросом «проверь
-последний коммит: соответствие карточке <№>, пределы памяти на данных из файла, отсутствие
-паник, не ослаблены ли тесты» и запуск `just check` самим проверяющим.
+After any task is handed in, a fresh-eyes review: a separate run with the prompt "check
+the last commit: conformance to card <ID>, memory limits on file data, no
+panics, whether tests were weakened", and a run of `just check` by the reviewer itself.

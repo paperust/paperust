@@ -1,52 +1,53 @@
-# Вариант C: три кнопки (X4 Pro без касаний)
+# Variant C: three buttons (X4 Pro without touch)
 
-Когда это:
+When this applies:
 
-- на X4 Pro не нашёлся или отказал контроллер касаний — пропадают и касания, и клавиша `Back`
-  (она часть того же контроллера);
-- включена **блокировка касаний** (быстрая панель или `Controls → Touch lock`): клавиша `Back`
-  остаётся, если контроллер жив; в строке состояния — 🔒.
+- the X4 Pro finds no touch controller, or it fails — both touch and the `Back` key are gone
+  (the key is part of the same controller);
+- **touch lock** is on (the quick panel or `Controls → Touch lock`): the `Back` key stays if the
+  controller works; the status line shows 🔒.
 
-Остаются `Up` (левая грань), `Power` и `Down` (правая грань). Это минимальный набор, интерфейс
-обязан быть полным и на нём. Общие правила — [`README.md`](README.md); как сейчас —
-[`screen-graph.md`](screen-graph.md); основания — [`research.md`](research.md).
+What remains is `Up` (left edge), `Power` and `Down` (right edge). This is the smallest set, and
+the interface must be complete on it too. The common rules are in [`README.md`](README.md); how it
+works now — [`screen-graph.md`](screen-graph.md); the reasons — [`research.md`](research.md).
 
-## 1. Отображение ввода
+## 1. Input mapping
 
-| Кнопка | Коротко | Удержание (≥ 0,4 с; повтор с 0,6 с) |
+| Button | Short press | Hold (≥ 0.4 s; repeat from 0.6 s) |
 |---|---|---|
-| `Up` / `Down` | `Prev` / `Next` | `PrevBig` / `NextBig`: экран списка; в книге — глава |
-| `Power` | `Select`; в книге — `Menu` | `Sleep` |
+| `Up` / `Down` | `Prev` / `Next` | `PrevBig` / `NextBig`: a screen of a list; in a book — a chapter |
+| `Power` | `Select`; in a book — `Menu` | `Sleep` |
 
-`Back`, `Home`, `Context`, `Dec`/`Inc` своих кнопок не имеют и всегда доступны строками:
+`Back`, `Home`, `Context`, `Dec`/`Inc` have no buttons of their own and are always reachable as
+rows:
 
-| Действие | Где |
+| Action | Where |
 |---|---|
-| `Back` | первая строка каждого списка — `‹ Back` (в корне библиотеки — `‹ Home`) |
-| `Home` | строка меню книги |
-| `Context` | `Add bookmark` в меню книги; `Folder actions ›` в библиотеке |
-| `Dec` / `Inc` | экран выбора значения |
+| `Back` | the first row of every list — `‹ Back` (at the root of the library — `‹ Home`) |
+| `Home` | a row of the book menu |
+| `Context` | `Add bookmark` in the book menu; `Folder actions ›` in the library |
+| `Dec` / `Inc` | the value picker screen |
 
-Списки идут по кругу: с последней строки `Next` ведёт на `‹ Back` одним нажатием (так делают
-и M3, и текущий код). Значения — без круга.
+Lists wrap: from the last row, `Next` reaches `‹ Back` in one press (both M3 and the current
+code do this). Values do not wrap.
 
-## 2. Книга
+## 2. Book
 
-`Down`/`Up` — страница, удержание — глава, `Power` — меню книги. В альбомной ориентации
-`Swap buttons in landscape` (по умолчанию включено) меняет `Up` и `Down` местами, если «вперёд»
-оказалось бы не под той рукой.
+`Down`/`Up` — a page, hold — a chapter, `Power` — the book menu. In landscape orientation,
+`Swap buttons in landscape` (on by default) swaps `Up` and `Down` if "forward" would otherwise
+end up under the wrong hand.
 
-## 3. Меню книги
+## 3. Book menu
 
-Вкладкам нужны стрелки влево-вправо, поэтому меню — один короткий список (≤ 10 строк, WSHCI3
-10.6.1.3), длинное — отдельными экранами:
+Tabs need left and right arrows, so the menu is one short list (≤ 10 rows, WSHCI3
+10.6.1.3), and the long parts are separate screens:
 
 ```
 ┌──────────────────────────────┐
-│ Солярис     стр. 12/340  82 %│
+│ Solaris        p. 12/340 82 %│
 ├──────────────────────────────┤
 │▶ Continue reading            │
-│  Contents ›          Гл. 3   │
+│  Contents ›          Ch. 3   │
 │  Bookmarks ›             4   │
 │  Add bookmark                │
 │  Go to ›               4 %   │
@@ -57,16 +58,16 @@
 └──────────────────────────────┘
 ```
 
-- Открывается на `Continue reading`: `Power` дважды — обратно на страницу.
-- `↶ Back to page N` появляется второй строкой после перехода по главе, закладке или проценту.
-- `Contents ›`, `Bookmarks ›`, `Go to ›` — свои экраны с `‹ Back` первой строкой и номером
-  экрана списка в заголовке.
-- `Unlock touch` в `More ›` поднимается на последнюю строку основного меню, пока касания
-  заблокированы.
+- It opens on `Continue reading`: `Power` twice — back to the page.
+- `↶ Back to page N` appears as the second row after a jump by chapter, bookmark or percent.
+- `Contents ›`, `Bookmarks ›`, `Go to ›` are screens of their own, with `‹ Back` as the first row
+  and the list screen number in the title.
+- `Unlock touch` in `More ›` moves up to the last row of the main menu while touch is
+  locked.
 
-## 4. Экран выбора значения
+## 4. Value picker screen
 
-`Power` на строке настройки открывает выбор, открытый на текущем значении:
+`Power` on a setting row opens the picker, open on the current value:
 
 ```
 ┌──────────────────────────────┐
@@ -79,32 +80,33 @@
 └──────────────────────────────┘
 ```
 
-`Up`/`Down` — соседнее значение, удержание — повтор, `Power` — принять и вернуться на строку,
-`‹ Cancel` или клавиша `Back` — отменить. Переключатели `On/Off` экрана выбора не открывают:
-`Power` переключает на месте. Часовой пояс на час назад — `Power`, `Up`, `Power`.
+`Up`/`Down` — the neighbouring value, hold — repeat, `Power` — accept and return to the row,
+`‹ Cancel` or the `Back` key — cancel. `On/Off` switches do not open the picker screen:
+`Power` toggles in place. Moving the time zone back an hour is `Power`, `Up`, `Power`.
 
-## 5. Подсказки
+## 5. Hints
 
-Полосы подсказок нет: три кнопки на гранях, всё, что можно сделать, — строка списка. Первый
-запуск показывает строку `Up/Down — choose · Power — open · hold Power — sleep`; полный список —
-`More › Buttons guide`.
+There is no hint bar: the three buttons are on the edges, and everything that can be done is a
+row of a list. The first start shows the line `Up/Down — choose · Power — open · hold Power — sleep`;
+the full list is `More › Buttons guide`.
 
-## 6. Остальные экраны
+## 6. Other screens
 
-| Экран | Сейчас | Предлагается |
+| Screen | Now | Proposed |
 |---|---|---|
-| Дом | `Up` → Settings, `Down` → Library, `Down⏵` → Apps, `Power` → Read | фокус по четырём пунктам, `Power` — открыть; за удержанием ничего не спрятано |
-| Библиотека | без `Back` из корня домой не выйти | первая строка корня — `‹ Home`, в папке — `..` |
-| Файлы | только открыть | `Folder actions ›` в конце списка: `Details`, `Delete` для выбранного вторым списком файла |
-| Настройки | 26 строк, значение по кругу | группы ≤ 10 строк; выбор значения |
-| Вопрос | — | кнопки строками, первой — безопасная (`Cancel`) |
-| Клавиатура | `Up`/`Down` — клавиша, удержание — ряд, `Power` — нажать | так же; ряд управления первым |
-| Сервис сети | `Power` = `Back`, останавливает | строки `‹ Back` и `Stop`; во время приёма — вопрос |
-| Долгая работа | не прервать | строка `Cancel` в фокусе, `Power` — отменить |
-| Ошибка | любая кнопка — в библиотеку | строки `Library`, `Retry`; `Up`/`Down` двигают фокус |
+| Home | `Up` → Settings, `Down` → Library, `Down⏵` → Apps, `Power` → Read | focus over four items, `Power` — open; nothing is hidden behind a hold |
+| Library | without `Back` there is no way home from the root | the first row of the root is `‹ Home`, in a folder — `..` |
+| Files | open only | `Folder actions ›` at the end of the list: `Details`, `Delete` for a file chosen in a second list |
+| Settings | 26 rows, the value wraps | groups of ≤ 10 rows; the value picker |
+| Question | — | buttons as rows, the safe one (`Cancel`) first |
+| Keyboard | `Up`/`Down` — a key, hold — a row, `Power` — press | the same; the control row first |
+| Network service | `Power` = `Back`, stops it | rows `‹ Back` and `Stop`; while receiving — a question |
+| Long work | cannot be interrupted | a `Cancel` row with the focus, `Power` — cancel |
+| Error | any button — to the library | rows `Library`, `Retry`; `Up`/`Down` move the focus |
 
-## 7. Проверка
+## 7. Checking
 
-В симуляторе это X4 Pro без касаний: сценарии `just sim` без `tap:*`, `swipe-*` и без клавиши
-`Back`. Тест обходит граф [`screen-graph.md`](screen-graph.md) и проверяет, что из любого
-состояния достижимо любое другое только кнопками `Up`, `Down`, `Power`.
+In the simulator this is the X4 Pro without touch: `just sim` scenarios without `tap:*`, `swipe-*`
+and without the `Back` key. A test walks the graph of [`screen-graph.md`](screen-graph.md) and
+checks that from any state every other state can be reached with the `Up`, `Down`, `Power` buttons
+alone.

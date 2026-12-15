@@ -1,186 +1,186 @@
-# Интерфейс Paperust: граф экранов и варианты управления
+# Paperust interface: screen graph and control variants
 
-Проект интерфейса, версия 2 (2026-12-15): переработан по документам Xteink, Material Design 3 и
-руководствам армии США ([`research.md`](research.md)). Статус — **предложение**: ничего из
-разделов «Варианты» ещё не сделано в коде. Как устроено сейчас — [`screen-graph.md`](screen-graph.md)
-и [`../NAVIGATION.md`](../NAVIGATION.md).
+Interface design, version 2 (2026-12-15): revised against the Xteink documents, Material Design 3
+and the US Army guides ([`research.md`](research.md)). Status — **proposal**: nothing in the
+"Variants" documents is in the code yet. How it works today is in [`screen-graph.md`](screen-graph.md)
+and [`../NAVIGATION.md`](../NAVIGATION.md).
 
-| Документ | О чём |
+| Document | About |
 |---|---|
-| [`screen-graph.md`](screen-graph.md) | граф всех экранов и органов управления, как в коде сейчас, и его слабые места |
-| [`research.md`](research.md) | источники, противоречия между ними и нашими документами, принятые решения |
-| [`touch.md`](touch.md) | вариант A: сенсорный экран + 3 кнопки + клавиша `Back` (X4 Pro) |
-| [`buttons.md`](buttons.md) | вариант B: 7 кнопок без сенсора (X4, X3) |
-| [`three-buttons.md`](three-buttons.md) | вариант C: только 3 кнопки (X4 Pro без касаний или с блокировкой касаний) |
-| [`references/`](references/) | копии источников: Xteink, M3, армия США |
+| [`screen-graph.md`](screen-graph.md) | graph of every screen and control as in the code now, and its weak spots |
+| [`research.md`](research.md) | sources, contradictions between them and our documents, decisions taken |
+| [`touch.md`](touch.md) | variant A: touch screen + 3 buttons + the `Back` key (X4 Pro) |
+| [`buttons.md`](buttons.md) | variant B: 7 buttons, no touch (X4, X3) |
+| [`three-buttons.md`](three-buttons.md) | variant C: 3 buttons only (X4 Pro without touch, or with touch locked) |
+| [`references/`](references/) | copies of the sources: Xteink, M3, US Army |
 
-Эти же разделы — на сайте документации (`paperust-site`, раздел **Interface**).
+The same sections are on the documentation site (`paperust-site`, section **Interface**).
 
-## 1. Цели
+## 1. Goals
 
-1. **Одна структура экранов на все платы.** Меняется только раскладка ввода.
-2. **Каждая кнопка платы работает**, как пользователь привык по заводской прошивке:
-   `Confirm` — выбор и меню, `Left`/`Right` — листание, удержание `Confirm` — закладка.
-3. **Ничего скрытого.** Любая команда — видимая строка или кнопка, либо подписана в полосе
-   подсказок; все удержания перечислены в `Controls → Buttons guide`.
-4. **`Back` всегда значит «на уровень вверх»**, на всех экранах, включая страницу книги, и
-   никогда не запускает действие.
-5. **Чтение — в один жест.** Листание, глава, закладка, подсветка, размер шрифта — не глубже
-   одного меню от страницы.
-6. **Уважать e-ink.** Отклик на ввод ≤ 0,2 с быстрой перерисовкой; без анимаций; полная
-   перерисовка только при смене места (книга ↔ меню ↔ сон).
+1. **One screen structure for every board.** Only the input mapping changes.
+2. **Every button of the board works**, the way users know it from the stock firmware:
+   `Confirm` selects and opens the menu, `Left`/`Right` turn pages, holding `Confirm` sets a bookmark.
+3. **Nothing hidden.** Every command is a visible row or button, or is named in the hint bar;
+   every hold is listed in `Controls → Buttons guide`.
+4. **`Back` always means "one level up"**, on every screen including the book page, and
+   never starts an action.
+5. **Reading is one gesture away.** Page turn, chapter, bookmark, light and font size are at most
+   one menu from the page.
+6. **Respect e-ink.** Feedback to input within 0.2 s with a fast refresh; no animations; a full
+   refresh only when the place changes (book ↔ menu ↔ sleep).
 
-## 2. Модель действий
+## 2. Action model
 
-Экраны говорят на языке **действий**. Каждая плата отображает свои кнопки и жесты на действия;
-таблицы — в документах вариантов.
+Screens speak in **actions**. Each board maps its buttons and gestures onto actions;
+the tables are in the variant documents.
 
-| Действие | Смысл | Пример |
+| Action | Meaning | Example |
 |---|---|---|
-| `Prev` / `Next` | соседний элемент | строка списка, страница, клавиша |
-| `PrevBig` / `NextBig` | крупный шаг | экран списка, глава книги, ряд клавиатуры |
-| `Dec` / `Inc` | значение на месте, без круга | шрифт, подсветка, часовой пояс |
-| `Select` | выполнить то, что в фокусе | открыть книгу, нажать клавишу |
-| `Context` | действия над тем, что в фокусе | закладка на странице, свойства файла |
-| `Menu` | меню текущего места | панель книги |
-| `Back` | на уровень вверх; закрыть, ничего не выполнив | из книги в библиотеку, из меню на страницу |
-| `Home` | домашний экран | из глубины библиотеки или настроек |
-| `Sleep` | сон | удержание `Power` везде |
+| `Prev` / `Next` | neighbouring item | row of a list, page, key |
+| `PrevBig` / `NextBig` | large step | a screen of a list, a chapter of a book, a row of the keyboard |
+| `Dec` / `Inc` | a value in place, without wrapping | font, light, time zone |
+| `Select` | do what has the focus | open a book, press a key |
+| `Context` | actions on what has the focus | bookmark on the page, file details |
+| `Menu` | menu of the current place | book panel |
+| `Back` | one level up; close without doing anything | from the book to the library, from the menu to the page |
+| `Home` | the home screen | from deep in the library or settings |
+| `Sleep` | sleep | holding `Power`, everywhere |
 
-Правила:
+Rules:
 
-- Уровни: Дом → Библиотека → Книга → Панель книги → экран панели. `Back` поднимает на один
-  уровень. Со страницы книги `Back` ведёт в библиотеку (место сохраняется, книга остаётся первой
-  в `Recent`); панель книги открывается `Menu`.
-- Одна функция на кнопку на всех экранах (ATCCS 4.2, WSHCI3 4.2.2.3). Исключения — только
-  удержание `Power` (сон) и экраны приложений вроде 2048.
-- У каждого экрана со списком первая строка — `‹ Back`; в корне библиотеки — `‹ Home`.
-- После `Back` фокус возвращается на элемент, который открыл закрытый экран.
-- `Context` никогда не единственный путь к команде (1472H 5.17.3.1.5).
+- Levels: Home → Library → Book → Book panel → a screen of the panel. `Back` goes up one
+  level. From the book page, `Back` goes to the library (the place is kept, and the book stays first
+  in `Recent`); the book panel opens with `Menu`.
+- One function per button on every screen (ATCCS 4.2, WSHCI3 4.2.2.3). The only exceptions are
+  holding `Power` (sleep) and app screens such as 2048.
+- On every list screen the first row is `‹ Back`; at the root of the library it is `‹ Home`.
+- After `Back`, the focus returns to the item that opened the closed screen.
+- `Context` is never the only way to a command (1472H 5.17.3.1.5).
 
-## 3. Целевая структура экранов
+## 3. Target screen structure
 
-**новое** / **изменено** — по сравнению с текущим кодом.
+**new** / **changed** — compared with the current code.
 
 ```
-Сон / часы
-└─ Запуск ──► Книга (если была) | Дом
+Sleep / clock
+└─ Start ──► Book (if there was one) | Home
 
-Дом
-├─ Продолжить: карточка книги ─► Книга
-├─ Библиотека, Приложения, Настройки
-└─ строка состояния: заряд, часы, Wi-Fi, 🔒 при блокировке касаний       (изменено)
+Home
+├─ Continue: card of the book ─► Book
+├─ Library, Apps, Settings
+└─ status line: battery, clock, Wi-Fi, 🔒 when touch is locked           (changed)
 
-Библиотека — заголовок-путь, «2/5» у длинных списков                     (изменено)
-├─ ‹ Home (корень) / .. , Recent/, папки, архивы, книги
-└─ Context на книге ─► Open / Details / Delete                            (новое)
+Library — path as the title, "2/5" on long lists                         (changed)
+├─ ‹ Home (root) / .. , Recent/, folders, archives, books
+└─ Context on a book ─► Open / Details / Delete                           (new)
 
-Книга (страница)
-├─ Next / Prev, NextBig / PrevBig (глава)
-├─ Menu ─► Панель книги                                                   (изменено)
-├─ Context ─► закладка вкл/выкл, значок в углу                            (новое)
-└─ Back ─► Библиотека                                                     (изменено)
+Book (page)
+├─ Next / Prev, NextBig / PrevBig (chapter)
+├─ Menu ─► Book panel                                                     (changed)
+├─ Context ─► bookmark on/off, mark in the corner                         (new)
+└─ Back ─► Library                                                        (changed)
 
-Панель книги
-├─ верх: ‹ Library · название · ⌂ Home
-├─ прогресс: страница N / всего, %, глава; «↶ Back to page N» после перехода  (новое)
-├─ вкладки: Contents │ Bookmarks │ Go to │ Info   (вариант C — строки меню)
-└─ низ: Aa Text │ ☀ Light │ 🔖 Mark │ Continue
+Book panel
+├─ top: ‹ Library · title · ⌂ Home
+├─ progress: page N / total, %, chapter; "↶ Back to page N" after a jump  (new)
+├─ tabs: Contents │ Bookmarks │ Go to │ Info   (variant C — menu rows)
+└─ bottom: Aa Text │ ☀ Light │ 🔖 Mark │ Continue
 
-Оформление (Aa) — страница книги, кнопка Apply                             (новое)
-Подсветка (☀) — Brightness −/+, Warmth −/+, Timer                          (новое)
+Appearance (Aa) — the book page, an Apply button                          (new)
+Light (☀) — Brightness −/+, Warmth −/+, Timer                             (new)
 
-Настройки — группы ≤ 10 строк, у каждой заголовок                         (изменено)
-├─ Reading        значения оформления по умолчанию
+Settings — groups of ≤ 10 rows, each with a title                         (changed)
+├─ Reading        default values of Appearance
 ├─ Display        Sleep screen, Language, Front light ›
 ├─ Clock & power  Clock, Date format, Time zone, Sync time ›, Auto sleep, Clock on battery
 ├─ Network        Wi-Fi networks ›, Calibre password ›
 ├─ Library        Books folder
 ├─ Controls       Page buttons, Swap side buttons, Tap zones, Edge swipes, Touch lock,
-│                 Buttons guide ›                                          (новое)
-└─ System         Firmware update ›, About                                  (новое)
+│                 Buttons guide ›                                          (new)
+└─ System         Firmware update ›, About                                  (new)
 
-Приложения — 2048, File transfer, Calibre, LocalSend, Printer
+Apps — 2048, File transfer, Calibre, LocalSend, Printer
 ```
 
-### Значения настроек
+### Setting values
 
-| Вид | Пример | Как показать | Как менять |
+| Kind | Example | Shown as | Changed with |
 |---|---|---|---|
-| вкл/выкл | Hyphenation, Smoothing | переключатель `On`/`Off` или ✓ | `Select` переключает на месте |
-| пара вариантов | 24h/12h, Alignment | сегменты, оба варианта видны | `Dec`/`Inc` или `Select` |
-| список до 5 | Font size, Line spacing, Margins | сегменты своей строкой под подписью | `Dec`/`Inc`; без `Left`/`Right` — выбор значения |
-| длинный список | Font, Books folder, Date format | значение справа, `›` | выбор значения: открыт на текущем |
-| число | Time zone, Brightness | значение и `−`/`+` | `Dec`/`Inc`, повтор при удержании, без круга |
+| on/off | Hyphenation, Smoothing | an `On`/`Off` switch or ✓ | `Select` toggles in place |
+| two choices | 24h/12h, Alignment | segments, both choices visible | `Dec`/`Inc` or `Select` |
+| list of up to 5 | Font size, Line spacing, Margins | segments on their own line under the label | `Dec`/`Inc`; without `Left`/`Right` — the value picker |
+| long list | Font, Books folder, Date format | the value on the right, `›` | the value picker: open on the current value |
+| number | Time zone, Brightness | the value and `−`/`+` | `Dec`/`Inc`, repeating while held, without wrapping |
 
-Настройки устройства применяются сразу. `Apply` есть только у «Оформления», потому что там
-бывает перевёрстка.
+Device settings apply at once. Only "Appearance" has `Apply`, because it may lay the book out
+again.
 
-## 4. Общие правила
+## 4. Common rules
 
-### Размеры (X4 Pro, 219 ppi: 1 мм ≈ 8,6 px, 1 dp ≈ 1,37 px)
+### Sizes (X4 Pro, 219 ppi: 1 mm ≈ 8.6 px, 1 dp ≈ 1.37 px)
 
-| Что | Не меньше | Основание |
+| What | At least | Basis |
 |---|---|---|
-| строка списка | 64 px (7,4 мм) | M3: 7–10 мм; WSHCI3 6.2.1.1 допускает меньше 20 мм при срабатывании по отрыву пальца |
-| кнопка, вкладка, ряд панели | 80 px (9,3 мм) | M3: 48 dp ≈ 9 мм |
-| главная одиночная кнопка (`Continue`, `Apply`, `Stop`) | 96 × 80 px | ближе к 15 мм 1472H, сколько позволяет ширина 56 мм |
-| зазор между отдельными целями | 12 px | M3: 8 dp; 1472H: 3 мм для крупных |
-| поля экрана | 22 px | M3: 16 dp |
-| текст UI / строки списков | 19 px / 22 px | M3 Body M / Body L; WSHCI3 5.1.8 |
+| list row | 64 px (7.4 mm) | M3: 7–10 mm; WSHCI3 6.2.1.1 allows less than 20 mm when the touch acts on lift-off |
+| button, tab, panel row | 80 px (9.3 mm) | M3: 48 dp ≈ 9 mm |
+| main single button (`Continue`, `Apply`, `Stop`) | 96 × 80 px | as close to the 15 mm of 1472H as the 56 mm width allows |
+| gap between separate targets | 12 px | M3: 8 dp; 1472H: 3 mm for large targets |
+| screen margins | 22 px | M3: 16 dp |
+| UI text / list rows | 19 px / 22 px | M3 Body M / Body L; WSHCI3 5.1.8 |
 
-Без касаний (X4, X3) размеры строк не ограничены целями касания, но текст UI — те же 19–22 px
-(на X3 — с поправкой на 257 ppi).
+Without touch (X4, X3), row sizes are not bound by touch targets, but UI text is the same
+19–22 px (on the X3, adjusted for 257 ppi).
 
-### Состояния
+### States
 
-- **Фокус** — инвертированная строка (или рамка 3 px у кнопок). Один фокус на экране.
-- **Выбрано** — ✓ или залитый значок. Фокус и выбор вместе — инверсия с белой ✓.
-- **Недоступно** — серый или пунктир; фокус такую строку пропускает.
-- **Нажато** — мгновенная инверсия быстрой перерисовкой вместо «ряби».
+- **Focus** — an inverted row (or a 3 px frame on buttons). One focus per screen.
+- **Selected** — ✓ or a filled icon. Focus and selection together — inversion with a white ✓.
+- **Unavailable** — grey or dotted; the focus skips such a row.
+- **Pressed** — an instant inversion with a fast refresh instead of a "ripple".
 
-### Отклик и долгая работа
+### Feedback and long work
 
-| Длительность | Что видно | Основание |
+| Duration | What shows | Basis |
 |---|---|---|
-| ≤ 0,2 с | инверсия строки или ячейки подсказки | WSHCI3 10.3.2.4; 1472H табл. V |
-| > 1 с | надпись «Opening…», «Laying out…» | 1472H 5.1.2.1.6 |
-| > 5 с | полоса с процентом, перерисовка шагами по 10 % | M3 progress; 1472H |
-| любая долгая | `Cancel` (перевёрстка, скан сети, передача) | 1472H 5.17.9.7; WSHCI3 10.3.2.2 |
+| ≤ 0.2 s | the row or hint cell inverts | WSHCI3 10.3.2.4; 1472H table V |
+| > 1 s | a label: "Opening…", "Laying out…" | 1472H 5.1.2.1.6 |
+| > 5 s | a bar with a percentage, redrawn in 10 % steps | M3 progress; 1472H |
+| any long work | `Cancel` (layout, network scan, transfer) | 1472H 5.17.9.7; WSHCI3 10.3.2.2 |
 
-Ввод без действия (например, `Back` на домашнем экране) коротко инвертирует ячейку подсказки или
-заголовок — нажатие не остаётся без ответа (1472H 5.1.2.1.6.3).
+Input that does nothing (for example, `Back` on the home screen) briefly inverts the hint cell or
+the title — no press goes unanswered (1472H 5.1.2.1.6.3).
 
-### Вопросы и ошибки
+### Questions and errors
 
-- Вопрос — конкретный и с глаголами, не больше двух кнопок; подтверждение справа: «Apply new
-  layout?» `[Discard] [Apply]`. `Back` — остаться, ничего не делая.
-- Потеря данных — предупреждение и фокус на безопасном: «Delete Солярис.epub? It cannot be
-  restored» `[Cancel] [Delete]`. Опасный пункт в меню — последним.
-- Ошибка называет причину словами пользователя и что делать; кнопки `Library` (`Back`) и `Retry`
-  (`Select`). `Prev`/`Next` её не закрывают.
-- Перед обновлением прошивки — предупреждение, что прервать нельзя, и проверка заряда.
+- A question is specific and uses verbs, with at most two buttons; the confirming one on the
+  right: "Apply new layout?" `[Discard] [Apply]`. `Back` — stay, doing nothing.
+- Losing data — a warning, with the focus on the safe answer: "Delete Solaris.epub? It cannot be
+  restored" `[Cancel] [Delete]`. A dangerous item in a menu comes last.
+- An error names the cause in the user's words and what to do; buttons `Library` (`Back`) and
+  `Retry` (`Select`). `Prev`/`Next` do not close it.
+- Before a firmware update — a warning that it cannot be interrupted, and a battery check.
 
-### Кнопки
+### Buttons
 
-- Порог удержания 0,4 с; первый повтор — 0,6 с, дальше каждые 0,15 с (1472H 5.1.3.1.8).
-- Удержание `Back` на клавиатуре стирает символы и не переходит в «выход».
-- Раскладку можно поменять (`Controls`), как в заводской прошивке: `Swap side buttons`, порядок
-  нижнего ряда, `Swap buttons in landscape`.
+- Hold threshold 0.4 s; the first repeat at 0.6 s, then every 0.15 s (1472H 5.1.3.1.8).
+- Holding `Back` on the keyboard deletes characters and does not turn into "leave".
+- The layout can be changed (`Controls`), as in the stock firmware: `Swap side buttons`, the order
+  of the bottom row, `Swap buttons in landscape`.
 
-### Состояние устройства
+### Device state
 
-Заряд всегда виден: в строке состояния книги и в заголовках списков; при низком заряде —
-предупреждение. Блокировка касаний — значок 🔒. На экранах сети — имя сети и уровень сигнала.
+The battery is always visible: in the book's status line and in list titles; when it is low — a
+warning. Touch lock — a 🔒 icon. Network screens show the network name and signal strength.
 
-## 5. Порядок внедрения
+## 5. Order of work
 
-1. Отображение кнопок в действия в одном месте оболочки; `Confirm`, `Left`, `Right` X4/X3 работают
-   на всех экранах (вариант B, § 2).
-2. `‹ Home` в корне библиотеки; `Back` на странице — в библиотеку.
-3. Задержка первого повтора 0,6 с; полоса подсказок на платах без сенсора.
-4. `Dec`/`Inc` и выбор значения; группы настроек.
-5. Панель книги, «Оформление», «Подсветка», «назад, где был».
-6. Закладка по `Context`, свойства файла с удалением.
-7. `Cancel` у долгой работы; вопросы и ошибки по правилам § 4.
-8. Группа `Controls`: раскладка, зоны касаний, блокировка касаний, `Buttons guide`.
+1. Map buttons to actions in one place of the shell; `Confirm`, `Left`, `Right` of the X4/X3 work
+   on every screen (variant B, § 2).
+2. `‹ Home` at the root of the library; `Back` on the page goes to the library.
+3. A first-repeat delay of 0.6 s; the hint bar on boards without touch.
+4. `Dec`/`Inc` and the value picker; settings groups.
+5. The book panel, "Appearance", "Light", "back to where you were".
+6. Bookmark by `Context`; file details with delete.
+7. `Cancel` for long work; questions and errors by the rules of § 4.
+8. The `Controls` group: layout, tap zones, touch lock, `Buttons guide`.

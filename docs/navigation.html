@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Paperust: экраны и навигация</title>
+<title>Paperust: screens and navigation</title>
 <style>
   :root {
     --bg: #f4f2ec; --panel: #fffdf8; --ink: #1d1c1a; --muted: #6b675f; --line: #d9d4c8;
@@ -84,66 +84,66 @@
 </head>
 <body>
 <header>
-  <h1>Paperust: экраны и навигация</h1>
-  <p>Нажимайте кнопки и касайтесь экрана макета — он ведёт себя как прошивка на Xteink X4 Pro. Справа — все переходы с текущего экрана; строку таблицы тоже можно нажать. С клавиатуры: стрелки ↑↓ — Up/Down (с Shift — удержание), Enter — Power, Esc — Back, ←→ — свайпы, S — сон.</p>
+  <h1>Paperust: screens and navigation</h1>
+  <p>Press the buttons and tap the screen of the mock: it behaves like the firmware on the Xteink X4 Pro. On the right are all transitions from the current screen; a table row can be clicked too. From the keyboard: the ↑↓ arrows are Up/Down (with Shift, a hold), Enter is Power, Esc is Back, ←→ are swipes, S is sleep.</p>
 </header>
 <main>
   <section>
-    <h2>Дерево экранов</h2>
+    <h2>Screen tree</h2>
     <ul class="tree" id="tree"></ul>
     <details>
-      <summary>Обозначения ввода</summary>
+      <summary>Input notation</summary>
       <ul class="notes">
-        <li><kbd>Up</kbd> <kbd>Down</kbd> <kbd>Power</kbd> — короткое нажатие (до 0,4 с)</li>
-        <li><kbd>Up⏵</kbd> <kbd>Down⏵</kbd> <kbd>Power⏵</kbd> — удержание от 0,4 с</li>
-        <li><kbd>Back</kbd> — сенсорная клавиша Home по центру под экраном</li>
-        <li>Расположение по руководству Xteink: Up (Previous Page) — на левой грани; Power — на правой грани сверху, Down (Next Page) — под ней</li>
-        <li><kbd>Tap</kbd> — касание; <kbd>Swipe</kbd> — быстрый прямой сдвиг от 40 точек</li>
-        <li>Перерисовка: полная (мигание), средняя (чистит следы), быстрая</li>
-        <li>Нажатия кнопок во время перерисовки ждут в очереди; касания отбрасываются</li>
+        <li><kbd>Up</kbd> <kbd>Down</kbd> <kbd>Power</kbd>: a short press (under 0.4 s)</li>
+        <li><kbd>Up⏵</kbd> <kbd>Down⏵</kbd> <kbd>Power⏵</kbd>: a hold of 0.4 s or more</li>
+        <li><kbd>Back</kbd>: the touch Home key centred below the screen</li>
+        <li>Positions by the Xteink guide: Up (Previous Page) is on the left edge; Power is on the right edge at the top, Down (Next Page) is below it</li>
+        <li><kbd>Tap</kbd>: a tap; <kbd>Swipe</kbd>: a quick straight shift of 40 pixels or more</li>
+        <li>Refresh: full (a flash), half (clears ghosting), fast</li>
+        <li>Button presses during a refresh wait in the queue; taps are dropped</li>
       </ul>
     </details>
   </section>
 
   <section>
-    <h2>Устройство</h2>
+    <h2>Device</h2>
     <div class="devwrap">
       <div class="device">
         <div class="screen" id="screen"></div>
-        <button class="homekey" data-in="back" title="Сенсорная клавиша Home: действует как Back" aria-label="Back">⌂</button>
+        <button class="homekey" data-in="back" title="Touch Home key: works as Back" aria-label="Back">⌂</button>
         <div class="side left">
-          <button data-in="up" title="Левая грань: Previous Page">Up<small>назад</small></button>
+          <button data-in="up" title="Left edge: Previous Page">Up<small>previous</small></button>
         </div>
         <div class="side">
-          <button data-in="power" title="Правая грань, верхняя кнопка">Power</button>
-          <button data-in="down" title="Правая грань, нижняя кнопка: Next Page">Down<small>вперёд</small></button>
+          <button data-in="power" title="Right edge, the upper button">Power</button>
+          <button data-in="down" title="Right edge, the lower button: Next Page">Down<small>next</small></button>
         </div>
       </div>
     </div>
     <div class="pad">
-      <span class="grp">удержание</span>
+      <span class="grp">hold</span>
       <button data-in="upHold">Up⏵</button><button data-in="downHold">Down⏵</button><button data-in="powerHold">Power⏵</button>
-      <span class="grp">свайпы</span>
+      <span class="grp">swipes</span>
       <button data-in="swipeLeft">←</button><button data-in="swipeRight">→</button><button data-in="swipeUp">↑</button><button data-in="swipeDown">↓</button>
     </div>
     <div class="said none" id="said"></div>
     <div class="tools">
-      <label><input type="checkbox" id="zones"> показать зоны касания</label>
-      <label><input type="checkbox" id="lastbook"> есть последняя книга</label>
-      <button id="reset">Сначала</button>
+      <label><input type="checkbox" id="zones"> show the tap zones</label>
+      <label><input type="checkbox" id="lastbook"> there is a last book</label>
+      <button id="reset">Start over</button>
     </div>
     <p class="trail" id="trail"></p>
   </section>
 
   <section>
-    <h2 id="tname">Экран</h2>
+    <h2 id="tname">Screen</h2>
     <p class="desc" id="tdesc"></p>
     <div class="filters" id="filters">
-      <button data-f="all" class="on">Всё</button><button data-f="btn">Кнопки</button><button data-f="touch">Сенсор</button>
+      <button data-f="all" class="on">All</button><button data-f="btn">Buttons</button><button data-f="touch">Touch</button>
     </div>
     <div class="tablewrap">
       <table>
-        <thead><tr><th>Ввод</th><th>Что происходит</th><th>Куда</th><th>Перерисовка</th></tr></thead>
+        <thead><tr><th>Input</th><th>What happens</th><th>Where to</th><th>Refresh</th></tr></thead>
         <tbody id="rows"></tbody>
       </table>
     </div>
@@ -153,140 +153,141 @@
 
 <script>
 "use strict";
-const NAMES = { sleep: "Сон", home: "Домашний экран", library: "Библиотека", recent: "Недавние", folder: "Папка / архив", reader: "Книга", menu: "Меню книги",
-  settings: "Настройки чтения", applying: "Применение настроек", goto: "Переход (Go to)", stats: "Статистика", going: "Переход: вёрстка", error: "Ошибка",
-  apps: "Приложения", game: "2048" };
+const NAMES = { sleep: "Sleep", home: "Home screen", library: "Library", recent: "Recent", folder: "Folder / archive", reader: "Book", menu: "Book menu",
+  settings: "Reading settings", applying: "Applying settings", goto: "Go to", stats: "Statistics", going: "Go to: layout", error: "Error",
+  apps: "Apps", game: "2048" };
 const TREE = [["sleep", [["home", [["apps", [["game", []]]], ["library", [["recent", []], ["folder", []], ["reader", [["menu", [["settings", [["applying", []]]], ["goto", [["going", []]]], ["stats", []]]]]]]]]]]], ["error", []]];
 const KEYS = { up: "Up", down: "Down", power: "Power", upHold: "Up⏵", downHold: "Down⏵", powerHold: "Power⏵", back: "Back",
   tap: "Tap", swipeLeft: "Swipe ←", swipeRight: "Swipe →", swipeUp: "Swipe ↑", swipeDown: "Swipe ↓" };
 const TOUCH = new Set(["back", "tap", "swipeLeft", "swipeRight", "swipeUp", "swipeDown"]);
-const CHAPTERS = [["Глава 1. Артефакт", 0], ["Глава 2. Условия", 20], ["Глава 3. Свои и не свои", 40], ["Глава 4. Итоги", 63]];
+const CHAPTERS = [["Chapter 1. The Artifact", 0], ["Chapter 2. The Terms", 20], ["Chapter 3. Ours and Theirs", 40], ["Chapter 4. Results", 63]];
 const PAGES = 85;
+// The second Language value is the Russian language's own name, as the device shows it (escaped).
 const SETTINGS = [["Font size", ["Extra small", "Small", "Medium", "Large"], 1], ["Alignment", ["Justified", "Left"], 0],
   ["Line spacing", ["Tight", "Normal", "Wide"], 1], ["First-line indent", ["None", "Small", "Normal", "Large"], 0],
   ["Hyphenation", ["On", "Off"], 0], ["Page margins", ["Narrow", "Normal", "Wide"], 1], ["Text smoothing", ["Off", "On"], 0],
-  ["Reading orientation", ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"], 0], ["Language", ["English", "Русский"], 0], ["Sleep screen", ["Cover", "Text"], 0], ["Font", ["Built-in", "Literata", "PT Serif"], 0], ["Books folder", ["/books", "/Комиксы", "/"], 0],
+  ["Reading orientation", ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"], 0], ["Language", ["English", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"], 0], ["Sleep screen", ["Cover", "Text"], 0], ["Font", ["Built-in", "Literata", "PT Serif"], 0], ["Books folder", ["/books", "/Comics", "/"], 0],
   // Opens the saved Wi-Fi networks (NAVIGATION.md 4.4.1); the mock shows only the count.
   ["Wi-Fi networks", ["2"], 0]];
-const ROOT = [["Фантастика/", "folder"], ["library.zip/", "folder"], ["notes.md", "book"], ["Псионик 2.fb2", "book"], ["broken.fb2.zip", "bad"]];
-const INNER = [["..", "up"], ["Псионик 1.fb2", "book"], ["Псионик 3.fb2.zip", "book"]];
+const ROOT = [["Sci-fi/", "folder"], ["library.zip/", "folder"], ["notes.md", "book"], ["Psionic 2.fb2", "book"], ["broken.fb2.zip", "bad"]];
+const INNER = [["..", "up"], ["Psionic 1.fb2", "book"], ["Psionic 3.fb2.zip", "book"]];
 
 // Reference: every transition of every screen: [input, effect, target or null, refresh, condition].
 const SCREENS = {
-  sleep: { desc: "Глубокий сон. Экран показывает «Sleeping», питание панели и карты отключено.", rows: [
-    ["powerHold", "запуск: последняя книга на сохранённой странице", "reader", "полная", "если есть последняя книга и она открывается"],
-    ["powerHold", "запуск: домашний экран", "home", "полная", "если последней книги нет"],
-    ["power", "нажатие короче 0,4 с — устройство остаётся спать", null, "—"] ],
-    notes: ["Последней книга становится при открытии и перестаёт ею быть при выходе через Library.", "После потери питания запуск такой же: книга и страница сохранены."] },
-  home: { desc: "Название Paperust, заряд, карточка последней прочитанной книги (обложка или заглушка, название и автор) и четыре кнопки внизу: Read, Library, Apps, Settings. Без книги — рамка «No book open» и подсказка, кнопки Read нет.", rows: [
-    ["power", "есть книга — открыть её", "reader", "средняя"], ["power", "книги нет — библиотека", "library", "средняя"],
-    ["back", "есть книга — открыть её; нет — ничего", "reader", "средняя"],
-    ["down", "библиотека", "library", "средняя"], ["up", "настройки чтения", "settings", "средняя"],
-    ["tap", "по Read или карточке — открыть книгу", "reader", "средняя"], ["tap", "по Library — библиотека", "library", "средняя"],
-    ["downHold", "приложения", "apps", "средняя"],
-    ["tap", "по Apps — приложения", "apps", "средняя"], ["tap", "по Settings — настройки", "settings", "средняя"],
-    ["swipeUp", "ничего", null, "—"], ["powerHold", "сон", "sleep", "полная"] ],
-    notes: ["Обложка — миниатюра thumb.bmp в папке книги; делается в простое открытой книги, домашний экран берёт готовую.", "Книга не открылась — ошибка, затем снова домашний экран.", "Название и автор — из книги (EPUB, FB2), у других форматов — имя файла."] },
-  apps: { desc: "Список приложений: Back и игры (пока 2048).", rows: [
-    ["up", "выделение выше", null, "быстрая"], ["down", "выделение ниже", null, "быстрая"],
-    ["power", "на Back — домой; на игре — открыть её", "game", "полная"], ["back", "домой", "home", "средняя"],
-    ["tap", "по строке — то же, что Power на ней", "game", "полная"], ["powerHold", "сон", "sleep", "полная"] ] },
-  game: { desc: "2048: поле 4 × 4, счёт, подсказка, на сенсорном экране — четыре стрелки. Игра сохраняется при выходе и перед сном в /.config/paperust/apps/2048.txt.", rows: [
-    ["up", "плитки вверх", null, "быстрая"], ["down", "плитки вниз", null, "быстрая"],
-    ["swipeLeft", "плитки влево (свайп по полю; так же стрелки касанием)", null, "быстрая"], ["swipeRight", "плитки вправо", null, "быстрая"],
-    ["power", "меню игры: Resume, New game (с вопросом)", null, "быстрая"], ["back", "сохранить и выйти к списку (из меню — закрыть меню)", "apps", "средняя"],
-    ["powerHold", "сохранить и уснуть; не сохранилось — вопрос Retry / Cancel / Discard, устройство не спит", "sleep", "полная"] ],
-    notes: ["Собрали 2048 — вопрос «Continue / New game»; ходов нет — «Game over», сохранение стирается."] },
-  library: { desc: "Папка книг (по умолчанию /books, меняется в настройках; если её нет — вся карта): папки, архивы и книги. Заголовок — путь от корня карты.", rows: [
-    ["up", "выделение на строку выше, по кругу", null, "быстрая"], ["down", "выделение на строку ниже, по кругу", null, "быстрая"],
-    ["power", "на Recent/ — недавние книги", "recent", "быстрая"], ["power", "на папке или архиве .zip — войти", "folder", "быстрая"], ["power", "на книге — открыть; книга запоминается как последняя", "reader", "средняя"],
-    ["power", "книга не открылась", "error", "средняя"], ["back", "в корне — домашний экран", "home", "средняя"],
-    ["tap", "по строке — то же, что Power на ней", "reader", "как у Power"], ["tap", "мимо строк — ничего", null, "—"],
-    ["swipeUp", "список на экран вниз; в конце ничего", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
-    ["swipeLeft", "ничего", null, "—"], ["swipeRight", "ничего", null, "—"], ["upHold", "шаг, затем повтор каждые 0,15 с", null, "быстрая"], ["downHold", "шаг, затем повтор каждые 0,15 с", null, "быстрая"],
-    ["powerHold", "сон", "sleep", "полная"] ],
-    notes: ["*.fb2.zip, *.md.zip, *.txt.zip и .fbz открываются как книга, если внутри ровно один файл этого формата; иначе как папка.", "Скрытые файлы и неподдерживаемые форматы не показываются."] },
-  recent: { desc: "Недавние книги: до 20, новые сверху; справа страница, на которой книгу оставили (или «страница / всего», если книга разложена до конца).", rows: [
-    ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
-    ["power", "на «..» — в корень, выделена строка Recent/", "library", "быстрая"], ["power", "на книге — открыть на её странице; книга встаёт первой", "reader", "средняя"],
-    ["back", "в корень", "library", "быстрая"], ["tap", "по строке — то же, что Power на ней", "reader", "как у Power"],
-    ["upHold", "шаг, затем повтор каждые 0,15 с", null, "быстрая"], ["downHold", "шаг, затем повтор каждые 0,15 с", null, "быстрая"],
-    ["swipeUp", "список на экран вниз", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
-    ["swipeLeft", "ничего", null, "—"], ["swipeRight", "ничего", null, "—"], ["powerHold", "сон", "sleep", "полная"] ],
-    notes: ["Строка Recent/ в корне появляется после первой открытой книги.", "Книга, которой больше нет на карте, при показе списка убирается из него."] },
-  folder: { desc: "Папка или архив, открытый как папка. Первая строка — «..». Вложенность любая.", rows: [
-    ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
-    ["power", "на «..» — уровень выше; выделено место, откуда пришли", "library", "быстрая"], ["power", "на папке — войти глубже", "folder", "быстрая"],
-    ["power", "на книге — открыть", "reader", "средняя"], ["back", "уровень выше", "library", "быстрая"],
-    ["tap", "по строке — то же, что Power на ней", "reader", "как у Power"],
-    ["swipeUp", "список на экран вниз", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
-    ["swipeLeft", "ничего", null, "—"], ["swipeRight", "ничего", null, "—"], ["powerHold", "сон", "sleep", "полная"] ],
-    notes: ["Внутри архива видны только книги и папки с ними.", "Папка между запусками не запоминается: после сна без открытой книги показывается корень."] },
-  reader: { desc: "Страница книги. Внизу «страница / всего» и имя файла.", rows: [
-    ["down", "следующая страница; на последней ничего", null, "быстрая, каждая 10-я средняя"], ["up", "предыдущая страница; на первой ничего", null, "быстрая, каждая 10-я средняя"],
-    ["downHold", "начало следующей главы", null, "средняя"], ["upHold", "начало текущей главы; если уже на нём — предыдущей", null, "средняя"],
-    ["power", "меню книги, открытое на текущей главе", "menu", "средняя"], ["back", "меню книги", "menu", "средняя"],
-    ["tap", "левая треть — страница назад", null, "быстрая"], ["tap", "правая треть — страница вперёд", null, "быстрая"], ["tap", "середина — меню книги", "menu", "средняя"],
-    ["swipeLeft", "следующая страница", null, "быстрая"], ["swipeRight", "предыдущая страница", null, "быстрая"],
-    ["swipeUp", "ничего", null, "—"], ["swipeDown", "ничего", null, "—"], ["powerHold", "позиция сохраняется, сон", "sleep", "полная"] ],
-    notes: ["Позиция сохраняется при каждом перелистывании.", "Если следующая глава ещё не разложена, вёрстка продолжается до 60 страниц вперёд; не нашлась — страница не меняется.", "В книге без глав удержание Up/Down ничего не делает."] },
-  menu: { desc: "Continue reading, Library, Settings, Go to, Statistics, Add/Remove bookmark, закладки и оглавление с номерами страниц. Открывается на текущей главе, поставленной в середину экрана.", rows: [
-    ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
-    ["power", "на Continue reading — та же страница", "reader", "средняя"], ["power", "на Library — книга больше не «последняя»", "library", "средняя"],
-    ["power", "на Settings", "settings", "средняя"], ["power", "на Go to — шкала процентов", "goto", "средняя"], ["power", "на Statistics — статистика чтения", "stats", "средняя"], ["power", "на главе — её первая страница", "reader", "средняя"],
-    ["power", "на Add bookmark — закладка на текущей странице", "reader", "средняя"], ["power", "на Remove bookmark — закладка снята", "reader", "средняя"],
-    ["power", "на закладке — её страница", "reader", "средняя"],
-    ["back", "вернуться на страницу", "reader", "средняя"], ["tap", "по строке — то же, что Power на ней", "reader", "средняя"], ["tap", "мимо строк — ничего", null, "—"],
-    ["swipeUp", "список на экран вниз", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
-    ["swipeLeft", "ничего", null, "—"], ["swipeRight", "ничего", null, "—"], ["powerHold", "сон; проснётся в книге", "sleep", "полная"] ],
-    notes: ["Глава без названия показывается как «Section N».", "Пока книга раскладывается, видны только найденные главы."] },
-  settings: { desc: "Двенадцать строк настроек, общие для всех книг; ориентация действует только на страницу книги. Первая строка — Back; после изменения — «Apply and return to the book».", rows: [
-    ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
-    ["power", "на настройке — следующее значение", null, "быстрая"], ["power", "на Back, изменений нет — в меню, выделено Settings", "menu", "средняя"],
-    ["power", "на Apply, есть изменения — сохранить и разложить заново", "applying", "быстрая"],
-    ["power", "на Apply, изменено только Text smoothing — в книгу без новой вёрстки", "reader", "средняя"],
-    ["back", "то же, что Power на первой строке", "menu", "средняя"], ["tap", "по строке — то же, что Power на ней", null, "быстрая"],
-    ["swipeUp", "ничего: все строки помещаются", null, "—"], ["swipeDown", "ничего", null, "—"],
-    ["powerHold", "сон; неприменённые изменения теряются", "sleep", "полная"] ],
-    notes: ["Значение, возвращённое к исходному, изменением не считается."] },
-  applying: { desc: "Сообщение «Applying settings». Книга раскладывается заново и открывается на том же месте главы; в большой книге до минуты.", rows: [
-    ["power", "ввод не обрабатывается; нажатия кнопок ждут в очереди", null, "—"], ["tap", "касания отбрасываются", null, "—"] ],
-    notes: ["Исход: книга (средняя перерисовка) или ошибка.", "Место находится по главе и доле её длины, а не по номеру страницы."] },
-  stats: { desc: "Статистика чтения книги: прочитано (%, когда книга разложена до конца), время чтения, сеансы, перелистано страниц. Сохранённое плюс текущий сеанс.", rows: [
-    ["power", "назад в меню, выделено Statistics", "menu", "средняя"], ["back", "назад в меню", "menu", "средняя"], ["tap", "где угодно — назад в меню", "menu", "средняя"],
-    ["up", "ничего", null, "—"], ["down", "ничего", null, "—"], ["powerHold", "сеанс сохраняется, сон", "sleep", "полная"] ],
-    notes: ["Время — сумма промежутков между действиями в книге, каждый не длиннее 90 с.", "Сеанс заканчивается выходом в Библиотеку, сном или ошибкой; тогда же сохраняется."] },
-  goto: { desc: "Шкала 0–100 % шагом 5 %, справа номер страницы. Открывается на строке, ближайшей к текущей странице.", rows: [
-    ["up", "выделение выше, по кругу", null, "быстрая"], ["down", "выделение ниже, по кругу", null, "быстрая"],
-    ["power", "на страницу этой строки", "reader", "средняя"],
-    ["back", "в меню, выделено Go to", "menu", "средняя"], ["tap", "по строке — то же, что Power на ней", "reader", "средняя"],
-    ["swipeUp", "список на экран вниз", null, "быстрая"], ["swipeDown", "список на экран вверх", null, "быстрая"],
-    ["powerHold", "сон; проснётся в книге", "sleep", "полная"] ],
-    notes: ["Процент считается от числа страниц всей книги, поэтому перед экраном книга раскладывается до конца.", "Строка текущего места ведёт на свою страницу: она может отличаться от текущей на 2,5 % книги."] },
-  going: { desc: "Сообщение «Go to / Laying out the book to its end». Книга раскладывается до конца, затем открывается экран Go to.", rows: [
-    ["power", "ввод не обрабатывается; нажатия кнопок ждут в очереди", null, "—"], ["tap", "касания отбрасываются", null, "—"] ],
-    notes: ["Исход: экран Go to (средняя перерисовка) или ошибка."] },
-  error: { desc: "Сообщение «Cannot read» и причина. Появляется, когда книга или архив не открываются.", rows: [
-    ["up", "в библиотеку", "library", "средняя"], ["down", "в библиотеку", "library", "средняя"], ["power", "в библиотеку", "library", "средняя"],
-    ["back", "в библиотеку", "library", "средняя"], ["tap", "в библиотеку", "library", "средняя"], ["swipeLeft", "ничего", null, "—"], ["powerHold", "сон", "sleep", "полная"] ],
-    notes: ["Причины: cannot open, the book has no text, cache, cannot open the archive."] },
+  sleep: { desc: "Deep sleep. The screen shows \"Sleeping\", the power of the panel and the card is off.", rows: [
+    ["powerHold", "start: the last book on the saved page", "reader", "full", "if there is a last book and it opens"],
+    ["powerHold", "start: the home screen", "home", "full", "if there is no last book"],
+    ["power", "a press shorter than 0.4 s: the device stays asleep", null, "—"] ],
+    notes: ["A book becomes the last one when it is opened and stops being it on leaving through Library.", "After a loss of power the start is the same: the book and the page are saved."] },
+  home: { desc: "The name Paperust, the battery, the card of the last book read (a cover or a placeholder, the title and the author) and four buttons at the bottom: Read, Library, Apps, Settings. Without a book: a frame with \"No book open\" and a hint, and no Read button.", rows: [
+    ["power", "there is a book: open it", "reader", "half"], ["power", "there is no book: the library", "library", "half"],
+    ["back", "there is a book: open it; there is none: nothing", "reader", "half"],
+    ["down", "the library", "library", "half"], ["up", "the reading settings", "settings", "half"],
+    ["tap", "on Read or the card: open the book", "reader", "half"], ["tap", "on Library: the library", "library", "half"],
+    ["downHold", "the apps", "apps", "half"],
+    ["tap", "on Apps: the apps", "apps", "half"], ["tap", "on Settings: the settings", "settings", "half"],
+    ["swipeUp", "nothing", null, "—"], ["powerHold", "sleep", "sleep", "full"] ],
+    notes: ["The cover is the thumbnail thumb.bmp in the book's folder; it is made while an open book is idle, the home screen takes the finished one.", "The book did not open: an error, then the home screen again.", "The title and the author come from the book (EPUB, FB2); for other formats, the file name."] },
+  apps: { desc: "The list of apps: Back and the games (for now 2048).", rows: [
+    ["up", "selection up", null, "fast"], ["down", "selection down", null, "fast"],
+    ["power", "on Back: home; on a game: open it", "game", "full"], ["back", "home", "home", "half"],
+    ["tap", "on a row: the same as Power on it", "game", "full"], ["powerHold", "sleep", "sleep", "full"] ] },
+  game: { desc: "2048: a 4 × 4 board, the score, a hint, and on a touch screen four arrows. The game is saved on exit and before sleep to /.config/paperust/apps/2048.txt.", rows: [
+    ["up", "tiles up", null, "fast"], ["down", "tiles down", null, "fast"],
+    ["swipeLeft", "tiles left (a swipe over the board; the arrows by touch do the same)", null, "fast"], ["swipeRight", "tiles right", null, "fast"],
+    ["power", "game menu: Resume, New game (with a question)", null, "fast"], ["back", "save and leave to the list (from the menu: close the menu)", "apps", "half"],
+    ["powerHold", "save and sleep; if it was not saved: the question Retry / Cancel / Discard, the device does not sleep", "sleep", "full"] ],
+    notes: ["2048 reached: the question \"Continue / New game\"; no moves left: \"Game over\", the save is erased."] },
+  library: { desc: "The books folder (/books by default, changed in the settings; if it does not exist, the whole card): folders, archives and books. The title is the path from the root of the card.", rows: [
+    ["up", "selection one row up, wrapping", null, "fast"], ["down", "selection one row down, wrapping", null, "fast"],
+    ["power", "on Recent/: the recent books", "recent", "fast"], ["power", "on a folder or a .zip archive: enter", "folder", "fast"], ["power", "on a book: open; the book is remembered as the last one", "reader", "half"],
+    ["power", "the book did not open", "error", "half"], ["back", "at the root: the home screen", "home", "half"],
+    ["tap", "on a row: the same as Power on it", "reader", "as for Power"], ["tap", "outside the rows: nothing", null, "—"],
+    ["swipeUp", "the list one screen down; at the end, nothing", null, "fast"], ["swipeDown", "the list one screen up", null, "fast"],
+    ["swipeLeft", "nothing", null, "—"], ["swipeRight", "nothing", null, "—"], ["upHold", "a step, then a repeat every 0.15 s", null, "fast"], ["downHold", "a step, then a repeat every 0.15 s", null, "fast"],
+    ["powerHold", "sleep", "sleep", "full"] ],
+    notes: ["*.fb2.zip, *.md.zip, *.txt.zip and .fbz open as a book if they hold exactly one file of that format; otherwise as a folder.", "Hidden files and unsupported formats are not shown."] },
+  recent: { desc: "Recent books: up to 20, newest on top; on the right, the page the book was left on (or \"page / total\" if the book is laid out to the end).", rows: [
+    ["up", "selection up, wrapping", null, "fast"], ["down", "selection down, wrapping", null, "fast"],
+    ["power", "on \"..\": to the root, the Recent/ row selected", "library", "fast"], ["power", "on a book: open on its page; the book becomes first", "reader", "half"],
+    ["back", "to the root", "library", "fast"], ["tap", "on a row: the same as Power on it", "reader", "as for Power"],
+    ["upHold", "a step, then a repeat every 0.15 s", null, "fast"], ["downHold", "a step, then a repeat every 0.15 s", null, "fast"],
+    ["swipeUp", "the list one screen down", null, "fast"], ["swipeDown", "the list one screen up", null, "fast"],
+    ["swipeLeft", "nothing", null, "—"], ["swipeRight", "nothing", null, "—"], ["powerHold", "sleep", "sleep", "full"] ],
+    notes: ["The Recent/ row at the root appears after the first book is opened.", "A book that is no longer on the card is removed from the list when the list is shown."] },
+  folder: { desc: "A folder or an archive opened as a folder. The first row is \"..\". Any nesting.", rows: [
+    ["up", "selection up, wrapping", null, "fast"], ["down", "selection down, wrapping", null, "fast"],
+    ["power", "on \"..\": one level up; the place you came from is selected", "library", "fast"], ["power", "on a folder: enter deeper", "folder", "fast"],
+    ["power", "on a book: open", "reader", "half"], ["back", "one level up", "library", "fast"],
+    ["tap", "on a row: the same as Power on it", "reader", "as for Power"],
+    ["swipeUp", "the list one screen down", null, "fast"], ["swipeDown", "the list one screen up", null, "fast"],
+    ["swipeLeft", "nothing", null, "—"], ["swipeRight", "nothing", null, "—"], ["powerHold", "sleep", "sleep", "full"] ],
+    notes: ["Inside an archive only books and the folders that hold them are visible.", "The folder is not remembered between starts: after sleep without an open book the root is shown."] },
+  reader: { desc: "A page of the book. At the bottom, \"page / total\" and the file name.", rows: [
+    ["down", "the next page; on the last one, nothing", null, "fast, every 10th half"], ["up", "the previous page; on the first one, nothing", null, "fast, every 10th half"],
+    ["downHold", "the start of the next chapter", null, "half"], ["upHold", "the start of the current chapter; if already there, of the previous one", null, "half"],
+    ["power", "the book menu, opened on the current chapter", "menu", "half"], ["back", "the book menu", "menu", "half"],
+    ["tap", "the left third: a page back", null, "fast"], ["tap", "the right third: a page forward", null, "fast"], ["tap", "the middle: the book menu", "menu", "half"],
+    ["swipeLeft", "the next page", null, "fast"], ["swipeRight", "the previous page", null, "fast"],
+    ["swipeUp", "nothing", null, "—"], ["swipeDown", "nothing", null, "—"], ["powerHold", "the position is saved, sleep", "sleep", "full"] ],
+    notes: ["The position is saved on every page turn.", "If the next chapter is not laid out yet, layout continues for up to 60 pages ahead; if it was not found, the page does not change.", "In a book without chapters, holding Up/Down does nothing."] },
+  menu: { desc: "Continue reading, Library, Settings, Go to, Statistics, Add/Remove bookmark, the bookmarks and the contents with page numbers. It opens on the current chapter, placed in the middle of the screen.", rows: [
+    ["up", "selection up, wrapping", null, "fast"], ["down", "selection down, wrapping", null, "fast"],
+    ["power", "on Continue reading: the same page", "reader", "half"], ["power", "on Library: the book is no longer the \"last\" one", "library", "half"],
+    ["power", "on Settings", "settings", "half"], ["power", "on Go to: the percent scale", "goto", "half"], ["power", "on Statistics: the reading statistics", "stats", "half"], ["power", "on a chapter: its first page", "reader", "half"],
+    ["power", "on Add bookmark: a bookmark on the current page", "reader", "half"], ["power", "on Remove bookmark: the bookmark is removed", "reader", "half"],
+    ["power", "on a bookmark: its page", "reader", "half"],
+    ["back", "return to the page", "reader", "half"], ["tap", "on a row: the same as Power on it", "reader", "half"], ["tap", "outside the rows: nothing", null, "—"],
+    ["swipeUp", "the list one screen down", null, "fast"], ["swipeDown", "the list one screen up", null, "fast"],
+    ["swipeLeft", "nothing", null, "—"], ["swipeRight", "nothing", null, "—"], ["powerHold", "sleep; it wakes in the book", "sleep", "full"] ],
+    notes: ["A chapter without a title is shown as \"Section N\".", "While the book is being laid out, only the chapters found so far are visible."] },
+  settings: { desc: "Twelve rows of settings, shared by all books; the orientation affects only the book page. The first row is Back; after a change, \"Apply and return to the book\".", rows: [
+    ["up", "selection up, wrapping", null, "fast"], ["down", "selection down, wrapping", null, "fast"],
+    ["power", "on a setting: the next value", null, "fast"], ["power", "on Back, no changes: to the menu, Settings selected", "menu", "half"],
+    ["power", "on Apply, there are changes: save and lay out again", "applying", "fast"],
+    ["power", "on Apply, only Text smoothing changed: to the book without a new layout", "reader", "half"],
+    ["back", "the same as Power on the first row", "menu", "half"], ["tap", "on a row: the same as Power on it", null, "fast"],
+    ["swipeUp", "nothing: all rows fit", null, "—"], ["swipeDown", "nothing", null, "—"],
+    ["powerHold", "sleep; changes not applied are lost", "sleep", "full"] ],
+    notes: ["A value returned to the original does not count as a change."] },
+  applying: { desc: "The message \"Applying settings\". The book is laid out again and opens at the same place in the chapter; in a large book, up to a minute.", rows: [
+    ["power", "input is not handled; button presses wait in the queue", null, "—"], ["tap", "taps are dropped", null, "—"] ],
+    notes: ["Outcome: the book (half refresh) or an error.", "The place is found by the chapter and the fraction of its length, not by the page number."] },
+  stats: { desc: "Reading statistics of the book: progress (%, once the book is laid out to the end), time read, sessions, pages turned. The saved figures plus the current session.", rows: [
+    ["power", "back to the menu, Statistics selected", "menu", "half"], ["back", "back to the menu", "menu", "half"], ["tap", "anywhere: back to the menu", "menu", "half"],
+    ["up", "nothing", null, "—"], ["down", "nothing", null, "—"], ["powerHold", "the session is saved, sleep", "sleep", "full"] ],
+    notes: ["The time is the sum of the intervals between actions in the book, each no longer than 90 s.", "A session ends on leaving to the Library, on sleep or on an error; that is also when it is saved."] },
+  goto: { desc: "A scale of 0–100 % in steps of 5 %, with the page number on the right. It opens on the row nearest to the current page.", rows: [
+    ["up", "selection up, wrapping", null, "fast"], ["down", "selection down, wrapping", null, "fast"],
+    ["power", "to the page of that row", "reader", "half"],
+    ["back", "to the menu, Go to selected", "menu", "half"], ["tap", "on a row: the same as Power on it", "reader", "half"],
+    ["swipeUp", "the list one screen down", null, "fast"], ["swipeDown", "the list one screen up", null, "fast"],
+    ["powerHold", "sleep; it wakes in the book", "sleep", "full"] ],
+    notes: ["The percentage is counted from the number of pages of the whole book, so before the screen the book is laid out to the end.", "The row of the current place leads to its own page: it may differ from the current one by 2.5 % of the book."] },
+  going: { desc: "The message \"Go to / Laying out the book to its end\". The book is laid out to the end, then the Go to screen opens.", rows: [
+    ["power", "input is not handled; button presses wait in the queue", null, "—"], ["tap", "taps are dropped", null, "—"] ],
+    notes: ["Outcome: the Go to screen (half refresh) or an error."] },
+  error: { desc: "The message \"Cannot read\" and the reason. It appears when a book or an archive does not open.", rows: [
+    ["up", "to the library", "library", "half"], ["down", "to the library", "library", "half"], ["power", "to the library", "library", "half"],
+    ["back", "to the library", "library", "half"], ["tap", "to the library", "library", "half"], ["swipeLeft", "nothing", null, "—"], ["powerHold", "sleep", "sleep", "full"] ],
+    notes: ["Reasons: cannot open, the book has no text, cache, cannot open the archive."] },
 };
 
 // ----- The mock: the same state machine as crates/paperust-app/src/shell.rs ---
-const START = "Устройство спит. Удерживайте Power (кнопка Power⏵).";
-const fresh = () => ({ screen: "sleep", sel: 0, page: 0, book: "Псионик 2.fb2", lastBook: false, turns: 0,
-  values: SETTINGS.map(s => s[2]), edited: null, marks: [], complete: false, recent: [], pagesTurned: 0, sessions: 0, readMs: 0, sessionMs: 0, place: "library", trail: ["Сон"] });
+const START = "The device is asleep. Hold Power (the Power⏵ button).";
+const fresh = () => ({ screen: "sleep", sel: 0, page: 0, book: "Psionic 2.fb2", lastBook: false, turns: 0,
+  values: SETTINGS.map(s => s[2]), edited: null, marks: [], complete: false, recent: [], pagesTurned: 0, sessions: 0, readMs: 0, sessionMs: 0, place: "library", trail: ["Sleep"] });
 let S = fresh(), filter = "all", said = [START, true];
 const $ = id => document.getElementById(id);
 
 const chapterOf = page => { let c = -1; CHAPTERS.forEach((ch, i) => { if (ch[1] <= page) c = i; }); return c; };
 const FIRST_MARK = 6;
 const goToRows = () => Array.from({ length: 21 }, (_, i) => [`${i * 5} %`, Math.round((PAGES - 1) * i / 20) + 1]);
-function openGoTo(text) { S.complete = true; S.sel = Math.round(S.page * 20 / (PAGES - 1)); go("goto", text, "средняя"); }
+function openGoTo(text) { S.complete = true; S.sel = Math.round(S.page * 20 / (PAGES - 1)); go("goto", text, "half"); }
 const firstChapterRow = () => FIRST_MARK + S.marks.length;
 const markRow = () => S.marks.includes(S.page) ? "Remove bookmark" : S.marks.length >= 50 ? "Bookmarks are full" : "Add bookmark";
 const menuRows = () => [["Continue reading", S.page + 1], ["Library", ""], ["Settings", ""], ["Go to...", ""], ["Statistics", ""], [markRow(), ""],
-  ...S.marks.map(p => [`* Слова страницы ${p + 1}`, p + 1]), ...CHAPTERS.map(c => [c[0], c[1] + 1])];
+  ...S.marks.map(p => [`* Words of page ${p + 1}`, p + 1]), ...CHAPTERS.map(c => [c[0], c[1] + 1])];
 const rootRows = () => S.recent.length ? [["Recent/", "recent"], ...ROOT] : ROOT;
 const recentRows = () => [["..", "up"], ...S.recent.map(r => [r[0], "book"])];
 const listOf = () => S.screen === "library" ? rootRows() : S.screen === "recent" ? recentRows() : S.screen === "folder" ? INNER : S.screen === "menu" ? menuRows() : S.screen === "goto" ? goToRows()
@@ -297,9 +298,9 @@ function go(screen, text, refresh) {
   S.screen = screen; S.trail.push(NAMES[screen]);
   // The browser stays where it was while a book is open.
   if (["library", "folder", "recent"].includes(screen)) S.place = screen;
-  said = [text + (refresh ? ` Перерисовка: ${refresh}.` : ""), false];
+  said = [text + (refresh ? ` Refresh: ${refresh}.` : ""), false];
 }
-const stay = (text, refresh) => { said = [text + (refresh ? ` Перерисовка: ${refresh}.` : ""), !refresh]; };
+const stay = (text, refresh) => { said = [text + (refresh ? ` Refresh: ${refresh}.` : ""), !refresh]; };
 
 function rememberRecent() {
   S.recent = [[S.book, S.page + 1, S.complete ? PAGES : 0], ...S.recent.filter(r => r[0] !== S.book)].slice(0, 20);
@@ -309,80 +310,80 @@ function openBook(name) {
   if (name !== S.book) { S.pagesTurned = 0; S.readMs = 0; S.sessions = 0; S.sessionMs = 0; }
   S.book = name; S.lastBook = true; S.page = known ? known[1] - 1 : 0; S.turns = 0; S.complete = false;
   rememberRecent();
-  go("reader", `Открыта книга «${name}»${known ? ` на странице ${S.page + 1}` : ""}; она запомнена как последняя и встала первой в Recent.`, "средняя");
+  go("reader", `The book "${name}" is open${known ? ` on page ${S.page + 1}` : ""}; it is remembered as the last one and has become first in Recent.`, "half");
 }
 // Time read: here 40 s for every move in the book (a page, a chapter, a bookmark, a percent).
 function credit() { S.readMs += 40000; S.sessionMs += 40000; }
 function turn(forward) {
   const next = S.page + (forward ? 1 : -1);
-  if (next < 0 || next >= PAGES) return stay(forward ? "Последняя страница: ничего." : "Первая страница: ничего.");
+  if (next < 0 || next >= PAGES) return stay(forward ? "The last page: nothing." : "The first page: nothing.");
   S.page = next; S.turns++; S.pagesTurned++; credit();
-  stay(`Страница ${next + 1}. Позиция сохранена.`, S.turns % 10 === 0 ? "средняя (каждая 10-я)" : "быстрая");
+  stay(`Page ${next + 1}. The position is saved.`, S.turns % 10 === 0 ? "half (every 10th)" : "fast");
 }
 function jump(forward) {
   const target = forward ? CHAPTERS.map(c => c[1]).find(p => p > S.page)
     : [...CHAPTERS].reverse().map(c => c[1]).find(p => p < S.page);
-  if (target === undefined) return stay(forward ? "Дальше глав нет: страница не меняется." : "Это начало первой главы: ничего.");
-  S.page = target; credit(); stay(`Начало главы, страница ${target + 1}.`, "средняя");
+  if (target === undefined) return stay(forward ? "No more chapters ahead: the page does not change." : "This is the start of the first chapter: nothing.");
+  S.page = target; credit(); stay(`The start of a chapter, page ${target + 1}.`, "half");
 }
 function openMenu() {
   const c = chapterOf(S.page); S.sel = c < 0 ? 0 : firstChapterRow() + c;
-  go("menu", "Меню книги открыто на текущей главе.", "средняя");
+  go("menu", "The book menu is open on the current chapter.", "half");
 }
 function leaveSettings() {
-  if (S.fromHome) { S.fromHome = false; if (changed()) S.values = S.edited; S.edited = null; return go("home", "Домашний экран; изменения сохранены.", "средняя"); }
-  if (!changed()) { S.edited = null; S.sel = 2; return go("menu", "Изменений нет: назад в меню, выделено Settings.", "средняя"); }
+  if (S.fromHome) { S.fromHome = false; if (changed()) S.values = S.edited; S.edited = null; return go("home", "The home screen; the changes are saved.", "half"); }
+  if (!changed()) { S.edited = null; S.sel = 2; return go("menu", "No changes: back to the menu, Settings selected.", "half"); }
   const layout = S.edited.some((v, i) => v !== S.values[i] && !["Text smoothing", "Language"].includes(SETTINGS[i][0]));
   S.values = S.edited; S.edited = null;
-  if (!layout) return go("reader", "Изменён только вид (сглаживание или язык): страницы прежние, та же страница.", "средняя");
+  if (!layout) return go("reader", "Only the look changed (smoothing or language): the pages are as before, the same page.", "half");
   S.complete = false;
-  go("applying", "Настройки сохранены. Книга раскладывается заново…", "быстрая");
-  setTimeout(() => { if (S.screen === "applying") { go("reader", "Книга разложена заново и открыта на том же месте главы.", "средняя"); render(); } }, 1400);
+  go("applying", "The settings are saved. The book is being laid out again…", "fast");
+  setTimeout(() => { if (S.screen === "applying") { go("reader", "The book is laid out again and open at the same place in the chapter.", "half"); render(); } }, 1400);
 }
 function activate(i) {
   const sc = S.screen;
   if (sc === "library" || sc === "folder" || sc === "recent") {
     const [name, kind] = listOf()[i];
-    if (kind === "recent") { S.sel = 1; return go("recent", "Недавние книги, новые сверху; выделена самая новая.", "быстрая"); }
-    if (kind === "folder") { S.sel = 0; return go("folder", `Открыта папка «${name}».`, "быстрая"); }
-    if (kind === "up") { S.sel = 0; return go("library", "На уровень выше; выделено место, откуда пришли.", "быстрая"); }
-    if (kind === "bad") return go("error", "Архив повреждён: книга не открылась.", "средняя");
+    if (kind === "recent") { S.sel = 1; return go("recent", "Recent books, newest on top; the newest one is selected.", "fast"); }
+    if (kind === "folder") { S.sel = 0; return go("folder", `The folder "${name}" is open.`, "fast"); }
+    if (kind === "up") { S.sel = 0; return go("library", "One level up; the place you came from is selected.", "fast"); }
+    if (kind === "bad") return go("error", "The archive is damaged: the book did not open.", "half");
     return openBook(name);
   }
   if (sc === "apps") {
-    if (i === 0) return go("home", "Домой.", "средняя");
-    return go("game", "2048: сохранённая игра или новая.", "полная");
+    if (i === 0) return go("home", "Home.", "half");
+    return go("game", "2048: the saved game or a new one.", "full");
   }
   if (sc === "menu") {
-    if (i === 0) return go("reader", "Возврат на ту же страницу.", "средняя");
+    if (i === 0) return go("reader", "Back on the same page.", "half");
     if (i === 1) {
       S.lastBook = false; rememberRecent(); endSession(); S.sel = S.place === "recent" ? 1 : 0;
-      return go(S.place, "Позиция сохранена; книга больше не «последняя», а в Recent встала первой со своей страницей. Браузер там же, откуда книгу открыли.", "средняя");
+      return go(S.place, "The position is saved; the book is no longer the \"last\" one, and in Recent it has become first with its page. The browser is where the book was opened from.", "half");
     }
-    if (i === 2) { S.edited = [...S.values]; S.sel = 1; return go("settings", "Настройки чтения, выделен Font size.", "средняя"); }
+    if (i === 2) { S.edited = [...S.values]; S.sel = 1; return go("settings", "The reading settings, Font size selected.", "half"); }
     if (i === 3) {
-      if (S.complete) return openGoTo("Шкала процентов, выделено текущее место.");
-      go("going", "Книга раскладывается до конца…", "быстрая");
-      setTimeout(() => { if (S.screen === "going") { openGoTo("Книга разложена: шкала процентов, выделено текущее место."); render(); } }, 1400);
+      if (S.complete) return openGoTo("The percent scale, the current place selected.");
+      go("going", "The book is being laid out to the end…", "fast");
+      setTimeout(() => { if (S.screen === "going") { openGoTo("The book is laid out: the percent scale, the current place selected."); render(); } }, 1400);
       return;
     }
-    if (i === 4) { S.sel = 0; return go("stats", "Статистика книги: прочитано, время, сеансы, перелистано страниц.", "средняя"); }
+    if (i === 4) { S.sel = 0; return go("stats", "Statistics of the book: progress, time, sessions, pages turned.", "half"); }
     if (i === 5) {
-      if (S.marks.includes(S.page)) { S.marks = S.marks.filter(p => p !== S.page); return go("reader", "Закладка снята.", "средняя"); }
-      if (S.marks.length >= 50) return stay("Закладок уже 50: новая не ставится.");
+      if (S.marks.includes(S.page)) { S.marks = S.marks.filter(p => p !== S.page); return go("reader", "The bookmark is removed.", "half"); }
+      if (S.marks.length >= 50) return stay("There are already 50 bookmarks: a new one is not set.");
       S.marks = [...S.marks, S.page].sort((a, b) => a - b);
-      return go("reader", "Закладка поставлена: подпись — первые слова страницы.", "средняя");
+      return go("reader", "The bookmark is set: its label is the first words of the page.", "half");
     }
-    if (i < firstChapterRow()) { S.page = S.marks[i - FIRST_MARK]; credit(); return go("reader", `Страница закладки: ${S.page + 1}.`, "средняя"); }
-    S.page = CHAPTERS[i - firstChapterRow()][1]; credit(); return go("reader", `Первая страница главы: ${S.page + 1}.`, "средняя");
+    if (i < firstChapterRow()) { S.page = S.marks[i - FIRST_MARK]; credit(); return go("reader", `The bookmark's page: ${S.page + 1}.`, "half"); }
+    S.page = CHAPTERS[i - firstChapterRow()][1]; credit(); return go("reader", `The first page of the chapter: ${S.page + 1}.`, "half");
   }
   if (sc === "goto") {
-    S.page = Math.round((PAGES - 1) * i / 20); credit(); return go("reader", `${i * 5} %: страница ${S.page + 1}.`, "средняя");
+    S.page = Math.round((PAGES - 1) * i / 20); credit(); return go("reader", `${i * 5} %: page ${S.page + 1}.`, "half");
   }
   if (sc === "settings") {
     if (i === 0) return leaveSettings();
     const s = SETTINGS[i - 1]; S.edited[i - 1] = (S.edited[i - 1] + 1) % s[1].length;
-    return stay(`${s[0]}: ${s[1][S.edited[i - 1]]}.`, "быстрая");
+    return stay(`${s[0]}: ${s[1][S.edited[i - 1]]}.`, "fast");
   }
 }
 // A session with time read counts once, when it ends: leaving to the library, sleep.
@@ -390,46 +391,46 @@ function endSession() { if (S.sessionMs) S.sessions++; S.sessionMs = 0; }
 function sleep() {
   const inBook = ["reader", "menu", "settings", "goto", "stats"].includes(S.screen);
   if (inBook) endSession();
-  go("sleep", inBook ? "Позиция сохранена. Экран «Sleeping», глубокий сон." : "Экран «Sleeping», глубокий сон.", "полная");
+  go("sleep", inBook ? "The position is saved. The \"Sleeping\" screen, deep sleep." : "The \"Sleeping\" screen, deep sleep.", "full");
   S.edited = null;
 }
 
 function input(key, arg) {
   const sc = S.screen, n = listOf().length;
   if (sc === "sleep") {
-    if (key !== "powerHold") return stay(key === "power" ? "Нажатие короче 0,4 с: устройство остаётся спать." : "Устройство спит: реагирует только на удержание Power.");
-    if (S.lastBook) return go("reader", `Запуск: последняя книга «${S.book}» на странице ${S.page + 1}.`, "полная");
-    return go("home", "Запуск: последней книги нет, показан домашний экран.", "полная");
+    if (key !== "powerHold") return stay(key === "power" ? "A press shorter than 0.4 s: the device stays asleep." : "The device is asleep: it reacts only to holding Power.");
+    if (S.lastBook) return go("reader", `Start: the last book "${S.book}" on page ${S.page + 1}.`, "full");
+    return go("home", "Start: there is no last book, the home screen is shown.", "full");
   }
   if (sc === "home" && key !== "powerHold") {
     const book = S.recent.length ? S.recent[0][0] : null;
-    const read = () => book ? openBook(book) : stay("Книги ещё нет: Read не показан.");
-    const library = () => { S.sel = 0; return go("library", "Библиотека: папка книг.", "средняя"); };
-    const settings = () => { S.edited = [...S.values]; S.sel = 1; S.fromHome = true; return go("settings", "Настройки чтения с домашнего экрана.", "средняя"); };
+    const read = () => book ? openBook(book) : stay("There is no book yet: Read is not shown.");
+    const library = () => { S.sel = 0; return go("library", "The library: the books folder.", "half"); };
+    const settings = () => { S.edited = [...S.values]; S.sel = 1; S.fromHome = true; return go("settings", "The reading settings from the home screen.", "half"); };
     if (key === "power") return book ? read() : library();
     if (key === "back") return read();
     if (key === "down") return library();
     if (key === "up") return settings();
-    const apps = () => { S.sel = 1; return go("apps", "Список приложений, выделена 2048.", "средняя"); };
+    const apps = () => { S.sel = 1; return go("apps", "The list of apps, 2048 selected.", "half"); };
     if (key === "downHold") return apps();
     if (key === "tap") return [read, library, apps, settings][arg]();
-    return stay("Ничего.");
+    return stay("Nothing.");
   }
   if (key === "powerHold") return sleep();
-  if (sc === "applying" || sc === "going") return stay(TOUCH.has(key) ? "Идёт вёрстка: касания отбрасываются." : "Идёт вёрстка: нажатие ждёт в очереди.");
+  if (sc === "applying" || sc === "going") return stay(TOUCH.has(key) ? "Layout is running: taps are dropped." : "Layout is running: the press waits in the queue.");
   if (sc === "stats") {
-    if (["power", "back", "tap"].includes(key)) { S.sel = 4; return go("menu", "Назад в меню, выделено Statistics.", "средняя"); }
-    return stay("На экране статистики ничего.");
+    if (["power", "back", "tap"].includes(key)) { S.sel = 4; return go("menu", "Back to the menu, Statistics selected.", "half"); }
+    return stay("Nothing on the statistics screen.");
   }
   if (sc === "game") {
-    if (key === "back") { S.sel = 1; return go("apps", "Игра сохранена; список приложений.", "средняя"); }
-    if (key === "power") return stay("Меню игры: Resume, New game.", "быстрая");
-    if (["up", "down", "swipeLeft", "swipeRight", "swipeUp", "swipeDown"].includes(key)) return stay("Плитки сдвинулись, появилась новая.", "быстрая");
-    return stay("Ничего.");
+    if (key === "back") { S.sel = 1; return go("apps", "The game is saved; the list of apps.", "half"); }
+    if (key === "power") return stay("Game menu: Resume, New game.", "fast");
+    if (["up", "down", "swipeLeft", "swipeRight", "swipeUp", "swipeDown"].includes(key)) return stay("The tiles shifted, a new one appeared.", "fast");
+    return stay("Nothing.");
   }
   if (sc === "error") {
-    if (key.startsWith("swipe") || key.endsWith("Hold")) return stay("Ничего.");
-    S.sel = 0; return go(S.place, "Сообщение закрыто.", "средняя");
+    if (key.startsWith("swipe") || key.endsWith("Hold")) return stay("Nothing.");
+    S.sel = 0; return go(S.place, "The message is closed.", "half");
   }
   if (sc === "reader") {
     switch (key) {
@@ -439,27 +440,27 @@ function input(key, arg) {
       case "upHold": return jump(false);
       case "power": case "back": return openMenu();
       case "tap": return arg === 0 ? turn(false) : arg === 2 ? turn(true) : openMenu();
-      default: return stay("Вертикальный свайп в книге ничего не делает.");
+      default: return stay("A vertical swipe in a book does nothing.");
     }
   }
   switch (key) {
-    case "up": S.sel = (S.sel + n - 1) % n; return stay("Выделение выше.", "быстрая");
-    case "down": S.sel = (S.sel + 1) % n; return stay("Выделение ниже.", "быстрая");
+    case "up": S.sel = (S.sel + n - 1) % n; return stay("Selection up.", "fast");
+    case "down": S.sel = (S.sel + 1) % n; return stay("Selection down.", "fast");
     case "power": return activate(S.sel);
     case "tap": S.sel = arg; return activate(arg);
     case "back":
-      if (sc === "library") return go("home", "Из корня библиотеки — домашний экран.", "средняя");
-      if (sc === "apps") return go("home", "Домой.", "средняя");
-      if (sc === "folder" || sc === "recent") { S.sel = 0; return go("library", "На уровень выше.", "быстрая"); }
-      if (sc === "menu") return go("reader", "Возврат на ту же страницу.", "средняя");
-      if (sc === "goto") { S.sel = 3; return go("menu", "Назад в меню, выделено Go to.", "средняя"); }
+      if (sc === "library") return go("home", "From the root of the library: the home screen.", "half");
+      if (sc === "apps") return go("home", "Home.", "half");
+      if (sc === "folder" || sc === "recent") { S.sel = 0; return go("library", "One level up.", "fast"); }
+      if (sc === "menu") return go("reader", "Back on the same page.", "half");
+      if (sc === "goto") { S.sel = 3; return go("menu", "Back to the menu, Go to selected.", "half"); }
       return leaveSettings();
     case "swipeUp": case "swipeDown":
-      if (sc === "goto") return stay("Список на экран вниз / вверх.", "быстрая");
-      return stay("Список помещается на экран: листать нечего.");
-    case "upHold": S.sel = (S.sel + n - 1) % n; return stay("Шаг вверх при нажатии; пока кнопка удерживается, после 0,4 с шаг повторяется каждые 0,15 с.", "быстрая");
-    case "downHold": S.sel = (S.sel + 1) % n; return stay("Шаг вниз при нажатии; пока кнопка удерживается, после 0,4 с шаг повторяется каждые 0,15 с.", "быстрая");
-    default: return stay("Горизонтальный свайп в списке ничего не делает.");
+      if (sc === "goto") return stay("The list one screen down / up.", "fast");
+      return stay("The list fits on the screen: nothing to scroll.");
+    case "upHold": S.sel = (S.sel + n - 1) % n; return stay("A step up on the press; while the button is held, after 0.4 s the step repeats every 0.15 s.", "fast");
+    case "downHold": S.sel = (S.sel + 1) % n; return stay("A step down on the press; while the button is held, after 0.4 s the step repeats every 0.15 s.", "fast");
+    default: return stay("A horizontal swipe in a list does nothing.");
   }
 }
 
@@ -475,11 +476,11 @@ function screenHtml() {
       const book = S.recent.length ? S.recent[0][0] : null;
       const labels = [book ? "Read" : "", "Library", "Apps", "Settings"];
       return `<div class="title">Paperust <span style="float:right">--%</span></div>
-        <div class="msg"><b>${book ? esc(book.replace(/\.[^.]*$/, "")) : "No book open"}</b><span>${book ? "обложка или заглушка" : "Press \"Library\" to explore"}</span></div>
+        <div class="msg"><b>${book ? esc(book.replace(/\.[^.]*$/, "")) : "No book open"}</b><span>${book ? "a cover or a placeholder" : "Press \"Library\" to explore"}</span></div>
         <div class="homebar">${labels.map((l, i) => `<button data-row="${i}">${esc(l)}</button>`).join("")}</div>`;
     }
     case "apps": return `<div class="title">Apps</div>${rowsHtml([["Back", ""], ["2048", ""]])}${HINT}`;
-    case "game": return `<div class="title">2048</div><div class="msg"><b>Score: 4</b><span>поле 4 × 4 и стрелки</span></div>`;
+    case "game": return `<div class="title">2048</div><div class="msg"><b>Score: 4</b><span>a 4 × 4 board and arrows</span></div>`;
     case "applying": return `<div class="msg"><b>Applying settings</b><span>Laying out the book again</span></div>`;
     case "going": return `<div class="msg"><b>Go to</b><span>Laying out the book to its end</span></div>`;
     case "stats": {
@@ -492,7 +493,7 @@ function screenHtml() {
     case "error": return `<div class="msg"><b>Cannot read</b><span>cannot open the archive</span></div>`;
     case "library": return `<div class="title">books</div>${rowsHtml(rootRows().map(r => [r[0], ""]))}${HINT}`;
     case "recent": return `<div class="title">Recent</div>${rowsHtml([["..", ""], ...S.recent.map(r => [r[0], r[2] ? `${r[1]} / ${r[2]}` : r[1]])])}${HINT}`;
-    case "folder": return `<div class="title">Фантастика</div>${rowsHtml(INNER.map(r => [r[0], ""]))}${HINT}`;
+    case "folder": return `<div class="title">Sci-fi</div>${rowsHtml(INNER.map(r => [r[0], ""]))}${HINT}`;
     case "menu": return `<div class="title">${esc(S.book)}</div>${rowsHtml(menuRows())}${HINT}`;
     case "settings": return `<div class="title">Reading settings</div>${rowsHtml([[changed() ? (S.fromHome ? "Apply and return" : "Apply and return to the book") : "Back", ""],
       ...SETTINGS.map((s, i) => [s[0], s[1][S.edited[i]]])])}<div class="foot"><span>Up/Down: move, Power: change, hold: sleep</span></div>`;
@@ -500,8 +501,8 @@ function screenHtml() {
       const c = chapterOf(S.page), size = [9, 11, 13, 15][S.values[0]], align = S.values[1] ? "left" : "justify";
       const head = c >= 0 && CHAPTERS[c][1] === S.page ? `<b>${esc(CHAPTERS[c][0])}</b><br>` : "";
       const style = `font-size:${size}px;text-align:${align};line-height:${[1.2, 1.35, 1.55][S.values[2]]};text-indent:${S.values[3] * 8}px;hyphens:${S.values[4] ? "none" : "auto"}`;
-      return `<div class="text" style="${style}">${head}${"Съешь же ещё этих мягких французских булок, да выпей чаю. ".repeat(9)}</div>
-        <div class="zones"><button data-zone="0">← назад</button><button data-zone="1">меню</button><button data-zone="2">вперёд →</button></div>
+      return `<div class="text" style="${style}">${head}${"The quick brown fox jumps over the lazy dog, then has some tea. ".repeat(9)}</div>
+        <div class="zones"><button data-zone="0">← back</button><button data-zone="1">menu</button><button data-zone="2">forward →</button></div>
         <div class="foot"><span>${S.page + 1} / ${PAGES}</span><span>${esc(S.book)}</span></div>`;
     }
   }
@@ -515,19 +516,19 @@ function render() {
   $("screen").innerHTML = screenHtml();
   $("screen").classList.toggle("show-zones", $("zones").checked);
   $("said").textContent = said[0]; $("said").classList.toggle("none", said[1]);
-  $("trail").textContent = "Путь: " + S.trail.slice(-9).join(" → ");
+  $("trail").textContent = "Path: " + S.trail.slice(-9).join(" → ");
   $("lastbook").checked = S.lastBook;
   $("tname").textContent = NAMES[S.screen]; $("tdesc").textContent = info.desc;
   $("rows").innerHTML = info.rows.filter(r => filter === "all" || (filter === "touch") === TOUCH.has(r[0])).map(r =>
     `<tr class="go" data-key="${r[0]}" data-to="${r[2] || ""}"><td><kbd>${KEYS[r[0]]}</kbd></td><td>${esc(r[1])}${r[4] ? `<br><small class="stay">${esc(r[4])}</small>` : ""}</td>
-     <td>${r[2] ? `<span class="to">→ ${NAMES[r[2]]}</span>` : `<span class="stay">остаётся</span>`}</td><td class="rf">${esc(r[3])}</td></tr>`).join("");
+     <td>${r[2] ? `<span class="to">→ ${NAMES[r[2]]}</span>` : `<span class="stay">stays</span>`}</td><td class="rf">${esc(r[3])}</td></tr>`).join("");
   $("notes").innerHTML = info.notes.map(n => `<li>${esc(n)}</li>`).join("");
 }
 function show(id) {
   // Jump straight to a screen to study it.
   S.sel = id === "settings" ? 1 : 0; S.edited = id === "settings" ? [...S.values] : null;
   if (["reader", "menu", "settings", "applying", "goto", "going"].includes(id)) S.lastBook = true;
-  go(id, `Показан экран «${NAMES[id]}».`); said[1] = true;
+  go(id, `The "${NAMES[id]}" screen is shown.`); said[1] = true;
 }
 
 document.addEventListener("click", e => {
@@ -543,7 +544,8 @@ document.addEventListener("click", e => {
   render();
 });
 document.addEventListener("keydown", e => {
-  const map = { ArrowUp: "up", ArrowDown: "down", Enter: "power", Escape: "back", ArrowLeft: "swipeRight", ArrowRight: "swipeLeft", s: "powerHold", "ы": "powerHold" };
+  // "\u044b" is the key that S produces in the Russian keyboard layout.
+  const map = { ArrowUp: "up", ArrowDown: "down", Enter: "power", Escape: "back", ArrowLeft: "swipeRight", ArrowRight: "swipeLeft", s: "powerHold", "\u044b": "powerHold" };
   const key = map[e.key];
   if (!key || e.target.tagName === "INPUT" || e.target.tagName === "BUTTON" && e.key === "Enter") return;
   e.preventDefault(); input(e.shiftKey && (key === "up" || key === "down") ? key + "Hold" : key); render();

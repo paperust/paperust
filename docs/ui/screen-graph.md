@@ -1,285 +1,289 @@
-# Граф экранов и органов управления (как есть)
+# Graph of screens and controls (as is)
 
-Полный граф экранов прошивки и всех способов ввода на каждом из них — снимок кода на
-2026-12-15 (ветка `images-on-page`). Источник истины:
+The full graph of the firmware's screens and of every way of input on each of them — a snapshot
+of the code on 2026-12-15 (branch `images-on-page`). Source of truth:
 
-| Что | Где в коде |
+| What | Where in the code |
 |---|---|
-| Автомат состояний оболочки | `crates/paperust-app/src/shell.rs`: `enum State`, `Shell::handle`, `Shell::tap`, `Shell::back`, `Shell::swipe` |
-| Экраны за строками настроек | `shell.rs`: `enum Page`; `networks.rs`, `calibre_password.rs`, `firmware_update.rs` |
-| Сеть и сервисы | `transfer.rs`: `enum Phase`, `Transfer::handle`, `Transfer::back` |
-| Строки настроек | `settings.rs`: `CHOICES`, `LIGHT_ROWS` |
-| Кнопки и жесты | `crates/paperust-platform/src/input.rs`: `Button`, `InputEvent` |
+| State machine of the shell | `crates/paperust-app/src/shell.rs`: `enum State`, `Shell::handle`, `Shell::tap`, `Shell::back`, `Shell::swipe` |
+| Screens behind settings rows | `shell.rs`: `enum Page`; `networks.rs`, `calibre_password.rs`, `firmware_update.rs` |
+| Network and services | `transfer.rs`: `enum Phase`, `Transfer::handle`, `Transfer::back` |
+| Settings rows | `settings.rs`: `CHOICES`, `LIGHT_ROWS` |
+| Buttons and gestures | `crates/paperust-platform/src/input.rs`: `Button`, `InputEvent` |
 
-Подробные таблицы переходов основных экранов — в [`../NAVIGATION.md`](../NAVIGATION.md). Здесь —
-весь граф одной картиной, включая экраны, которых в `NAVIGATION.md` ещё нет: передача файлов,
-Calibre, LocalSend, принтер, синхронизация времени, пароль Calibre, обновление прошивки, часы
-вместо сна, подсветка.
+Detailed transition tables of the main screens are in [`../NAVIGATION.md`](../NAVIGATION.md). Here
+is the whole graph in one picture, including the screens that `NAVIGATION.md` does not have yet:
+file transfer, Calibre, LocalSend, the printer, time sync, the Calibre password, the firmware
+update, the clock instead of sleep, the front light.
 
-## 1. Устройства и органы управления
+## 1. Devices and controls
 
 | | X4 Pro (ESP32-S3) | X4 (ESP32-C3) | X3 (ESP32-C3) |
 |---|---|---|---|
-| Экран | 4,3″, 480 × 800, 219 ppi | 4,3″, 480 × 800 | 3,7″, 528 × 792, ≈ 257 ppi |
-| Кнопки | `Up`, `Down`, `Power` | `Up`, `Down`, `Power`, `Back`, `Confirm`, `Left`, `Right` | те же семь |
-| Боковые | `Up` — левая грань; `Power`, под ней `Down` — правая | правая грань сверху вниз: `Power`, `Up`, `Down` | `Up` — левая грань, `Down` — правая, `Power` — верхняя грань |
-| Под экраном | сенсорная клавиша `Back` (Home), часть контроллера GT911 | ряд слева направо: `Back`, `Confirm`, `Left`, `Right` | тот же ряд |
-| Сенсорный экран | есть (`Tap`, `Swipe`) | нет | нет |
-| Подсветка | есть | нет | нет |
-| Флаги в оболочке | `has_touch = true`, `has_front_light = true` | оба `false` | оба `false` |
+| Screen | 4.3″, 480 × 800, 219 ppi | 4.3″, 480 × 800 | 3.7″, 528 × 792, ≈ 257 ppi |
+| Buttons | `Up`, `Down`, `Power` | `Up`, `Down`, `Power`, `Back`, `Confirm`, `Left`, `Right` | the same seven |
+| Side | `Up` on the left edge; `Power`, and `Down` below it, on the right | right edge, top to bottom: `Power`, `Up`, `Down` | `Up` on the left edge, `Down` on the right, `Power` on the top edge |
+| Below the screen | touch `Back` key (Home), part of the GT911 controller | a row, left to right: `Back`, `Confirm`, `Left`, `Right` | the same row |
+| Touch screen | yes (`Tap`, `Swipe`) | no | no |
+| Front light | yes | no | no |
+| Flags in the shell | `has_touch = true`, `has_front_light = true` | both `false` | both `false` |
 
-Расположение — по схемам «Device overview» руководств Xteink
-([`references/xteink/`](references/xteink/SOURCES.md), сводка — [`research.md`](research.md) § 2).
-`Up` и `Down` в таблице — кнопки, которые Xteink называет Previous Page и Next Page; то, что
-прошивка видит Previous Page как `Up`, взято из имён в исходной прошивке и на устройстве не
-сверялось. `Left` и `Right` нижнего ряда — тоже Previous Page и Next Page. На X3/X4 кнопки нижнего
-ряда висят на лестнице АЦП GPIO1, `Up`/`Down` — на GPIO2, `Power` — на GPIO3
-(`firmware/paperust-fw/src/c3/buttons.rs`).
+The positions come from the "Device overview" diagrams in the Xteink guides
+([`references/xteink/`](references/xteink/SOURCES.md), summary in [`research.md`](research.md) § 2).
+`Up` and `Down` in the table are the buttons Xteink calls Previous Page and Next Page; that the
+firmware sees Previous Page as `Up` comes from the names in the original firmware and has not been
+checked on a device. `Left` and `Right` in the bottom row are also Previous Page and Next Page. On
+the X3/X4 the bottom-row buttons hang on the ADC ladder of GPIO1, `Up`/`Down` on GPIO2, `Power` on
+GPIO3 (`firmware/paperust-fw/src/c3/buttons.rs`).
 
-Если на X4 Pro не нашёлся контроллер касаний (`touch.is_none()` в `firmware/paperust-fw/src/main.rs`),
-пропадают и касания, и клавиша `Back`: остаются три кнопки.
+If the X4 Pro finds no touch controller (`touch.is_none()` in `firmware/paperust-fw/src/main.rs`),
+it loses both touch and the `Back` key: three buttons remain.
 
-### События ввода
+### Input events
 
-| Событие | Обозначение | Кнопки |
+| Event | Notation | Buttons |
 |---|---|---|
-| `Press(b)` | нажатие | все |
-| `Release { long: false }` | короткое (< 0,4 с) | все |
-| `LongPress(b)` | удержание, `b⏵` | все, один раз за нажатие |
-| `Repeat(b)` | повтор каждые 150 мс после удержания | только `Up`, `Down`, `Left`, `Right` |
-| `Tap { x, y }` | касание | экран |
-| `Swipe { from, to }` | свайп | экран |
+| `Press(b)` | press | all |
+| `Release { long: false }` | short (< 0.4 s) | all |
+| `LongPress(b)` | hold, `b⏵` | all, once per press |
+| `Repeat(b)` | repeat every 150 ms after the hold | only `Up`, `Down`, `Left`, `Right` |
+| `Tap { x, y }` | tap | screen |
+| `Swipe { from, to }` | swipe | screen |
 
-Глобально, на любом экране: `Power⏵` → **Сон**; в режиме часов (`standby`) работает только `Power⏵`.
+Globally, on every screen: `Power⏵` → **Sleep**; in clock mode (`standby`) only `Power⏵` works.
 
-## 2. Состояния оболочки
+## 2. States of the shell
 
-| Узел | `State` | Что на экране |
+| Node | `State` | What is on the screen |
 |---|---|---|
-| Дом | `Home` | бренд, заряд, карточка последней книги, кнопки `Read`, `Library`, `Apps`, `Settings` |
-| Библиотека | `Browser` | папка книг, `Recent/`, `..`, папки, архивы, книги |
-| Книга | `Reader` | страница, строка состояния |
-| Меню книги | `BookMenu` | `Continue reading`, `Library`, `Settings`, `Go to...`, `Statistics`, [`Brightness`, `Warmth`], `Add/Remove bookmark`, закладки, главы |
-| Настройки | `Settings` | `Back`/`Apply…`, 14 циклических настроек, `Font`, `Books folder`, `Time zone`, `Sync time`, `Wi-Fi networks`, `Calibre password`, `Firmware update`, [4 строки подсветки] |
-| Подэкран настроек | `Page` | `Networks` / `CalibrePassword` / `FirmwareUpdate` |
-| Переход | `GoTo` | `0 %` … `100 %` шагом 5 % |
-| Статистика | `Statistics` | прогресс, время, сеансы, страницы |
-| Приложения | `Apps` | `Back`, `2048`, `File transfer`, `Calibre Sync`, `LocalSend`, `Printer` |
-| Приложение | `App` | 2048 |
-| Сеть | `Transfer` | фазы из § 4 |
-| Работа | `Working` | «Opening book», «Applying settings», «Go to» с полосой прогресса |
-| Ошибка | `Message` | «Cannot read» и причина |
-| Сон | — | обложка или «Sleeping»; на внешнем питании — часы (`standby`) |
+| Home | `Home` | brand, battery, card of the last book, buttons `Read`, `Library`, `Apps`, `Settings` |
+| Library | `Browser` | books folder, `Recent/`, `..`, folders, archives, books |
+| Book | `Reader` | the page, the status line |
+| Book menu | `BookMenu` | `Continue reading`, `Library`, `Settings`, `Go to...`, `Statistics`, [`Brightness`, `Warmth`], `Add/Remove bookmark`, bookmarks, chapters |
+| Settings | `Settings` | `Back`/`Apply…`, 14 cycling settings, `Font`, `Books folder`, `Time zone`, `Sync time`, `Wi-Fi networks`, `Calibre password`, `Firmware update`, [4 light rows] |
+| Settings sub-screen | `Page` | `Networks` / `CalibrePassword` / `FirmwareUpdate` |
+| Go to | `GoTo` | `0 %` … `100 %` in steps of 5 % |
+| Statistics | `Statistics` | progress, time, sessions, pages |
+| Apps | `Apps` | `Back`, `2048`, `File transfer`, `Calibre Sync`, `LocalSend`, `Printer` |
+| App | `App` | 2048 |
+| Network | `Transfer` | the phases of § 4 |
+| Working | `Working` | "Opening book", "Applying settings", "Go to" with a progress bar |
+| Error | `Message` | "Cannot read" and the reason |
+| Sleep | — | cover or "Sleeping"; on external power — the clock (`standby`) |
 
-## 3. Граф переходов
+## 3. Transition graph
 
 ```mermaid
 stateDiagram-v2
     direction LR
-    [*] --> Сон
-    Сон --> Запуск: Power⏵
-    Запуск --> Книга: последняя книга открылась
-    Запуск --> Дом: иначе
+    [*] --> Sleep
+    Sleep --> Start: Power⏵
+    Start --> Book: the last book opened
+    Start --> Home: otherwise
 
-    Дом --> Книга: Power, Back, Tap Read / карточка
-    Дом --> Библиотека: Down, Tap Library (Power без книги)
-    Дом --> Настройки: Up, Tap Settings
-    Дом --> Приложения: Down⏵, Tap Apps
+    Home --> Book: Power, Back, Tap Read / card
+    Home --> Library: Down, Tap Library (Power without a book)
+    Home --> Settings: Up, Tap Settings
+    Home --> Apps: Down⏵, Tap Apps
 
-    Библиотека --> Библиотека: Power/Tap папка, архив, .., Recent; Back вверх
-    Библиотека --> Дом: Back в корне
-    Библиотека --> Работа: Power/Tap книга
+    Library --> Library: Power/Tap folder, archive, .., Recent; Back goes up
+    Library --> Home: Back at the root
+    Library --> Working: Power/Tap book
 
-    Работа --> Книга: открыто, разложено
-    Работа --> ГоТу: разложено до конца
-    Работа --> Ошибка: не открылось
+    Working --> Book: opened, laid out
+    Working --> GoTo: laid out to the end
+    Working --> Error: did not open
 
-    Книга --> Книга: Up/Down, Tap края, Swipe ←→, Up⏵/Down⏵ глава
-    Книга --> МенюКниги: Power, Back, Tap середина
+    Book --> Book: Up/Down, Tap edges, Swipe ←→, Up⏵/Down⏵ chapter
+    Book --> BookMenu: Power, Back, Tap middle
 
-    МенюКниги --> Книга: Continue, Back, глава, закладка, Add/Remove bookmark
-    МенюКниги --> МенюКниги: Brightness, Warmth (X4 Pro)
-    МенюКниги --> Библиотека: Library
-    МенюКниги --> Настройки: Settings
-    МенюКниги --> Работа: Go to, книга не разложена
-    МенюКниги --> ГоТу: Go to, книга разложена
-    МенюКниги --> Статистика: Statistics
+    BookMenu --> Book: Continue, Back, chapter, bookmark, Add/Remove bookmark
+    BookMenu --> BookMenu: Brightness, Warmth (X4 Pro)
+    BookMenu --> Library: Library
+    BookMenu --> Settings: Settings
+    BookMenu --> Working: Go to, book not laid out
+    BookMenu --> GoTo: Go to, book laid out
+    BookMenu --> Statistics: Statistics
 
-    ГоТу --> Книга: Power/Tap процент
-    ГоТу --> МенюКниги: Back
-    Статистика --> МенюКниги: Power, Back, Tap
+    GoTo --> Book: Power/Tap percent
+    GoTo --> BookMenu: Back
+    Statistics --> BookMenu: Power, Back, Tap
 
-    Настройки --> Настройки: Power/Tap — следующее значение
-    Настройки --> Дом: Back / Apply (открыты из дома)
-    Настройки --> МенюКниги: Back без изменений
-    Настройки --> Книга: Apply, вёрстка не меняется
-    Настройки --> Работа: Apply, нужна новая вёрстка
-    Настройки --> Сети_WiFi: Wi-Fi networks
-    Настройки --> Пароль_Calibre: Calibre password
-    Настройки --> Обновление: Firmware update
-    Настройки --> Сеть: Sync time
-    Сети_WiFi --> Настройки: Back
-    Пароль_Calibre --> Настройки: Back
-    Обновление --> Настройки: Back
-    Обновление --> [*]: успех, перезапуск
+    Settings --> Settings: Power/Tap — next value
+    Settings --> Home: Back / Apply (opened from home)
+    Settings --> BookMenu: Back without changes
+    Settings --> Book: Apply, layout does not change
+    Settings --> Working: Apply, new layout needed
+    Settings --> WifiNetworks: Wi-Fi networks
+    Settings --> CalibrePassword: Calibre password
+    Settings --> Update: Firmware update
+    Settings --> Network: Sync time
+    WifiNetworks --> Settings: Back
+    CalibrePassword --> Settings: Back
+    Update --> Settings: Back
+    Update --> [*]: success, restart
 
-    Приложения --> Дом: Back, строка Back
-    Приложения --> Игра2048: 2048
-    Приложения --> Сеть: File transfer, Calibre Sync, LocalSend, Printer
-    Игра2048 --> Приложения: Back с поля
-    Сеть --> Приложения: Back (открыта из приложений)
-    Сеть --> Настройки: Back (синхронизация времени)
+    Apps --> Home: Back, Back row
+    Apps --> Game2048: 2048
+    Apps --> Network: File transfer, Calibre Sync, LocalSend, Printer
+    Game2048 --> Apps: Back from the board
+    Network --> Apps: Back (opened from apps)
+    Network --> Settings: Back (time sync)
 
-    Ошибка --> Библиотека: любая кнопка, Tap
-    Ошибка --> Дом: книга открывалась с дома
+    Error --> Library: any button, Tap
+    Error --> Home: the book was opened from home
 ```
 
-Кроме этого, с **любого** узла: `Power⏵` → Сон (2048 сначала сохраняется; если не записалось —
-вопрос `Retry` / `Cancel` / `Discard changes`, устройство не засыпает). Автосон по таймеру
-бездействия ведёт туда же. На внешнем питании с известным временем вместо экрана сна —
-**часы** (`standby`); с часов будит только `Power⏵`.
+Besides this, from **any** node: `Power⏵` → Sleep (2048 is saved first; if the write failed — the
+question `Retry` / `Cancel` / `Discard changes`, and the device does not go to sleep). Auto sleep
+by the inactivity timer goes to the same place. On external power with a known time, instead of
+the sleep screen — the **clock** (`standby`); only `Power⏵` wakes from the clock.
 
-### Подграф настроек
+### Settings subgraph
 
 ```
-Настройки (Settings)
+Settings
 ├─ [0]  Back  /  Apply and return [to the book]
 ├─ [1]  Font size            Extra small · Small · Medium · Large            ┐
 ├─ [2]  Alignment            Justified · Left                                │
 ├─ [3]  Line spacing         Tight · Normal · Wide                           │
-├─ [4]  First-line indent    None · Small · Normal · Large                   │ 14 строк
+├─ [4]  First-line indent    None · Small · Normal · Large                   │ 14 rows
 ├─ [5]  Hyphenation          On · Off                                        │ CHOICES:
 ├─ [6]  Page margins         Narrow · Normal · Wide                          │ Power/Tap —
-├─ [7]  Text smoothing       Off · On                                        │ следующее
-├─ [8]  Reading orientation  Portrait · Landscape CW · Inverted · Landscape CCW│ значение
-├─ [9]  Language             English · Русский                               │ по кругу,
-├─ [10] Sleep screen         Cover · Text                                    │ назад
-├─ [11] Clock                24h · 12h                                       │ нельзя
+├─ [7]  Text smoothing       Off · On                                        │ next
+├─ [8]  Reading orientation  Portrait · Landscape CW · Inverted · Landscape CCW│ value,
+├─ [9]  Language             English · Russian                               │ wrapping,
+├─ [10] Sleep screen         Cover · Text                                    │ no way
+├─ [11] Clock                24h · 12h                                       │ back
 ├─ [12] Date format          YYYY/MM/DD · DD/MM/YYYY · MM/DD/YYYY · DD.MM.YYYY│
 ├─ [13] Auto sleep           5 · 10 · 15 · 30 min · Never                    │
 ├─ [14] Clock on battery     Normal · Power saving                           ┘
-├─ [15] Font                 Built-in, семейства с карты
-├─ [16] Books folder         папки корня карты, /
-├─ [17] Time zone            UTC−12 … UTC+14 (27 значений по кругу)
-├─ [18] Sync time        ──► Сеть (Service::Time) ──► Настройки
-├─ [19] Wi-Fi networks   ──► Сети Wi-Fi ─┬─ Add ──► клавиатура: имя ──► пароль
-│                                        └─ сеть ──► Edit / Move up / Move down / Forget (Yes/No)
-├─ [20] Calibre password ──► клавиатура пароля
-├─ [21] Firmware update  ──► /firmware.bin: Power — начать ──► прогресс ──► итог / перезапуск
-└─ [22–25] Brightness · Warmth · Light timer · Smooth light   (только X4 Pro)
+├─ [15] Font                 Built-in, families from the card
+├─ [16] Books folder         folders of the card root, /
+├─ [17] Time zone            UTC−12 … UTC+14 (27 values, wrapping)
+├─ [18] Sync time        ──► Network (Service::Time) ──► Settings
+├─ [19] Wi-Fi networks   ──► Wi-Fi networks ─┬─ Add ──► keyboard: name ──► password
+│                                            └─ network ──► Edit / Move up / Move down / Forget (Yes/No)
+├─ [20] Calibre password ──► password keyboard
+├─ [21] Firmware update  ──► /firmware.bin: Power — start ──► progress ──► result / restart
+└─ [22–25] Brightness · Warmth · Light timer · Smooth light   (X4 Pro only)
 ```
 
-Итого 22 строки без подсветки, 26 с ней — в одном плоском списке.
+In total 22 rows without the front light, 26 with it — in one flat list.
 
-### Подграф меню книги
+### Book menu subgraph
 
 ```
-Меню книги
-├─ Continue reading                       ──► Книга
-├─ Library                                ──► Библиотека (книга перестаёт быть «последней»)
-├─ Settings                               ──► Настройки
-├─ Go to...                               ──► [вёрстка] ──► Переход 0…100 %
-├─ Statistics                             ──► Статистика
-├─ Brightness, Warmth (X4 Pro)            шаг +10 % по кругу, остаётся в меню
+Book menu
+├─ Continue reading                       ──► Book
+├─ Library                                ──► Library (the book stops being the "last" one)
+├─ Settings                               ──► Settings
+├─ Go to...                               ──► [layout] ──► Go to 0…100 %
+├─ Statistics                             ──► Statistics
+├─ Brightness, Warmth (X4 Pro)            step +10 %, wrapping, stays in the menu
 ├─ Add bookmark / Remove bookmark / Bookmarks are full
-├─ * закладка 1 … N (до 50)               ──► Книга
-└─ глава 1 … N                            ──► Книга
+├─ * bookmark 1 … N (up to 50)            ──► Book
+└─ chapter 1 … N                          ──► Book
 ```
 
-## 4. Сеть и сервисы (`Transfer`)
+## 4. Network and services (`Transfer`)
 
-Один экран с фазами; входит из **Приложений** (`File transfer` = веб-сервер, `Calibre Sync`,
-`LocalSend`, `Printer`) и из **Настроек** (`Sync time`).
+One screen with phases; entered from **Apps** (`File transfer` = web server, `Calibre Sync`,
+`LocalSend`, `Printer`) and from **Settings** (`Sync time`).
 
 ```mermaid
 stateDiagram-v2
     direction LR
-    [*] --> Режимы
-    Режимы --> [*]: Back, строка Back
-    Режимы --> Подключение: Recent (сохранённые сети)
-    Режимы --> Сети: Join Network (скан)
-    Режимы --> ТочкаДоступа: Create Hotspot (Web, LocalSend, Printer)
-    Сети --> Режимы: Back
-    Сети --> Пароль: защищённая сеть
-    Сети --> Подключение: открытая сеть
-    Пароль --> Сети: Back
-    Пароль --> Подключение: Confirm на клавиатуре
-    Подключение --> Сети: Back, ошибка (JoinFailed)
-    Подключение --> СохранитьПароль: Web, новая сеть
-    Подключение --> Сервис: подключено
-    СохранитьПароль --> Сервис: Yes / No / Back
-    ТочкаДоступа --> Сервис: запущена
-    ТочкаДоступа --> Режимы: Back, ошибка
-    Сервис --> [*]: Back
+    [*] --> Modes
+    Modes --> [*]: Back, Back row
+    Modes --> Connecting: Recent (saved networks)
+    Modes --> Networks: Join Network (scan)
+    Modes --> Hotspot: Create Hotspot (Web, LocalSend, Printer)
+    Networks --> Modes: Back
+    Networks --> Password: secured network
+    Networks --> Connecting: open network
+    Password --> Networks: Back
+    Password --> Connecting: Confirm on the keyboard
+    Connecting --> Networks: Back, error (JoinFailed)
+    Connecting --> SavePassword: Web, new network
+    Connecting --> Service: connected
+    SavePassword --> Service: Yes / No / Back
+    Hotspot --> Service: started
+    Hotspot --> Modes: Back, error
+    Service --> [*]: Back
 ```
 
-`Сервис` — одна из фаз: `Serving` (адрес веб-сервера), `Calibre` (ожидание, приём книг),
-`LocalSend` (приём файлов), `Printer` (принтер IPP, просмотр распечаток), `Time` (синхронизация).
+`Service` is one of the phases: `Serving` (the web server address), `Calibre` (waiting, receiving
+books), `LocalSend` (receiving files), `Printer` (IPP printer, viewing printouts), `Time` (sync).
 
-| Фаза | `Up`/`Down` (`Left`/`Right`) | `Power` / `Confirm` | `Back` | `Tap` |
+| Phase | `Up`/`Down` (`Left`/`Right`) | `Power` / `Confirm` | `Back` | `Tap` |
 |---|---|---|---|---|
-| Режимы, Сети | выделение | выбрать строку | на шаг назад | строка |
-| Пароль | клавиша влево/вправо; удержание — ряд | нажать клавишу | к списку сетей | клавиша |
-| Сохранить пароль? | `Up`/`Left` — Yes, `Down`/`Right` — No | ответить | No | кнопка |
-| Calibre, LocalSend, Time | — | перезапуск после ошибки, иначе как `Back` | выход | — |
-| Printer | листать распечатки | детали / перезапуск / как `Back` | из распечатки — к деталям, иначе выход | — |
-| Подключение, точка доступа | — | как `Back` | отмена | — |
+| Modes, Networks | selection | choose the row | one step back | row |
+| Password | key left/right; hold — row | press the key | to the list of networks | key |
+| Save password? | `Up`/`Left` — Yes, `Down`/`Right` — No | answer | No | button |
+| Calibre, LocalSend, Time | — | restart after an error, otherwise as `Back` | leave | — |
+| Printer | page through printouts | details / restart / as `Back` | from a printout — to the details, otherwise leave | — |
+| Connecting, hotspot | — | as `Back` | cancel | — |
 
-## 5. Матрица «экран × ввод»
+## 5. "Screen × input" matrix
 
-`—` — ничего. В скобках — что делает тот же ввод на другой плате.
+`—` means nothing. In brackets — what the same input does on another board.
 
-| Экран | `Up` / `Down` | `Up⏵` / `Down⏵` | `Power` | `Back` | `Confirm` | `Left` / `Right` | `Tap` | `Swipe` |
+| Screen | `Up` / `Down` | `Up⏵` / `Down⏵` | `Power` | `Back` | `Confirm` | `Left` / `Right` | `Tap` | `Swipe` |
 |---|---|---|---|---|---|---|---|---|
-| Дом | Settings / Library | — / Apps | Read (или Library) | Read | — | — | кнопка, карточка | — |
-| Библиотека | выделение | повтор | открыть | вверх / Дом | — | — | строка | ↑↓ страница списка |
-| Книга | страница | глава | Меню книги | Меню книги | — | — | трети: ← меню → | ←→ страница |
-| Меню книги | выделение | повтор | выбрать | Continue | — | — | строка | ↑↓ страница |
-| Настройки | выделение | повтор | след. значение / открыть | Back / Apply | — | — | строка | ↑↓ страница |
-| Переход | выделение | повтор | перейти | Меню книги | — | — | строка | ↑↓ страница |
-| Статистика | — | — | Меню книги | Меню книги | — | — | Меню книги | — |
-| Приложения | выделение | — | открыть | Дом | открыть | — | строка | — |
-| 2048 | плитки ↑↓ | — | меню игры | назад / выход | меню игры | плитки ←→ | стрелки | плитки |
-| Клавиатура | клавиша ←→ | ряд ↑↓ | нажать | назад | нажать | клавиша ←→ | клавиша | — |
-| Ошибка | выход | — | выход | выход | — | — | выход | — |
-| Часы (сон) | — | — | — | — | — | — | — | — |
+| Home | Settings / Library | — / Apps | Read (or Library) | Read | — | — | button, card | — |
+| Library | selection | repeat | open | up / Home | — | — | row | ↑↓ a page of the list |
+| Book | page | chapter | Book menu | Book menu | — | — | thirds: ← menu → | ←→ page |
+| Book menu | selection | repeat | choose | Continue | — | — | row | ↑↓ page |
+| Settings | selection | repeat | next value / open | Back / Apply | — | — | row | ↑↓ page |
+| Go to | selection | repeat | go | Book menu | — | — | row | ↑↓ page |
+| Statistics | — | — | Book menu | Book menu | — | — | Book menu | — |
+| Apps | selection | — | open | Home | open | — | row | — |
+| 2048 | tiles ↑↓ | — | game menu | back / leave | game menu | tiles ←→ | arrows | tiles |
+| Keyboard | key ←→ | row ↑↓ | press | back | press | key ←→ | key | — |
+| Error | leave | — | leave | leave | — | — | leave | — |
+| Clock (sleep) | — | — | — | — | — | — | — | — |
 
-## 6. Что видно из графа
+## 6. What the graph shows
 
-Наблюдения, на которые опираются варианты интерфейса ([`README.md`](README.md)):
+Findings that the interface variants rest on ([`README.md`](README.md)):
 
-1. **Семь кнопок X3/X4 используются как три.** `Confirm` работает только в приложениях,
-   клавиатуре, сети и обновлении; `Left`/`Right` — только в 2048, клавиатуре и сети. В книге,
-   библиотеке, меню и настройках выбор делается кнопкой `Power` (на X4 — на правой грани, на X3 —
-   на верхней), а `Left`/`Right` не листают. Заводская прошивка тех же плат выбирает `Confirm` и
-   листает `Left`/`Right`.
-2. **Скрытые команды.** `Apps` с трёх кнопок — удержание `Down` на домашнем экране; переход по
-   главам — удержание `Up`/`Down` в книге. На экране подсказок нет.
-3. **`Back` значит разное.** На домашнем экране `Back` открывает книгу, в книге — меню, в меню —
-   возвращает в книгу, на экранах сервисов `Power` дублирует `Back` и останавливает сервис.
-4. **Настройки — плоский список из 22–26 строк**: чтение, экран, часы, сеть, прошивка и
-   подсветка вперемешку. Значение меняется только вперёд по кругу: чтобы сдвинуть часовой пояс
-   на час назад, надо пройти 26 значений.
-5. **Настройки из книги открывают и настройки устройства**, а `Apply` может запустить
-   минутную перевёрстку; отдельного «быстрого» шрифта/подсветки из книги нет (кроме двух строк
-   подсветки в меню книги, которые тоже только растут по кругу).
-6. **Меню книги смешивает действия, подсветку, закладки и оглавление** в одном списке; в книге
-   с сотней глав закладки и действия уезжают за экран.
-7. **Без касаний X4 Pro теряет и `Back`** (клавиша — часть сенсорного контроллера). Выйти из
-   библиотеки на домашний экран тогда нельзя: в корне нет строки `..`, `Back` нет.
-8. **Ошибка закрывается от `Up`/`Down`** — случайное нажатие при чтении сообщения уводит в
-   библиотеку.
-9. **Касания не дают обратной связи до перерисовки**: выделенная строка видна только на новом
-   кадре, а долгая работа (открытие книги) начинается сразу.
-10. **Поворот страницы не переназначает кнопки**: в альбомной ориентации `Up` на левой грани
-    оказывается сверху или снизу.
-11. **Долгую работу нельзя прервать**: перевёрстка, вёрстка до конца для `Go to`, скан сети идут
-    до конца; ввод в это время ждёт в очереди.
-12. **Повтор начинается сразу после порога удержания** (0,4 с, затем каждые 0,15 с), без
-    отдельной задержки первого повтора.
-13. **Удержания нигде не перечислены**: ни подсказок, ни экрана справки.
-14. **Размер строки списка** — высота строки шрифта UI плюс 6 px (`list.rs`, `ROW_PADDING`);
-    его надо измерить на сцене и сравнить с целями касания из [`research.md`](research.md) § 4.
+1. **The seven buttons of the X3/X4 are used as three.** `Confirm` works only in apps, the
+   keyboard, the network and the update; `Left`/`Right` only in 2048, the keyboard and the
+   network. In the book, the library, menus and settings the selection is made with `Power` (on
+   the X4 it is on the right edge, on the X3 on the top edge), and `Left`/`Right` do not turn
+   pages. The stock firmware of the same boards selects with `Confirm` and turns pages with
+   `Left`/`Right`.
+2. **Hidden commands.** `Apps` with three buttons is holding `Down` on the home screen; chapter
+   jumps are holding `Up`/`Down` in the book. There are no hints on the screen.
+3. **`Back` means different things.** On the home screen `Back` opens the book, in the book — the
+   menu, in the menu it returns to the book; on service screens `Power` duplicates `Back` and
+   stops the service.
+4. **Settings are a flat list of 22–26 rows**: reading, display, clock, network, firmware and
+   light all mixed. A value changes only forward, wrapping: to move the time zone back by one
+   hour you have to go through 26 values.
+5. **Settings from the book also open the device settings**, and `Apply` may start a
+   minute-long re-layout; there is no separate "quick" font/light from the book (apart from the
+   two light rows in the book menu, which also only grow, wrapping).
+6. **The book menu mixes actions, light, bookmarks and the contents** in one list; in a book
+   with a hundred chapters the bookmarks and actions scroll off the screen.
+7. **Without touch the X4 Pro also loses `Back`** (the key is part of the touch controller). Then
+   there is no way from the library to the home screen: the root has no `..` row, and there is
+   no `Back`.
+8. **`Up`/`Down` closes an error** — a stray press while reading the message leads to the
+   library.
+9. **Taps give no feedback before the redraw**: the selected row shows only on the new frame,
+   and long work (opening a book) starts at once.
+10. **Rotating the page does not remap the buttons**: in landscape orientation `Up` on the left
+    edge ends up at the top or the bottom.
+11. **Long work cannot be interrupted**: re-layout, layout to the end for `Go to`, a network scan
+    run to the end; input waits in the queue meanwhile.
+12. **Repeat starts right after the hold threshold** (0.4 s, then every 0.15 s), with no
+    separate first-repeat delay.
+13. **Holds are listed nowhere**: no hints, no help screen.
+14. **The list row size** is the UI font's line height plus 6 px (`list.rs`, `ROW_PADDING`);
+    it needs measuring on the scene and comparing with the touch targets in
+    [`research.md`](research.md) § 4.
 
-Сверка с документами Xteink, Material Design 3 и руководствами армии США —
+The check against the Xteink documents, Material Design 3 and the US Army guides is in
 [`research.md`](research.md).

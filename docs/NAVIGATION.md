@@ -1,507 +1,522 @@
-# Paperust: экраны и навигация
+# Paperust: screens and navigation
 
-Документ описывает все экраны приложения, все способы ввода и каждый переход между экранами.
-Источник истины — `crates/paperust-app/src/shell.rs` (автомат состояний), `browser.rs`, `reader.rs`,
-`list.rs`, `settings.rs`. Интерактивная версия: [`navigation.html`](navigation.html) (открывается
-в браузере без сети). Граф всех экранов одной картиной, включая сеть, сервисы, обновление и часы,
-и варианты интерфейса для плат с сенсором и без — в [`ui/`](ui/README.md).
+This document describes every screen of the application, every kind of input and every transition
+between screens. The source of truth is `crates/paperust-app/src/shell.rs` (the state machine),
+`browser.rs`, `reader.rs`, `list.rs`, `settings.rs`. Interactive version:
+[`navigation.html`](navigation.html) (opens in a browser without a network). The graph of all
+screens in one picture, including the network, services, the update and the clock, and the
+interface variants for boards with and without touch are in [`ui/`](ui/README.md).
 
-Состояние на 2026-12-13, устройство Xteink X4 Pro. Подписи на экране — по-английски или по-русски
-(настройка `Language`); здесь они приведены по-английски, русские — в таблице
-`crates/paperust-app/src/strings.rs`. Причины ошибок с текстом системы (`cannot open: …`,
-`cache: …`, `cannot open the archive: …`) и подпись закладки на странице без слов (`[Page N]`) —
-технический текст, всегда английский. Экран настроек рисуется на выбираемом языке, чтобы выбор
-был виден сразу.
+State as of 2026-12-13, device Xteink X4 Pro. On-screen labels are in English or in Russian
+(the `Language` setting); here they are given in English, the Russian ones are in the table in
+`crates/paperust-app/src/strings.rs`. Error reasons that carry system text (`cannot open: …`,
+`cache: …`, `cannot open the archive: …`) and the label of a bookmark on a page without words
+(`[Page N]`) are technical text, always English. The settings screen is drawn in the language
+being chosen, so that the choice is visible at once.
 
-## 1. Дерево экранов
+## 1. Screen tree
 
 ```
-Сон (устройство выключено)
-└─ Запуск ─┬─ есть последняя книга и она открывается ──► Книга
-           └─ иначе ──────────────────────────────────► Домашний экран
+Sleep (the device is off)
+└─ Start ─┬─ there is a last book and it opens ──► Book
+          └─ otherwise ─────────────────────────► Home screen
 
-Домашний экран (Paperust, заряд, карточка последней книги с обложкой)
-├─ Read (Power, Back, касание карточки) ──► Книга       (только если книга есть)
-├─ Library (Down) ──► Библиотека (папка книг); Back в её корне ──► Домашний экран
-├─ Apps (Down⏵) ────► Приложения ──► 2048 (Back — к списку; Back в списке — домой)
-└─ Settings (Up) ───► Настройки чтения ──► Back / Apply and return ──► Домашний экран
-                       └─ Wi-Fi networks ──► Сети Wi-Fi ─┬─ Add ──► Имя сети ──► Пароль ──► Сети Wi-Fi
-                                                         └─ Сеть ──► Edit / Move up / Move down / Forget
+Home screen (Paperust, battery, card of the last book with its cover)
+├─ Read (Power, Back, tap on the card) ──► Book         (only if there is a book)
+├─ Library (Down) ──► Library (books folder); Back at its root ──► Home screen
+├─ Apps (Down⏵) ────► Apps ──► 2048 (Back: to the list; Back in the list: home)
+└─ Settings (Up) ───► Reading settings ──► Back / Apply and return ──► Home screen
+                       └─ Wi-Fi networks ──► Wi-Fi networks ─┬─ Add ──► Network name ──► Password ──► Wi-Fi networks
+                                                             └─ Network ──► Edit / Move up / Move down / Forget
 
-Библиотека
-├─ Recent ─ Книга …                  (первой строкой в корне, если книги уже открывались)
-├─ Папка ─ Папка ─ …                 (вложенность любая, первая строка «..»)
-├─ Архив .zip как папка ─ Папка внутри архива ─ …
-└─ Книга  (.txt, .md, .fb2, .fbz, .epub, .html, .htm, .xhtml, *.fb2.zip, *.md.zip,
-   │        *.txt.zip, *.html.zip, файл внутри архива)
-   └─ Меню книги
-      ├─ Continue reading ──► Книга (та же страница)
-      ├─ Library ───────────► Библиотека
-      ├─ Settings ──────────► Настройки чтения
-      │                        └─ Apply ──► «Applying settings» ──► Книга (то же место)
-      ├─ Go to... ──► (вёрстка до конца) ──► Переход: 0 % … 100 % ──► Книга
-      ├─ Statistics ──► Статистика чтения ──► Меню книги
-      ├─ Add / Remove bookmark ► Книга (та же страница)
-      ├─ * Закладка 1 … N ──► Книга (страница закладки)
-      └─ Глава 1 … Глава N ─► Книга (первая страница главы)
+Library
+├─ Recent ─ Book …                   (first row at the root, if books have been opened)
+├─ Folder ─ Folder ─ …               (any nesting, the first row is "..")
+├─ .zip archive as a folder ─ Folder inside the archive ─ …
+└─ Book   (.txt, .md, .fb2, .fbz, .epub, .html, .htm, .xhtml, *.fb2.zip, *.md.zip,
+   │        *.txt.zip, *.html.zip, a file inside an archive)
+   └─ Book menu
+      ├─ Continue reading ──► Book (the same page)
+      ├─ Library ───────────► Library
+      ├─ Settings ──────────► Reading settings
+      │                        └─ Apply ──► "Applying settings" ──► Book (the same place)
+      ├─ Go to... ──► (layout to the end) ──► Go to: 0 % … 100 % ──► Book
+      ├─ Statistics ──► Reading statistics ──► Book menu
+      ├─ Add / Remove bookmark ► Book (the same page)
+      ├─ * Bookmark 1 … N ──► Book (the bookmark's page)
+      └─ Chapter 1 … Chapter N ─► Book (the first page of the chapter)
 
-Вне дерева:
-• «Cannot read» — сообщение об ошибке, с любого экрана; выход в Библиотеку.
-• Сон — удержание Power на любом экране: обложка последней книги или «Sleeping»; затем глубокий сон.
+Outside the tree:
+• "Cannot read": an error message, from any screen; it leaves to the Library.
+• Sleep: holding Power on any screen: the cover of the last book or "Sleeping"; then deep sleep.
 ```
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Сон
-    Сон --> Запуск: Power ≥ 0,4 с
-    Запуск --> Книга: последняя книга открылась
-    Запуск --> Дом: книги нет или не открылась
-    Дом --> Книга: Read, Power, Back, касание карточки
-    Дом --> Библиотека: Library, Down, Recent
-    Дом --> Ошибка: книга не открылась
-    Ошибка --> Дом: книга открывалась с домашнего экрана
-    Дом --> Настройки: Settings, Up
-    Библиотека --> Дом: Back в корне
-    Библиотека --> Библиотека: папка, архив, «..», Back
-    Библиотека --> Книга: открыть книгу
-    Библиотека --> Ошибка: не открылась
-    Книга --> Книга: страница, глава
-    Книга --> Меню: Power, Back, касание середины
-    Меню --> Книга: Continue reading, глава, Back
-    Меню --> Библиотека: Library
-    Меню --> Настройки: Settings
-    Меню --> Вёрстка: Go to, книга разложена не вся
-    Вёрстка --> Переход: книга разложена
-    Меню --> Переход: Go to, книга разложена
-    Переход --> Меню: Back
-    Меню --> Статистика: Statistics
-    Статистика --> Меню: Power, Back, касание
-    Статистика --> Сон: Power, удержание
-    Переход --> Книга: процент
-    Настройки --> Меню: Back без изменений
-    Настройки --> Применение: Back с изменениями
-    Применение --> Книга: разложена заново
-    Применение --> Ошибка: не открылась
-    Книга --> Ошибка: ошибка чтения
-    Ошибка --> Библиотека: любое нажатие
-    Библиотека --> Сон: Power, удержание
-    Книга --> Сон: Power, удержание
-    Меню --> Сон: Power, удержание
-    Настройки --> Сон: Power, удержание
-    Переход --> Сон: Power, удержание
-    Ошибка --> Сон: Power, удержание
+    [*] --> Sleep
+    Sleep --> Start: Power ≥ 0.4 s
+    Start --> Book: the last book opened
+    Start --> Home: no book, or it did not open
+    Home --> Book: Read, Power, Back, tap on the card
+    Home --> Library: Library, Down, Recent
+    Home --> Error: the book did not open
+    Error --> Home: the book was opened from the home screen
+    Home --> Settings: Settings, Up
+    Library --> Home: Back at the root
+    Library --> Library: folder, archive, "..", Back
+    Library --> Book: open a book
+    Library --> Error: it did not open
+    Book --> Book: page, chapter
+    Book --> BookMenu: Power, Back, tap in the middle
+    BookMenu --> Book: Continue reading, chapter, Back
+    BookMenu --> Library: Library
+    BookMenu --> Settings: Settings
+    BookMenu --> Layout: Go to, the book is not fully laid out
+    Layout --> GoTo: the book is laid out
+    BookMenu --> GoTo: Go to, the book is laid out
+    GoTo --> BookMenu: Back
+    BookMenu --> Statistics: Statistics
+    Statistics --> BookMenu: Power, Back, tap
+    Statistics --> Sleep: Power, hold
+    GoTo --> Book: percent
+    Settings --> BookMenu: Back without changes
+    Settings --> Applying: Back with changes
+    Applying --> Book: laid out again
+    Applying --> Error: it did not open
+    Book --> Error: read error
+    Error --> Library: any press
+    Library --> Sleep: Power, hold
+    Book --> Sleep: Power, hold
+    BookMenu --> Sleep: Power, hold
+    Settings --> Sleep: Power, hold
+    GoTo --> Sleep: Power, hold
+    Error --> Sleep: Power, hold
 ```
 
-## 2. Органы управления
+## 2. Controls
 
-Расположение по руководству производителя («Device overview» на с. 3 PDF
+The positions follow the manufacturer's guide ("Device overview" on p. 3 of the PDF
 [X4 Pro Quick Start Guide 0818](https://cdn.shopify.com/s/files/1/0759/9344/8689/files/X4_Pro_User_Guide_0818.pdf),
-ссылка — со страницы [User Guides](https://eu.xteink.com/pages/user-guide); копия —
-[`ui/references/xteink/x4pro-quick-start-guide/`](ui/references/xteink/SOURCES.md)); устройство
-вертикально, экраном к себе. Раскладки X4 и X3 — в [`ui/screen-graph.md`](ui/screen-graph.md) § 1.
+linked from the [User Guides](https://eu.xteink.com/pages/user-guide) page; a copy is in
+[`ui/references/xteink/x4pro-quick-start-guide/`](ui/references/xteink/SOURCES.md)); the device
+is upright, with the screen facing you. The X4 and X3 layouts are in
+[`ui/screen-graph.md`](ui/screen-graph.md) § 1.
 
 ```
           microSD             Reset
      ┌──────▀▀▀────────────────▪───┐
      │ ┌─────────────────────────┐ │
-     │ │                         │ █  Power   — правая грань, верхняя
+     │ │                         │ █  Power   — right edge, upper
      │ │                         │ │
-Up   █ │                         │ █  Down    — правая грань, нижняя
-     │ │          экран          │ │            (Next Page)
+Up   █ │                         │ █  Down    — right edge, lower
+     │ │         screen          │ │            (Next Page)
 (Previous                        │ │
  Page) │        480 × 800        │ │
      │ │                         │ │
      │ │                         │ │
      │ └─────────────────────────┘ │
-     │             (⌂)             │  Back    — сенсорная клавиша Home
-     └─────────────────────────────┘            по центру под экраном
+     │             (⌂)             │  Back    — touch Home key,
+     └─────────────────────────────┘            centred below the screen
 ```
 
-| В документе | В руководстве Xteink | Где |
+| In this document | In the Xteink guide | Where |
 |---|---|---|
-| `Up` | Previous Page | левая грань, в верхней половине |
-| `Power` | Power On/Off | правая грань, верхняя кнопка |
-| `Down` | Next Page | правая грань, под Power |
-| `Back` | Home Button | лицевая сторона, по центру под экраном (сенсорная) |
-| — | Reset | верхняя грань справа, утоплена |
+| `Up` | Previous Page | left edge, in the upper half |
+| `Power` | Power On/Off | right edge, the upper button |
+| `Down` | Next Page | right edge, below Power |
+| `Back` | Home Button | front, centred below the screen (touch) |
+| — | Reset | top edge on the right, recessed |
 
-Соответствие `Up` = Previous Page и `Down` = Next Page взято из имён кнопок исходной прошивки
-(GPIO0 и GPIO7); на плате оно отдельно не сверялось. Слот microSD — на верхней грани слева,
-контакты зарядки — сзади внизу.
+That `Up` = Previous Page and `Down` = Next Page comes from the button names in the original
+firmware (GPIO0 and GPIO7); it has not been checked separately on the board. The microSD slot is
+on the top edge on the left, the charging contacts are on the back at the bottom.
 
-## 3. Способы ввода
+## 3. Kinds of input
 
-| Ввод | Обозначение | Как распознаётся |
+| Input | Notation | How it is recognised |
 |---|---|---|
-| Кнопка Up, коротко | `Up` | нажатие и отпускание раньше 0,4 с |
-| Кнопка Down, коротко | `Down` | то же |
-| Кнопка Power, коротко | `Power` | отпускание раньше 0,4 с |
-| Удержание Up / Down | `Up⏵` / `Down⏵` | 0,4 с и дольше; срабатывает один раз, не дожидаясь отпускания; дальше, пока кнопка удерживается, — повтор каждые 0,15 с (в книге повтор не используется) |
-| Удержание Power | `Power⏵` | 0,4 с и дольше |
-| Клавиша под экраном | `Back` | сенсорная клавиша контроллера экрана; срабатывает при отпускании |
-| Касание | `Tap` | палец поднят там же, где опущен (сдвиг до 24 точек) |
-| Свайп | `Swipe ←→↑↓` | сдвиг от 40 точек, не дольше 1 с, почти прямой (главная ось в 1,5 раза больше поперечной) |
+| Up button, short | `Up` | a press and a release before 0.4 s |
+| Down button, short | `Down` | the same |
+| Power button, short | `Power` | a release before 0.4 s |
+| Holding Up / Down | `Up⏵` / `Down⏵` | 0.4 s and longer; fires once, without waiting for the release; then, while the button is held, a repeat every 0.15 s (the book does not use the repeat) |
+| Holding Power | `Power⏵` | 0.4 s and longer |
+| Key below the screen | `Back` | a touch key of the screen controller; fires on release |
+| Tap | `Tap` | the finger is lifted where it was put down (a shift of up to 24 pixels) |
+| Swipe | `Swipe ←→↑↓` | a shift of 40 pixels or more, no longer than 1 s, almost straight (the main axis is 1.5 times the cross axis) |
 
-Особенности:
+Details:
 
-- В списках выделение двигается в момент **нажатия** Up/Down, в книге страница листается при
-  **отпускании** (чтобы удержание могло означать переход по главам).
-- В списках (библиотека, меню книги, настройки) удержание Up/Down повторяет шаг каждые 0,15 с,
-  перерисовка быстрая. Power не повторяется. Повтор, пришедший во время перерисовки, отбрасывается:
-  следующий приходит не раньше, чем обработан предыдущий.
-- Нажатия кнопок во время перерисовки и вёрстки **не теряются**: они ждут в очереди.
-- Касания и клавиша Back во время обработки события и перерисовки экрана **отбрасываются**: они
-  адресованы экрану, которого уже нет.
-- Два пальца одновременно отменяют жест. Касание сразу после отпускания (до 40 мс) считается дребезгом.
-- Палец или клавиша, удерживаемые в момент запуска, командой не считаются. Нажатие Power, которым
-  устройство разбудили, тоже.
+- In lists the selection moves at the moment of the **press** of Up/Down; in a book the page
+  turns on the **release** (so that a hold can mean a chapter jump).
+- In lists (library, book menu, settings) holding Up/Down repeats the step every 0.15 s, with a
+  fast refresh. Power does not repeat. A repeat that arrives during a refresh is dropped: the
+  next one comes no earlier than the previous one has been handled.
+- Button presses during a refresh and during layout **are not lost**: they wait in the queue.
+- Taps and the Back key during the handling of an event and a screen refresh **are dropped**:
+  they are addressed to a screen that is no longer there.
+- Two fingers at once cancel the gesture. A touch right after a release (up to 40 ms) counts as bounce.
+- A finger or a key held at the moment of start does not count as a command. Neither does the
+  Power press that woke the device.
 
-## 4. Экраны и переходы
+## 4. Screens and transitions
 
-Тип перерисовки: **полная** (мигание, чистый экран), **средняя** (чистит следы), **быстрая** (без мигания).
+Refresh kinds: **full** (a flash, a clean screen), **half** (clears ghosting), **fast** (no flash).
 
-### 4.0. Домашний экран
+### 4.0. Home screen
 
-Первый экран, если при запуске нет открытой книги. Вверху название `Paperust` и заряд батареи,
-в середине карточка последней прочитанной книги (первой в `Recent`, если она ещё на карте):
-обложка, а без неё — заглушка `No Cover`, под ней название и автор из книги (EPUB, FB2; у других форматов — имя файла без расширения). Внизу четыре
-кнопки: `Read`, `Library`, `Apps`, `Settings`. Без книги карточка — рамка с текстом
-`No book open` и подсказкой, кнопки `Read` нет. Рисуется как `HomeView` C++ (`crates/paperust-ui`,
-сцены `home*` совпадают попиксельно).
+The first screen, if no book is open at start. At the top, the name `Paperust` and the battery
+charge; in the middle, the card of the last book read (the first in `Recent`, if it is still on
+the card):
+the cover, or without one the `No Cover` placeholder, and below it the title and the author from the book (EPUB, FB2; for other formats, the file name without the extension). At the bottom, four
+buttons: `Read`, `Library`, `Apps`, `Settings`. Without a book the card is a frame with the text
+`No book open` and a hint, and there is no `Read` button. It is drawn like the C++ `HomeView`
+(`crates/paperust-ui`, the `home*` scenes match pixel for pixel).
 
-Обложка — миниатюра `thumb.bmp` в папке книги (`.config/paperust/cache/<хэш>/`). Она делается из
-обложки книги или картинки рядом с ней в простое, когда книга разложена (раз за открытие книги);
-домашний экран только берёт готовую. Заряд, пока неизвестен, — `--%`. Если книга не открылась,
-сообщение об ошибке закрывается обратно на домашний экран, а книга убирается из `Recent`.
+The cover is the thumbnail `thumb.bmp` in the book's folder (`.config/paperust/cache/<hash>/`).
+It is made from the book's cover or from a picture next to the book while idle, once the book is
+laid out (once per opening of the book); the home screen only takes the finished one. The
+battery charge, while unknown, is `--%`. If the book did not open, the error message closes back
+to the home screen, and the book is removed from `Recent`.
 
-| Ввод | Что происходит | Перерисовка |
+| Input | What happens | Refresh |
 |---|---|---|
-| `Power` | есть книга — открыть её → **Книга**; нет — → **Библиотека** | средняя |
-| `Back` | есть книга — открыть её; нет — ничего | средняя |
-| `Down` | → **Библиотека** (корень папки книг) | средняя |
-| `Up` | → **Настройки чтения**; `Back` или `Apply and return` возвращают сюда | средняя |
-| `Down⏵` (удержание) | → **Приложения** (своей кнопки для `Apps` у трёх кнопок нет) | средняя |
-| `Tap` по `Read` или по карточке | открыть книгу | средняя |
-| `Tap` по `Library` / `Apps` / `Settings` | → **Библиотека** / **Приложения** / **Настройки** | средняя |
-| `Tap` мимо, свайпы | ничего | — |
-| `Power⏵` | → **Сон** | полная |
+| `Power` | there is a book: open it → **Book**; there is none: → **Library** | half |
+| `Back` | there is a book: open it; there is none: nothing | half |
+| `Down` | → **Library** (the root of the books folder) | half |
+| `Up` | → **Reading settings**; `Back` or `Apply and return` come back here | half |
+| `Down⏵` (hold) | → **Apps** (three buttons leave no button of its own for `Apps`) | half |
+| `Tap` on `Read` or on the card | open the book | half |
+| `Tap` on `Library` / `Apps` / `Settings` | → **Library** / **Apps** / **Settings** | half |
+| `Tap` elsewhere, swipes | nothing | — |
+| `Power⏵` | → **Sleep** | full |
 
-### 4.0.1. Приложения и 2048
+### 4.0.1. Apps and 2048
 
-Список: `Back` и игры (пока только 2048). `Up`/`Down` — выделение, `Power` или касание строки —
-открыть, `Back` — домой. Мини-приложения — как `src/apps` C++: приложение занимает экран, пока не
-выйдет; сохранения — в `/.config/paperust/apps/`.
+The list: `Back` and the games (for now only 2048). `Up`/`Down` move the selection, `Power` or a
+tap on a row opens, `Back` goes home. Mini apps work like the C++ `src/apps`: an app takes the
+screen until it exits; saves are in `/.config/paperust/apps/`.
 
-**2048** (`Game2048*.cpp`): поле 4 × 4, одинаковые плитки при сдвиге сливаются, счёт растёт на
-сумму слитых. Рисуется как `renderGame2048` C++ (сцены `game2048*` совпадают попиксельно). Игра
-живёт в памяти и пишется на карту только при выходе и перед сном; конец игры стирает сохранение.
+**2048** (`Game2048*.cpp`): a 4 × 4 board, equal tiles merge when shifted, the score grows by
+the sum of the merged tiles. It is drawn like the C++ `renderGame2048` (the `game2048*` scenes
+match pixel for pixel). The game lives in memory and is written to the card only on exit and
+before sleep; the end of the game erases the save.
 
-| Ввод | Что происходит | Перерисовка |
+| Input | What happens | Refresh |
 |---|---|---|
-| `Up` / `Down` | плитки вверх / вниз | быстрая |
-| `Swipe` по полю, `Tap` по стрелке | плитки в эту сторону (влево и вправо — только касанием) | быстрая |
-| `Power` | меню игры: `Resume`, `New game` (вопрос «Start a new game?», `Yes` стирает сохранение) | быстрая |
-| `Back` | из меню или вопроса — назад; с поля — сохранить и → **Приложения** | средняя |
-| `Power⏵` | сохранить и → **Сон**; если не записалось — вопрос `Retry` / `Cancel` / `Discard changes`, устройство не засыпает | полная |
+| `Up` / `Down` | tiles up / down | fast |
+| `Swipe` over the board, `Tap` on an arrow | tiles in that direction (left and right only by touch) | fast |
+| `Power` | game menu: `Resume`, `New game` (the question "Start a new game?", `Yes` erases the save) | fast |
+| `Back` | from the menu or the question: back; from the board: save and → **Apps** | half |
+| `Power⏵` | save and → **Sleep**; if the write failed: the question `Retry` / `Cancel` / `Discard changes`, the device does not go to sleep | full |
 
-Собрали 2048 — вопрос `Continue` / `New game`; ходов нет — `Game over` (`New game`, `Back`);
-сохранение не читается — `Cannot load game` (`Retry`, `New game`, `Back`).
+2048 reached: the question `Continue` / `New game`; no moves left: `Game over` (`New game`,
+`Back`); the save cannot be read: `Cannot load game` (`Retry`, `New game`, `Back`).
 
-### 4.1. Библиотека (список файлов)
+### 4.1. Library (file list)
 
-Библиотека начинается с **папки книг** — по умолчанию `/books`; она меняется строкой
-`Books folder` в настройках чтения. Если такой папки на карте нет, библиотека — вся карта.
-Выше папки книг подняться нельзя. Заголовок — путь от корня карты (`books`, `books/Фантастика`;
-`SD card`, когда библиотека — вся карта). Строки: `Recent/` (первой, только в корне и
-только если книги уже открывались), `..` (везде, кроме корня), папки и архивы с `/` в конце,
-книги. Скрытые файлы и файлы неподдерживаемых форматов не показываются. Пустая папка: «No folders
-or books here».
+The library starts at the **books folder**, `/books` by default; the `Books folder` row in the
+reading settings changes it. If the card has no such folder, the library is the whole card.
+There is no way above the books folder. The title is the path from the root of the card
+(`books`, `books/Sci-fi`; `SD card` when the library is the whole card). Rows: `Recent/` (first,
+only at the root and only if books have been opened), `..` (everywhere except the root), folders
+and archives with a trailing `/`, books. Hidden files and files of unsupported formats are not
+shown. An empty folder: "No folders or books here".
 
-**Recent** — до 20 книг, открытых последними, новые сверху; заголовок `Recent`. Строка: имя файла
-книги и справа страница, на которой её оставили, а когда книга разложена до конца — `страница /
-всего`. При входе выделена самая новая книга. Книга, которой больше нет на карте (или в архиве),
-при показе списка убирается из него насовсем, книга, которая не открылась, — при неудачной
-попытке. Если убраны все, список пуст (только `..`), а строка `Recent/` исчезает из корня. `..` и
-`Back` возвращают в корень на строку `Recent/`. Из книги, открытой отсюда, `Library` возвращает в
-этот же список.
+**Recent** holds up to 20 books opened last, newest on top; the title is `Recent`. A row: the
+file name of the book and, on the right, the page it was left on, or `page / total` once the
+book is laid out to the end. On entry the newest book is selected. A book that is no longer on
+the card (or in the archive) is removed from the list for good when the list is shown; a book
+that did not open, on the failed attempt. If all are removed, the list is empty (only `..`), and
+the `Recent/` row disappears from the root. `..` and `Back` return to the root, onto the
+`Recent/` row. From a book opened here, `Library` returns to this same list.
 
-| Ввод | Что происходит | Перерисовка |
+| Input | What happens | Refresh |
 |---|---|---|
-| `Up` / `Down` | выделение на строку выше / ниже, по кругу | быстрая |
-| `Power` на папке | войти в папку | быстрая |
-| `Power` на `..` | на уровень выше; выделено место, откуда пришли | быстрая |
-| `Power` на архиве `.zip` | открыть архив как папку | быстрая |
-| `Power` на `Recent/` | список недавних книг | быстрая |
-| `Power` на книге | открыть книгу → **Книга**; книга запоминается как последняя и встаёт первой в `Recent` | средняя |
-| `Power`, книга не открылась | → **Ошибка** | средняя |
-| `Back` | на уровень выше; в корне → **Домашний экран** | быстрая; домой средняя |
-| `Tap` по строке | то же, что `Power` на этой строке | как у `Power` |
-| `Tap` мимо строк | ничего | — |
-| `Swipe ↑` / `Swipe ↓` | список на экран вниз / вверх; в конце ничего | быстрая |
-| `Swipe ←` / `Swipe →` | ничего | — |
-| `Up⏵` / `Down⏵` | шаг при нажатии, затем повтор каждые 0,15 с, пока кнопка удерживается | быстрая |
-| `Power⏵` | → **Сон** | полная |
+| `Up` / `Down` | selection one row up / down, wrapping | fast |
+| `Power` on a folder | enter the folder | fast |
+| `Power` on `..` | one level up; the place you came from is selected | fast |
+| `Power` on a `.zip` archive | open the archive as a folder | fast |
+| `Power` on `Recent/` | the list of recent books | fast |
+| `Power` on a book | open the book → **Book**; the book is remembered as the last one and becomes first in `Recent` | half |
+| `Power`, the book did not open | → **Error** | half |
+| `Back` | one level up; at the root → **Home screen** | fast; home is half |
+| `Tap` on a row | the same as `Power` on that row | as for `Power` |
+| `Tap` outside the rows | nothing | — |
+| `Swipe ↑` / `Swipe ↓` | the list one screen down / up; at the end, nothing | fast |
+| `Swipe ←` / `Swipe →` | nothing | — |
+| `Up⏵` / `Down⏵` | a step on the press, then a repeat every 0.15 s while the button is held | fast |
+| `Power⏵` | → **Sleep** | full |
 
-Правило для zip: файл `*.fb2.zip`, `*.md.zip`, `*.txt.zip`, `*.html.zip` или `.fbz` открывается как **книга**,
-если внутри ровно один файл названного формата; иначе и любой другой `.zip` — как **папка**.
-Внутри архива видны только книги и папки с ними.
+The zip rule: a `*.fb2.zip`, `*.md.zip`, `*.txt.zip`, `*.html.zip` or `.fbz` file opens as a **book**
+if it holds exactly one file of the named format; otherwise, and any other `.zip`, as a **folder**.
+Inside an archive only books and the folders that hold them are visible.
 
-### 4.2. Книга (страница)
+### 4.2. Book (page)
 
-Внизу: `страница / всего` (с `+`, пока книга раскладывается), заряд батареи (`75%`; `--%`, пока
-датчик не дал значения; в симуляторе заряда нет) и имя файла. Заряд читается раз в 30 с и
-обновляется при следующей перерисовке страницы. Страница
-повёрнута по настройке `Reading orientation`; трети экрана для касаний — по ширине экрана так, как
-устройство держат (в альбомной ориентации 800 точек). Кнопки не переназначаются, как в C++.
+At the bottom: `page / total` (with `+` while the book is being laid out), the battery charge
+(`75%`; `--%` until the sensor has given a value; the simulator has no charge) and the file
+name. The charge is read once every 30 s and
+is updated at the next refresh of the page. The page
+is rotated by the `Reading orientation` setting; the thirds of the screen for taps go across the
+width of the screen as the device is held (800 pixels in landscape). The buttons are not
+remapped, as in C++.
 
-| Ввод | Что происходит | Перерисовка |
+| Input | What happens | Refresh |
 |---|---|---|
-| `Down` | следующая страница; на последней ничего | быстрая; каждая 10-я — средняя |
-| `Up` | предыдущая страница; на первой ничего | то же |
-| `Down⏵` | начало следующей главы | средняя |
-| `Up⏵` | начало текущей главы; если уже на нём — предыдущей | средняя |
-| `Power` | → **Меню книги** | средняя |
-| `Back` | → **Меню книги** | средняя |
-| `Tap` в левой трети | предыдущая страница | как у `Up` |
-| `Tap` в правой трети | следующая страница | как у `Down` |
-| `Tap` в средней трети | → **Меню книги** | средняя |
-| `Swipe ←` | следующая страница | как у `Down` |
-| `Swipe →` | предыдущая страница | как у `Up` |
-| `Swipe ↑` / `Swipe ↓` | ничего | — |
-| `Power⏵` | позиция сохраняется → **Сон** | полная |
-| ошибка чтения | → **Ошибка** | средняя |
+| `Down` | the next page; on the last one, nothing | fast; every 10th is half |
+| `Up` | the previous page; on the first one, nothing | the same |
+| `Down⏵` | the start of the next chapter | half |
+| `Up⏵` | the start of the current chapter; if already there, of the previous one | half |
+| `Power` | → **Book menu** | half |
+| `Back` | → **Book menu** | half |
+| `Tap` in the left third | the previous page | as for `Up` |
+| `Tap` in the right third | the next page | as for `Down` |
+| `Tap` in the middle third | → **Book menu** | half |
+| `Swipe ←` | the next page | as for `Down` |
+| `Swipe →` | the previous page | as for `Up` |
+| `Swipe ↑` / `Swipe ↓` | nothing | — |
+| `Power⏵` | the position is saved → **Sleep** | full |
+| read error | → **Error** | half |
 
-Переход по главам:
+Chapter jumps:
 
-- вперёд, глава ещё не разложена — вёрстка продолжается до 60 страниц вперёд; если глава не
-  нашлась, страница не меняется (повторное удержание ищет дальше);
-- назад до первой главы — на первую страницу книги;
-- в книге без глав (TXT, FB2 без секций) удержание ничего не делает.
+- forward, the chapter is not laid out yet: layout continues for up to 60 pages ahead; if the
+  chapter was not found, the page does not change (another hold searches further);
+- back before the first chapter: to the first page of the book;
+- in a book without chapters (TXT, FB2 without sections) a hold does nothing.
 
-Позиция сохраняется на карту при каждом перелистывании.
+The position is saved to the card on every page turn.
 
-### 4.3. Меню книги (оглавление)
+### 4.3. Book menu (contents)
 
-Заголовок — имя файла. Строки: `Continue reading` (справа номер текущей страницы), `Library`,
-`Settings`, `Go to...`, `Statistics`, `Add bookmark` (на странице с закладкой — `Remove bookmark`, при 50 закладках —
-`Bookmarks are full`), затем закладки в порядке книги (`* первые слова страницы`, справа номер
-страницы), затем главы с номером первой страницы. Глава без названия — `Section N`. Меню
-открывается на текущей главе, поставленной в середину экрана; если глав нет или страница до первой
-главы — на `Continue reading`. Пока книга раскладывается, видны только найденные главы (пометка внизу).
+The title is the file name. Rows: `Continue reading` (the current page number on the right), `Library`,
+`Settings`, `Go to...`, `Statistics`, `Add bookmark` (on a page with a bookmark, `Remove bookmark`; at 50 bookmarks,
+`Bookmarks are full`), then the bookmarks in book order (`* first words of the page`, the page
+number on the right), then the chapters with the number of their first page. A chapter without a
+title is `Section N`. The menu opens on the current chapter, placed in the middle of the screen;
+if there are no chapters or the page is before the first chapter, on `Continue reading`. While
+the book is being laid out, only the chapters found so far are visible (a note at the bottom).
 
-Закладки лежат в `bookmarks.txt` папки книги (до 50). Закладка помнит страницу, главу и долю главы.
-Чтобы доля была известна, при постановке книга раскладывается до конца текущей главы. После смены
-настроек номер страницы закладки уже не точен: место находится по главе и доле, затем уточняется
-по первым словам (до двух страниц в обе стороны), и закладка запоминает новую страницу. В книге
-без глав остаётся только номер страницы.
+Bookmarks are kept in `bookmarks.txt` in the book's folder (up to 50). A bookmark remembers the
+page, the chapter and the fraction of the chapter. For the fraction to be known, setting a
+bookmark lays the book out to the end of the current chapter. After the settings change, the
+page number of a bookmark is no longer exact: the place is found by the chapter and the
+fraction, then refined by the first words (up to two pages either way), and the bookmark
+remembers the new page. In a book without chapters only the page number remains.
 
-| Ввод | Что происходит | Перерисовка |
+| Input | What happens | Refresh |
 |---|---|---|
-| `Up` / `Down` | выделение выше / ниже, по кругу | быстрая |
-| `Power` на `Continue reading` | → **Книга**, та же страница | средняя |
-| `Power` на `Library` | позиция сохраняется, книга больше не «последняя» → **Библиотека** | средняя |
-| `Power` на `Settings` | → **Настройки чтения** | средняя |
-| `Power` на `Statistics` | → **Статистика чтения** | средняя |
-| `Power` на `Go to...` | книга разложена не вся: сообщение «Go to / Laying out the book to its end», вёрстка до конца; → **Переход** | быстрая, затем средняя |
-| `Power` на главе | → **Книга**, первая страница главы | средняя |
-| `Power` на `Add bookmark` | закладка на текущей странице → **Книга**, та же страница | средняя |
-| `Power` на `Remove bookmark` | закладка снята → **Книга**, та же страница | средняя |
-| `Power` на `Bookmarks are full` | ничего | — |
-| `Power` на закладке | → **Книга**, страница закладки | средняя |
-| `Back` | → **Книга**, та же страница | средняя |
-| `Tap` по строке | то же, что `Power` на этой строке | средняя |
-| `Tap` мимо строк | ничего | — |
-| `Swipe ↑` / `Swipe ↓` | список на экран вниз / вверх | быстрая |
-| `Swipe ←` / `Swipe →` | ничего | — |
-| `Power⏵` | → **Сон** (проснётся в книге) | полная |
+| `Up` / `Down` | selection up / down, wrapping | fast |
+| `Power` on `Continue reading` | → **Book**, the same page | half |
+| `Power` on `Library` | the position is saved, the book is no longer the "last" one → **Library** | half |
+| `Power` on `Settings` | → **Reading settings** | half |
+| `Power` on `Statistics` | → **Reading statistics** | half |
+| `Power` on `Go to...` | the book is not fully laid out: the message "Go to / Laying out the book to its end", layout to the end; → **Go to** | fast, then half |
+| `Power` on a chapter | → **Book**, the first page of the chapter | half |
+| `Power` on `Add bookmark` | a bookmark on the current page → **Book**, the same page | half |
+| `Power` on `Remove bookmark` | the bookmark is removed → **Book**, the same page | half |
+| `Power` on `Bookmarks are full` | nothing | — |
+| `Power` on a bookmark | → **Book**, the bookmark's page | half |
+| `Back` | → **Book**, the same page | half |
+| `Tap` on a row | the same as `Power` on that row | half |
+| `Tap` outside the rows | nothing | — |
+| `Swipe ↑` / `Swipe ↓` | the list one screen down / up | fast |
+| `Swipe ←` / `Swipe →` | nothing | — |
+| `Power⏵` | → **Sleep** (it wakes in the book) | full |
 
-### 4.4. Настройки чтения
+### 4.4. Reading settings
 
-Открывается на строке `Font size`. Первая строка — `Back`; после любого изменения она называется
+It opens on the `Font size` row. The first row is `Back`; after any change it is called
 `Apply and return to the book`.
 
-| Настройка | Значения (по кругу) | По умолчанию |
+| Setting | Values (wrapping) | Default |
 |---|---|---|
 | Font size | Extra small, Small, Medium, Large | Small |
 | Alignment | Justified, Left | Justified |
 | Line spacing | Tight, Normal, Wide | Normal |
 | First-line indent | None, Small, Normal, Large | None |
 | Hyphenation | On, Off | On |
-| Page margins | Narrow, Normal, Wide (боковые поля 4, 8, 16 пикселей) | Normal |
-| Text smoothing | Off, On (сглаженный текст: серые края букв) | Off |
-| Reading orientation | Portrait, Landscape CW, Inverted, Landscape CCW (только страница книги; списки, меню и сообщения всегда портретные) | Portrait |
-| Language | English, Русский (язык интерфейса) | English |
-| Sleep screen | Cover (обложка последней книги во весь экран; без обложки — текст), Text («Sleeping») | Cover |
-| Font | Built-in, затем семейства с карты по алфавиту (своё для каждого размера шрифта) | Built-in |
-| Books folder | папки в корне карты по алфавиту, затем `/` (вся карта); скрытые не предлагаются | `/books` |
-| Wi-Fi networks | открывает **Сети Wi-Fi** (справа — сколько сетей сохранено) | — |
+| Page margins | Narrow, Normal, Wide (side margins of 4, 8, 16 pixels) | Normal |
+| Text smoothing | Off, On (smoothed text: grey edges of the letters) | Off |
+| Reading orientation | Portrait, Landscape CW, Inverted, Landscape CCW (only the book page; lists, menus and messages are always portrait) | Portrait |
+| Language | English, Russian (the interface language; the Russian value is shown under its own name) | English |
+| Sleep screen | Cover (the cover of the last book over the whole screen; without a cover, the text), Text ("Sleeping") | Cover |
+| Font | Built-in, then the families from the card in alphabetical order (its own for each font size) | Built-in |
+| Books folder | the folders at the root of the card in alphabetical order, then `/` (the whole card); hidden ones are not offered | `/books` |
+| Wi-Fi networks | opens **Wi-Fi networks** (on the right, how many networks are saved) | — |
 
-**Шрифты с карты** — как в C++: семейство — папка в `/.config/paperust/fonts/` с файлом
-`regular.epdfont` и, по желанию, `bold.epdfont` (курсив берётся из обычного). Строка `Font`
-показывает семейство текущего размера: у каждого из четырёх размеров оно своё, как поля
-`reader_font_xsmall` … `reader_font_large` темы C++. Смена семейства раскладывает книгу заново.
-Семейство, которое не загрузилось (битый файл, больше 4 МиБ), молча заменяется встроенным шрифтом.
+**Fonts from the card** work as in C++: a family is a folder in `/.config/paperust/fonts/` with
+the file `regular.epdfont` and, optionally, `bold.epdfont` (italic is taken from regular). The
+`Font` row shows the family of the current size: each of the four sizes has its own, like the
+`reader_font_xsmall` … `reader_font_large` fields of the C++ theme. Changing the family lays the
+book out again. A family that did not load (a broken file, larger than 4 MiB) is silently
+replaced by the built-in font.
 
-| Ввод | Что происходит | Перерисовка |
+| Input | What happens | Refresh |
 |---|---|---|
-| `Up` / `Down` | выделение выше / ниже, по кругу | быстрая |
-| `Power` на настройке | следующее значение | быстрая |
-| `Power` на `Back` (ничего не менялось) | → **Меню книги**, выделено `Settings` | средняя |
-| `Power` на `Apply…` (есть изменения) | настройки сохраняются → **Применение** → **Книга** | быстрая, затем средняя |
-| `Power` на `Apply…` (изменены только `Text smoothing`, `Language` или поворот на 180°) | настройки сохраняются → **Книга**, та же страница, без новой вёрстки | средняя |
-| `Back` | то же, что `Power` на первой строке | — |
-| `Tap` по строке | то же, что `Power` на этой строке | — |
-| `Swipe ↑` / `Swipe ↓` | список на экран (сейчас всё помещается — ничего) | — |
-| `Power⏵` | → **Сон**; неприменённые изменения теряются | полная |
+| `Up` / `Down` | selection up / down, wrapping | fast |
+| `Power` on a setting | the next value | fast |
+| `Power` on `Back` (nothing was changed) | → **Book menu**, `Settings` selected | half |
+| `Power` on `Apply…` (there are changes) | the settings are saved → **Applying** → **Book** | fast, then half |
+| `Power` on `Apply…` (only `Text smoothing`, `Language` or a 180° rotation changed) | the settings are saved → **Book**, the same page, without a new layout | half |
+| `Back` | the same as `Power` on the first row | — |
+| `Tap` on a row | the same as `Power` on that row | — |
+| `Swipe ↑` / `Swipe ↓` | the list by one screen (now everything fits: nothing) | — |
+| `Power⏵` | → **Sleep**; changes not applied are lost | full |
 
-Настройки общие для всех книг. Значение, возвращённое к исходному, изменением не считается.
+The settings are shared by all books. A value returned to the original does not count as a change.
 
-Со сглаживанием каждая страница книги показывается как в C++: сначала чёрно-белый кадр (обычной
-перерисовкой; страница с картинками — двумя быстрыми: сначала без картинок, затем целиком), затем
-поверх него две серые плоскости и серая перерисовка. Это дольше обычного перелистывания. Списки,
-меню и сообщения остаются чёрно-белыми. Панель без серых волновых форм показывает страницу
-чёрно-белой.
+With smoothing, every page of the book is shown as in C++: first a black-and-white frame (with
+the usual refresh; a page with pictures, with two fast ones: first without the pictures, then
+whole), then two grey planes on top of it and a grey refresh. This takes longer than a usual
+page turn. Lists, menus and messages stay black and white. A panel without grey waveforms shows
+the page in black and white.
 
-### 4.4.1. Сети Wi-Fi
+### 4.4.1. Wi-Fi networks
 
-Сохранённые сети, до восьми, в порядке, в котором устройство будет пробовать подключиться
-(подключение появится вместе с радио). Строки: `Back`, сети, `Add`. `Power` на сети — её
-действия: `Back`, `Edit` (имя и пароль), `Move up`, `Move down`, `Forget` (с вопросом
-`Yes`/`No`). `Add` при восьми сетях пишет в заголовке «Network limit reached».
+The saved networks, up to eight, in the order in which the device will try to connect
+(connecting will come together with the radio). Rows: `Back`, the networks, `Add`. `Power` on a
+network opens its actions: `Back`, `Edit` (name and password), `Move up`, `Move down`, `Forget`
+(with a `Yes`/`No` question). `Add` with eight networks writes "Network limit reached" in the
+title.
 
-Имя и пароль набираются экранной клавиатурой (сетка 10 × 10 из C++: управляющий ряд, строчные,
-прописные, цифры и знаки), пароль показывается звёздочками, до 64 символов.
+The name and the password are typed on the on-screen keyboard (the 10 × 10 grid from C++: a
+control row, lower case, upper case, digits and symbols); the password is shown as asterisks,
+up to 64 characters.
 
-| Ввод на клавиатуре | Что происходит |
+| Input on the keyboard | What happens |
 |---|---|
-| `Up` / `Down` | предыдущая / следующая клавиша (с переходом на соседний ряд) |
-| `Up⏵` / `Down⏵` (удержание, повтор) | ряд выше / ниже |
-| `Power` | нажать клавишу; `Confirm` — дальше (имя → пароль → сохранить), `Backspace` — стереть |
-| `Tap` по клавише | нажать её; кнопки внизу — `Back`, `Select`, `<`, `>` |
-| `Back` | шаг назад: пароль → имя → действия сети (или список) |
+| `Up` / `Down` | the previous / next key (moving on to the neighbouring row) |
+| `Up⏵` / `Down⏵` (hold, repeat) | one row up / down |
+| `Power` | press the key; `Confirm`: go on (name → password → save), `Backspace`: erase |
+| `Tap` on a key | press it; the buttons at the bottom are `Back`, `Select`, `<`, `>` |
+| `Back` | a step back: password → name → the network's actions (or the list) |
 
-Пустое имя или длиннее 32 байт — «SSID: 1-32 characters», имя другой сохранённой сети —
-«Already saved», неудачная запись — «Save failed»; ввод остаётся на экране. `Back` в списке —
-к настройкам, на строку `Wi-Fi networks`.
+An empty name or one longer than 32 bytes: "SSID: 1-32 characters"; the name of another saved
+network: "Already saved"; a failed write: "Save failed"; the input stays on the screen. `Back`
+in the list goes to the settings, onto the `Wi-Fi networks` row.
 
-### 4.5. Применение настроек
+### 4.5. Applying settings
 
-Сообщение «Applying settings / Laying out the book again». Книга раскладывается заново и
-открывается на том же месте: запоминается глава и доля её длины, а не номер страницы. В глубине
-большой книги это может занять до минуты. Ввод на этом экране не обрабатывается; нажатия кнопок
-ждут в очереди и сработают уже в книге.
+The message "Applying settings / Laying out the book again". The book is laid out again and
+opens at the same place: the chapter and the fraction of its length are remembered, not the
+page number. Deep in a large book this may take up to a minute. Input is not handled on this
+screen; button presses wait in the queue and fire once the book is shown.
 
-Исход: **Книга** (средняя перерисовка) или **Ошибка**.
+Outcome: **Book** (half refresh) or **Error**.
 
-### 4.6. Переход (Go to)
+### 4.6. Go to
 
-Заголовок `Go to`, строки `0 %` … `100 %` шагом 5 %, справа номер страницы. Процент считается от
-числа страниц всей книги, поэтому перед этим экраном книга раскладывается до конца (если ещё не
-разложена) под сообщением «Go to / Laying out the book to its end»; в большой книге до минуты.
-Пока идёт вёрстка, ввод не обрабатывается: нажатия кнопок ждут в очереди, касания отбрасываются.
-Экран открывается на строке, ближайшей к текущей странице; `Power` на ней ведёт на страницу этой
-строки (она может отличаться от текущей на 2,5 % книги — номер виден справа).
+The title is `Go to`, the rows are `0 %` … `100 %` in steps of 5 %, with the page number on the
+right. The percentage is counted from the number of pages of the whole book, so before this
+screen the book is laid out to the end (if it is not yet) under the message "Go to / Laying out
+the book to its end"; in a large book, up to a minute.
+While layout runs, input is not handled: button presses wait in the queue, taps are dropped.
+The screen opens on the row nearest to the current page; `Power` on it leads to the page of that
+row (it may differ from the current one by 2.5 % of the book; the number is shown on the right).
 
-| Ввод | Что происходит | Перерисовка |
+| Input | What happens | Refresh |
 |---|---|---|
-| `Up` / `Down`, удержание | выделение выше / ниже, по кругу; удержание повторяет шаг | быстрая |
-| `Power` на строке | → **Книга**, страница этой строки | средняя |
-| `Back` | → **Меню книги**, выделено `Go to...` | средняя |
-| `Tap` по строке | то же, что `Power` на ней | средняя |
-| `Swipe ↑` / `Swipe ↓` | список на экран вниз / вверх | быстрая |
-| `Power⏵` | → **Сон** (проснётся в книге) | полная |
+| `Up` / `Down`, hold | selection up / down, wrapping; a hold repeats the step | fast |
+| `Power` on a row | → **Book**, the page of that row | half |
+| `Back` | → **Book menu**, `Go to...` selected | half |
+| `Tap` on a row | the same as `Power` on it | half |
+| `Swipe ↑` / `Swipe ↓` | the list one screen down / up | fast |
+| `Power⏵` | → **Sleep** (it wakes in the book) | full |
 
-### 4.7. Статистика чтения
+### 4.7. Reading statistics
 
-Заголовок — имя файла. Строки: `Back` (выделена), `Progress` — сколько книги прочитано, в процентах
-от страниц (`—`, пока книга не разложена до конца), `Time read` — время чтения (`45s`, `12m`,
-`3h 25m`; по-русски `12 мин`, `3 ч 25 мин`; `—`, если не читали), `Sessions` — сколько раз книгу
-открывали и читали, `Pages turned` — перелистано страниц (переходы к главе, закладке, проценту не
-считаются). Показывается сохранённое вместе с текущим сеансом.
+The title is the file name. Rows: `Back` (selected), `Progress`: how much of the book has been
+read, as a percentage of the pages (`—` until the book is laid out to the end), `Time read`: the
+reading time (`45s`, `12m`, `3h 25m`; the Russian interface uses its own unit names; `—` if
+nothing was read), `Sessions`: how many times the book was opened and read, `Pages turned`: the
+pages turned (jumps to a chapter, a bookmark or a percentage are not counted). What is shown is
+the saved figures together with the current session.
 
-Время — сумма промежутков между действиями в книге (перелистывание, переход), каждый промежуток не
-длиннее 90 с: забытая открытой книга не набегает часами. Сеанс начинается при открытии книги (или
-при пробуждении на ней) и заканчивается выходом в Библиотеку, сном или ошибкой; тогда же он
-сохраняется. Сеанс без прочитанного времени счётчик сеансов не увеличивает.
+The time is the sum of the intervals between actions in the book (a page turn, a jump), each
+interval no longer than 90 s: a book left open does not run up hours. A session starts when the
+book is opened (or on waking on it) and ends on leaving to the Library, on sleep or on an error;
+that is also when it is saved. A session with no time read does not increase the session count.
 
-| Ввод | Что происходит | Перерисовка |
+| Input | What happens | Refresh |
 |---|---|---|
-| `Power`, `Back`, `Tap` где угодно | → **Меню книги**, выделено `Statistics` | средняя |
-| `Up` / `Down`, свайпы | ничего | — |
-| `Power⏵` | сеанс сохраняется → **Сон** (проснётся в книге) | полная |
+| `Power`, `Back`, `Tap` anywhere | → **Book menu**, `Statistics` selected | half |
+| `Up` / `Down`, swipes | nothing | — |
+| `Power⏵` | the session is saved → **Sleep** (it wakes in the book) | full |
 
-### 4.8. Ошибка
+### 4.8. Error
 
-Сообщение «Cannot read» и причина (`cannot open: …`, `the book has no text`, `cache: …`,
+The message "Cannot read" and the reason (`cannot open: …`, `the book has no text`, `cache: …`,
 `cannot open the archive: …`).
 
-| Ввод | Что происходит |
+| Input | What happens |
 |---|---|
-| `Up`, `Down`, `Power`, `Back`, `Tap` | → **Библиотека** (средняя перерисовка) |
-| `Swipe` | ничего |
-| `Power⏵` | → **Сон** |
+| `Up`, `Down`, `Power`, `Back`, `Tap` | → **Library** (half refresh) |
+| `Swipe` | nothing |
+| `Power⏵` | → **Sleep** |
 
-### 4.9. Сон и запуск
+### 4.9. Sleep and start
 
-| Событие | Что происходит |
+| Event | What happens |
 |---|---|
-| `Power⏵` на любом экране | позиция открытой книги сохраняется, экран сна (полная перерисовка): при `Sleep screen: Cover` — обложка открытой книги (или книги домашнего экрана) во весь экран, вписанная с сохранением пропорций; если обложки нет или выбрано `Text` — «Sleeping / Hold Power to wake». Обложка делается из книги при первом засыпании с ней и хранится как `cover.bmp` в папке книги, панель и карта отключаются, глубокий сон |
-| `Power` во сне короче 0,4 с | устройство остаётся спать |
-| `Power` во сне 0,4 с и дольше | запуск |
-| Запуск, есть последняя книга | **Книга** на сохранённой странице (полная перерисовка) |
-| Запуск, последней книги нет или она не открылась | **Домашний экран** |
-| Потеря питания | при следующем запуске то же, что после сна: книга и страница сохранены |
+| `Power⏵` on any screen | the position of the open book is saved, the sleep screen (full refresh): with `Sleep screen: Cover`, the cover of the open book (or of the home screen's book) over the whole screen, fitted with its proportions kept; if there is no cover or `Text` is chosen, "Sleeping / Hold Power to wake". The cover is made from the book on the first sleep with it and kept as `cover.bmp` in the book's folder, the panel and the card are switched off, deep sleep |
+| `Power` in sleep, shorter than 0.4 s | the device stays asleep |
+| `Power` in sleep, 0.4 s and longer | start |
+| Start, there is a last book | **Book** on the saved page (full refresh) |
+| Start, there is no last book or it did not open | **Home screen** |
+| Loss of power | at the next start, the same as after sleep: the book and the page are saved |
 
-Последней книга становится при открытии и перестаёт ею быть при выходе через `Library`. Папка, на
-которой была Библиотека, между запусками не запоминается.
+A book becomes the last one when it is opened and stops being it on leaving through `Library`.
+The folder the Library was on is not remembered between starts.
 
-## 5. Что запоминается
+## 5. What is remembered
 
-| Что | Где на карте | Когда пишется |
+| What | Where on the card | When it is written |
 |---|---|---|
-| Последняя книга | `/.config/paperust/last-book.txt` | при открытии; стирается при выходе в Библиотеку |
-| Статистика чтения | `/.config/paperust/reading-stats.txt` (строки `путь⇥запись в архиве⇥секунды⇥сеансы⇥процент или -⇥страницы`, до 64 книг) | в конце сеанса: выход в Библиотеку, сон, ошибка |
-| Недавние книги | `/.config/paperust/recent.txt` (строки `путь⇥запись в архиве⇥название⇥страница⇥всего`) | при открытии книги и при выходе в Библиотеку |
-| Место в книге | `/.config/paperust/cache/<книга>/position.txt` (страница, глава, доля главы) | при каждом перелистывании, при входе в меню, перед сном |
-| Настройки чтения | `/.config/paperust/settings.txt` (и `reader_font_<размер>=семейство`, `books_folder=/путь`) | при применении |
-| Шрифты | `/.config/paperust/fonts/<семейство>/regular.epdfont`, `bold.epdfont` | кладёт владелец карты |
-| Сети Wi-Fi | `/.config/paperust/wifi.txt` (строки `network=<имя в base64> <пароль в base64>`; base64 — маскировка, не шифрование); при старте без него сети переносятся из `/.papyrix/wifi.bin` C++ | при каждом изменении списка |
-| Игра 2048 | `/.config/paperust/apps/2048.txt` (строки `cells=` 16 степеней двойки, `score=`, `won=`) | при выходе из игры и перед сном |
-| Разложенные страницы и оглавление | `/.config/paperust/cache/<книга>/pages.bin`, `sections.txt` | по мере вёрстки |
+| The last book | `/.config/paperust/last-book.txt` | on opening; erased on leaving to the Library |
+| Reading statistics | `/.config/paperust/reading-stats.txt` (lines `path⇥archive entry⇥seconds⇥sessions⇥percent or -⇥pages`, up to 64 books) | at the end of a session: leaving to the Library, sleep, an error |
+| Recent books | `/.config/paperust/recent.txt` (lines `path⇥archive entry⇥title⇥page⇥total`) | on opening a book and on leaving to the Library |
+| The place in the book | `/.config/paperust/cache/<book>/position.txt` (page, chapter, fraction of the chapter) | on every page turn, on entering the menu, before sleep |
+| Reading settings | `/.config/paperust/settings.txt` (and `reader_font_<size>=family`, `books_folder=/path`) | on applying |
+| Fonts | `/.config/paperust/fonts/<family>/regular.epdfont`, `bold.epdfont` | put there by the owner of the card |
+| Wi-Fi networks | `/.config/paperust/wifi.txt` (lines `network=<name in base64> <password in base64>`; base64 is masking, not encryption); at a start without it the networks are carried over from the C++ `/.papyrix/wifi.bin` | on every change of the list |
+| The 2048 game | `/.config/paperust/apps/2048.txt` (lines `cells=` 16 powers of two, `score=`, `won=`) | on leaving the game and before sleep |
+| Laid-out pages and the contents | `/.config/paperust/cache/<book>/pages.bin`, `sections.txt` | as layout proceeds |
 
-Папка `/.paperust/` прежних версий при старте переносится в `/.config/paperust/`.
+The `/.paperust/` folder of earlier versions is moved to `/.config/paperust/` at start.
 
-## 6. Кратчайшие пути
+## 6. Shortest paths
 
-| Задача | Кнопками | Касаниями |
+| Task | With buttons | With touch |
 |---|---|---|
-| Листать | `Down` / `Up` | края экрана или свайп |
-| К следующей главе | `Down⏵` | середина → строка главы |
-| Оглавление | `Power` | середина экрана или `Back` |
-| Вернуться из меню | `Power` на `Continue reading` | `Back` |
-| Выйти из книги | `Power`, выбрать `Library`, `Power` | середина → `Library` |
-| Сменить шрифт | `Power` → `Settings` → `Font size` → первая строка | то же касаниями |
-| На папку выше | `Power` на `..` | `Back` |
-| Недавняя книга | в корне `Power` на `Recent/`, `Power` | касание `Recent/`, касание книги |
-| Выключить | `Power⏵` | — |
+| Turn pages | `Down` / `Up` | the edges of the screen or a swipe |
+| To the next chapter | `Down⏵` | the middle → the chapter's row |
+| Contents | `Power` | the middle of the screen or `Back` |
+| Return from the menu | `Power` on `Continue reading` | `Back` |
+| Leave the book | `Power`, select `Library`, `Power` | the middle → `Library` |
+| Change the font | `Power` → `Settings` → `Font size` → the first row | the same with taps |
+| One folder up | `Power` on `..` | `Back` |
+| A recent book | at the root, `Power` on `Recent/`, `Power` | tap `Recent/`, tap the book |
+| Turn off | `Power⏵` | — |
 
-## 7. Проверка в симуляторе
+## 7. Checking in the simulator
 
 ```sh
 nix develop -c just sim x4pro --script down,power,idle,tap:400:400,tap:240:400,power-hold
-nix develop -c just sim-window x4pro      # стрелки, P = Power, мышь = палец
+nix develop -c just sim-window x4pro      # arrows, P = Power, mouse = finger
 ```
 
-Кадры PGM сохраняются в ориентации чтения: альбомная страница — 800×480. Направления `swipe-*`
-— как читатель видит показанный экран. Координаты `tap:X:Y` и мышь в окне — всегда портретные
-480×800, как у панели, которую держат вертикально; окно тоже показывает панель вертикально.
+PGM frames are saved in the reading orientation: a landscape page is 800×480. The `swipe-*`
+directions are as the reader sees the screen shown. The `tap:X:Y` coordinates and the mouse in
+the window are always portrait 480×800, like the panel held upright; the window also shows the
+panel upright.
 
-Шаги сценария: `up`, `down`, `power`, `up-hold`, `down-hold`, `power-hold`, `up-repeat:N`,
-`down-repeat:N` (удержание с N повторами), `tap:X:Y`
-(координаты экрана 480×800), `swipe-left`, `swipe-right`, `swipe-up`, `swipe-down`, `idle`,
-`restart`, `wait:S` (проходит S секунд, по их истечении срабатывает автосон; каждый другой шаг
-занимает секунду — так в сценарии набирается время чтения). Клавиши Back в симуляторе нет.
+Script steps: `up`, `down`, `power`, `up-hold`, `down-hold`, `power-hold`, `up-repeat:N`,
+`down-repeat:N` (a hold with N repeats), `tap:X:Y`
+(screen coordinates 480×800), `swipe-left`, `swipe-right`, `swipe-up`, `swipe-down`, `idle`,
+`restart`, `wait:S` (S seconds pass, and auto sleep fires when they run out; every other step
+takes a second, which is how a script accumulates reading time). The simulator has no Back key.
 
-## 8. Чего пока нет
+## 8. What is missing so far
 
-- нет поиска;
+- no search;

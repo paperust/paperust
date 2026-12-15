@@ -1,119 +1,123 @@
-# Исследование: источники, противоречия, решения
+# Research: sources, contradictions, decisions
 
-2026-12-15. Что собрано, что из этого следует и какие решения в [`README.md`](README.md) и
-документах вариантов на этом основаны. Ссылки вида `xteink/…`, `m3/…`, `army/…` — файлы в
-[`references/`](references/). Оригиналы PDF и HTML лежат там же только локально (`.gitignore`), в
-git — текстовые выжимки, страницы-картинки и `SOURCES.md` с адресами для повторной загрузки.
+2026-12-15. What was collected, what follows from it, and which decisions in [`README.md`](README.md)
+and the variant documents rest on it. Paths such as `xteink/…`, `m3/…`, `army/…` are files in
+[`references/`](references/). The original PDF and HTML files are there too, but only locally
+(`.gitignore`); git holds text extracts, page images and a `SOURCES.md` with the addresses to
+download them again.
 
-## 1. Источники
+## 1. Sources
 
-| Набор | Что | Индекс |
+| Set | What | Index |
 |---|---|---|
-| Xteink | руководства X4 Pro, X4 (EN, JA, ZH), X4 Classic (две версии), X3 (две версии), страницы товаров, блог, заметки к выпускам прошивки всех моделей | [`references/xteink/SOURCES.md`](references/xteink/SOURCES.md) |
-| Material Design 3 | 50 страниц m3.material.io: доступность, состояния, ввод, сетка, типографика, все элементы управления с токенами размеров | [`references/m3/SOURCES.md`](references/m3/SOURCES.md) |
-| Армия США | MIL-STD-1472H (2020), MIL-HDBK-759C (1995), Weapon Systems HCI Style Guide v1–v3 (1996–1999), ATCCS Soldier-Machine Interface Guidelines v2.0 (1992), DoD HCI Style Guide (TAFIM т. 8, 1996) | [`references/army/SOURCES.md`](references/army/SOURCES.md) |
+| Xteink | guides for the X4 Pro, X4 (EN, JA, ZH), X4 Classic (two versions), X3 (two versions), product pages, the blog, firmware release notes for every model | [`references/xteink/SOURCES.md`](references/xteink/SOURCES.md) |
+| Material Design 3 | 50 pages of m3.material.io: accessibility, states, input, layout grid, typography, every control with its size tokens | [`references/m3/SOURCES.md`](references/m3/SOURCES.md) |
+| US Army | MIL-STD-1472H (2020), MIL-HDBK-759C (1995), Weapon Systems HCI Style Guide v1–v3 (1996–1999), ATCCS Soldier-Machine Interface Guidelines v2.0 (1992), DoD HCI Style Guide (TAFIM vol. 8, 1996) | [`references/army/SOURCES.md`](references/army/SOURCES.md) |
 
-**Библиотека Конгресса.** Ни одного руководства армии США по интерфейсам в оцифрованных фондах
-loc.gov нет, в каталоге LoC их записей тоже нет (поиск через SRU-каталог `lx2.loc.gov:210/lcdb` и
-поиск по loc.gov; JSON API loc.gov отвечает 403 автоматическим клиентам). В каталоге есть только
-записи без цифровой копии: *Human engineering guide to equipment design* (LCCN 63011910,
-72600054), *Scaling robotic controls and displays for army soldiers* (ARL, LCCN 2011010157). Поэтому
-документы взяты из других открытых источников (EverySpec, OSTI, архив DTIC в Internet Archive);
-источник каждого указан в `SOURCES.md`. Если нужен именно экземпляр LoC — это запрос в читальный
-зал, автоматически его не получить.
+**Library of Congress.** None of the US Army interface guides is in the digitized collections of
+loc.gov, and the LoC catalog has no records of them either (searched through the SRU catalog
+`lx2.loc.gov:210/lcdb` and the loc.gov search; the loc.gov JSON API answers 403 to automated
+clients). The catalog has only records without a digital copy: *Human engineering guide to
+equipment design* (LCCN 63011910, 72600054), *Scaling robotic controls and displays for army
+soldiers* (ARL, LCCN 2011010157). So the documents come from other open sources (EverySpec, OSTI,
+the DTIC archive on the Internet Archive); the source of each is in `SOURCES.md`. If a LoC copy
+specifically is needed, that is a request to the reading room; it cannot be fetched automatically.
 
-## 2. Устройства по документам Xteink
+## 2. Devices by the Xteink documents
 
 | | X4 Pro | X4 | X3 |
 |---|---|---|---|
-| Экран | 4,3″, 480 × 800, 219 ppi (≈ 8,6 px/мм) | 4,3″, 480 × 800 | 3,7″, 528 × 792, ≈ 257 ppi (≈ 10,1 px/мм) |
-| Боковые кнопки | левая грань: Previous Page; правая: Power, ниже Next Page | правая грань сверху вниз: Power, Previous Page, Next Page | левая грань: Previous Page; правая: Next Page; Power — на верхней грани |
-| Нижний ряд | сенсорная клавиша Home по центру | Back, OK/Confirm, Previous Page, Next Page | Back, OK/Confirm, Previous Page, Next Page |
-| Касания | да | нет | нет |
-| Подсветка | да | нет | нет |
+| Screen | 4.3″, 480 × 800, 219 ppi (≈ 8.6 px/mm) | 4.3″, 480 × 800 | 3.7″, 528 × 792, ≈ 257 ppi (≈ 10.1 px/mm) |
+| Side buttons | left edge: Previous Page; right: Power, Next Page below it | right edge, top to bottom: Power, Previous Page, Next Page | left edge: Previous Page; right: Next Page; Power on the top edge |
+| Bottom row | touch Home key in the middle | Back, OK/Confirm, Previous Page, Next Page | Back, OK/Confirm, Previous Page, Next Page |
+| Touch | yes | no | no |
+| Front light | yes | no | no |
 
-Источники: `xteink/x4pro-quick-start-guide/page_p03.png`, `xteink/x4-user-guide/page_p03.png`,
+Sources: `xteink/x4pro-quick-start-guide/page_p03.png`, `xteink/x4-user-guide/page_p03.png`,
 `xteink/x3-user-guide-eng/page_p03.png`, `xteink/product-*/`, `xteink/blog-x4pro-vs-x4-vs-x3/`.
 
-**Соглашения заводской прошивки**, которые пользователи уже знают:
+**Conventions of the stock firmware** that users already know:
 
-| Соглашение | Где сказано |
+| Convention | Where it is stated |
 |---|---|
-| `Confirm` в книге — меню; удержание `Confirm` — закладка | `xteink/x3-user-guide-eng/X3-ENG-User-Guide.txt` (Bookmark, Fonts) |
-| удержание `Back` — выйти со страницы; на клавиатуре `Back` стирает | там же |
-| на домашнем экране X3 — строка подсказок `Back · Select · Left · Right` над нижним рядом | там же, с. 5 |
-| порядок нижних кнопок можно переназначить (`Customize Main Button`), боковые — поменять местами (`Swap Side Buttons`) | `xteink/x4-user-guide/X4_User_Guide.txt` |
-| удержание `Left`/`Right` в файлах — страница списка, по кругу | `xteink/firmware-page/release-notes.md` |
-| X4 Pro: свайп вдоль левой/правой кромки меняет подсветку, тепло, шрифт или прогресс; долгое касание нижней клавиши включает и выключает подсветку; на двойное касание можно назначить блокировку экрана | там же |
-| после перехода по оглавлению или закладке — кнопка «назад, где был» в меню чтения | там же |
-| прошивка с карты: при включении держать `Power` и обе боковые 5 с | там же |
+| `Confirm` in a book opens the menu; holding `Confirm` sets a bookmark | `xteink/x3-user-guide-eng/X3-ENG-User-Guide.txt` (Bookmark, Fonts) |
+| holding `Back` leaves the page; on the keyboard `Back` deletes | the same |
+| on the X3 home screen, a hint line `Back · Select · Left · Right` above the bottom row | the same, p. 5 |
+| the order of the bottom buttons can be reassigned (`Customize Main Button`), the side buttons swapped (`Swap Side Buttons`) | `xteink/x4-user-guide/X4_User_Guide.txt` |
+| holding `Left`/`Right` in the file list moves a page of the list, wrapping | `xteink/firmware-page/release-notes.md` |
+| X4 Pro: a swipe along the left/right edge changes light, warmth, font or progress; a long touch on the bottom key turns the light on and off; a double touch can be set to lock the screen | the same |
+| after a jump from the contents or a bookmark, a "back to where you were" button in the reading menu | the same |
+| firmware from the card: hold `Power` and both side buttons for 5 s while turning on | the same |
 
-## 3. Противоречия
+## 3. Contradictions
 
-### Между документами Xteink
+### Between the Xteink documents
 
-1. **Порядок нижних кнопок X3**: текст руководства (с. 16) — «Previous Page, Next Page, Back, OK»;
-   схема того же руководства (с. 3), подсказки на экране (с. 5) и руководство 0914 — Back, OK,
-   Previous, Next. Верна схема: она совпадает с X4 и с подсказками.
-2. **Боковые кнопки X4 и X3 различаются**: у X4 обе на правой грани, у X3 — на разных гранях.
-3. **В PDF X4 Pro скрыт текст настроек X4** (`Customize Main Button`, `Swap Side Buttons`), видимые
-   страницы показывают сенсорный интерфейс.
-4. **Руководство X4 Classic 0715 повторяет X4 Pro** («коснитесь и держите файл», «яркость»), хотя
-   у X4 Classic нет ни касаний, ни подсветки.
-5. **Reset**: веб-прошивальщик говорит и «на задней стороне», и «на верхней грани»; все схемы —
-   верхняя грань.
-6. Мелочи: объём карты X4 (32 ГБ в EN, 16 ГБ в JA/ZH), предел карты X3 (512 / 256 ГБ), вес X4
-   (74 / 77 г), обои X3 «480×800» при экране 528×792, шрифты TTF на X4 Pro («есть» / «в планах»).
-7. Европейский и глобальный магазины дают разные версии руководств X3 и X4 Classic.
+1. **Order of the X3 bottom buttons**: the guide's text (p. 16) says "Previous Page, Next Page,
+   Back, OK"; the diagram of the same guide (p. 3), the on-screen hints (p. 5) and the 0914 guide
+   say Back, OK, Previous, Next. The diagram is right: it matches the X4 and the hints.
+2. **The side buttons of the X4 and X3 differ**: on the X4 both are on the right edge, on the X3
+   they are on different edges.
+3. **The X4 Pro PDF hides the text of the X4 settings** (`Customize Main Button`, `Swap Side
+   Buttons`); the visible pages show the touch interface.
+4. **The X4 Classic 0715 guide repeats the X4 Pro** ("touch and hold a file", "brightness"),
+   though the X4 Classic has neither touch nor a front light.
+5. **Reset**: the web flasher says both "on the back" and "on the top edge"; every diagram shows
+   the top edge.
+6. Small things: the X4 card size (32 GB in EN, 16 GB in JA/ZH), the X3 card limit (512 / 256 GB),
+   the X4 weight (74 / 77 g), X3 wallpapers "480×800" with a 528×792 screen, TTF fonts on the X4
+   Pro ("supported" / "planned").
+7. The European and the global store give different versions of the X3 and X4 Classic guides.
 
-### Документы Xteink и наши
+### The Xteink documents and ours
 
-| Наш документ | Было | По документам Xteink | Исправлено |
+| Our document | Was | By the Xteink documents | Fixed |
 |---|---|---|---|
-| `NAVIGATION.md` § 2 | X4 Pro: `Up` слева, `Power` и `Down` справа, `Back` — клавиша под экраном; ссылка на страницу user-guide | подтверждено; схема — в PDF Quick Start Guide, а не на странице | ссылка на PDF |
-| `ui/buttons.md` | X3/X4: нижний ряд `Back Confirm Left Right`, `Up`/`Down` «на боковой грани», `Power` отдельно | нижний ряд верен для обеих; у X4 `Power` над `Up`/`Down` на правой грани; у X3 `Up`/`Down` на разных гранях, `Power` сверху | раскладка по моделям |
-| `ui/screen-graph.md` | «расположение кнопок X3/X4 в репозитории не описано», «боковая `Power`», экран 480 × 800 у всех | описано; у X3 `Power` сверху; X3 — 528 × 792 | исправлено |
-| `ui/touch.md` | свайп от левой кромки — `Back` | на X4 Pro кромки заняты жестами подсветки и шрифта | свайп от кромки убран |
+| `NAVIGATION.md` § 2 | X4 Pro: `Up` on the left, `Power` and `Down` on the right, `Back` is a key below the screen; a link to the user-guide page | confirmed; the diagram is in the Quick Start Guide PDF, not on the page | link to the PDF |
+| `ui/buttons.md` | X3/X4: bottom row `Back Confirm Left Right`, `Up`/`Down` "on the side edge", `Power` apart | the bottom row is right for both; on the X4, `Power` is above `Up`/`Down` on the right edge; on the X3, `Up`/`Down` are on different edges, `Power` is on top | layout per model |
+| `ui/screen-graph.md` | "the X3/X4 button positions are not described in the repository", "the side `Power`", a 480 × 800 screen on every board | described; on the X3, `Power` is on top; the X3 is 528 × 792 | fixed |
+| `ui/touch.md` | a swipe from the left edge is `Back` | on the X4 Pro the edges are taken by the light and font gestures | edge swipe removed |
 
-Не подтверждено ни одним документом: что `Up` прошивки — это Previous Page (на X4 Pro и X4) и
-какая из боковых кнопок X3 — `Up`. Проверяется на устройстве.
+Not confirmed by any document: that the firmware's `Up` is Previous Page (on the X4 Pro and X4),
+and which side button of the X3 is `Up`. To be checked on a device.
 
-## 4. Что говорят M3 и армейские руководства
+## 4. What M3 and the Army guides say
 
-Согласны между собой и с нашими целями (одна функция на кнопку, подписи над кнопками, `Back` —
-уровень вверх, подтверждение перед потерей данных, ошибка не закрывается случайно, неглубокие
-меню, значения шагами без круга, видимое состояние). Главные расхождения с прошлой версией
-наших документов:
+They agree with each other and with our goals (one function per button, labels above the buttons,
+`Back` is one level up, confirmation before losing data, an error does not close by accident,
+shallow menus, values in steps without wrapping, visible state). The main differences from the
+previous version of our documents:
 
-| Тема | M3 | Армия США | Было у нас | Решение |
+| Topic | M3 | US Army | We had | Decision |
 |---|---|---|---|---|
-| Размер цели касания | 48 dp ≈ 9 мм; 7–10 мм (`m3/foundations-accessibility-designing.md`) | ≥ 15 × 15 мм, зазор 3 мм (1472H рис. 3); 20 мм, меньше — если срабатывание при отрыве пальца (WSHCI3 6.2.1.1) | 56 px ≈ 6,5 мм | строки списков ≥ 64 px (7,4 мм; срабатывание при отрыве), кнопки и вкладки ≥ 80 px (9,3 мм), главные действия ≥ 96 × 80 px; зазор между целями ≥ 12 px |
-| Кромки экрана | конкурирующие свайпы — нет (`m3/components-tabs.md`) | кромки — место хвата, случайные срабатывания (1472H 5.19.6.5; WSHCI3 6.1.5) | 24 px свайп `Back`, 40 px свайп панели | жестов от кромки нет по умолчанию; кромочные жесты подсветки как у Xteink — по выбору, зона ≥ 10 мм |
-| Диалог | ≤ 2 действия, подтверждение справа, конкретный заголовок (`m3/components-dialogs.md`) | глаголы вместо OK, предупреждение о потере, фокус на безопасном (ATCCS 2.5.2–2.5.12) | `Apply / Discard / Cancel` | `[Discard] [Apply]`, `Back` — остаться; удаление: «Delete X? It cannot be restored» `[Cancel] [Delete]`, фокус на `Cancel` |
-| `Back` на странице книги | — | одна функция на кнопку (ATCCS 4.2, WSHCI3 4.2.2.3) | `Back` открывает панель книги — противоречит нашей же цели 4 | `Back` на странице — в библиотеку (место сохраняется); панель — `Confirm`/`Power`/касание |
-| Ввод без действия | — | любой ввод даёт отклик (1472H 5.1.2.1.6.3, ATCCS 2.5.11) | `Back` на домашнем экране — ничего | короткое инвертирование ячейки подсказки / строки заголовка |
-| Долгая работа | < 0,2 с — ничего, > 5 с — прогресс с % (`m3/components-loading-indicator.md`) | > 1 с — «занят», > 10 с — прогресс, возможность прервать (1472H 5.1.2.1.6, 5.17.9.7) | «Opening…» с полосой, отмены нет | отклик ≤ 0,2 с; надпись после 1 с; полоса шагами по 10 %; `Cancel` у перевёрстки, скана сети, передачи; предупреждение перед обновлением прошивки |
-| Повтор при удержании | — | первая задержка 500–750 мс (1472H 5.1.3.1.8) | удержание 0,4 с, сразу повтор | удержание 0,4 с, повтор с 0,6 с |
-| Состояние | — | заряд всегда виден, особый режим виден (1472H 5.19.2.4.3, 5.17.13.2) | заряд в строке книги, блокировка касаний не видна | значок замка в строке состояния; предупреждение о низком заряде |
-| Размер меню | меню ≤ 280 dp ширины, первая строка в фокусе | ≤ 10 пунктов, лучше 3–5 (WSHCI3 10.6.1.3); ≤ 3 уровней | меню книги варианта C — 11 строк | 9 строк, редкое — в `More ›` |
-| Где я | заголовок у каждого уровня | заголовок у подменю, «2/5» у длинных списков (1472H 5.17.3.2.2.3, WSHCI3 11.1.7) | не было | заголовок и номер экрана списка |
-| Подписи иконок | у навигации подписи обязательны | — | `Aa │ ☀ │ 🔖` | иконка + слово |
-| Два значения | переключатель — только «вкл/выкл»; пара вариантов — группа кнопок (`m3/components-switch.md`, `-button-groups.md`) | — | всё двоичное — переключатель | `On/Off` — переключатель; `24h/12h`, выравнивание — сегменты |
-| Сегменты | 2–5, без переноса | — | справа от подписи | своей строкой под подписью; > 5 значений — выбор значения |
-| Фокус и выбор | одна точка фокуса, фокус ≠ выбор, ≥ 2 признака состояния (`m3/foundations-interaction-states.md`) | выделение ≠ активация (WSHCI3 6.1.6) | не описано | фокус — инверсия строки; выбор — ✓; оба — инверсия с белой ✓ |
-| Возврат фокуса | после закрытия — на открывший элемент | — | не описано | правило для всех экранов |
-| Шрифт UI | Body L 16 sp ≈ 22 px, Body M 14 sp ≈ 19 px | ≥ 15′, лучше 20′ угловых (WSHCI3 5.1.8) | не задано | UI не мельче 19 px, строки списков 22 px; без серого сглаживания |
-| Справка | все горячие клавиши перечислены (`m3/foundations-accessibility-designing.md`) | справка по командам (1472H 5.17.12) | удержания нигде не перечислены | экран `Controls → Buttons guide` |
+| Touch target size | 48 dp ≈ 9 mm; 7–10 mm (`m3/foundations-accessibility-designing.md`) | ≥ 15 × 15 mm, 3 mm gap (1472H fig. 3); 20 mm, less if the touch acts on lift-off (WSHCI3 6.2.1.1) | 56 px ≈ 6.5 mm | list rows ≥ 64 px (7.4 mm; acting on lift-off), buttons and tabs ≥ 80 px (9.3 mm), main actions ≥ 96 × 80 px; gap between targets ≥ 12 px |
+| Screen edges | no competing swipes (`m3/components-tabs.md`) | edges are where the hand grips, accidental touches (1472H 5.19.6.5; WSHCI3 6.1.5) | 24 px swipe for `Back`, 40 px swipe for the panel | no edge gestures by default; edge light gestures as in Xteink — as an option, zone ≥ 10 mm |
+| Dialog | ≤ 2 actions, the confirming one on the right, a specific title (`m3/components-dialogs.md`) | verbs instead of OK, a warning before loss, focus on the safe answer (ATCCS 2.5.2–2.5.12) | `Apply / Discard / Cancel` | `[Discard] [Apply]`, `Back` — stay; delete: "Delete X? It cannot be restored" `[Cancel] [Delete]`, focus on `Cancel` |
+| `Back` on the book page | — | one function per button (ATCCS 4.2, WSHCI3 4.2.2.3) | `Back` opens the book panel — against our own goal 4 | `Back` on the page goes to the library (the place is kept); the panel — `Confirm`/`Power`/a tap |
+| Input with no action | — | every input gets a response (1472H 5.1.2.1.6.3, ATCCS 2.5.11) | `Back` on the home screen — nothing | a brief inversion of the hint cell / the title line |
+| Long work | < 0.2 s — nothing, > 5 s — progress with % (`m3/components-loading-indicator.md`) | > 1 s — "busy", > 10 s — progress, a way to interrupt (1472H 5.1.2.1.6, 5.17.9.7) | "Opening…" with a bar, no cancel | feedback ≤ 0.2 s; a label after 1 s; a bar in 10 % steps; `Cancel` for layout, network scan, transfer; a warning before a firmware update |
+| Repeat while held | — | first delay 500–750 ms (1472H 5.1.3.1.8) | hold 0.4 s, repeat at once | hold 0.4 s, repeat from 0.6 s |
+| State | — | battery always visible, a special mode visible (1472H 5.19.2.4.3, 5.17.13.2) | battery in the book's line, touch lock not shown | a lock icon in the status line; a low-battery warning |
+| Menu size | menu ≤ 280 dp wide, the first row has the focus | ≤ 10 items, better 3–5 (WSHCI3 10.6.1.3); ≤ 3 levels | the variant C book menu — 11 rows | 9 rows, the rare ones under `More ›` |
+| Where am I | a title on every level | a title on submenus, "2/5" on long lists (1472H 5.17.3.2.2.3, WSHCI3 11.1.7) | none | a title and the list screen number |
+| Icon labels | labels are required in navigation | — | `Aa │ ☀ │ 🔖` | icon + word |
+| Two values | a switch — only for "on/off"; a pair of choices — a button group (`m3/components-switch.md`, `-button-groups.md`) | — | everything binary — a switch | `On/Off` — a switch; `24h/12h`, alignment — segments |
+| Segments | 2–5, no wrapping | — | to the right of the label | on their own line under the label; > 5 values — the value picker |
+| Focus and selection | one point of focus, focus ≠ selection, ≥ 2 cues per state (`m3/foundations-interaction-states.md`) | highlighting ≠ activation (WSHCI3 6.1.6) | not described | focus — an inverted row; selection — ✓; both — inversion with a white ✓ |
+| Focus return | after closing — on the item that opened it | — | not described | a rule for every screen |
+| UI font | Body L 16 sp ≈ 22 px, Body M 14 sp ≈ 19 px | ≥ 15′, better 20′ of arc (WSHCI3 5.1.8) | not set | UI text no smaller than 19 px, list rows 22 px; no grey antialiasing |
+| Help | every shortcut is listed (`m3/foundations-accessibility-designing.md`) | help on commands (1472H 5.17.12) | holds are listed nowhere | a `Controls → Buttons guide` screen |
 
-Пересчёт: X4 Pro и X4 — 219 ppi, 1 dp ≈ 1,37 px, 1 мм ≈ 8,6 px; X3 — ≈ 257 ppi, 1 мм ≈ 10,1 px.
-Армейские 15 мм (≈ 130 px) рассчитаны на перчатки и вибрацию; на экране шириной 56 мм это три
-цели в ряд, поэтому они взяты только для главных одиночных кнопок, а для строк — оговорка WSHCI3
-о срабатывании при отрыве пальца (прошивка так и делает: касание — палец поднят там же, где
-опущен).
+Conversion: the X4 Pro and X4 are 219 ppi, 1 dp ≈ 1.37 px, 1 mm ≈ 8.6 px; the X3 is ≈ 257 ppi,
+1 mm ≈ 10.1 px. The Army's 15 mm (≈ 130 px) is meant for gloves and vibration; on a screen 56 mm
+wide that is three targets in a row, so it is used only for main single buttons, and for rows —
+the WSHCI3 allowance for touches that act on lift-off (the firmware already works this way: a tap
+is a finger lifted where it was put down).
 
-## 5. Что сделать в коде раньше интерфейса
+## 5. What to do in the code before the interface
 
-- Проверить на устройствах: `Up` = Previous Page на X4 Pro и X4; какая боковая кнопка X3 — `Up`.
-- Задержку первого повтора кнопки (`paperust-platform::input`) сделать отдельной от порога
-  удержания: 0,4 с удержание, 0,6 с первый повтор.
-- Событие «долгое касание» для `Context` на X4 Pro.
+- Check on the devices: `Up` = Previous Page on the X4 Pro and X4; which side button of the X3 is
+  `Up`.
+- Make the first-repeat delay of a button (`paperust-platform::input`) separate from the hold
+  threshold: 0.4 s hold, 0.6 s first repeat.
+- A "long touch" event for `Context` on the X4 Pro.

@@ -48,7 +48,7 @@ Not checked on the device yet:
 - firmware update from the SD card, boot confirmation and rollback;
 - the whole `xteink-c3` image (X3 and X4): it builds, but nobody has run it on a board.
 
-Detailed status, in Russian: [docs/PLAN.md](docs/PLAN.md) (section 8) and
+Detailed status: [docs/PLAN.md](docs/PLAN.md) (section 8) and
 [docs/TASKS.md](docs/TASKS.md).
 
 ## Features
@@ -207,7 +207,7 @@ tools/oracle               builds and runs the C++ reference tools
 tools/heap                 heap measurements under valgrind
 tools/otadata.py           builds and decodes the OTA boot-slot selector
 testdata/                  test books (including hostile ones), images, and golden outputs
-docs/                      plan, task list, navigation, firmware update notes (in Russian)
+docs/                      plan, task list, navigation, firmware update notes, interface design
 ```
 
 The module repositories are regular Cargo dependencies. To work on a module and this repository
@@ -258,7 +258,7 @@ nix develop -c just boot-app0          # back to PapyriX in app0
 
 Set `PAPERUST_PORT=/dev/cu.usbmodem101` if the port is not detected. `flash-app1` is written for
 the ESP32-S3; for the C3 image use the `esptool --chip esp32c3` command in
-[docs/PLAN.md](docs/PLAN.md) (section 8, "Образ xteink-c3").
+[docs/PLAN.md](docs/PLAN.md) (section 8, "PNG as a stream").
 
 Before you flash:
 
@@ -274,7 +274,7 @@ Before you flash:
 - Image checks before writing: size, magic, chip ID, segments, checksum, SHA-256 and board tag.
   A wrong board or chip is refused with "Wrong firmware".
 
-The update procedure for PapyriX itself (in Russian): [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md).
+The update procedure for PapyriX itself: [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md).
 
 ## Contributing and verification
 

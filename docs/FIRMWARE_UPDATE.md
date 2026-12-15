@@ -1,42 +1,42 @@
-# Обновление прошивки PapyriX на Xteink X4 Pro по USB
+# Updating the PapyriX firmware on the Xteink X4 Pro over USB
 
-Процедура обновляет только приложение (слот `app0`, адрес `0x10000`). Загрузчик, таблица разделов, настройки (NVS), внутренняя ФС и SD-карта не затрагиваются.
+The procedure updates only the application (slot `app0`, address `0x10000`). The bootloader, the partition table, the settings (NVS), the internal file system and the SD card are not touched.
 
-Проверено 2026-12-11: обновление 1.33.0 → 1.38.2, esptool 5.7.0, macOS.
+Checked on 2026-12-11: update 1.33.0 → 1.38.2, esptool 5.7.0, macOS.
 
-> **Важно.** Образ должен соответствовать плате. Образ для другой платы может пройти проверки и повредить устройство. X4 Pro и X4 v2 Classic оба на ESP32-S3 и имеют одинаковый USB-идентификатор, но их образы не взаимозаменяемы.
+> **Important.** The image must match the board. An image for another board may pass the checks and damage the device. The X4 Pro and the X4 v2 Classic both use the ESP32-S3 and have the same USB identifier, but their images are not interchangeable.
 
-| Модель | MCU | Файл релиза |
+| Model | MCU | Release file |
 | --- | --- | --- |
 | Xteink X3 / X4 | ESP32-C3 | `papyrix-xteink-c3.bin` |
 | Xteink X4 Pro | ESP32-S3 | `papyrix-x4pro.bin` |
 | Xteink X4 v2 Classic | ESP32-S3 | `papyrix-x4c.bin` |
 
-Ниже команды для X4 Pro. Для других моделей меняются файл образа и `--chip`.
+The commands below are for the X4 Pro. For other models, the image file and `--chip` change.
 
-## Что нужно
+## What you need
 
-- USB-кабель с передачей данных, устройство с разблокированным USB.
-- `uv` (esptool запускается через `uvx`, версия 5.4 или новее) и `gh`.
-- Закрыть все serial-мониторы, занимающие порт.
+- A USB cable that carries data, and a device with USB unlocked.
+- `uv` (esptool runs through `uvx`, version 5.4 or newer) and `gh`.
+- Close every serial monitor that holds the port.
 
-## 1. Узнать текущую версию и порт
+## 1. Find the current version and the port
 
-Версия видна в **Settings → System Info**. Если на устройстве запущен веб-сервер:
+The version is shown in **Settings → System Info**. If the web server is running on the device:
 
 ```sh
-curl -s http://<ip-устройства>/api/status
+curl -s http://<device-ip>/api/status
 ```
 
-Порт устройства (Espressif `303A:1001`, «USB JTAG/serial debug unit»):
+The device port (Espressif `303A:1001`, "USB JTAG/serial debug unit"):
 
 ```sh
 ls /dev/cu.usbmodem*
 ```
 
-Далее порт — `/dev/cu.usbmodem101`.
+Below, the port is `/dev/cu.usbmodem101`.
 
-## 2. Скачать релиз и проверить контрольную сумму
+## 2. Download the release and check the checksum
 
 ```sh
 mkdir fw && cd fw
@@ -45,79 +45,79 @@ gh release download v1.38.2 -R bigbag/papyrix-reader -p manifest.json -p papyrix
 shasum -a 256 papyrix-x4pro.bin
 ```
 
-Хеш должен совпасть с полем `sha256` для `papyrix-x4pro.bin` в `manifest.json`.
+The hash must match the `sha256` field for `papyrix-x4pro.bin` in `manifest.json`.
 
-## 3. Проверить устройство (только чтение)
+## 3. Check the device (read only)
 
-Эти команды перезагружают устройство в режим загрузчика; запущенный веб-сервер остановится.
+These commands restart the device into bootloader mode; a running web server stops.
 
 ```sh
 P=/dev/cu.usbmodem101
 
-# Чип: должен быть ESP32-S3, flash 16MB
+# Chip: must be ESP32-S3, flash 16MB
 uvx 'esptool>=5.4' --port $P --after no-reset flash-id
 
-# Таблица разделов и состояние OTA
+# Partition table and OTA state
 uvx 'esptool>=5.4' --port $P --after no-reset read-flash 0x8000 0x1000 pt.bin
 uvx 'esptool>=5.4' --port $P --after no-reset read-flash 0xe000 0x2000 otadata.bin
 xxd otadata.bin | head -2
 ```
 
-Условия для продолжения:
+Conditions for going on:
 
-- **Чип** — ESP32-S3 (для X4 Pro; со встроенной PSRAM 8MB).
-- **Таблица разделов** — штатная: `app0` по `0x10000` размером `0x640000`, `app1` по `0x650000`.
-- **Активный слот — `app0`.** В `otadata.bin` две записи (смещения `0x0000` и `0x1000`), первые 4 байта каждой — порядковый номер (little-endian), `ffffffff` — запись пуста. Активна запись с бо́льшим номером `N`; слот = `(N − 1) mod 2`. Пример: первая запись `01000000`, вторая пуста → `N = 1` → `app0`.
+- **The chip** is an ESP32-S3 (for the X4 Pro; with built-in 8MB PSRAM).
+- **The partition table** is the standard one: `app0` at `0x10000` with size `0x640000`, `app1` at `0x650000`.
+- **The active slot is `app0`.** `otadata.bin` holds two entries (offsets `0x0000` and `0x1000`); the first 4 bytes of each are a sequence number (little-endian), and `ffffffff` means the entry is empty. The entry with the larger number `N` is active; slot = `(N − 1) mod 2`. Example: the first entry is `01000000`, the second is empty → `N = 1` → `app0`.
 
-Если активен `app1`, запись в `0x10000` ничего не изменит — в этом случае обновлять через SD/веб-сервер (см. ниже).
+If `app1` is active, writing to `0x10000` changes nothing; in that case update through the SD card or the web server (see below).
 
-## 4. Сделать резервную копию текущего приложения
+## 4. Back up the current application
 
 ```sh
 uvx 'esptool>=5.4' --port $P --after no-reset read-flash 0x10000 0x640000 x4pro-app0-backup.bin
 ```
 
-Дополнительно можно убедиться, что текущая прошивка — сборка для той же платы:
+In addition, you can make sure that the current firmware is a build for the same board:
 
 ```sh
 strings -n 5 x4pro-app0-backup.bin | grep -iE 'x4pro|x4c|xteink_c3' | sort -u
 ```
 
-## 5. Записать прошивку
+## 5. Write the firmware
 
 ```sh
 uvx 'esptool>=5.4' --chip esp32s3 --port $P --baud 460800 \
   write-flash -z 0x10000 papyrix-x4pro.bin
 ```
 
-Ожидаемый конец вывода: `Hash of data verified.` и `Hard resetting via RTS pin...`. Запись занимает около 20 секунд. Удерживать Power на X4 Pro не потребовалось.
+The expected end of the output: `Hash of data verified.` and `Hard resetting via RTS pin...`. Writing takes about 20 seconds. Holding Power on the X4 Pro was not needed.
 
-Не отключать кабель и питание во время записи.
+Do not unplug the cable or the power while writing.
 
-## 6. Проверить результат
+## 6. Check the result
 
-Устройство перезагружается само. Проверить версию в **Settings → System Info**. Веб-сервер после перезагрузки сам не запускается.
+The device restarts by itself. Check the version in **Settings → System Info**. The web server does not start by itself after the restart.
 
-## Откат
+## Rollback
 
-Записать резервную копию обратно:
+Write the backup back:
 
 ```sh
 uvx 'esptool>=5.4' --chip esp32s3 --port $P --baud 460800 \
   write-flash -z 0x10000 x4pro-app0-backup.bin
 ```
 
-Копия 1.33.0 от 2026-12-11 лежит в `../backup/x4pro-app0-1.33.0.bin` (вне репозитория).
+The 1.33.0 backup of 2026-12-11 is in `../backup/x4pro-app0-1.33.0.bin` (outside the repository).
 
-## Альтернатива: обновление через веб-сервер или SD
+## Alternative: updating through the web server or the SD card
 
-Не требует USB и работает при любом активном слоте; встроенный апдейтер сам проверяет образ.
+It needs no USB and works with either slot active; the built-in updater checks the image itself.
 
-1. Загрузить образ на вкладке **Firmware** веб-интерфейса устройства, либо скопировать его в корень SD-карты как `/firmware.bin`.
-2. На устройстве: **Settings → Firmware Update → Run**.
-3. Дождаться перезагрузки. Не выключать устройство и не вынимать SD-карту во время обновления.
+1. Upload the image on the **Firmware** tab of the device's web interface, or copy it to the root of the SD card as `/firmware.bin`.
+2. On the device: **Settings → Firmware Update → Run**.
+3. Wait for the restart. Do not turn the device off or remove the SD card during the update.
 
-## Ссылки
+## Links
 
-- Прошивка: <https://github.com/bigbag/papyrix-reader> (`README.md`, `docs/user_guide.md`, `docs/device-support-matrix.md`, `docs/x4pro-specifications.md`)
-- Флешер для первой установки: <https://github.com/bigbag/papyrix-flasher>
+- Firmware: <https://github.com/bigbag/papyrix-reader> (`README.md`, `docs/user_guide.md`, `docs/device-support-matrix.md`, `docs/x4pro-specifications.md`)
+- Flasher for the first install: <https://github.com/bigbag/papyrix-flasher>

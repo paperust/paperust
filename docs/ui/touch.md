@@ -1,119 +1,121 @@
-# Вариант A: сенсорный экран (X4 Pro)
+# Variant A: touch screen (X4 Pro)
 
-X4 Pro: 4,3″, 480 × 800, 219 ppi (1 мм ≈ 8,6 px), касания (GT911); `Up` на левой грани,
-`Power` и под ней `Down` на правой, сенсорная клавиша `Back` (Home) под экраном, подсветка
-(`references/xteink/x4pro-quick-start-guide/page_p03.png`). Общие правила, размеры и модель
-действий — [`README.md`](README.md); как сейчас — [`screen-graph.md`](screen-graph.md); основания
-решений — [`research.md`](research.md).
+The X4 Pro: 4.3″, 480 × 800, 219 ppi (1 mm ≈ 8.6 px), touch (GT911); `Up` on the left edge,
+`Power` and `Down` below it on the right edge, a touch `Back` key (Home) below the screen, a front
+light (`references/xteink/x4pro-quick-start-guide/page_p03.png`). The common rules, sizes and the
+action model are in [`README.md`](README.md); how it works now — [`screen-graph.md`](screen-graph.md);
+the reasons for the decisions — [`research.md`](research.md).
 
-Принцип: **касание — основной способ, кнопки — полный дублёр для одной руки.**
+The principle: **touch is the main way; the buttons are a full backup for one hand.**
 
-## 1. Отображение ввода
+## 1. Input mapping
 
-| Ввод | Действие |
+| Input | Action |
 |---|---|
-| `Up` / `Down` | `Prev` / `Next`; в книге — страница |
-| `Up⏵` / `Down⏵` | `PrevBig` / `NextBig`; в книге — глава |
-| `Power` | `Select`; в книге — `Menu` |
+| `Up` / `Down` | `Prev` / `Next`; in a book — a page |
+| `Up⏵` / `Down⏵` | `PrevBig` / `NextBig`; in a book — a chapter |
+| `Power` | `Select`; in a book — `Menu` |
 | `Power⏵` | `Sleep` |
-| клавиша `Back` | `Back` |
-| клавиша `Back`, удержание | `Home` (по выбору в `Controls`: подсветка вкл/выкл, как в заводской прошивке) |
-| `Tap` | `Select` того, что под пальцем; срабатывает при отрыве пальца, сдвиг с цели — отмена |
-| `Swipe ↑` / `↓` в списке | `NextBig` / `PrevBig` |
-| `Swipe ←` / `→` на странице | `Next` / `Prev` |
-| `Hold` пальцем ≥ 0,6 с (**новое** событие ввода) | `Context` |
+| `Back` key | `Back` |
+| `Back` key, hold | `Home` (or, chosen in `Controls`: the light on/off, as in the stock firmware) |
+| `Tap` | `Select` what is under the finger; acts when the finger lifts, sliding off the target cancels |
+| `Swipe ↑` / `↓` on a list | `NextBig` / `PrevBig` |
+| `Swipe ←` / `→` on a page | `Next` / `Prev` |
+| `Hold` with a finger ≥ 0.6 s (**new** input event) | `Context` |
 
-**Жестов от кромок по умолчанию нет.** Кромки — место хвата, там чаще всего случайные касания
-(1472H 5.19.6.5, WSHCI3 6.1.5), а конкурирующие свайпы M3 не рекомендует. Заводская прошивка X4
-Pro меняет свайпом вдоль левой/правой кромки подсветку, тепло, шрифт или прогресс; у нас это
-настройка `Controls → Edge swipes` (`Off` по умолчанию, `Light`: левая кромка — яркость, правая —
-тепло), зона не уже 10 мм (86 px), свайп не короче 15 мм.
+**No edge gestures by default.** The edges are where the hand grips, and most accidental touches
+happen there (1472H 5.19.6.5, WSHCI3 6.1.5); M3 also advises against competing swipes. The stock
+X4 Pro firmware changes light, warmth, font or progress by a swipe along the left/right edge; here
+this is the setting `Controls → Edge swipes` (`Off` by default, `Light`: the left edge is
+brightness, the right is warmth), with a zone no narrower than 10 mm (86 px) and a swipe no shorter
+than 15 mm.
 
-## 2. Размеры и отклик
+## 2. Sizes and feedback
 
-| Цель | Размер |
+| Target | Size |
 |---|---|
-| строка списка | ≥ 64 px высотой, во всю ширину |
-| кнопка, вкладка, ряд панели | ≥ 80 px высотой |
-| главная кнопка (`Continue`, `Apply`, `Stop`) | ≥ 96 × 80 px, у нижнего края |
-| угол закладки | 96 × 96 px |
-| зазор между отдельными целями | ≥ 12 px; строки списков могут прилегать |
+| list row | ≥ 64 px high, full width |
+| button, tab, panel row | ≥ 80 px high |
+| main button (`Continue`, `Apply`, `Stop`) | ≥ 96 × 80 px, at the bottom edge |
+| bookmark corner | 96 × 96 px |
+| gap between separate targets | ≥ 12 px; list rows may touch |
 
-- Палец поднят → строка инвертируется быстрой перерисовкой (≤ 0,2 с) → действие.
-- Касание во время перерисовки отбрасывается (как сейчас); кнопки ждут в очереди.
+- Finger lifts → the row inverts with a fast refresh (≤ 0.2 s) → the action.
+- A touch during a refresh is dropped (as now); buttons wait in the queue.
 
-## 3. Книга
+## 3. Book
 
 ```
 ┌──────────────────────────────┐
 │                         ┌───┐│
-│                         │ 🔖││ ← угол 96 × 96: закладка вкл/выкл
-│  назад  │   меню   │ вперёд  │
+│                         │ 🔖││ ← 96 × 96 corner: bookmark on/off
+│  back   │   menu   │ forward │
 │  (1/3)  │  (1/3)   │  (1/3)  │
 │         │          │         │
 ├─────────┴──────────┴─────────┤
-│ 12 / 340 · Гл. 3 · 75 % · 🔒 │ ← Tap: Go to
+│ 12 / 340 · Ch. 3 · 75 % · 🔒 │ ← Tap: Go to
 └──────────────────────────────┘
 ```
 
-| Ввод | Действие |
+| Input | Action |
 |---|---|
-| `Tap` в левой / правой трети | предыдущая / следующая страница |
-| `Tap` в середине | панель книги |
-| `Tap` в правом верхнем углу | закладка вкл/выкл (настройка `Tap zones` может его отключить) |
-| `Tap` по строке состояния | панель книги на `Go to` |
-| `Swipe ←` / `→` | следующая / предыдущая страница |
-| `Hold` | закладка (`Context`) |
-| `Up`/`Down`, удержание | страница, глава |
-| `Power` | панель книги |
-| `Back` | в библиотеку (место сохраняется) |
-| `Back⏵` | домой |
+| `Tap` the left / right third | previous / next page |
+| `Tap` the middle | book panel |
+| `Tap` the top right corner | bookmark on/off (the `Tap zones` setting can turn it off) |
+| `Tap` the status line | book panel on `Go to` |
+| `Swipe ←` / `→` | next / previous page |
+| `Hold` | bookmark (`Context`) |
+| `Up`/`Down`, hold | page, chapter |
+| `Power` | book panel |
+| `Back` | to the library (the place is kept) |
+| `Back⏵` | home |
 
-`Controls → Tap zones`: `Left back, right forward` (по умолчанию) · `Both forward` (одна рука,
-назад — свайпом) · `Off`. В альбомной ориентации трети считаются по повёрнутой странице, кнопки —
-по `Swap buttons in landscape`.
+`Controls → Tap zones`: `Left back, right forward` (default) · `Both forward` (one hand,
+back — by swipe) · `Off`. In landscape orientation the thirds follow the rotated page, the
+buttons follow `Swap buttons in landscape`.
 
-## 4. Панель книги
+## 4. Book panel
 
-Поверх страницы, средняя перерисовка. Строка состояния и заряд видны.
+Over the page, with a medium refresh. The status line and the battery stay visible.
 
 ```
 ┌──────────────────────────────┐
-│ ‹ Library    Солярис      ⌂  │ 80 px
+│ ‹ Library    Solaris      ⌂  │ 80 px
 ├──────────────────────────────┤
-│ стр. 12 / 340 · 4 % · Гл. 3  │
-│ ↶ Back to page 98            │ (только после перехода)
-├───────┬─────────┬──────┬─────┤
+│ p. 12 / 340 · 4 % · Ch. 3    │
+│ ↶ Back to page 98            │ (only after a jump)
+├────────┬─────────┬─────┬─────┤
 │Contents│Bookmarks│Go to│Info │ 80 px
-├───────┴─────────┴──────┴─────┤
-│ Глава 1                    1 │ строки ≥ 64 px
-│▶Глава 3                   12 │
-│ Глава 4                   31 │
-│                         2 / 9│ номер экрана списка
-├───────┬───────┬───────┬──────┤
+├────────┴─────────┴─────┴─────┤
+│ Chapter 1                  1 │ rows ≥ 64 px
+│▶Chapter 3                 12 │
+│ Chapter 4                 31 │
+│                         2 / 9│ list screen number
+├───────┬───────┬──────┬────────┤
 │Aa Text│☀ Light│🔖 Mark│Continue│ 80 px
-└───────┴───────┴───────┴──────┘
+└───────┴───────┴──────┴────────┘
 ```
 
-| Элемент | Действие |
+| Element | Action |
 |---|---|
-| `‹ Library` | в библиотеку |
-| `⌂` | домой; книга остаётся последней |
-| `↶ Back to page N` | вернуться туда, откуда перешли по главе, закладке или проценту (как в заводской прошивке) |
-| вкладки | `Tap` — переключить (свайпом вкладки не переключаются: это конкурировало бы со свайпом списка) |
-| `Contents` | главы, открыта на текущей |
-| `Bookmarks` | закладки; `Hold` — удалить с вопросом |
-| `Go to` | шкала 0–100 % с метками глав, `−10 %` `−1 %` `+1 %` `+10 %`, `Go` |
-| `Info` | статистика чтения |
-| `Aa Text` · `☀ Light` · `🔖 Mark` | оформление, подсветка, закладка (значок залит, если есть) |
-| `Continue`, `Back` | закрыть панель |
+| `‹ Library` | to the library |
+| `⌂` | home; the book stays the last one |
+| `↶ Back to page N` | return to where you jumped from by chapter, bookmark or percent (as in the stock firmware) |
+| tabs | `Tap` — switch (tabs do not switch by swipe: that would compete with the list swipe) |
+| `Contents` | chapters, open on the current one |
+| `Bookmarks` | bookmarks; `Hold` — delete, with a question |
+| `Go to` | a 0–100 % scale with chapter marks, `−10 %` `−1 %` `+1 %` `+10 %`, `Go` |
+| `Info` | reading statistics |
+| `Aa Text` · `☀ Light` · `🔖 Mark` | appearance, light, bookmark (the icon is filled if there is one) |
+| `Continue`, `Back` | close the panel |
 
-Кнопками: `Up`/`Down` — фокус в списке, `Up⏵`/`Down⏵` — между рядами панели, `Power` —
-выбрать.
+With buttons: `Up`/`Down` — the focus in the list, `Up⏵`/`Down⏵` — between the rows of the panel,
+`Power` — choose.
 
-## 5. Подсветка и быстрая панель
+## 5. Light and quick panel
 
-`☀ Light` в панели книги или строка `Quick panel` в заголовке списков (касание по часам/заряду):
+`☀ Light` in the book panel, or the `Quick panel` row in the title of lists (a tap on the
+clock/battery):
 
 ```
 ┌──────────────────────────────┐
@@ -127,45 +129,45 @@ Pro меняет свайпом вдоль левой/правой кромки 
 └───────┴────────┴─────┴───────┘
 ```
 
-`−`/`+` — шаг 10 %, без круга, применяется сразу. `🔒 Touch` — блокировка касаний: экран не
-реагирует на палец, управление по варианту C ([`three-buttons.md`](three-buttons.md)), в строке
-состояния 🔒; снимается строкой `Unlock touch` меню книги.
+`−`/`+` — a 10 % step, without wrapping, applied at once. `🔒 Touch` is touch lock: the screen
+does not react to the finger, the controls follow variant C ([`three-buttons.md`](three-buttons.md)),
+the status line shows 🔒; it is lifted by the `Unlock touch` row of the book menu.
 
-## 6. Оформление (`Aa Text`)
+## 6. Appearance (`Aa Text`)
 
-Только то, что меняет страницу. Строка — подпись, под ней своей строкой сегменты ≤ 5 значений
-(`[XS] [S] [M] [L]`, каждый ≥ 96 px шириной); `Font` — выбор значения; `Hyphenation`,
-`Smoothing` — переключатели; `Alignment` — пара сегментов.
+Only what changes the page. A row is a label, and under it, on their own line, segments of ≤ 5
+values (`[XS] [S] [M] [L]`, each ≥ 96 px wide); `Font` is a value picker; `Hyphenation`,
+`Smoothing` are switches; `Alignment` is a pair of segments.
 
-Внизу `Cancel` и `Apply` (справа, недоступна без изменений и пропускается фокусом) и пометка
-«Book will be laid out again», если нужна перевёрстка. Перевёрстка показывает прогресс и
-`Cancel` (возврат к старому оформлению). `Back` с изменениями: «Apply new layout?»
-`[Discard] [Apply]`, `Back` — остаться.
+At the bottom, `Cancel` and `Apply` (on the right; unavailable without changes and skipped by the
+focus), and a note "Book will be laid out again" if a re-layout is needed. The re-layout shows
+progress and `Cancel` (a return to the old appearance). `Back` with changes: "Apply new layout?"
+`[Discard] [Apply]`, `Back` — stay.
 
-## 7. Остальные экраны
+## 7. Other screens
 
-| Экран | Касания | Кнопки |
+| Screen | Touch | Buttons |
 |---|---|---|
-| Дом | карточка — продолжить; четыре кнопки 2 × 2 по ≥ 96 × 80 px | `Up`/`Down` — фокус, `Power` — открыть; `Back` — отклик без действия |
-| Библиотека | строка — открыть; `Hold` — свойства; сегмент пути в заголовке — подняться | `Up`/`Down`, `Power`; `Back` — вверх, в корне — домой |
-| Свойства файла | `Open`, `Details`, `Delete` (последним, с вопросом) | так же |
-| Настройки | группы; сегменты, переключатели, `−`/`+`, `›` | `Up`/`Down`, `Power` — значение по кругу или выбор |
-| Клавиатура | клавиши ≥ 44 × 64 px (сетка 10 колонок), ряд управления внизу | как сейчас |
-| Сервис сети | кнопка `Stop` внизу; имя сети и сигнал в заголовке | `Power` не останавливает молча; `Back` во время приёма спрашивает |
-| Ошибка | причина и что делать; `Library`, `Retry` | `Back` — `Library`, `Power` — кнопка в фокусе |
+| Home | the card — continue; four buttons 2 × 2, each ≥ 96 × 80 px | `Up`/`Down` — focus, `Power` — open; `Back` — a response without an action |
+| Library | a row — open; `Hold` — file details; a segment of the path in the title — go up | `Up`/`Down`, `Power`; `Back` — up, at the root — home |
+| File details | `Open`, `Details`, `Delete` (last, with a question) | the same |
+| Settings | groups; segments, switches, `−`/`+`, `›` | `Up`/`Down`, `Power` — the value, wrapping, or the value picker |
+| Keyboard | keys ≥ 44 × 64 px (a 10-column grid), the control row at the bottom | as now |
+| Network service | a `Stop` button at the bottom; network name and signal in the title | `Power` does not stop it silently; `Back` while receiving asks |
+| Error | the cause and what to do; `Library`, `Retry` | `Back` — `Library`, `Power` — the focused button |
 
-Клавиатура — исключение из 64 px: 10 колонок на 436 px дают 43 px шириной (5 мм). Ошибки
-компенсирует срабатывание при отрыве пальца и видимая клавиша под пальцем.
+The keyboard is the exception to 64 px: 10 columns over 436 px give a width of 43 px (5 mm).
+Acting on lift-off and the visible key under the finger make up for the errors.
 
-## 8. Отличия от текущего поведения
+## 8. Differences from the current behaviour
 
-| Сейчас | Предлагается |
+| Now | Proposed |
 |---|---|
-| `Back` на странице — меню книги | `Back` — библиотека; меню — середина, `Power` |
-| `Back` на домашнем экране открывает книгу | отклик без действия |
-| меню книги — длинный список | панель с вкладками и подписанным нижним рядом |
-| подсветка — две строки меню, только `+10 %` по кругу | `−`/`+` без круга, таймер |
-| нет закладки жестом | угол 96 × 96, `Hold` |
-| ошибка закрывается от `Up`/`Down` | только `Library` / `Retry` |
-| высота строки — шрифт UI + 6 px | ≥ 64 px |
-| долгую работу не прервать | `Cancel` |
+| `Back` on the page — the book menu | `Back` — the library; the menu — the middle, `Power` |
+| `Back` on the home screen opens the book | a response without an action |
+| the book menu is a long list | a panel with tabs and a labelled bottom row |
+| light — two menu rows, only `+10 %`, wrapping | `−`/`+` without wrapping, a timer |
+| no bookmark gesture | a 96 × 96 corner, `Hold` |
+| `Up`/`Down` closes an error | only `Library` / `Retry` |
+| row height — the UI font + 6 px | ≥ 64 px |
+| long work cannot be interrupted | `Cancel` |
