@@ -5,11 +5,11 @@ of the code on 2026-12-15 (branch `images-on-page`). Source of truth:
 
 | What | Where in the code |
 |---|---|
-| State machine of the shell | `paperust-app/src/shell.rs`: `enum State`, `Shell::handle`, `Shell::tap`, `Shell::back`, `Shell::swipe` |
+| State machine of the shell | `crates/paperust-app/src/shell.rs`: `enum State`, `Shell::handle`, `Shell::tap`, `Shell::back`, `Shell::swipe` |
 | Screens behind settings rows | `shell.rs`: `enum Page`; `networks.rs`, `calibre_password.rs`, `firmware_update.rs` |
 | Network and services | `transfer.rs`: `enum Phase`, `Transfer::handle`, `Transfer::back` |
 | Settings rows | `settings.rs`: `CHOICES`, `LIGHT_ROWS` |
-| Buttons and gestures | `paperust-platform/src/input.rs`: `Button`, `InputEvent` |
+| Buttons and gestures | `crates/paperust-platform/src/input.rs`: `Button`, `InputEvent` |
 
 Detailed transition tables of the main screens are in [`../NAVIGATION.md`](../NAVIGATION.md). Here
 is the whole graph in one picture, including the screens that `NAVIGATION.md` does not have yet:

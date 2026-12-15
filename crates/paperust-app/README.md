@@ -138,6 +138,7 @@ The goldens are frozen: they were made once by a C++ oracle on the code of
 [PapyriX](https://github.com/bigbag/papyrix-reader) (its program is in the history of the former
 `paperust-app` repository) and are now the project's own snapshots, with no generator in
 the tree (architecture review, D2). A change that alters the output updates them on purpose.
+
 ## Paperust dependencies
 
 In this repository: [paperust-gfx](../paperust-gfx), [paperust-platform](../paperust-platform),
