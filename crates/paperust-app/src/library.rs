@@ -13,8 +13,11 @@ use paperust_layout::{RenderConfig, Section};
 
 /// Bumped when the layout or the cached files change in a way that makes old caches wrong or
 /// incomplete. Version 2 added the chapter starts (`sections.txt`), version 3 their titles,
-/// version 4 the pictures of EPUB books, version 5 those of FB2 books.
-const CACHE_VERSION: u32 = 5;
+/// version 4 the pictures of EPUB books, version 5 those of FB2 books, version 6 the layout key
+/// of explicit fields and the header of `pages.bin`. Changes of the layout and of the parsers
+/// have versions of their own ([`paperust_layout::LAYOUT_VERSION`],
+/// [`paperust_formats::PARSER_VERSION`]).
+const CACHE_VERSION: u32 = 6;
 
 /// Stable 64-bit FNV-1a hash.
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -66,8 +69,10 @@ impl BookFiles {
                 (meta.len(), modified.map_or(0, |since| since.as_secs()))
             })
             .unwrap_or((0, 0));
-        let layout = format!("{config:?}{font_key}");
-        let fingerprint = format!("{CACHE_VERSION}:{size}:{modified}:{:016x}", fnv1a64(layout.as_bytes()));
+        let mut layout = config.cache_key().to_le_bytes().to_vec();
+        layout.extend_from_slice(&paperust_formats::PARSER_VERSION.to_le_bytes());
+        layout.extend_from_slice(font_key.as_bytes());
+        let fingerprint = format!("{CACHE_VERSION}:{size}:{modified}:{:016x}", fnv1a64(&layout));
         Self { dir, fingerprint }
     }
 
@@ -77,6 +82,12 @@ impl BookFiles {
 
     pub fn pages_path(&self) -> PathBuf {
         self.dir.join("pages.bin")
+    }
+
+    /// The key `pages.bin` is written with: pages of another book file or other settings do not
+    /// open, even when `cache.txt` is lost or out of step with them.
+    pub fn pages_key(&self) -> u64 {
+        fnv1a64(self.fingerprint.as_bytes())
     }
 
     fn meta_path(&self) -> PathBuf {
@@ -613,6 +624,22 @@ mod tests {
         std::fs::rename(&position, crate::store::backup_path(&position)).unwrap();
         assert!(!write_start_percent(&data, &source, 50).unwrap(), "the backup is a saved place");
         assert_eq!(files.position(), Some(in_chapter));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_pages_key_follows_the_book_the_settings_and_the_font() {
+        let root = card("pages-key");
+        let data = root.join(crate::DATA_DIR);
+        let source = BookSource::file(root.join("a.txt"));
+        std::fs::write(&source.path, "text").unwrap();
+        let key = |width, font: &str| BookFiles::new(&data, &source, &config(width), font).pages_key();
+        assert_eq!(key(464, ""), key(464, ""));
+        assert_ne!(key(464, ""), key(465, ""));
+        assert_ne!(key(464, ""), key(464, "Serif:12345"));
+        let before = key(464, "");
+        std::fs::write(&source.path, "longer text").unwrap();
+        assert_ne!(key(464, ""), before, "another book file");
         std::fs::remove_dir_all(&root).unwrap();
     }
 

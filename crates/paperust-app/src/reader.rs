@@ -138,14 +138,15 @@ impl Reader {
         let cache_error = |error: std::io::Error| format!("cache: {error}");
 
         // Pages laid out before are used if they belong to this file and these settings.
-        let cached =
-            files.cache_state().and_then(|complete| Some((PageStore::open(&files.pages_path()).ok()?, complete)));
+        let cached = files
+            .cache_state()
+            .and_then(|complete| Some((PageStore::open(&files.pages_path(), files.pages_key()).ok()?, complete)));
         let (store, complete, sections) = match cached {
             Some((store, complete)) if !store.is_empty() => (store, complete, files.sections()),
             _ => {
                 // Pictures converted for another file or other settings must not be reused.
                 let _ = std::fs::remove_dir_all(files.dir().join("images"));
-                let store = PageStore::create(&files.pages_path()).map_err(cache_error)?;
+                let store = PageStore::create(&files.pages_path(), files.pages_key()).map_err(cache_error)?;
                 files.write_cache_state(false).map_err(cache_error)?;
                 (store, false, Vec::new())
             }
