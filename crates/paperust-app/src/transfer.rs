@@ -307,6 +307,16 @@ impl std::fmt::Debug for Secret {
     }
 }
 
+/// The hotspot's password; never shown by `Debug`.
+#[derive(Clone)]
+struct HotspotPassword(String);
+
+impl std::fmt::Debug for HotspotPassword {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HotspotPassword(..)")
+    }
+}
+
 /// The keyboard of a password; its `Debug` hides what is typed.
 struct PasswordEntry(Box<KeyboardView>);
 
@@ -329,6 +339,8 @@ enum Joining {
 struct Serving {
     /// The network joined, or the hotspot's name.
     network: String,
+    /// The hotspot's password, shown with its name.
+    password: Option<HotspotPassword>,
     ip: String,
     hotspot: bool,
     /// False after the link was lost ("Server stopped").
@@ -379,6 +391,8 @@ struct LocalSendScreen {
     network: String,
     ip: String,
     hotspot: bool,
+    /// The hotspot's password, shown with its name.
+    password: Option<HotspotPassword>,
     /// False after the link was lost.
     link: bool,
     /// The receiver could not start ("LocalSend start failed").
@@ -398,6 +412,7 @@ impl LocalSendScreen {
             network,
             ip,
             hotspot,
+            password: None,
             link: true,
             failed: false,
             receiving: None,
@@ -495,6 +510,8 @@ struct PrinterScreen {
     network: String,
     ip: String,
     hotspot: bool,
+    /// The hotspot's password, shown with its name.
+    password: Option<HotspotPassword>,
     link: bool,
     /// The printer could not start ("Printer start failed").
     failed: bool,
@@ -529,6 +546,7 @@ impl PrinterScreen {
             network,
             ip,
             hotspot,
+            password: None,
             link: true,
             failed: false,
             printing: false,
@@ -591,6 +609,10 @@ pub struct Transfer {
     request: Option<NetRequest>,
     /// How the time sync screen shows the time it set.
     clock_format: ClockFormat,
+    /// The reader's data folder, where the hotspot password is kept.
+    data_root: std::path::PathBuf,
+    /// The code the web server asks for, shown on its screen.
+    access_code: String,
 }
 
 impl Transfer {
@@ -605,6 +627,8 @@ impl Transfer {
             store,
             phase: Phase::Modes(ListState::at(1)),
             scan: Scan { networks: Vec::new(), status: ScanStatus::Done, retries: 0 },
+            data_root: data_root.to_path_buf(),
+            access_code: String::new(),
             request: None,
             clock_format: ClockFormat::default(),
         }
@@ -614,6 +638,21 @@ impl Transfer {
     pub fn with_clock_format(mut self, format: ClockFormat) -> Self {
         self.clock_format = format;
         self
+    }
+
+    /// Sets the code the web server asks for, shown on its screen.
+    pub fn set_access_code(&mut self, code: String) {
+        self.access_code = code;
+    }
+
+    /// The code the web server asks for.
+    pub fn access_code(&self) -> &str {
+        &self.access_code
+    }
+
+    /// The hotspot's password as the platform kept it ([`crate::Shell::hotspot_password`]).
+    fn hotspot_password(&self) -> Option<HotspotPassword> {
+        crate::secrets::load_hotspot_password(&self.data_root).map(HotspotPassword)
     }
 
     /// The request made by the last call, if any.
@@ -681,7 +720,7 @@ impl Transfer {
             }
             (Service::Web, _) => {
                 self.store.promote(&ssid);
-                self.phase = Phase::Serving(Serving { network, ip, hotspot: false, running: true });
+                self.phase = Phase::Serving(Serving { network, password: None, ip, hotspot: false, running: true });
             }
             (Service::LocalSend, typed) => {
                 self.keep(&ssid, typed);
@@ -890,7 +929,7 @@ impl Transfer {
             self.store.promote(&ssid);
         }
         let network = String::from_utf8_lossy(&ssid).into_owned();
-        self.phase = Phase::Serving(Serving { network, ip, hotspot: false, running });
+        self.phase = Phase::Serving(Serving { network, password: None, ip, hotspot: false, running });
         Outcome::Redraw(RefreshMode::Half)
     }
 
@@ -1090,9 +1129,23 @@ impl Transfer {
             }
             (Phase::StartingHotspot, NetEvent::HotspotStarted { ssid, ip }) => {
                 self.phase = match self.service {
-                    Service::LocalSend => Phase::LocalSend(LocalSendScreen::new(ssid, ip, true)),
-                    Service::Printer => Phase::Printer(PrinterScreen::new(&self.card, ssid, ip, true)),
-                    _ => Phase::Serving(Serving { network: ssid, ip, hotspot: true, running: true }),
+                    Service::LocalSend => {
+                        let mut screen = LocalSendScreen::new(ssid, ip, true);
+                        screen.password = self.hotspot_password();
+                        Phase::LocalSend(screen)
+                    }
+                    Service::Printer => {
+                        let mut screen = PrinterScreen::new(&self.card, ssid, ip, true);
+                        screen.password = self.hotspot_password();
+                        Phase::Printer(screen)
+                    }
+                    _ => Phase::Serving(Serving {
+                        network: ssid,
+                        password: self.hotspot_password(),
+                        ip,
+                        hotspot: true,
+                        running: true,
+                    }),
                 };
                 Outcome::Redraw(RefreshMode::Half)
             }
@@ -1303,7 +1356,7 @@ impl Transfer {
             }
             Phase::StartingHotspot => draw_message(renderer, t(Text::Connecting), HOTSPOT_SSID),
             Phase::HotspotFailed => draw_message(renderer, t(Text::HotspotFailed), t(Text::HintReturn)),
-            Phase::Serving(serving) => draw_server(renderer, language, serving),
+            Phase::Serving(serving) => draw_server(renderer, language, serving, &self.access_code),
             Phase::Calibre(screen) => draw_calibre(renderer, language, screen),
             Phase::LocalSend(screen) => draw_localsend(renderer, language, screen),
             Phase::Printer(screen) => draw_printer(renderer, language, screen),
@@ -1476,6 +1529,9 @@ fn draw_printer(renderer: &mut Renderer, language: Language, screen: &PrinterScr
         text(renderer, t(Text::PrinterFailed));
     } else {
         text(renderer, &format!("{} {}", screen.network, screen.ip));
+        if let Some(HotspotPassword(password)) = &screen.password {
+            text(renderer, &format!("{}: {password}", t(Text::NetworkPassword)));
+        }
         text(renderer, &format!("ipp://{}:{PRINTER_PORT}/ipp/print", screen.ip));
         if screen.pages > 0 {
             text(renderer, &format!("{} {}", t(Text::PagesPrinted), screen.pages));
@@ -1567,6 +1623,9 @@ fn draw_localsend(renderer: &mut Renderer, language: Language, screen: &LocalSen
             text(renderer, t(Text::FileNotReceived));
         }
         text(renderer, &format!("{} {}", screen.network, screen.ip));
+        if let Some(HotspotPassword(password)) = &screen.password {
+            text(renderer, &format!("{}: {password}", t(Text::NetworkPassword)));
+        }
         text(renderer, &format!("{} {LOCALSEND_ALIAS}", t(Text::DeviceName)));
         text(renderer, t(Text::EncryptionOff));
     }
@@ -1640,10 +1699,11 @@ fn draw_calibre(renderer: &mut Renderer, language: Language, screen: &CalibreScr
 }
 
 /// The web server screen (`render` of `WebServerView`): a QR code centred at y = 80, then the
-/// address and the network. On the hotspot the code joins its network (`WIFI:S:<ssid>;;`) and
-/// the hotspot's name comes first since the phone must join it before opening the address;
-/// otherwise the code opens the address.
-fn draw_server(renderer: &mut Renderer, language: Language, serving: &Serving) {
+/// address, the network and the access code. On the hotspot the code joins its network
+/// (`WIFI:T:WPA;S:<ssid>;P:<password>;;`) and the hotspot's name and password come first since
+/// the phone must join it before opening the address; otherwise the code opens the address with
+/// the access code in it, so that a scan needs no typing.
+fn draw_server(renderer: &mut Renderer, language: Language, serving: &Serving, access_code: &str) {
     let t = |text: Text| text.get(language);
     renderer.set_orientation(Orientation::Portrait);
     renderer.clear_screen(Color::White);
@@ -1668,7 +1728,13 @@ fn draw_server(renderer: &mut Renderer, language: Language, serving: &Serving) {
     if serving.running {
         let url = format!("http://{}/", serving.ip);
         let qr_y = 80;
-        let code = if serving.hotspot { format!("WIFI:S:{};;", serving.network) } else { url.clone() };
+        let code = match (&serving.password, serving.hotspot) {
+            (Some(HotspotPassword(password)), true) => {
+                format!("WIFI:T:WPA;S:{};P:{password};;", wifi_qr_escape(&serving.network))
+            }
+            (None, true) => format!("WIFI:T:WPA;S:{};;", wifi_qr_escape(&serving.network)),
+            (_, false) => format!("{url}?code={access_code}"),
+        };
         // Text too long for the code leaves its place blank.
         paperust_ui::draw_qr_code(
             renderer,
@@ -1678,18 +1744,37 @@ fn draw_server(renderer: &mut Renderer, language: Language, serving: &Serving) {
             true,
         );
         let y = qr_y + QR_SIZE + 15;
-        if serving.hotspot {
+        let y = if serving.hotspot {
             let y = centred(renderer, y, &serving.network, false);
-            centred(renderer, y, &url, true);
+            let y = match &serving.password {
+                Some(HotspotPassword(password)) => {
+                    centred(renderer, y, &format!("{}: {password}", t(Text::NetworkPassword)), false)
+                }
+                None => y,
+            };
+            centred(renderer, y, &url, true)
         } else {
             let y = centred(renderer, y, &url, true);
-            centred(renderer, y, &serving.network, false);
-        }
+            centred(renderer, y, &serving.network, false)
+        };
+        centred(renderer, y, &format!("{}: {access_code}", t(Text::AccessCode)), true);
     } else {
         centred(renderer, height / 3, t(Text::ServerStopped), true);
     }
     let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
     renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(Text::HintStopServer), true, Style::Regular);
+}
+
+/// Escapes the special characters of a `WIFI:` QR code field.
+fn wifi_qr_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\\' | ';' | ',' | ':' | '"') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
 }
 
 #[cfg(test)]

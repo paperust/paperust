@@ -325,6 +325,8 @@ enum State {
 }
 
 pub struct Shell {
+    /// Random bytes of the platform, for the hotspot password and the access codes.
+    random: crate::secrets::Random,
     sd_root: PathBuf,
     data_root: PathBuf,
     last_book: LastBook,
@@ -431,6 +433,7 @@ impl Shell {
             bw_drawn: false,
             has_touch: false,
             has_front_light: false,
+            random: Box::new(crate::secrets::system_random),
             input_ms: 0,
             light_timed_out: false,
             sleeping: false,
@@ -443,6 +446,36 @@ impl Shell {
     }
 
     /// Tells whether the board has a touch screen.
+    /// Gives the source of random bytes for the secrets the reader shows: the hotspot password
+    /// and the access code of the web server. Without one they come from the standard library's
+    /// hasher, keyed from the system's generator (`secrets::system_random`).
+    pub fn set_random(&mut self, source: impl FnMut(&mut [u8]) + 'static) {
+        self.random = Box::new(source);
+    }
+
+    /// The hotspot password kept on the card, if there is one.
+    pub fn stored_hotspot_password(&self) -> Option<String> {
+        crate::secrets::load_hotspot_password(&self.data_root)
+    }
+
+    /// The password of the hotspot, made once and kept on the card; `None` when it cannot be
+    /// kept (the platform then does not start the hotspot). The platform asks for it with the
+    /// radio on, if [`Self::stored_hotspot_password`] has none, so that a new one is random.
+    pub fn hotspot_password(&mut self) -> Option<String> {
+        crate::secrets::hotspot_password(&self.data_root, &mut *self.random).ok()
+    }
+
+    /// The access code the web server requires while the file transfer screen serves; made
+    /// anew for every visit of the screen, when its link comes up.
+    pub fn web_access_code(&self) -> Option<&str> {
+        match &self.state {
+            State::Transfer(transfer, ..) if transfer.service() == Some(Service::Web) => {
+                Some(transfer.access_code()).filter(|code| !code.is_empty())
+            }
+            _ => None,
+        }
+    }
+
     pub fn set_touch_screen(&mut self, present: bool) {
         self.has_touch = present;
     }
@@ -1489,6 +1522,13 @@ impl Shell {
             self.library_changed();
         }
         let State::Transfer(transfer, ..) = &mut self.state else { return Action::None };
+        // The code of the web server is drawn when the link is up, as the radio's being on
+        // makes the device's generator truly random; it holds for the rest of the screen.
+        if transfer.access_code().is_empty()
+            && matches!(event, NetEvent::Connected { .. } | NetEvent::HotspotStarted { .. })
+        {
+            transfer.set_access_code(crate::secrets::access_code(&mut *self.random));
+        }
         let outcome = transfer.event(event);
         self.after_transfer(renderer, outcome)
     }
@@ -4562,9 +4602,15 @@ mod tests {
         assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
         press(&mut shell, &mut renderer, POWER);
         assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
+        // The platform asks for the password before it starts the hotspot; it is kept.
+        let password = shell.hotspot_password().expect("a password");
+        assert_eq!(password.len(), crate::secrets::PASSWORD_LEN);
+        assert_eq!(shell.hotspot_password().as_deref(), Some(password.as_str()));
         let started = NetEvent::HotspotStarted { ssid: crate::HOTSPOT_SSID.into(), ip: "192.168.4.1".into() };
         assert_eq!(shell.net_event(&mut renderer, started), Action::Refresh(RefreshMode::Half));
         assert!(serving(&shell));
+        let code = shell.web_access_code().expect("the web server's code").to_string();
+        assert_eq!(code.len(), crate::secrets::CODE_LEN);
 
         // Sleep stops the radio before the device sleeps, and wakes in the list.
         assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);

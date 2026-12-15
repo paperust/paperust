@@ -122,6 +122,8 @@ texts! {
     HotspotFailed => "Failed to start hotspot", "Не удалось создать точку доступа";
     WebServer => "Web Server", "Веб-сервер";
     ServerStopped => "Server stopped", "Сервер остановлен";
+    NetworkPassword => "Password", "Пароль";
+    AccessCode => "Access code", "Код доступа";
     HintStopServer => "Back or Power: stop the server", "Назад или Power: остановить сервер";
     // Calibre.
     CalibreSync => "Calibre Sync", "Синхронизация с Calibre";
@@ -497,7 +499,9 @@ mod tests {
             // The address of the web server, and `Debug` of the requests to the radio.
             "http://{}/",
             // The Wi-Fi network in the QR code of the hotspot.
-            "WIFI:S:{};;",
+            "WIFI:T:WPA;S:{};;",
+            "WIFI:T:WPA;S:{};P:{password};;",
+            "{url}?code={access_code}",
             "Connect",
             "ssid",
             "StartHotspot",
@@ -507,6 +511,7 @@ mod tests {
             "rssi",
             "secured",
             "Secret(..)",
+            "HotspotPassword(..)",
             "PasswordEntry(..)",
             // The suffixes of the temporary file and the backup of a data file (`store.rs`).
             ".tmp",
@@ -548,8 +553,8 @@ mod tests {
                     // The stored names of the settings' values, the file formats of the Wi-Fi
                     // networks and the Calibre password, and the C++ files read by the
                     // migration (no interface text).
-                    let stored_value =
-                        ["settings.rs", "wifi.rs", "calibre_password.rs", "migrate.rs"].contains(&name.as_str());
+                    let stored_value = ["settings.rs", "wifi.rs", "calibre_password.rs", "migrate.rs", "secrets.rs"]
+                        .contains(&name.as_str());
                     if words > 0 && !TECHNICAL.contains(&literal.as_str()) && !stored_value {
                         found.push(format!("{name}: {literal:?}"));
                     }

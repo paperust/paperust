@@ -38,7 +38,9 @@ of the paperust repository drive the same `Shell`; the PC tool `bins/paperust-mi
 - **Apps**: the 2048 game (`apps::game2048`, a `MiniApp`), and the entries File transfer, Calibre
   Sync, LocalSend and Printer.
 - **Network screens**: saved Wi-Fi networks (`wifi`, at most eight, in the order they are
-  tried), a scan, the hotspot `HOTSPOT_SSID`, the web server screen, the Calibre, LocalSend and
+  tried), a scan, the hotspot `HOTSPOT_SSID` with its password (`secrets`, made once from
+  the random source of `Shell::set_random` and kept in `hotspot.txt`), the web server screen
+  with its access code (`Shell::web_access_code`), the Calibre, LocalSend and
   printer screens and time sync. `Shell::take_net_request` and `Shell::net_event` exchange
   requests and events with the platform's radio, and `Shell::service` tells which service of
   paperust-net the platform should run.

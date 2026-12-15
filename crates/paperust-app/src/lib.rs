@@ -15,6 +15,7 @@ pub mod migrate;
 mod networks;
 mod reader;
 mod screens;
+pub mod secrets;
 mod settings;
 mod shell;
 mod stats;
