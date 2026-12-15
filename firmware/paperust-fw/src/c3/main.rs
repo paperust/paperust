@@ -298,6 +298,7 @@ fn main() -> Result<(), sys::EspError> {
     let mut app = Shell::new(SD_ROOT, footer);
     app.set_touch_screen(false);
     app.set_front_light(false);
+    app.set_random(net::hardware_random);
     if sd.is_some() {
         let swept = paperust_net::card::sweep(std::path::Path::new(SD_ROOT));
         if swept != paperust_net::card::Swept::default() {

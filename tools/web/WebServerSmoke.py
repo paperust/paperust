@@ -18,6 +18,13 @@ import time
 import urllib.parse
 import uuid
 
+# The access code the reader shows on its web server screen (`--code`).
+CODE = ""
+
+
+def code_header():
+    return f"X-Paperust-Code: {CODE}\r\n".encode("ascii")
+
 
 def exchange(host, port, request, timeout, half_close=False, trickle=False, slow_headers=False):
     started = time.monotonic()
@@ -53,7 +60,7 @@ def exchange(host, port, request, timeout, half_close=False, trickle=False, slow
 def get(host, port, target):
     connection = http.client.HTTPConnection(host, port, timeout=5)
     try:
-        connection.request("GET", target)
+        connection.request("GET", target, headers={"X-Paperust-Code": CODE})
         response = connection.getresponse()
         body = response.read()
         assert response.status == 200, f"{target}: HTTP {response.status}, body: {body!r}"
@@ -67,12 +74,14 @@ def run(host, port):
     page = gzip.decompress(get(host, port, "/"))
     assert b"Paperust" in page and b"/api/files" in page
     assert isinstance(json.loads(get(host, port, "/api/files?path=/")), list)
-    prefix = f"GET /api/status HTTP/1.1\r\nHost: {host}\r\n".encode("ascii")
+    prefix = f"GET /api/status HTTP/1.1\r\nHost: {host}\r\n".encode("ascii") + code_header()
     # URL encoding expands this 1023-byte path beyond 2048 bytes.
     path = "/" + uuid.uuid4().hex + "-t" + ("/" + "я" * 123) * 4
     target = "/api/files?" + urllib.parse.urlencode({"path": path})
     cases = (
-        ("maximum-length UTF-8 path", f"GET {target} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode("ascii"), 404, 5, False, False),
+        ("maximum-length UTF-8 path", f"GET {target} HTTP/1.1\r\nHost: {host}\r\n".encode("ascii") + code_header() + b"\r\n",
+         404, 5, False, False),
+        ("missing access code", f"GET /api/status HTTP/1.1\r\nHost: {host}\r\n\r\n".encode("ascii"), 401, 5, False, False),
         ("oversized header", prefix + b"X-Test: " + b"x" * 8192 + b"\r\n\r\n", 431, 5, False, False),
         ("oversized URI", b"GET /" + b"x" * 5000 + b" HTTP/1.1\r\nHost: " + host.encode("ascii") + b"\r\n\r\n", 414, 5, False, False),
         ("incomplete headers with EOF", prefix, 408, 7, True, False),
@@ -119,7 +128,7 @@ def malformed_multipart(host, port, before):
         ("truncated multipart body", part + b"incomplete"),
     )
     for name, body in cases:
-        request = (b"POST /upload?path=/ HTTP/1.1\r\nHost: " + host.encode("ascii") + b"\r\n"
+        request = (b"POST /upload?path=/ HTTP/1.1\r\nHost: " + host.encode("ascii") + b"\r\n" + code_header() +
                    b"Content-Type: multipart/form-data; boundary=" + boundary +
                    b"\r\nContent-Length: " + str(len(body)).encode("ascii") +
                    b"\r\nConnection: close\r\n\r\n" + body)
@@ -146,7 +155,7 @@ def malformed_multipart(host, port, before):
     ):
         started = time.monotonic()
         deadline = started + 12
-        request = (b"POST /upload?path=/ HTTP/1.1\r\nHost: " + host.encode("ascii") + b"\r\n"
+        request = (b"POST /upload?path=/ HTTP/1.1\r\nHost: " + host.encode("ascii") + b"\r\n" + code_header() +
                    b"Content-Type: multipart/form-data; boundary=" + boundary +
                    b"\r\nContent-Length: 100000\r\nConnection: close\r\n\r\n" + opening)
         with socket.create_connection((host, port), timeout=12) as client:
@@ -187,6 +196,7 @@ def upload_check(host, port):
         connection = http.client.HTTPConnection(host, port, timeout=8)
         try:
             connection.putrequest("POST", "/upload?path=/")
+            connection.putheader("X-Paperust-Code", CODE)
             connection.putheader("Content-Type", f"multipart/form-data; boundary={boundary}")
             connection.putheader("Content-Length", str(len(opening) + len(data) + len(closing)))
             connection.endheaders()
@@ -214,7 +224,8 @@ def upload_check(host, port):
             try:
                 connection = http.client.HTTPConnection(host, port, timeout=5)
                 try:
-                    connection.request("POST", "/delete?" + target + "&type=file", body=b"")
+                    connection.request("POST", "/delete?" + target + "&type=file", body=b"",
+                                       headers={"X-Paperust-Code": CODE})
                     response = connection.getresponse()
                     body = response.read()
                     assert response.status in (200, 404), f"cleanup: HTTP {response.status}, body: {body!r}"
@@ -321,11 +332,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", required=True)
     parser.add_argument("--port", type=int, default=80)
+    parser.add_argument("--code", required=True, help="the access code shown on the reader's screen")
     parser.add_argument("--load-rounds", type=int, default=0,
                         help="also run N concurrent page/status/list rounds with Linux ping (default: disabled)")
     parser.add_argument("--upload-check", action="store_true",
                         help="also upload, verify, and delete a unique file in the root directory")
     args = parser.parse_args()
+    global CODE
+    CODE = args.code
     if not 1 <= args.port <= 65535:
         parser.error("--port must be in 1..65535")
     if args.load_rounds < 0:

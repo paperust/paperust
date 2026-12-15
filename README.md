@@ -68,8 +68,8 @@ page.
   statistics.
 - **Library:** home screen with the current book and its cover, a library rooted at a books
   folder, recent books, the 2048 game, English and Russian interface, on-screen keyboard.
-- **Network:** Wi-Fi (saved networks, scan, open hotspot `Paperust`), a web server for file
-  transfer with a QR code, Calibre wireless device, LocalSend receiver, a driverless IPP printer
+- **Network:** Wi-Fi (saved networks, scan, WPA2 hotspot `Paperust`), a web server for file
+  transfer with a QR code and an access code on the screen, Calibre wireless device, LocalSend receiver, a driverless IPP printer
   with mDNS, time sync over NTP.
 - **Power and clock:** sleep screen with the cover or text, a clock while on external power, an
   optional deep-sleep clock on battery, auto-sleep, front light on the X4 Pro.

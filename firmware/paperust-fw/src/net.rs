@@ -74,6 +74,10 @@ pub fn drive(
     let mut news = 0;
     loop {
         let event = match app.take_net_request() {
+            Some(NetRequest::StartHotspot) => {
+                let stored = app.stored_hotspot_password();
+                Some(radio.start_hotspot(stored, || app.hotspot_password()))
+            }
             Some(request) => radio.request(request),
             None if news >= MAX_NET_EVENTS => break,
             None => match radio.poll() {
@@ -109,11 +113,19 @@ pub fn drive(
             shown = merged(shown, app.net_event(renderer, event));
         }
     }
-    let deleted = radio.serve(app.service() == Some(Service::Web));
+    let code = app.web_access_code().map(str::to_string);
+    let deleted = radio.serve(code.as_deref());
     if !deleted.is_empty() {
         app.forget_deleted(deleted);
     }
     shown
+}
+
+/// Random bytes of the hardware generator, for the shell's secrets. They are truly random only
+/// while the radio is on, which is when the shell asks for them.
+pub fn hardware_random(out: &mut [u8]) {
+    // SAFETY: writes `out.len()` bytes into `out`.
+    unsafe { sys::esp_fill_random(out.as_mut_ptr().cast(), out.len()) }
 }
 
 /// `updateConnection` gives up on a network after 15 s.
@@ -278,7 +290,35 @@ impl Radio {
             NetRequest::Stop => None,
             NetRequest::Connect { ssid, password } => self.connect(&ssid, &password).err(),
             NetRequest::Scan => self.start_station(),
-            NetRequest::StartHotspot => Some(self.hotspot()),
+            // `drive` starts it with its password.
+            NetRequest::StartHotspot => Some(NetEvent::HotspotFailed),
+        }
+    }
+
+    /// Starts the hotspot with the `stored` password, or one `make` makes and keeps; `make`
+    /// is called with the radio on, so that the hardware generator is truly random.
+    pub fn start_hotspot(
+        &mut self,
+        stored: Option<String>,
+        make: impl FnOnce() -> Option<String>,
+    ) -> NetEvent {
+        log::info!("wifi: StartHotspot");
+        self.stop();
+        let password = match stored {
+            Some(password) => Some(password),
+            None => {
+                let on = Configuration::Client(ClientConfiguration::default());
+                let password = self.wifi.set_configuration(&on).and_then(|()| self.wifi.start()).ok().and_then(|()| make());
+                let _ = self.wifi.stop();
+                password
+            }
+        };
+        match password {
+            Some(password) => self.hotspot(&password),
+            None => {
+                log::error!("wifi: hotspot: no password");
+                NetEvent::HotspotFailed
+            }
         }
     }
 
@@ -365,11 +405,14 @@ impl Radio {
         Ok(())
     }
 
-    fn hotspot(&mut self) -> NetEvent {
-        let Ok(ssid) = HOTSPOT_SSID.try_into() else { return NetEvent::HotspotFailed };
+    fn hotspot(&mut self, password: &str) -> NetEvent {
+        let (Ok(ssid), Ok(password)) = (HOTSPOT_SSID.try_into(), password.try_into()) else {
+            return NetEvent::HotspotFailed;
+        };
         let config = Configuration::AccessPoint(AccessPointConfiguration {
             ssid,
-            auth_method: AuthMethod::None,
+            password,
+            auth_method: AuthMethod::WPA2Personal,
             channel: 1,
             max_connections: 4,
             ..Default::default()
@@ -472,7 +515,7 @@ impl Radio {
     }
 
     /// Whether the server now listens.
-    fn listen(&mut self, ip: Ipv4Addr, access_point: bool) -> bool {
+    fn listen(&mut self, ip: Ipv4Addr, access_point: bool, code: &str) -> bool {
         let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, HTTP_PORT)).and_then(|listener| {
             listener.set_nonblocking(true)?;
             Ok(listener)
@@ -488,20 +531,23 @@ impl Radio {
         // Only pages of the device itself, addressed by its own IP (no DNS rebinding).
         server.restrict_origins(vec![format!("http://{ip}"), format!("http://{ip}:{HTTP_PORT}")]);
         server.restrict_hosts(vec![ip.to_string(), format!("{ip}:{HTTP_PORT}")]);
+        // Anyone on the same network reaches the port: only who reads the screen gets in.
+        server.require_code(code);
         log::info!("web: serving http://{ip}/");
         self.server = Some((listener, server));
         true
     }
 
-    /// Answers one waiting client, if any, while `serving`; the card paths it deleted.
+    /// Answers one waiting client, if any, while serving with the access `code`; the card paths
+    /// it deleted. A new code (a new visit of the screen) starts a new server.
     /// Port 80 is open only while serving, so Calibre and LocalSend never have it open; a port
     /// that would not open is tried again every [`RECONNECT_EVERY`] (the screen shows the
     /// address meanwhile).
-    pub fn serve(&mut self, serving: bool) -> Vec<String> {
-        if !serving {
+    pub fn serve(&mut self, code: Option<&str>) -> Vec<String> {
+        let Some(code) = code else {
             self.server = None;
             return Vec::new();
-        }
+        };
         let up = match self.link {
             Link::Station { ip, lost_at: None } => Some((ip, false)),
             Link::Hotspot { ip } => Some((ip, true)),
@@ -511,7 +557,7 @@ impl Radio {
             && let Some((ip, access_point)) = up
             && self.listen_failed.is_none_or(|at| at.elapsed() >= RECONNECT_EVERY)
         {
-            self.listen_failed = (!self.listen(ip, access_point)).then(Instant::now);
+            self.listen_failed = (!self.listen(ip, access_point, code)).then(Instant::now);
         }
         let Some((listener, server)) = self.server.as_mut() else { return Vec::new() };
         let Ok((mut stream, peer)) = listener.accept() else { return Vec::new() };

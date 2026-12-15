@@ -263,9 +263,12 @@ impl Device {
             };
             let event = match request {
                 NetRequest::Connect { .. } => NetEvent::Connected { ip: "127.0.0.1".into() },
-                NetRequest::StartHotspot => {
-                    NetEvent::HotspotStarted { ssid: paperust_app::HOTSPOT_SSID.into(), ip: "127.0.0.1".into() }
-                }
+                NetRequest::StartHotspot => match self.app.hotspot_password() {
+                    Some(_) => {
+                        NetEvent::HotspotStarted { ssid: paperust_app::HOTSPOT_SSID.into(), ip: "127.0.0.1".into() }
+                    }
+                    None => NetEvent::HotspotFailed,
+                },
                 // One open network, one secured and one weak, all heard at once.
                 NetRequest::Scan => NetEvent::ScanDone(vec![
                     ScannedNetwork { ssid: b"Paperust Cafe".to_vec(), rssi: -55, secured: false },

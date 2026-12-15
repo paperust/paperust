@@ -343,6 +343,7 @@ fn main() -> Result<(), sys::EspError> {
     let mut app = Shell::new(SD_ROOT, footer);
     app.set_touch_screen(has_touch);
     app.set_front_light(BOARD.has_front_light());
+    app.set_random(net::hardware_random);
     // After `Shell::new`, which moves the data folder of earlier versions.
     if sd.is_some() {
         report_reader_state();

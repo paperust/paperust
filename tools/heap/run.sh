@@ -39,12 +39,12 @@ for test in "calibre_net a_book_is_received_and_another_deleted" \
   $M --massif-out-file="$OUT/test-$1" "$binary" --exact "$2" --test-threads 1 >/dev/null 2>&1
 done
 fresh /tmp/novel.epub
-$M --massif-out-file="$OUT/web" $SIM --board x3 --sd /tmp/card --out /tmp/frames --script "" --web 8080 >/dev/null 2>&1 &
+$M --massif-out-file="$OUT/web" $SIM --board x3 --sd /tmp/card --out /tmp/frames --script "" --web 8080 --web-code HEAPTEST >/dev/null 2>&1 &
 server=$!
-for _ in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:8080/api/status && break; sleep 1; done
-curl -s -H "Expect:" -o /dev/null -F "file=@/tmp/novel.epub;filename=upload.epub" "http://127.0.0.1:8080/upload?path=%2F"
-curl -s -o /dev/null "http://127.0.0.1:8080/api/files?path=%2F"
-curl -s -o /dev/null "http://127.0.0.1:8080/download?path=%2Fnovel.epub"
+for _ in $(seq 60); do curl -s -o /dev/null -H "X-Paperust-Code: HEAPTEST" http://127.0.0.1:8080/api/status && break; sleep 1; done
+curl -s -H "Expect:" -H "X-Paperust-Code: HEAPTEST" -o /dev/null -F "file=@/tmp/novel.epub;filename=upload.epub" "http://127.0.0.1:8080/upload?path=%2F"
+curl -s -o /dev/null -H "X-Paperust-Code: HEAPTEST" "http://127.0.0.1:8080/api/files?path=%2F"
+curl -s -o /dev/null -H "X-Paperust-Code: HEAPTEST" "http://127.0.0.1:8080/download?path=%2Fnovel.epub"
 sleep 2
 kill -TERM $server; wait $server || true
 python3 /work/tools/heap/analyze.py --top=5 "$OUT"/* | tee /out/heap.txt

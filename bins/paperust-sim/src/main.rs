@@ -45,6 +45,8 @@ struct Args {
     script: Vec<Step>,
     window: bool,
     web: Option<u16>,
+    /// The access code of the web server; a random one when not given.
+    web_code: Option<String>,
     /// UTC seconds at the start, with external power connected.
     plugged: Option<i64>,
     /// The NTP servers of a time sync.
@@ -52,7 +54,7 @@ struct Args {
 }
 
 const USAGE: &str =
-    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--window] [--web PORT]
+    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--window] [--web PORT] [--web-code CODE]
   --sd DIR         directory used as the SD card (default: out/sdcard)
   --script STEPS   comma-separated steps: up, down, power (short presses), up-hold, down-hold,
                    power-hold (long presses), up-repeat:N, down-repeat:N (held for N repeats),
@@ -66,7 +68,9 @@ const USAGE: &str =
   --ntp SERVER     an NTP server a time sync asks for real (repeatable); without one it fails
   --window         interactive window (needs the `window` feature): arrows = Up/Down, P = Power, Esc = quit;
                    in a book hold an arrow to jump a chapter; the mouse is the finger on the touch screen
-  --web PORT       after the script, serve the card over HTTP on 127.0.0.1:PORT until stopped";
+  --web PORT       after the script, serve the card over HTTP on 127.0.0.1:PORT until stopped;
+                   it asks for the access code it prints, as the reader does
+  --web-code CODE  the access code of --web instead of a random one (for scripts)";
 
 fn parse_script(script: &str) -> Result<Vec<Step>, String> {
     let mut events = Vec::new();
@@ -151,6 +155,7 @@ fn parse_args() -> Result<Args, String> {
         script: Vec::new(),
         window: false,
         web: None,
+        web_code: None,
         plugged: None,
         ntp: Vec::new(),
     };
@@ -174,6 +179,13 @@ fn parse_args() -> Result<Args, String> {
             "--web" => {
                 let port = value("--web")?;
                 parsed.web = Some(port.parse().map_err(|_| format!("not a port: {port}"))?);
+            }
+            "--web-code" => {
+                let code = value("--web-code")?;
+                if code.is_empty() || !code.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+                    return Err(format!("--web-code needs letters and digits, not {code:?}"));
+                }
+                parsed.web_code = Some(code);
             }
             other => return Err(format!("unknown argument: {other}")),
         }
@@ -276,7 +288,7 @@ fn main() -> ExitCode {
         }
     } else {
         run_headless(&args).and_then(|()| match args.web {
-            Some(port) => web::run(&args.sd, port),
+            Some(port) => web::run(&args.sd, port, args.web_code.as_deref()),
             None => Ok(()),
         })
     };
