@@ -1,10 +1,12 @@
-//! Compares bitmap drawing with the C++ renderer.
+//! Compares bitmap drawing with snapshot frames.
 //!
-//! The frozen frames of paperust-image were drawn once by the C++ renderer: the same
-//! scene with `GfxRenderer::drawBitmap`, `drawBitmapOnWhite` and `drawBitmapStreamed` from the
-//! BMPs in its `testdata/images` and their conversions in its `testdata/golden/images`. The
-//! tests read them from the sibling checkout (`PAPERUST_IMAGE_DIR`, set by the shared
-//! `.cargo/config.toml`, see tools/siblings/config.toml).
+//! The frames `images_*.pbm` of paperust-image show one scene drawn with `draw_bitmap`,
+//! `draw_bitmap_on_white` and `draw_bitmap_streamed` from the BMPs in its `testdata/images` and
+//! their conversions in its `testdata/golden/images`; they were first drawn by the C++ renderer
+//! and are the project's own snapshots now. The tests read them from the sibling checkout
+//! (`PAPERUST_IMAGE_DIR`, set by the shared `.cargo/config.toml`, see tools/siblings/config.toml).
+//! With the environment variable `PAPERUST_BLESS` set to anything but an empty string
+//! (`just bless`), they write the frames drawn here over the snapshots in that checkout instead.
 
 use std::fs::File;
 use std::path::PathBuf;
@@ -24,8 +26,8 @@ enum Kind {
     Streamed,
 }
 
-/// `IMAGE_SCENE` of the oracle: file, call, dithering, x, y, maximum width and height. Sources
-/// are in `testdata/images` of paperust-image, conversions in its `testdata/golden/images`.
+/// The scene: file, call, dithering, x, y, maximum width and height. Sources are in
+/// `testdata/images` of paperust-image, conversions in its `testdata/golden/images`.
 const SCENE: [(&str, Kind, bool, i32, i32, i32, i32); 11] = [
     ("photo24.2bit.bmp", Kind::Plain, false, 10, 10, 0, 0),
     ("palette8.2bit.bmp", Kind::Plain, false, 170, 10, 100, 0),
@@ -57,16 +59,26 @@ fn draw_scene(renderer: &mut Renderer) {
     }
 }
 
-/// Framebuffer bytes of a golden PBM (PBM stores 1 as black, the framebuffer 0).
+const PBM_HEADER: &[u8] = b"P4\n800 480\n";
+
+/// Framebuffer bytes of a snapshot PBM (PBM stores 1 as black, the framebuffer 0).
 fn read_pbm(name: &str) -> Vec<u8> {
-    let data = std::fs::read(testdata(&format!("golden/images/{name}.pbm"))).expect("golden frame exists");
-    let header = b"P4\n800 480\n";
-    assert!(data.starts_with(header), "{name}: unexpected PBM header");
-    data[header.len()..].iter().map(|byte| !byte).collect()
+    let data = std::fs::read(testdata(&format!("golden/images/{name}.pbm"))).expect("snapshot frame exists");
+    assert!(data.starts_with(PBM_HEADER), "{name}: unexpected PBM header");
+    data[PBM_HEADER.len()..].iter().map(|byte| !byte).collect()
+}
+
+/// Writes framebuffer bytes over a snapshot PBM.
+fn write_pbm(name: &str, frame: &[u8]) {
+    let path = testdata(&format!("golden/images/{name}.pbm"));
+    let mut data = PBM_HEADER.to_vec();
+    data.extend(frame.iter().map(|byte| !byte));
+    std::fs::write(&path, data).unwrap_or_else(|error| panic!("cannot write {}: {error}", path.display()));
 }
 
 #[test]
-fn bitmap_frames_match_cpp_renderer() {
+fn bitmap_frames_match_their_snapshots() {
+    let bless = std::env::var_os("PAPERUST_BLESS").is_some_and(|bless| !bless.is_empty());
     for (name, orientation, mode, ground) in [
         ("images_portrait", Orientation::Portrait, RenderMode::Bw, Color::White),
         ("images_portrait_dark", Orientation::Portrait, RenderMode::Bw, Color::Black),
@@ -79,11 +91,19 @@ fn bitmap_frames_match_cpp_renderer() {
         renderer.set_orientation(orientation);
         renderer.set_render_mode(mode);
         draw_scene(&mut renderer);
-        let expected = read_pbm(name);
         let actual = renderer.framebuffer().as_bytes();
+        if bless {
+            write_pbm(name, actual);
+            continue;
+        }
+        let expected = read_pbm(name);
         let stride = renderer.framebuffer().stride();
         if let Some(at) = actual.iter().zip(&expected).position(|(a, e)| a != e) {
-            panic!("{name}: first difference at panel row {}, byte {}", at / stride, at % stride);
+            panic!(
+                "{name}: first difference at panel row {}, byte {} (`just bless` rewrites the snapshot)",
+                at / stride,
+                at % stride
+            );
         }
         assert_eq!(actual.len(), expected.len(), "{name}");
     }

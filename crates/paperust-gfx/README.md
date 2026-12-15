@@ -87,9 +87,10 @@ nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of th
 cargo test -p paperust-gfx   # this crate only
 ```
 
-`tests/images.rs` reads the test images and the C++ frames of paperust-image through
+`tests/images.rs` reads the test images and the snapshot frames of paperust-image through
 `PAPERUST_IMAGE_DIR`, at compile time, so the tests do not build without the shared
-configuration. The built-in fonts come compiled into paperust-fonts.
+configuration; `just bless` in this repository writes the frames drawn here over those
+snapshots. The built-in fonts come compiled into paperust-fonts.
 
 ## Test data
 
@@ -97,7 +98,7 @@ configuration. The built-in fonts come compiled into paperust-fonts.
 |---|---|---|
 | `testdata/golden/gfx/*.pbm`: `portrait`, `landscape_ccw`, `landscape_cw`, `portrait_inverted`, `portrait_clipped`, `portrait_white_on_black`, `portrait_gray_lsb`, `portrait_gray_msb` | the text scenarios on the C++ `GfxRenderer` with the built-in fonts | `tests/text.rs`: whole frames, byte by byte |
 | `testdata/golden/gfx/metrics.txt` | the same program: line height, ascender, space and text widths of six fonts in four styles | `tests/text.rs` |
-| `testdata/golden/images/images_*.pbm` of paperust-image | the C++ image program of paperust-image (in its history): `drawBitmap`, `drawBitmapOnWhite` and `drawBitmapStreamed` on its test images and their C++ conversions | `tests/images.rs`, through `PAPERUST_IMAGE_DIR` |
+| `testdata/golden/images/images_*.pbm` of paperust-image | first the C++ image program of paperust-image (in its history), now `just bless`: `draw_bitmap`, `draw_bitmap_on_white` and `draw_bitmap_streamed` on its test images and their conversions | `tests/images.rs`, through `PAPERUST_IMAGE_DIR` |
 
 `tests/bitmaps.rs` builds small BMPs in memory and checks row order, scaling, clipping, palettes
 of 1-bit images and white ground.

@@ -25,6 +25,11 @@ check:
 test:
     cargo test --workspace
 
+# Rewrite the snapshots the tests support blessing for from the current code: so far the image
+# frames `images_*.pbm` of paperust-image (through PAPERUST_IMAGE_DIR).
+bless:
+    PAPERUST_BLESS=1 cargo test --workspace
+
 # Install the shared Cargo configuration of the sibling repositories (tools/siblings/config.toml)
 # as .cargo/config.toml of the directory above the checkouts; see docs/PLAN.md 4.8.
 siblings:
