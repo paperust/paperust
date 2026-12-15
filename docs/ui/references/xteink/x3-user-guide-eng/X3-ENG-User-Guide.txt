@@ -1,0 +1,807 @@
+
+
+<!-- page 1 -->
+
+XTEINK X3
+Ultra Compact Magnetic E-Reader
+User Guide 
+
+
+
+<!-- page 2 -->
+
+TABLE OF CONTENTS
+1. Getting to Know Your Device 
+1.1 What's in the Box 
+1.2 Device Overview 
+1.3 Specifications 
+1.4 Support File Formats 
+2. Getting Started 
+2.1 Powering On and Off 
+2.2 Home Screen
+2.3 First Time Setup
+3. File Management
+3.1 Files Overview
+3.2 Importing Files
+3.3 Managing and Deleting Files
+4. Reading
+4.1 Page Menu
+4.2 Reading Settings
+5. Personalization Settings
+5.1 Sleep & Power-off Settings
+5.2  Wallpaper
+5.3 Button Customization
+5.4 Language & Time Zone
+5.5 Other settings
+6. Troubleshooting and FAQ
+6.1 System and Network
+6.2 File and Content
+6.3 Other Common Issues
+7. SAFETY,REGULATORY AND WARRANTY 
+INFORMATION
+02
+02
+03
+03
+04
+04
+05
+06
+06-09
+10
+11
+12-13
+14
+14-15
+15-16
+16
+17
+17
+17
+18
+18
+01
+
+
+
+<!-- page 3 -->
+
+GETTING TO KNOW YOUR DEVICE 
+1.1 WHAT'S IN THE BOX
+1.2 DEVICE OVERVIEW
+02
+Package includes: 
+① 1× X3 E-Reader ② 1× Quick Start Guide ③ 1× Magnetic Charging Cable
+④ 1× MicroSD Card (pre-installed in the card slot) ⑤ 1× Screen Protector
+⑥ 2× Stick-on Rings
+1
+21 3 4 5 6
+PowerReset
+MicroSD Card Slot
+Back 
+OK / Confirm
+Previous
+Page
+Next Page
+Next Page
+Previous Page
+12
+NFC Sweet Spot
+11
+Charging Light
+Red: Charging
+White: Fully Charged
+10
+Lanyard
+Hole
+14 Charging Port
+NFC
+13
+Magnetic Spot
+
+
+
+<!-- page 4 -->
+
+1.3  SPECIFICATIONS
+1.4 SUPPORTED       
+FILE  FORMATS
+GETTING TO KNOW YOUR DEVICE 1
+03
+BOOKS: TXT 
+(UTF-8), EPUB
+F. FONTS: .bin format only
+IMAGE:     BMP
+JPG (≤1024×1024 px, <2 MB, 
+3:5 aspect ratio)
+2.52’’0.20’’
+3.86’’
+SCREEN SIZE
+3.7”
+WEIGHT
+58g
+RESOLUTION
+250+ PPI
+STORAGE
+MICRO SD
+16GB*
+(EXPANDABLE TO 512 GB)
+MAGNETIC
+POGO PIN
+(CABLE INCLUDED)
+BATTERY
+650MAH
+SUPPORT NFC
+
+
+
+<!-- page 5 -->
+
+2.1 POWERING ON AND OFF
+2.2 HOME SCREEN
+04
+GETTING STARTED2
+Power On
+Press and hold the Power button to 
+turn on the eReader.
+Power Off
+Press and hold the Power button to 
+turn off the eReader.
+ON OFF
+NOTE
+THE POWER BUTTON CAN BE SET TO LONG PRESS OR SHORT PRESS IN SETTINGS TO TURN THE EREADER ON OR OFF.
+IF PRESSING THE POWER BUTTON DOES NOT START THE DEVICE, FIRST CHECK THE BATTERY LEVEL.
+IF THE DEVICE STILL DOES NOT TURN ON, PRESS THE RESET BUTTON, THEN HOLD THE POWER BUTTON AGAIN TO RESTART.
+Read: 
+Quickly access your reading history and reopen 
+recently read books and documents.
+Folder: 
+Browse all files on your MicroSD card, including 
+books, images, and fonts transferred from your 
+computer, phone, or the Xteink App.
+Scan Code
+Send files from your phone.
+XT Cloud
+Access content uploaded from the Xteink App, 
+including books, images, and text files.
+Sync / App: 
+Manage network connections, transfer files, 
+connect to the Xteink App, and update the system.
+Settings: 
+Adjust your reading preferences and device 
+options, including language, display, power, 
+and navigation settings.
+Date &Time Battery
+100%2026-01-01 13�00
+Folder Scan Code
+XT Cloud
+Back Select Left Right
+Read
+E-Book ABC
+0% 00:00
+Sync / APP Settings
+
+
+
+<!-- page 6 -->
+
+100%2026-01-01 13�00
+Folder Scan Code
+XT Cloud
+Back Select Left Right
+Read
+E-Book ABC
+0% 00:00
+Sync / APP Settings
+2.3 FIRST TIME SETUP 
+05
+QUICK START GUIDE2
+Step 1: Charge Your Device
+Charge the E-Reader for 30 minutes 
+before first use.
+Charging
+Fully charged (1–2 hours).
+30 mins
+Step 2: Connect to Wi-Fi
+Press the power button and hold until your eReader turns on.
+1. Go to Sync / App and select Network Connection.
+2. Choose the Wi-Fi network you want to connect to.
+3. After entering the Wi-Fi password, choose ‘OK’. This will save the 
+password and connect your eReader to the Wi-Fi network.
+100%2026-01-01 13�00
+OK!
+<XX> BOOKSync / APP
+Network connection
+Index
+Delete
+Back
+Step 3: System Update
+Select System Update and wait until the progress bar 
+reaches 100%. Once the update is complete, your 
+eReader is ready to use.
+System
+Update
+100%
+IF UPDATE FAILS OR DEVICE IS UNRESPONSIVE, TAP THE RESET BUTTON, 
+THEN PRESS AND HOLD THE POWER BUTTON TO RESTART. 
+IF IT STILL DOESN'T WORK, TRY AGAIN CLOSER TO THE ROUTER OR ON 
+ANOTHER 2.4GHZ WI-FI/HOTSPOT.
+!
+!
+100%2026-01-01 13�00
+up
+Only Support 2.4G WiFi. When connecting
+via mobile hotspot, enable compatibility mode.
+Down
+WIFI XXX
+12345678@
+OK
+
+
+
+<!-- page 7 -->
+
+100%2026-01-01 13�00
+Folder Scan Code
+XT Cloud
+Back Select Left Right
+Read
+E-Book ABC
+0% 00:00
+Sync / APP Settings
+3.1 FILES OVERVIEW
+3.2 IMPORTING FILES (SYNC/APP)
+06
+FILE MANAGEMENT3
+3.2.1 UPLOAD FROM NETWORK (PHONE)
+1. Open Sync / App and connect your eReader to Wi-Fi. You can join a new 
+network or select one from Saved Networks.
+2. Go to Upload from Network (Phone) and scan the QR code with your 
+phone,and then open a web page, http://bofi.xteink.com/?ip=xxxxx
+(The xxxxx represents your eReader’s IP address.)
+3. On the page, tap“Select Files”, then choose files from your photo library, 
+camera, or file storage. Tap “Upload” to start transferring the files.
+Note: The steps for Scan Code are the same as Upload from Network (Phone).
+Folder
+The Folder holds all your files, including books, documents, images, and fonts, uploaded 
+from your phone, computer, MicroSD card, or the Xteink App.You can browse, open, or 
+delete files here to manage your content.
+F.
+100%2026-01-01 13�00
+OK!
+<XX> BOOKSync / APP
+Network connection
+Index
+Delete
+Back
+100%2026-01-01 13�00
+up
+Only Support 2.4G WiFi. When connecting
+via mobile hotspot, enable compatibility mode.
+Down
+WIFI XXX
+12345678@
+OK
+100%Send Book from Phone
+DCF Connected
+Scan the QR code
+UploadSelect File
+Files
+(Website)
+
+
+
+<!-- page 8 -->
+
+07
+FILE MANAGEMENT3
+3.2.2 UPLOAD FROM NETWORK (PC)
+1. Open Sync / App and connect your eReader to Wi-Fi.
+You can join a new network or select one from Saved Networks.
+2. Go to Upload from Network (PC). On your computer, open a browser and 
+go to http://bofi.xteink.com/index.html
+3. Upload files directly through the web page.
+Note: Your computer and eReader must be connected to the same Wi-Fi 
+network. Make sure the address starts with http://, not https://.
+3.2.3 MORE OPTIONS (HOTSPOT/SD CARD)
+1. Open Sync / App and go to More Options (Hotspot / SD Card). The screen 
+will show that the hotspot is active.
+2. On your phone, tablet, or computer, connect to the Wi-Fi network named 
+E-Paper. Password: 12345678
+3. Open a browser and enter 192.168.3.3
+4. On the web page, go to 'File Management', select your file, and tap 
+'Upload' to start the transfer.
+100%2026-01-01 13�00
+Folder Scan Code
+XT Cloud
+Back Select Left Right
+Read
+E-Book ABC
+0% 00:00
+Sync / APP Settings
+100%2026-01-01 13�00
+OK!
+<XX> BOOKSync / APP
+Network connection
+100%2026-01-01 13�00
+up
+Only Support 2.4G WiFi. When connecting
+via mobile hotspot, enable compatibility mode.
+Down
+WIFI XXX
+12345678@
+OK
+UploadSelect File
+Files
+(Website)
+Transfer via eReader Hotspot
+
+
+
+<!-- page 9 -->
+
+FILE MANAGEMENT3
+08
+3.2.4 XTEINK APP CONNECTION
+1. Power off the eReader and remove the MicroSD card.
+2. Insert the card into your computer using a card reader.
+3. Copy books, images, or fonts to the card.
+4. Reinsert the MicroSD card into the eReader and power it on.
+1. Open Sync / App and select Xteink App Connection.
+2. Scan the QR code to open the download page: 
+https://www.xteink.com/pages/xteink-apps
+3. Download and install the Xteink App on your phone.
+Transfer via MicroSD Card
+OFF ON
+100%2026-01-01 13�00
+<XX> BOOKSync / APP
+Network connection
+100%2026-01-01 13�00
+Folder Scan Code
+XT Cloud
+Back Select Left Right
+Read
+E-Book ABC
+0% 00:00
+Sync / APP Settings
+100%2026-01-01 13�00
+Scan the
+QR code
+
+
+
+<!-- page 10 -->
+
+FILE MANAGEMENT3
+09
+1. Registering an Account and Adding Your eReader.
+2. Open the Xteink App and select Other Regions, then register an account using 
+your email address.
+3. After registration, tap Add Device. The App will prompt you to scan a QR code.
+4. On your eReader, go to Sync / App and open Xteink App Connection.
+5. Scan the second QR code shown on the screen to complete the pairing.
+1. Go to Sync / App and connect to your phone’s hotspot.
+2. Open XT Cloud on your eReader. The screen will show that the eReader is 
+connected to the Xteink App. You can now transfer files from the Xteink App.
+Xteink App Registration and Device Setup
+Transferring Files via the Xteink App
+On the eReader
+Register Account
+Add Device
+Settings
+Register
+100%2026-01-01 13�00
+Scan the
+QR code
+Added
+Device
+100%2026-01-01 13�00
+Folder Scan Code
+XT Cloud
+Back Select Left Right
+Read
+E-Book ABC
+0% 00:00
+Sync / APP Settings
+100%2026-01-01 13�00
+100%2026-01-01 13�00
+up
+Only Support 2.4G WiFi. When connecting
+via mobile hotspot, enable compatibility mode.
+Down
+WIFI XXX
+12345678@
+OK
+APP
+1002026-01-01 13�00
+APP
+1002026-01-01 13�00
+100%2026-01-01 13�00
+
+
+
+<!-- page 11 -->
+
+10
+Transferring Files via the Xteink App
+In the Xteink App
+Use the following sections to transfer content to your eReader:
+Home : Upload books, documents, images, and fonts.
+Wallpaper : Create and customize your own wallpapers, then upload them
+                    to your eReader.
+Discover : Use AI to summarize articles and optionally upload them to your eReader.
+F.
+OFF
+On The eReader
+1. Open the Folder.
+2. Select the file you want to remove.
+3. Press and hold the Confirm (OK) button to delete 
+ABC BOOKEPUB
+<XX> BOOKEPUB
+Folder Folder
+ABC BOOKEPUB
+<XX> BOOKEPUB
+<XX> BOOK
+Open
+Index
+Delete
+Back
+ABC BOOKEPUB
+<XX> BOOKEPUB
+X1
+<XX> BOOK
+Open
+Index
+Delete
+Back
+On a Computer
+1. Remove the MicroSD card.
+2. Insert the card into your computer with a card reader.
+3. Delete the files you don’t need.
+4. Reinsert the card and turn on your eReader.
+3.3 MANAGING AND DELETING FILES
+ABC BOOKEPUB
+<XX> BOOKEPUB Delete
+Folder
+
+
+
+<!-- page 12 -->
+
+READING4
+11
+4.1 READING MENU
+On the reading pageɿ
+Bluetooth: Press the Confirm button and select Bluetooth to connect to
+or scan for devices. Compatible with Xteink exclusive page turners. 
+Currently supports a limited number of models.
+Auto Flip: Set the automatic page turning interval from 0 to 9 seconds.
+Chapter: Jump to the previous, current, or next chapter.You can skip up
+to 100 chapters at a time.
+Fonts: Choose different fonts to customize your reading experience.
+Go to: Jump directly to a specific page number.
+Dark Mode: Switch to light text on a dark background for more comfortable reading in low light.
+Index: Rebuild the book index.After rebuilding, you can return to your current page or start from 
+the beginning.
+Direction: Switch between portrait and landscape reading modes.
+Bookmark: Press and hold the Confirm (OK) button while reading to add a bookmark.
+Custom bookmarks are not supported.
+Spacing: Adjust line and paragraph spacing for comfortable reading.
+Shake: Use the built-in gyroscope to turn pages by shaking your eReader.
+Modes:
+L/R Heavy: Turn pages both ways with a strong shake.
+L/R Light: Turn pages both ways with a light shake.
+R Heavy: Turn pages right only with a strong shake.
+R Light: Turn pages right only with a light shake.
+Off: Disable shake page turning.  
+Bluetooth
+Auto Flip
+Chapter
+Fonts
+Go To
+Dark: ON
+Index
+Direction
+Bookmark
+Spacing
+Shake : OFF
+
+
+
+<!-- page 13 -->
+
+12
+READING4
+4.2 READING SETTINGS
+4.2.1  Switching Fonts
+Folder Page
+Select an uploaded font file and press and hold to set it as the reading font. You can also 
+preview, restore the default font, or delete the file.
+Reading Page
+While reading, press the Confirm (OK) button to open the menu, then select Fonts to switch 
+between system and custom fonts.
+Note: Only .bin fonts are supported. Some third-party fonts may not display correctly.
+4.2.2 Reading Progress Bar
+In Settings, you can choose how the reading progress bar is displayed. 
+Three modes are available:
+1. Book Progress : Shows progress for the entire book.
+2. EPUB Chapter Progress :Shows progress for the current EPUB chapter.
+3. Dis : Hides the progress bar.
+Font ABCbin.
+Font BBCC    bin.
+Folder Folder
+FONT ABCbin.
+<XX> BOOKEPUB
+FONT BBCC
+Open
+Index
+Delete
+Back
+Folder
+FONT B
+Preview
+Set Reading Font
+Delete
+Back
+Book Progress %
+Character(s) Lorem ipsum 
+dolor sit amet, 
+consectetuer 
+adipiscing elit,
+Lorem ipsum 
+dolor sit amet, 
+consectetuer 
+
+
+
+<!-- page 14 -->
+
+13
+READING4
+4.2 READING SETTINGS
+4.2.3 Word Wrap for English Text
+You can adjust the layout of English text using three options. In Settings, select 
+‘End of English’, then choose the mode you prefer:
+1. Wrap and Align : Truncate long words if needed and align text according to the 
+selected  alignment.
+2. Alignment Only : Keep words intact and spread text to match alignment.
+3. Left Align : Keep words intact and align all text to the left without adjusting spacing.
+4.2.4 Screen Orientation
+1. Open any book and press OK / Confirm to open the menu.
+2. Select Direction to switch between portrait and landscape reading modes.
+4.2.5 Adjust Line and Paragraph Spacing
+Customize text spacing for a more comfortable reading experience.
+To adjust:
+1. Open any book and tap the OK/Confirm button to open the menu. 
+2. Select Spacing. 
+3. Adjust: 
+• Line Spacing: Auto, 1.2, 1.4, 1.6, 1.8, 2.0 
+• Paragraph Spacing: 1.00x, 1.25x, 1.50x, 1.75x, 2.00x
+Reindex After Orientation
+Orientation
+Orientation
+Orientation
+Orientation
+Return
+This is an exa-
+mple of justi-
+fied text,
+1
+This  is  an  example
+of  justified  text,
+where spaces are
+adjusted to align 
+both edges.
+2
+This is an example
+of left-aligned text,
+where spaces remain
+natural and the right
+edge is uneven.
+3
+Orientation
+Lorem ipsum 
+dolor sit amet, 
+consectetuer 
+adipiscing elit,
+Lorem ipsum 
+dolor sit amet, 
+consectetuer 
+Lorem ipsum dolor 
+sit Lorem ipsum 
+dolor sit Lorem 
+ipsum dolor sit 
+Lorem ipsum dolor 
+
+
+
+<!-- page 15 -->
+
+5.1 SLEEP & POWER-OFF 
+Sleep Time
+1. Go to Settings,choose ‘Sleep Time’
+2. Press OK / Confirm to adjust the auto-sleep duration.
+Power-off Timer
+1. Go to Settings,choose ‘Power-off Timer’
+2. Press OK / Confirm to set the auto power-off duration.
+5.2  WALLPAPER
+You can choose between a custom image or the EPUB cover of your last read 
+book for the power-off screen.
+Set a Custom Wallpaper
+1. Go to Settings,choose ‘Power-off Screen’
+2. Press OK / Confirm to choose ‘Custom’
+3. Open Folder, choose an image, then press and hold OK / Confirm to set it as 
+the power-off wallpaper.
+Recommended: BMP format, 480×800 resolution, 3:5 ratio.
+PERSONALIZATION SETTINGS5
+14
+Setting
+Setting
+Power-off Screen Custom
+image A
+Image B
+Folder
+FONT Abin.
+FONT Bbin.
+Image B
+View
+Set as Power-off screen
+Restore Default
+Delete
+Back
+
+
+
+<!-- page 16 -->
+
+5.2  WALLPAPER
+5.3 BUTTON CUSTOMIZATION
+Set EPUB Cover as Power-off Wallpaper
+1. Go to Settings, choose ‘Power-off Screen’, then press the OK / Confirm button 
+to choose EPUB Cover.
+2. The eReader will display the cover of the most recently read EPUB as the 
+power-off wallpaper.
+Customize Main Button
+You can customize the four main buttons at the bottom of the screen.
+By default, from left to right, the original button functions are:
+Previous Page, Next Page, Back, OK / Confirm.
+To restore the default button layout:
+1. Go to Settings and select Customize Main Button.
+2. Press the new OK / Confirm button to start setup.
+3. Press the buttons in the following order using the original button functions:
+• Previous Page
+• Next Page
+• Back
+• OK / Confirm
+• Once completed, the default button layout will be restored.
+15
+Setting
+Setting
+Power-off Screen Custom
+
+
+
+<!-- page 17 -->
+
+5.3 BUTTON CUSTOMIZATION
+5.4 LANGUAGE & TIME ZONE
+Swap Side Buttons
+You can swap the functions of the left and right side buttons.
+By default:
+Left side button: Previous Page
+Right side button: Next Page
+To swap the side buttons:
+Go to Settings and select Swap Side Buttons.
+Press OK / Confirm to apply the change.
+After swapping:
+Left side button becomes Next Page
+Right side button becomes Previous Page
+To return to the default layout, press OK / Confirm again.
+Rotation
+Go to Settings, select Rotation, and press 
+OK / Confirm to rotate the system screen 180°.
+16
+Lorem ipsum 
+dolor sit amet, 
+consectetuer 
+adipiscing elit,
+Lorem ipsum 
+dolor sit amet, 
+consectetuer 
+Lorem ipsum dolor 
+sit Lorem ipsum 
+dolor sit Lorem 
+ipsum dolor sit 
+Lorem ipsum dolor 
+System Language
+1. To change the system language:
+2. Go to Settings, press OK / Confirm, and select your preferred language.
+3. Available options include English, Simplified Chinese, Traditional Chinese, 
+and Japanese
+Time Zone
+1. To set the time zone:
+2. Go to Sync / App and select Time Zone.
+3. Select the “-” symbol and press OK / Confirm.
+4. Select the number and press OK / Confirm.
+5. Select “√” to confirm.
+6. The time zone is set once confirmed.
+100%2026-01-01 13�00
+Folder Scan Code
+XT Cloud
+Back Select Left Right
+Read
+E-Book ABC
+0% 00:00
+Sync / APP Settings
+100%2026-01-01 13�00
+<XX> BOOKSync / APP
+Time Zone
+1002026-01-01 13�00
+Time Zone
+0 1 2 3 4 5 6 7 8 9 -
+-
+Time Zone
+0 1 2 3 4 5 6 7 8 9 -
+-
+Time Zone
+0 1 2 3 4 5 6 7 8 9 -
+-5
+Note:
+Press the Back button to delete the selected number or 
+symbol. Press and hold the Back button to exit the page.
+
+
+
+<!-- page 18 -->
+
+5.5 OTHER SETTINGS
+17
+FAQ6
+6.1 SYSTEM AND NETWORK
+Update fails 
+If the update fails, tap RESET button, then press and hold the Power button to turn
+on the device. Or you can try a different network or move closer to your Wi-Fi router.
+Wi-Fi Connection Issues
+If the device cannot connect, try another network or use a mobile hotspot.
+Networks Not Detected
+Make sure your router supports 2.4 GHz Wi-Fi.
+6.2 FILE AND CONTENT
+TXT
+Open the file on your computer, save it as All Files with UTF-8 encoding.
+EPUB
+Tap Next Page to skip. Images may not display.
+Duplicate Files: Mac may create extra files. Go to Settings and tap Clear 
+Cache to remove them.
+E-Reader Cannot Read SD Card Content 
+Remove the SD card, format it, then tap the RESET button and press and 
+hold the Power button to restart the device.
+How to Format a Large SD Card to FAT32 
+Insert the SD card into your computer, right-click it in File Explorer, select 
+Format, choose FAT32 from the File system dropdown, and click Start.
+Clear cache: 
+Your Mac may automatically generate extra files. Tap Clear Cache to remove them.
+
+
+
+<!-- page 19 -->
+
+18
+SAFETY,REGULATORY AND WARRANTY7
+INFORMATION
+Important safety, regulatory and warranty details about 
+your Xteink eReader can be found on the Xteink website at:
+https://www.xteink.com/pages/support
+If you need assistance, contact Xteink customer service:
+Global: support@xteink.com
+6.3 OTHER COMMON ISSUES
+Unresponsive or Lagging: 
+If the eReader is frozen or unresponsive, tap the RESET button, then press and hold 
+the Power button.
+Charging Issues: 
+If the device does not charge properly, try using a different charger or cable.
+Low Battery: Charge the eReader as soon as possible.
+Reset the Device if You Forget the Lock Screen Password:
+1. Press and hold the Power button until the password screen appears.
+2. Keep holding the Power button until Password cleared appears.
+3. Release the button, then press and hold it again to return to the Home screen.
+

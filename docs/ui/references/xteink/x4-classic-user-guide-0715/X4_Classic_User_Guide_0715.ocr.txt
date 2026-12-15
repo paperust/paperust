@@ -1,0 +1,489 @@
+
+<!-- page p01.png -->
+
+XTEiNK
+XTEINK X4 Classic
+Pocket-Sized Magnetic E-Reader
+User Manual
+Scan to Get Started
+support@xteink.com
+
+<!-- page p02.png -->
+
+CONTENTS
+1. GETTING TO KNOW YOUR DEVICE
+1.1 What's in the Box
+1.2 Device Overview
+1.3 First Use
+1.4 Device Network Connection
+1.5 Beginner Tutorial
+1.6 Product Specifications
+05
+1.7 Reading Features & More Features
+2. QUICK START GUIDE
+2.1 POWERING ON AND OFF
+06
+2.2 First-Time Setup
+06
+2.3 File Management
+- File Transfer
+- Delete File
+3. READING AND PERSONALIZATION
+3.1 Reading Features
+11
+3.2 Switching Fronts
+11
+3.3 Wallpaper
+12
+3.4 Others
+13
+4. FAQ
+4.1 System & Network
+14
+4.2 File Issues
+14
+4.3 Other Issues
+14
+5. SAFETY, REGULATORY AND
+WARRANTY INFORMATION
+14
+6. FCC
+15
+01
+
+<!-- page p03.png -->
+
+GETTING TO KNOW YOUR DEVICE
+1.1 WHAT'S IN THE BOX
+Package includes:
+1 X4 Classic E-reader × 1
+2 microSD Card × 1
+(pre-installed in the microSD card slot)
+Adhesive Metal Rings × 2
+4 Screen Protector × 1
+5
+Pogo Pin to USB-C Adapter × 1
+6 User Manual × 1
+Safety precautions:
+Please use a charger that complies with local safety
+certification requirements to ensure safe charging.
+During charging, avoid allowing conductive objects to
+come into contact with the Pogo pin contacts to prevent
+short circuits.
+02
+
+<!-- page p04.png -->
+
+1.2 DEVICE OVERVIEW
+Reset
+microSD
+card
+Power
+On/Off
+• Next Page
+Previous
+Page
+Lanyard
+Hole
+› Back
+9 Next Page
+8) Confirm
+10 Previous Page
+(11) Built-in Magnet
+XTEINK
+(12 Charging
+Indicator Light
+Charging: Red LightFuly
+Charged: White Ught
+13 Magnetic End.
+03
+14 Magnetic Charging Port
+
+<!-- page p05.png -->
+
+1.3 First Use
+1. Turn on your device and enter the
+home screen.
+2.Scan the QR code displayed on the
+device using your phone.
+3.Download and install the Xteink
+app, then open the app to continue.
+1.4 Device Network
+Connection
+1.Select the device version in the app,
+then register an account and log in.
+2.Scan the QR code on the device screen to complete
+device binding.
+3.Select the Wi-Fi network for the device, enter the
+password, and complete the network connection.
+(The device only supports 2.4 GHz Wi-Fi networks.)
+1.5 Beginner Tutorial
+1.Tap the video tutorial in the app to quickly learn how
+to operate the e-reader.
+2.All content pushed from the app to the device,
+including books and fonts, will be automatically
+downloaded when the e-reader enters the "Cloud Sync"
+section.
+1.6 Product Specifications
+Model: XTEINK X4 Classic
+Dimensions (L × W × H):
+114 mm × 68.6 mm × 4.9 mm
+Charging Voltage: 5V-0.5A
+Battery Capacity: 920 mAh
+Weight: Approx. 68 g
+04
+
+<!-- page p06.png -->
+
+1.7 Reading Features
+15%
+15/100
+Auto Page
+Dark
+Font
+Reading
+Turning
+Background
+Settings *
+Progress
+Bluetooth
+Page Jump
+Shake to
+Page Turning
+Turn Pages
+*Fonts and font sizes need to be configured
+using font files stored on the TF card.
+More Features
+Screen
+Custom
+Transfer Books
+System
+Rotation *
+Button
+via Network
+Upgrade
+Settings
+Lock Screen
+More Features
+Wallpaper
+Coming Soon
+*When the screen is rotated 180 degrees,
+the button configuration will also be reversed.
+More settings can be configured in the
+Settings section.
+
+<!-- page p07.png -->
+
+QUICK START GUIDE
+2.1 POWERING ON AND OFF
+ON
+OFF
+Power On
+Power Off
+Press and hold the Power
+Press and hold the Power
+button to turn on the eReader.
+button to turn off the eReader.
+NOTE
+THE POWER BUTTON CAN BE SET TO LONG PRESS OR SHORT
+PRESS IN SETTINGS TO TURN THE EREADER ON OR OFF.
+IF PRESSING THE POWER BUTTON DOES NOT START THE DEVICE,
+FIRST CHECK THE BATTERY LEVEL.
+IF THE DEVICE STILL DOES NOT TURN ON, PRESS THE RESET
+BUTTON, THEN HOLD THE POWER BUTTON AGAIN TO RESTART.
+2.2 FIRST-TIME SETUP
+Step 1: Charge Your Device
+Charge your eReader for about 30
+minutes using the Type-C
+cable before first use.
+Charging
+9 Fully charged (1-2 hours).
+Pogo Pin
+06
+
+<!-- page p08.png -->
+
+Step 2: Connect to Wi-Fi
+Press the power button and hold until your eReader turns on.
+Go to Settings → Network,
+select a Wi-Fi network, enter the password, connect to Wi-Fi.
+ON
+Step 3: System Update
+Select System Update and wait until the
+progress bar reaches 100%. Once the
+update is complete,your eReader is
+ready to use.
+System
+Update
+100%
+07
+
+<!-- page p09.png -->
+
+2.3 FILE MANAGEMENT
+FILE TRANSFER
+1) Cloud Sync
+Make sure your eReader is connected to Wi-Fi and bound to
+the app.
+Upload books, images, or fonts through the app.
+Open Cloud Sync on your eReader and wait for the files to sync.
+Content will be available on your device once sync is complete.
+Import
+Image Import
+mport book (Original text)
+Import from link
+Import book
+sport bosk/comic (XTG Model >
+Import books & cor
+Import fonts
+Fileimporting:
+Lorem-fpsum.epub
+• ×-
+08
+
+<!-- page p10.png -->
+
+UPLOAD FROM PC
+OFFI
+Turn off the eReader and remove the microSD card.
+Insert the card into your computer using a card reader.
+Copy the books, images, or fonts onto the card.
+Reinsert the microSD card into your eReader and turn it on.
+3) USB Transfer
+Connect your eReader to a computer using a USB cable.
+Transfer files from your computer to the eReader.
+Disconnect the USB cable and restart your eReader.
+The transferred content will appear on your Reader.
+XTEINK
+09
+
+<!-- page p11.png -->
+
+DELETE FILE
+1 On The eReader
+• Mark as read
+> Remove from Recent
+• Delete
+1.
+Open the Folder.
+2.
+Touch and hold the file you want to delete.
+3. Select Delete from the pop-up menu.
+2 On a Computer
+OFFI
+1. Remove the microSD card.
+2. Insert the card into your computer with a card reader.
+3.
+Delete the files you don't need.
+4. Reinsert the card and turn on your eReader.
+10
+
+<!-- page p12.png -->
+
+READING AND PERSONALIZATION
+3.1 READING FEATURES
+On the reading page :
+Bluetooth: Connect Bluetooth devices or scan for new devices.
+Some Bluetooth devices may not be supported.
+Auto Flip: Automatically turns pages at your preferred reading pace.
+Chapter: Quickly jump to the previous, current, or next chapter.
+Fonts: Customize your reading experience by choosing different fonts.
+Dark Mode: Makes reading on a dark background.
+Index: Rebuild the book index and update chapter
+information.
+Bookmark: Add or manage bookmarks for quick
+access to important pages.
+Progress Bar: Shows reading progress at the
+bottom of the page.
+3.2 SWITCHING FONTS
+Reading Page
+While reading, tap Font on the bottom toolbar to open the font menu.
+You can then switch between system fonts and custom fonts.
+Note: Only .bin and .xtf font files are supported.
+Some third-party fonts may not display correctly.
+
+<!-- page p13.png -->
+
+3.3 WALLPAPER
+To set a custom power-off wallpaper:
+1.
+Go to Settings, select Power-off Screen, and choose Custom.
+2.
+Open Folder, choose an image, and press and hold the Confirm
+button to set it as your wallpaper.
+Recommended: BMP format, 480×800 resolution, 3:5 ratio.
+CD Read
+12
+
+<!-- page p14.png -->
+
+3.4 OTHERS
+Login: Sign in to your account to access doud services and
+synchronization features.
+Network: Configure and manage Wi-Fi connections.
+Wallpaper: Set and manage wallpapers for your Reader.
+Display & Brightness: Adjust screen brightness and display settings.
+Button Control: Customize button functions and control behavior.
+Advanced Settings: Access additional system and device options.
+About Device: View device information, and system details.
+System Update: Check for and install the latest firmware updates.
+X4 Pro
+23.00 129
+Settings
+Login
+Bind App to unlock full experience
+• Network
+1 Wallpaer
+• Display & Brightness
+* Button Control
+• Password
+**• Adv1nced Settings
+• About Device
+© System Update
+
+<!-- page p15.png -->
+
+I FAQ
+4.1 SYSTEM & NETWORK
+Update fails
+If the update fails, tap RESET button, then press and hold the Power
+button to turn on the device. Or you can try a different network or move
+closer to your Wi-Fi router.
+Wi-Fi Connection Issues
+If the device cannot connect, try another network or use a mobile hotspot.
+Networks Not Detected
+Make sure your router supports 2.4 GHz Wi-Fi.
+4.2 FILE ISSUES
+TXT Garbled: Open on computer, save as "All Files," UTF-8 encoding.
+EPUB Garbled: Tap "Next Page" to skip. Images may not display.
+Duplicate Files: Mac may create extra files. Clear cache in Settings.
+4.3 OTHER ISSUES
+Unresponsive or Lagging: If the eReader is unresponsive or frozen,
+tap the RESET button, then press and hold the Power button.
+Charging Issues: If the reader does not charge properly, try using a
+different charger or cable.
+Low Battery: Charge the reader as soon as possible.
+SAFETY,REGULATORY AND
+WARRANTY INFORMATION
+Important safety, regulatory and warranty details about your Xteink
+eReader can be found on the Xteink website at:
+https://www.xteink.com/pages/support
+If you need assistance, please contact the
+appropriate support team based on your
+purchase channel:
+Official Website Orders:
+support@xteink.com
+Amazon & TikTok Shop Official Store Orders:
+help@xteink.com
+
+<!-- page p16.png -->
+
+FCC
+FCC Compliance Information
+Warning
+This device complies with Part 15 of the FCC Rules. Operation is subject to the
+following two conditions:
+This device may not cause harmful interference
+This device must accept any interference received, including interference
+that may cause undesired operation
+Changes or modifications not expressly approved by the party responsible for
+compliance could void the user's authority to operate the equipment.
+Note
+This equipment has been tested and found to comply with the limits for a Class B
+digital device, pursuant to Part 15 of the FCC Rules. These limits are designed to
+provide reasonable protection against harmful interference in a residential
+installation. This equipment generates, uses and can radiate radio frequency
+energy and, if not installed and used in accordance with the instructions, may
+cause harmful interference to radio communications. However, there is no
+guarantee that interference will not occur in a particular installation.
+If this equipment does cause harmful interference to radio or television reception
+which can be determined by turning the equipment off and on, the user is
+encouraged to try to correct the interference by one or more of the following
+measures:
+• Reorient or relocate the receiving antenna
+• Increase the separation between the equipment and receiver
+• Connect the equipment into an outlet on a circuit different from that to which
+the receiver is connected
+• Consult the dealer or an experienced radio or television technician for help
+Additional Information
+NOTE: This device and its antenna or antennas must not be co located or
+operated in conjunction with any other antenna or transmitter.
+The device has been evaluated to meet general RF exposure requirement. The
+device can be used in portable exposure condition without restriction.
+15
+
+<!-- page p17.png -->
+
+NISED
+ISED Warning
+This device complies with Innovation, Science and Economic
+Development Canada's licence-exempt RSSs. Operation is subject to the
+following two conditions:
+1) This device may not cause interference; and
+2) This device must accept any interference, including interterence that
+may cause undesired operation of the device.
+The device has been evaluated to meet general RF exposure
+requirement. The device can be used in portable exposure condition
+without restriction.
+Le présent appareil est conforme aux CNR d'Innovation, Sciences et
+Développement économique Canada applicables aux appareils radio
+exempts de licence. L'exploitation est autorisée aux deux conditions
+suivantes :
+(1) l'appareil ne doit pas produire de brouillage;
+2) l'appareil doit accepter tout brouillage radioélectrique subi, meme
+si le brouillage est susceptible d'en compromettre le fonctionnement.
+L'appareil a été évalué pour répondre aux exigences générales
+d'exposition aux radiofréquences (RF). L'appareil peut être utilisé dans
+des conditions d'exposition portables sans restriction.
+SAFETY PRECAUTIONS
+This product contains a lithium-ion rechargeable battery.
+-or safe use, please strictly observe the following
+1. Do not disassemble, modify, or repair this product.
+2. Do not put it in fire or heat it.
+3. Do not use, store, or charge it in places exposed to high
+temperatures, such as in direct sunlight, inside a car,
+or near heating appliances.
+4. Do not get it wet or use/store it in humid places.
+5. Do not drop it or subject it to strong impacts or pressure.
+6. If any abnormalities such as overheating, unusual odor,
+discoloration, deformation, or smoke occur during charging,
+immediately stop charging and cease use.
+7. When charging, use the included charging cable and connect it to
+a rated power source.
+8. While charging, do not cover or place the product near flammable
+materials such as blankets or paper.
+9. When disposing of this product, follow your local government's
+instructions and dispose of it properly as electronic equipment
+containing a lithium-ion battery.
+16
+
+<!-- page p18.png -->
+
+XTEINK X4 Classic
+Model: XTEINK X4 Classic
+Pocket-Sized Magnetic E-Reader
+Power Supply: 5V =0.5A
+Designed by XTEINK
+www.xteink.com
+Contact: support@xteink.com
+Manufacturer
+Shenzhen Xiaohu Xingtong Technology Co.,Ltd.
+Room 1209, Yichuang International Center, Building 2B,
+No. 8, Golf Avenue, Guangpei Community,
+Guanlan Street, Longhua District, Shenzhen, China
+RE LAERT
+RoHS CE
+Name: DC Mercatus UG
+Address: Sundgauer Straße 105 B,
+EC
+REP
+14169 Berlin, Germany
+Tel/Mobile: +493055128310
+E-mail: ear@oceantrading.de
+UK REP: OCEAN SUPPORT LTD
+Amber, Office 119,
+UK
+REP
+Luminous House 300 South Row,
+Milton keynes, MK9 2FR
+E-mail: Info@topouxun.com

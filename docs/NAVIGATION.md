@@ -3,7 +3,8 @@
 Документ описывает все экраны приложения, все способы ввода и каждый переход между экранами.
 Источник истины — `crates/paperust-app/src/shell.rs` (автомат состояний), `browser.rs`, `reader.rs`,
 `list.rs`, `settings.rs`. Интерактивная версия: [`navigation.html`](navigation.html) (открывается
-в браузере без сети).
+в браузере без сети). Граф всех экранов одной картиной, включая сеть, сервисы, обновление и часы,
+и варианты интерфейса для плат с сенсором и без — в [`ui/`](ui/README.md).
 
 Состояние на 2026-12-13, устройство Xteink X4 Pro. Подписи на экране — по-английски или по-русски
 (настройка `Language`); здесь они приведены по-английски, русские — в таблице
@@ -93,8 +94,11 @@ stateDiagram-v2
 
 ## 2. Органы управления
 
-Расположение по руководству производителя («Device overview» в
-[X4 Pro User Guide](https://eu.xteink.com/pages/user-guide)); устройство вертикально, экраном к себе.
+Расположение по руководству производителя («Device overview» на с. 3 PDF
+[X4 Pro Quick Start Guide 0818](https://cdn.shopify.com/s/files/1/0759/9344/8689/files/X4_Pro_User_Guide_0818.pdf),
+ссылка — со страницы [User Guides](https://eu.xteink.com/pages/user-guide); копия —
+[`ui/references/xteink/x4pro-quick-start-guide/`](ui/references/xteink/SOURCES.md)); устройство
+вертикально, экраном к себе. Раскладки X4 и X3 — в [`ui/screen-graph.md`](ui/screen-graph.md) § 1.
 
 ```
           microSD             Reset

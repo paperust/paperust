@@ -1,0 +1,4 @@
+# The downloaded originals stay local: they are large and third-party.
+# Text extracts, page images and SOURCES.md are kept.
+*.pdf
+*.html

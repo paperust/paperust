@@ -1,0 +1,174 @@
+# XTEINK web firmware flasher: English UI strings
+
+Source: https://xtcloud.xteink.com/firmware (embedded in https://www.xteink.com/pages/firmware), locale bundle https://xtcloud.xteink.com/assets/en-CVnr_GhL.js. Retrieved 2026-12-15. Only the firmware-flash string table is extracted (key: value), unchanged.
+
+- `browserUnsupportedBody`: Your browser does not support the WebSerial API, so flashing is unavailable.
+Use Chrome 89+, Edge 89+, or another WebSerial-capable browser.
+- `browserUnsupportedTitle`: Browser not supported
+- `btnConnecting`: Waiting for device selection...
+- `btnDownloading`: Downloading firmware...
+- `btnFlash`: Download official system update package
+- `btnFlashing`: Flashing firmware...
+- `btnLoading`: Loading...
+- `btnNoWebSerial`: Your browser does not support WebSerial
+- `cancel`: Cancel
+- `changelog`: Changelog
+- `clearConsole`: Clear
+- `confirmBody`: You are flashing firmware for {arg1}
+- `confirmFlash`: Confirm flash
+- `officialVersionQueryOnly`: Only firmware version lookup is available for this model.
+- `confirmTitle`: Confirm device model
+- `confirmWarn`: Only use this for updating an older official system. Do not use it for crosspoint or other third-party/different partition firmware, wrong flashes, or devices that cannot boot.
+- `consoleWaiting`: Waiting for logs...
+- `currentVersion`: Current version
+- `debugConsole`: Debug console
+- `deviceX3`: XTEINK X3
+- `deviceX4`: XTEINK X4
+- `done`: Done
+- `errChipMismatch`: Chip mismatch: detected {arg1}. Confirm the selected model matches the connected device.
+- `errDownloadHttp`: Download failed: HTTP {arg1}
+- `errFullFlashEmpty`: Firmware file is empty
+- `errNoDownloadUrl`: Could not get firmware download URL
+- `flashAgain`: Flash again
+- `fullBackupBody`: Read the entire flash from the device and download it locally. Do this before flashing third-party firmware or firmware with a different partition layout.
+- `fullBackupButton`: Read and download backup
+- `fullBackupTitle`: Back up the full flash first
+- `fullConfirmBody`: About to prepare and flash {arg1}. Do not disconnect USB or close this page while flashing.
+- `fullConfirmCheck`: I understand this overwrites the entire flash.
+- `fullConfirmTitle`: Final full-flash confirmation
+- `fullConfirmWrite`: Confirm write
+- `fullFlashBody`: For CrossPoint or other complete firmware packages. This overwrites the bootloader, partition table, NVS, and app data.
+- `fullFlashKicker`: High-risk operation
+- `fullFlashTitle`: Full flash other firmware
+- `fullSelectedPackage`: Will flash: {arg1}
+- `fullWarning1`: This is not an OTA update. It overwrites the bootloader, partition table, NVS, app, and data areas.
+- `fullWarning2`: Only use trusted files that match the selected X3 / X4 / X4 CLASSIC / X4 Pro model. A wrong image may prevent the device from booting.
+- `fullWarning3`: Flashing third-party firmware may void the official warranty, and flashing back may not restore it.
+- `fullWarningTitle`: Before full flashing
+- `fullWriteBody`: Choose the device model. The page will use the matching official full package automatically. After confirmation, it prepares and flashes directly without saving or choosing a file manually.
+- `fullWriteButton`: Confirm and full flash
+- `fullWriteTitle`: Write a complete firmware image
+- `licoriceDone`: Done
+- `licoriceStep1Title`: Press the top Reset button once
+- `licoriceStep2Title`: Hold the side Power button for 2 seconds
+- `licoriceSuccessSubtitle`: Follow these steps to turn on your device
+- `licoriceSuccessTitle`: Firmware installed!
+- `loadingVersion`: Loading...
+- `logChipType`: Chip type: {arg1}
+- `logComplete`: Flash flow complete
+- `logConnected`: Connected: {arg1}
+- `logConnecting`: Connecting to device...
+- `logDownloadDone`: Download complete: {arg1} bytes
+- `logEncryptedPackage`: Encrypted firmware detected; using {arg1} encrypted OTA package
+- `logError`: Error: {arg1}
+- `logFetchFirmwareFail`: Failed to fetch firmware: {arg1}
+- `logFirmwareVersion`: Official firmware version: {arg1}
+- `logFlashDone`: Firmware write complete
+- `logFlashStart`: Starting firmware write...
+- `logFullBackupDone`: Backup complete: {arg1} bytes
+- `logFullBackupStart`: Starting full-flash backup: {arg1}
+- `logFullDownloadDone`: Official full package ready: {arg1} ({arg2} bytes)
+- `logFullDownloadStart`: Preparing official full package: {arg1}
+- `logFullFlashDone`: Full-flash write complete
+- `logFullFlashStart`: Starting full-flash write: {arg1}
+- `logOpFail`: Operation failed: {arg1}
+- `logOtaPlan`: Current boot partition is {arg1}; writing update partition {arg2} ({arg3})
+- `logPartitionLayout`: Detected {arg1} partition layout
+- `logPortSelected`: Serial port selected
+- `logProgress`: Write progress {arg1}%
+- `logRebooted`: Device rebooted
+- `logRequestSerial`: Requesting serial permission...
+- `logStartDownload`: Starting download: {arg1}
+- `logStartFetch`: Fetching official firmware info...
+- `logValidateFirmware`: Validating firmware and partition table...
+- `logWebSerialUnsupported`: This browser does not support WebSerial
+- `logWriteOtaData`: Updating OTA boot partition...
+- `noOfficialFirmware`: No official firmware is currently available
+- `pageSubtitle`: Use official firmware updates or full-flash images for alternate firmware. Confirm the device model and firmware source before continuing.
+- `pageTitle`: Firmware flashing
+- `progressLabel`: Progress
+- `releasedOn`: Released {arg1} Â· {arg2}
+- `statusDownloadingFull`: Serial port selected. Downloading the official full package ({arg1}%). Keep the device connected...
+- `statusDownloadingOfficial`: Downloading official firmware...
+- `statusFailed`: Failed: {arg1}
+- `statusFetchFirmware`: Fetching firmware info...
+- `statusFirmwareReady`: Firmware ready
+- `statusFlashing`: Flashing â do not disconnect...
+- `statusFullBackup`: Reading full flash ({arg1})...
+- `statusFullBackupDone`: Backup downloaded
+- `statusFullFlashDone`: Full flash complete
+- `statusFullFlashing`: Writing full flash â do not disconnect...
+- `statusFullPackageReady`: Official full package ready
+- `statusNoWebSerial`: WebSerial unsupported â use Chrome, Edge, or similar
+- `statusPickPort`: Choose a device in the browser prompt...
+- `statusReady`: Ready
+- `statusWait`: Waiting...
+- `step1Desc`: Reset button on the back
+- `step1Title`: Press the Reset button
+- `step2Desc`: Power button on the side
+- `step2Title`: Press the power button
+- `successSubtitle`: Follow these steps on the device
+- `successTitle`: Flash complete!
+- `tabFullFlash`: Full flash for other firmware
+- `tabOfficial`: Official firmware update
+- `unknownDevice`: Unknown device
+- `unknownVersion`: Unknown version
+- `usage1`: This entry only applies to updating from an older official system to the latest official firmware.
+- `usage2`: If your device has third-party firmware, modified firmware, or you cannot confirm the current system source, do not download the update package through this entry. Updating directly may brick the device, freeze it, or prevent it from booting.
+- `usage3`: Notice: once a device has been flashed with third-party firmware, it loses official warranty eligibility. Even if it is later flashed back to official firmware, warranty support will not be restored.
+- `usageTitle`: Before updating
+- `x4ProVariantXtos`: XTOS
+- `x4ProVariantXtosBody`: The full-featured official firmware provides a comprehensive device experience and will continue to add more features and ways to use your device. Best for users who want the complete experience and more possibilities.
+- `x4ProVariantXtosLicorice`: XTOS Licorice
+- `x4ProVariantXtosLicoriceBody`: Lightweight official firmware optimized for reading, with TTF font support and faster reading controls for a cleaner, smoother experience. Best for users who mainly read and value speed and font support.
+- `x4ProVariantXtosLicoriceTitle`: XTOS Licorice: Lightweight, fast, focused on reading
+- `x4ProVariantXtosTitle`: XTOS: Complete experience, continuously expanding
+- `mobileTitle`: Use a computer to flash firmware
+- `mobileBody`: You can view firmware details and flashing instructions on your phone. To connect and flash your device, open this page in Chrome or Edge on a computer and use a USB data cable.
+- `mobileCopyLink`: Copy page link
+- `mobileLinkCopied`: Link copied
+- `mobileCopyFailed`: Could not copy the link. Please copy the browser address manually.
+- `connectionPrep`: Before flashing, connect the device to your computer with a USB data cable and power it on. Then click the download or flash button on this page, confirm when prompted, and select its serial port from the device list that opens.
+- `fullPackageTitle`: {arg1} {arg2}
+- `fullPackageRetry`: Reload full packages
+- `x4ProVariantXtTitle`: XT: Complete experience, continuously expanding
+- `x4ProVariantXtLicoriceTitle`: XT Licorice: Lightweight, fast, focused on reading
+- `deviceX4Classic`: XTEINK X4 CLASSIC
+- `statusFetchFullPackages`: Fetching full package information...
+- `statusFullPackageLoadFailed`: Failed to load full package information. Try again.
+- `statusFirmwareLoadFailed`: Could not load firmware information. Check your network connection and try again.
+- `errNoSerialPortSelected`: No device was selected. Make sure it is connected to your computer with a USB data cable and powered on. Click the download or flash button again, confirm when prompted, and select its serial port from the device list that opens.
+- `errFullPackageLoad`: Could not load full-flash packages. Check your network connection and try again.
+- `errPartitionLayoutUnsupported`: The system currently on this device cannot be updated here. Check the device model and whether you installed another system.
+- `errPartitionLayoutMismatch`: The connected device does not match the model selected above. Select the correct model and try again.
+- `errOfficialFirmwareEmpty`: The official firmware file is empty. Try again later.
+- `errOfficialFirmwareInvalid`: The official firmware format is invalid. Do not continue flashing; try again later.
+- `errOfficialFirmwareIncomplete`: The official firmware file is incomplete. Download it again and retry.
+- `errOfficialFirmwareTooLarge`: This update package does not fit on this device. Check that the model selected above is correct.
+- `errSerialPermission`: The browser does not have permission to access the serial port. Allow device access and try again.
+- `errSerialBusy`: Another application is using the serial port. Close it and try again.
+- `errSerialDisconnected`: The device disconnected. Make sure it is powered on and check the USB data cable before retrying.
+- `errOperationUnexpected`: The operation could not be completed. Check the device connection and network, then try again. If it still fails, contact support.
+- `errFullFlashSize`: Downloaded file size mismatch: got {arg1}; API reports {arg2}
+- `noFullFlashModels`: No device models currently have a flashable full package
+- `noFullFlashPackages`: No full package is currently available for this model
+- `statusDecryptingOfficial`: Decrypting and verifying the update package...
+- `statusOfficialFlashDone`: Firmware upgrade complete
+- `errUpgradeNeedsFullFirmware`: The device is missing the base firmware required for an upgrade. It may be blank or its flash may have been erased. Use full flash to install a complete package first.
+- `errUpgradeBaseUnreadable`: Unable to read the device base firmware information. Reconnect and retry. Blank or erased devices require full flash first.
+- `errLicoriceOtaBootState`: The current boot state could not be confirmed. Start the device normally, wait for it to finish booting, and try again.
+- `errOfficialFirmwareEncryptedContainer`: The encrypted update package could not be decrypted or has an invalid format. Fetch the firmware again and retry.
+- `errOfficialFirmwareXotaIntegrity`: The update package failed its integrity check. Download it again and retry.
+- `errOfficialFirmwareXotaDevice`: This update package does not match the selected device. Check the model and retry.
+- `errOfficialFirmwareXotaVersion`: The update package version does not match the selected version. Refresh the firmware information and retry.
+- `logXotaDecrypted`: XOTA decrypted and verified: version {arg1}, app image {arg2} bytes
+- `currentFlashable`: Flashable now
+- `latestAnnouncement`: Latest announcement
+- `noCurrentNotes`: No release notes for this version yet.
+- `published`: Released {arg1}
+- `downloadPackage`: Download full image
+- `history`: Previous full firmware
+- `noHistory`: No other public versions are available for this model.
+- `historyLimit`: The public catalog lists the {arg1} most recent versions.
+- `serialBlockedTitle`: Serial access is blocked on this page
+- `serialBlockedBody`: Open the firmware tool in XT-Cloud to update your device over USB.

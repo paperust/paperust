@@ -1,0 +1,376 @@
+
+
+<!-- page 1 -->
+
+XTEINK X4
+Ultra-thin Magnetic Back E-Reader
+User Guide 
+
+
+
+<!-- page 2 -->
+
+TABLE OF CONTENTS
+1. Getting to Know Your Device 
+1.1 What's in the Box 
+1.2 Device Overview 
+1.3 Home Screen 
+1.4 Specifications 
+1.5 Support File Formats 
+2. Quick Start Guide 
+2.1 First-Time Setup 
+2.2 File Management
+3. Reading and Personalization 
+3.1 Reading Features
+3.2 Switching Fronts 
+3.3 Wallpaper 
+3.4 Others 
+4. FAQ 
+4.1 System & Network 
+4.2 File Issues 
+4.3 Other Issues 
+5. Safety,Regulatory and Warranty Information 
+02
+02
+03
+03
+03
+04
+05-06
+07
+07
+08
+08
+09
+09
+09
+09
+01
+
+
+
+<!-- page 3 -->
+
+GETTING TO KNOW YOUR DEVICE 
+1.1 WHAT'S IN THE BOX
+1.2 DEVICE OVERVIEW
+02
+1
+Power
+2
+Previous Page
+3
+Next Page
+10 Next Page
+11 Previous Page
+4
+Reset
+5
+MicroSD
+Card Slot 
+8 Back
+9
+6
+Charging
+12
+Magnetic 
+Attachment 
+Point
+7
+Lanyard
+Hole
+21 3 4 5
+Package includes: 
+① 1× X4 E-Reader  ② ③ 1× MicroSD Card 
+④ 1× Screen Protector ⑤ 
+1
+ 2× Adhesive Metal Rings
+
+
+<!-- page 4 -->
+
+1.3 HOME SCREEN
+1.4 SPECIFICATIONS 1.5 SUPPORT FILE 
+FORMATS
+GETTING TO KNOW YOUR DEVICE 1
+Read Folder
+Setting Sync
+Read: 
+Folder: 
+including books, images, and fonts.
+Settings: 
+Customize reading preferences and 
+device options.
+Sync: 
+update the system.
+03
+F.
+BOOKS: TXT 
+(UTF-8), EPUB
+IMAGE:     BMP
+JPG (≤1024×1024 px, <2 MB, 
+3:5 aspect ratio)
+FONTS: .bin format only
+BATTERY
+650MAH
+SCREEN SIZE
+4.3”
+WEIGHT
+74GTYPE-C
+RAM 128M
+MICROSD 
+CARD
+32G
+MODEL:
+XTEINK X4
+2.72’’0.23’’
+4.49’’E INK DISPLAY, 
+220 PPI
+
+
+
+<!-- page 5 -->
+
+2.1 FIRST-TIME SETUP
+04
+QUICK START GUIDE2
+TYPE-C
+Step 1: Charge Your Device
+Charge your eReader for about 30 
+minutes using the Type-C 
+cable before first use.
+Charging
+Fully charged (1–2 hours).
+Step 3: System Update
+Select System Update and wait until the progress 
+bar reaches 100%. Once the update is complete, 
+your eReader is ready to use.
+System
+Update
+100%
+Step 2: Connect to Wi-Fi
+Press the power button and hold until your 
+eReader turns on.
+Go to Sync → Network Connection, 
+select a Wi-Fi network, enter the password, 
+then press and hold the Back button to exit.
+ON Sync
+
+
+
+<!-- page 6 -->
+
+2.2 FILE MANAGEMENT
+05
+QUICK START GUIDE2
+2
+UPLOAD FROM PC
+1
+OFF
+Turn off the eReader and remove the microSD card.
+Insert the card into your computer using a card reader.
+Copy the books, images, or fonts onto the card.
+Reinsert the microSD card into your eReader and turn it on.
+MORE TRANSFER OPTIONS
+UPLOAD FROM PHONE
+Enable Hotspot on the eReader.
+Connect your phone or computer to the E-Paper Wi-Fi (password: 12345678)
+Open a browser on your phone or computer, go to 192.168.3.3 , and upload your files.
+The phone transfer function is not yet available. Please stay tuned for system updates.
+FILE TRANSFER
+
+
+
+<!-- page 7 -->
+
+2.2 FILE MANAGEMENT
+06
+QUICK START GUIDE2
+2
+OFF
+On The eReader
+1
+1. Open the Folder.
+2. Select the file you want to remove.
+3. Press and hold the Confirm (OK) button to delete 
+ABC BOOKEPUB
+<XX> BOOKEPUB
+ABC BOOKEPUB
+<XX> BOOKEPUB
+<XX> BOOK
+Open
+Index
+Delete
+Back
+ABC BOOKEPUB
+<XX> BOOKEPUB
+X1
+<XX> BOOK
+Open
+Index
+Delete
+Back
+On a Computer
+1. Remove the microSD card.
+2. Insert the card into your computer with a card reader.
+3. Delete the files you don’t need.
+4. Reinsert the card and turn on your eReader.
+DELETE FILE
+ABC BOOKEPUB
+<XX> BOOKEPUB Delete
+Folder
+
+
+
+<!-- page 8 -->
+
+3.1 READING FEATURES
+07
+READING AND PERSONALIZATION3
+On the reading pageɿ
+Bluetooth: Tag the Confirm button → Select Bluetooth to connect or 
+scan for new devices.Compatible with X4 Exclusive.
+Auto Flip: Set your preferred automatic page-turn interval (0–9 seconds)
+Chapter: Quickly jump to the previous, current, or next chapter. You can 
+jump up to 100 chapters at a time.
+Fonts: You can customize your reading experience by choosing different 
+fonts.
+Go to: Jump directly to any page.
+Dark: Dark Mode makes reading easier on the eyes with light text on a 
+dark background.
+Index: After rebuilding the index, choose to return to your current page or 
+start reading from the beginning.
+Direction: Supports both portrait and landscape modes.
+Bookmark: Press and hold Confirm (OK) button while reading to add a 
+bookmark. Custom bookmarks are not supported.
+Progress Bar: Shows reading progress at the bottom of the page.
+3.2 SWITCHING FONTS
+Folder Page: 
+In the folder, select an uploaded font file and press and hold to set it as the reading font. You 
+can also preview the font, restore the default font, or delete it
+Reading Page
+While reading, press and hold Confirm (OK) button, then select Fonts from the menu 
+to switch between system fonts and custom fonts.
+Note: Only .bin fonts are supported. Some third-party fonts may not display 
+correctly.
+ABC BOOKEPUB
+<XX> BOOKEPUB
+Bluetooth
+Auto Filp
+Chapter
+Fonts
+Go To
+Dark: ON
+Index
+Direction
+Bookmark
+Line: Auto
+Exit
+Folder
+FONT Abin.
+FONT Bbin.
+FONT Abin.
+FONT Bbin. <XX> BOOKEPUB
+FONT B
+Preview
+Set Reading Font
+Delete
+Back
+FONT B
+Preview
+Set Reading Font
+Delete
+Back
+
+
+
+<!-- page 9 -->
+
+3.3 WALLPAPER
+To set a custom power-off wallpaper:
+1. Go to Settings, select Power-off Screen, and choose Custom.
+2. Open Folder, choose an image, and press and hold the Confirm button to set it 
+as your wallpaper.
+Recommended: BMP format, 480×800 resolution, 3:5 ratio.
+08
+READING AND PERSONALIZATION3
+3.4 OTHERS
+Language: Change the display language of your eReader.
+External Font Speed: Set the speed for loading external fonts.
+Recommended: Ultra Fast.
+Sleep Time: Set the auto-sleep time.
+Power-off Timer: Set the auto power-off time.
+Power-off Screen: You can set a custom wallpaper for the power-off screen.
+Read Progress bar: Choose how the reading progress is displayed.
+Book Progress: Shows progress through the entire book.
+Chapter: Shows progress within the current EPUB chapter.
+Off: Hides the progress bar.
+Hold Power: Choose how long to press and hold the power button to turn 
+your eReader on or off.
+Customize Main Button: Assign functions to the four main buttons at the 
+bottom of your eReader. By default, from left to right: Back, OK, Up, Down.
+Swap Side Buttons: Reverse the functions of the Up and Down buttons on 
+the right side.
+Rotation: Rotate the screen 180°. 
+Clear cache: Your Mac may automatically generate extra files. Tap Clear 
+Cache to remove them.
+Setting
+Setting
+Custom
+image A
+Image B
+FONT Abin.
+FONT Bbin.
+Image B
+View
+Restore Default
+Delete
+Back
+Folder
+Setting
+Read Progress bar
+Read Progress 
+Chapter
+Hold Power
+Customize Main Button
+Swap Side Buttons
+Rotation
+Language
+External Font Speed
+Sleep Time
+Custom
+Clear cache
+
+
+
+<!-- page 10 -->
+
+09
+FAQ4
+SAFETY,REGULATORY AND WARRANTY5
+4.1 SYSTEM & NETWORK
+Update fails 
+If the update fails, tap RESET button, then press and hold the Power button to turn on the 
+device. Or you can try a different network or move closer to your Wi-Fi router.
+Wi-Fi Connection Issues
+If the device cannot connect, try another network or use a mobile hotspot.
+Networks Not Detected
+Make sure your router supports 2.4 GHz Wi-Fi.
+4.2 FILE ISSUES
+TXT Garbled: Open on computer, save as "All Files," UTF-8 encoding.
+EPUB Garbled: Tap "Next Page" to skip. lmages may not display.
+Duplicate Files: Mac may create extra files. Clear cache in Settings.
+4.3 OTHER ISSUES
+Unresponsive or Lagging: If the eReader is unresponsive or frozen, tap the RESET button, 
+then press and hold the Power button.
+Charging Issues: If the reader does not charge properly, try using a different charger or cable.
+Low Battery: Charge the reader as soon as possible.
+INFORMATION
+Important safety, regulatory and warranty details about your Xteink 
+eReader can be found on the Xteink website at:
+https://www.xteink.com/pages/support
+If you need assistance, contact Xteink customer service:
+Global: support@xteink.com
+Japan: support.jp@xteink.com
+China: support@xteink.cn
+

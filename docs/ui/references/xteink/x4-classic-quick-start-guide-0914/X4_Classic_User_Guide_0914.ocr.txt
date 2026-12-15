@@ -1,0 +1,1572 @@
+
+<!-- page p01.png -->
+
+EN
+XTEiNK
+XTEINK X4 Classic
+Read Freely.
+Quick Start Guide
+
+<!-- page p02.png -->
+
+WHAT'S IN THE BOX
+J
+Package includes:
+1 X4 Classic E-reader × 1
+1 microSD Card × 1
+(pre-installed in the microSD card slot)
+3 Adhesive Metal Rings × 2
+4 Screen Protector × 1
+© Pogo-pin-to-USB-C Adapter × 1
+• Quick Start Guide × 1
+Charging safety:
+• Use a charger that meets applicable safety
+certification requirements.
+• While charging, keep metal and other
+conductive objects away from the Pin contacts to
+prevent short circuits.
+
+<!-- page p03.png -->
+
+DEVICE OVERVIEW
+XTEINK
+*Press the Power button to begin your reading journey.
+(Refer to the sample illustration for the presentation style.)
+1. microSD card
+2. Previous Page
+Lanyard Hole
+4. Reset
+5.
+Power On/Off
+6. Next Page
+7. Back
+8. Confirm
+9. Next Page
+10. Previous Page
+11. Built-in Magnet
+12. Magnetic Charging Port
+13. Charging Indicator Light 14. Magnetic Alignment Strip
+Charging: Red Light
+Fully charged: White light
+
+<!-- page p04.png -->
+
+GET STARTED
+→
+SCAN TO OPEN THE
+XTEINK APP AND VIEW
+THE DIGITAL USER MANUAL.
+With the XTEINK App, you can:
+1. Wirelessly transfer e-books, comics,
+wallpapers, and fonts;
+2. Sync reading progress to the App and receive
+periodic reading reports;
+3. Explore the wallpaper community, the points
+store, and more.
+
+<!-- page p05.png -->
+
+First Use
+Note: The interface may change with system updates.
+Refer to the actual screen.
+01
+Charging
+XTENK
+• Fully charged (1-2 hours).
+Magnetic adapter:
+Blue light on
+Step 1 | Charge the device
+Charge the device for at least 30 minutes before first use.
+02
+Settings
+Step 2 | Open Settings
+Press the "Back" button once on the Home screen, or press
+it twice in quick succession on any other screen, to open
+the function bar. Use the directional buttons to select
+"Settings", then press the "Confirm" button to open the
+Settings screen.
+
+<!-- page p06.png -->
+
+03
+Display & Customization
+@ Network & Connection
+mw/Layout/Reading ShAu
+About Device
+Update/Name/Certification
+Step 3 | Connect to a network
+Select "Network & Connection" and complete Wi-Fi setup.
+Note: The device supports 2.4 GHz Wi-Fi only. When
+using a mobile hotspot, enable "Compatibility Mode" on
+your phone.
+04
+About Device
+Update/Name/Certi
+Reading Settings
+Step 4 | Update the system
+After connecting to Wi-Fi, open "About Device" to
+check for and install system updates. Once the update
+is complete, the device is ready to use.
+Note: Keep the battery level at 20% or higher and
+maintain a stable network connection during the update.
+
+<!-- page p07.png -->
+
+Frequently Asked Questions
+Q: What should I do if the system update fails?
+A: Press the RESET button, then press and hold the Power
+button to restart the device. If the update still fails, try another
+network or move the device closer to the Wi-Fi router.
+Temporary network fluctuations may also cause an update to
+fail; wait a while and try again.
+Q: What should I do if the device cannot connect to Wi-Fi?
+A: Try another network or use a mobile hotspot. When using a
+mobile hotspot, enable "Compatibility Mode" on your phone.
+Q: What should I do if no network is detected?
+A: Make sure the router has 2.4 GHz Wi-Fi enabled and that
+the device is within signal range.
+Q: What should I do if the device is unresponsive or
+sluggish?
+A: Press the RESET button, then press and hold the Power
+button to restart the device. If it remains unresponsive,
+connect the charger, wait for a while, and try again to rule out
+a depleted battery.
+Q: What should I do if the device does not charge properly?
+A: Make sure the charger is securely connected. Check the
+metal contacts on both the device and charger for dust,
+debris, or stains that may cause poor contact. If the device still
+does not charge after cleaning the contacts, try another
+power adapter or charging cable.
+
+<!-- page p08.png -->
+
+PRODUCT, SAFETY
+AND REGULATORY
+INFORMATION
+
+<!-- page p09.png -->
+
+SAFETY PRECAUTIONS
+This product contains a lithium-ion rechargeable battery.
+For safe use, please strictly observe the following:
+1. Do not disassemble, modify, or repair this product.
+2. Do not put it in fire or heat it.
+3. Do not use, store, or charge it in places exposed to high
+temperatures, such as in direct sunlight, inside a car,
+or near heating appliances.
+4. Do not get it wet or use/store it in humid places.
+5. Do not drop it or subject it to strong impacts or pressure.
+6. If any abnormalities such as overheating, unusual odor,
+discoloration, deformation, or smoke occur during charging,
+immediately stop charging and cease use.
+7. When charging, use the included charging cable and
+connect it to a rated power source.
+8. While charging, do not cover or place the product near
+flammable materials such as blankets or paper.
+9. When disposing of this product, follow your local
+government's instructions and dispose of it properly as
+electronic equipment containing a lithium-ion battery.
+SAFETY, REGULATORY AND
+WARRANTY INFORMATION
+Important safety, regulatory and warranty details about your Xteink
+eReader can be found on the Xteink website at:
+https://www.xteink.com/pages/support
+If you need assistance, please contact the
+appropriate support team based on your
+purchase channel:
+Official Website Orders: support@xteink.com
+Amazon & TikTok Shop Official Store Orders:
+help@xteink.com
+
+<!-- page p10.png -->
+
+FCC Compliance Information
+Warning
+This device complies with Part 15 of the FCC Rules. Operation is subject to the
+following two conditions:
+1. This device may not cause harmful interference
+2. This device must accept any interference received, including interference
+that may cause undesired operation
+Changes or modifications not expressly approved by the party responsible for
+compliance could void the user's authority to operate the equipment.
+Note
+This equipment has been tested and found to comply with the limits for a Class B
+digital device, pursuant to Part 15 of the FCC Rules. These limits are designed to
+provide reasonable protection against harmful interference in a residential
+installation. This equipment generates, uses and can radiate radio frequency
+energy and, if not installed and used in accordance with the instructions, may
+cause harmful interference to radio communications. However, there is no
+guarantee that interference will not occur in a particular installation.
+If this equipment does cause harmful interference to radio or television reception
+which can be determined by turning the equipment off and on, the user is
+encouraged to try to correct the interference by one or more of the following
+measures:
+• Reorient or relocate the receiving antenna
+• Increase the separation between the equipment and receiver
+• Connect the equipment into an outlet on a circuit different from that to which
+the receiver is connected
+• Consult the dealer or an experienced radio or television technician for help
+Additional Information
+NOTE: This device and its antenna or antennas must not be co located or
+operated in conjunction with any other antenna or transmitter.
+The device has been evaluated to meet general RF exposure requirement. The
+device can be used in portable exposure condition without restriction.
+
+<!-- page p11.png -->
+
+ISED Warning
+This device complies with Innovation, Science and Economic
+Development Canada's licence-exempt RSSs. Operation is
+subject to the following two conditions:
+(1) This device may not cause interference; and
+(2) This device must accept any interference, including
+interference that may cause undesired operation of the device.
+The device has been evaluated to meet general RF exposure
+requirement. The device can be used in portable exposure
+condition without restriction.
+Le présent appareil est conforme aux CNR d'Innovation,
+Sciences et Développement économique Canada applicables
+aux appareils radio exempts de licence. L'exploitation est
+autorisée aux deux conditions suivantes:
+(1) l'appareil ne doit pas produire de brouillage;
+(2) l'appareil doit accepter tout brouillage radioélectrique subi,
+même si le brouillage est susceptible d'en compromettre le
+fonctionnement.
+L'appareil a été évalué pour répondre aux exigences générales
+d'exposition aux radiofréquences (RF). L'appareil peut être
+utilisé dans des conditions d'exposition portables sans
+restriction.
+
+<!-- page p12.png -->
+
+XTEINK X4 Classic
+Model: XTEINK X4 Classic
+Pocket-Sized Magnetic E-Reader
+Power Supply: 5V- 0.5A
+IC ID:35766-X4C
+CAN ICES-3(B)/NMB-3(B)
+FCC ID:2BTR9-X4C
+Designed by XTEINK
+www.xteink.com
+Contact: support@xteink.com
+Manufacturer:
+Shenzhen Xiaohu Xingtong Technology Co.,Ltd.
+Room 1209, Yichuang International Center, Building 2B,
+No. 8, Golf Avenue, Guangpei Community,
+Guanlan Street, Longhua District, Shenzhen, China
+FELACE T
+ЛЕНС
+B 220-J12083
+Name: DC Mercatus UG
+Address: Sundgauer Straße 105 B,
+EC
+REP
+14169 Berlin, Germany
+Tel/Mobile: +493055128310
+E-mail: ear@oceantrading.de
+UK REP: OCEAN SUPPORT LTD
+Amber, Office 119,
+UK
+REP
+Luminous House 300 South Row,
+Milton keynes, MK9 2FR
+E-mail: Info@topouxun.com
+
+<!-- page p13.png -->
+
+XTEiNK
+BEE X4 Classic
+
+<!-- page p14.png -->
+
+Package includes:
+1 X4 Classic A 7 BHA88 × 1
+@ microSD + X1 (EMAN microsD #+)
+• HE × 2
+© Pogo Pin # USB-C #188 × 1
+@ APIE × 1
+
+<!-- page p15.png -->
+
+XTEINI<
+1.
+microSD + 1#
+2. 1-A30
+5.
+6.
+7.
+8.
+HE BORE
+9.
+T-AR
+10. 1A0
+11. PY368390
+13.
+14. 6210218
+
+<!-- page p16.png -->
+
+M ta 12 A
+→
+App
+
+<!-- page p17.png -->
+
+01
+02
+* #E
+
+<!-- page p18.png -->
+
+03
+W. 9. 09
+EASO
+1. N5. RIS
+Wi-Fi. S.
+MERA
+04
+WiFi. EF. BaRS
+*. .
+
+<!-- page p19.png -->
+
+Q: FERRE?
+Q: HERZEREWI-FIEE?
+A: RESE
+
+<!-- page p20.png -->
+
+https://www.xteink.com/pages/support
+EAT#: support@xteink.com
+Amazon & TikTok Shop AT:
+help@xteink.com
+
+<!-- page p21.png -->
+
+ES
+XTEiNK
+XTEINK X4 Classic
+Read Freely.
+Guía de inicio rápido
+
+<!-- page p22.png -->
+
+CONTENIDO DE LA CAJA
+El paquete incluye:
+1 Lector electrónico X4 Classic × 1
+1 Tarjeta microSD × 1
+(preinstalada en la ranura para microSD)
+Anillos metálicos adhesivos × 2
+(4
+Protector de pantalla × 1
+1 Adaptador Pogo Pin a USB-C × 1
+• Guía de inicio rápido × 1
+Seguridad durante la carga:
+• Utilice un cargador que cumpla los requisitos de
+certificación de seguridad aplicables.
+• Durante la carga, mantenga los objetos metálicos
+u otros objetos conductores alejados de los
+contactos Pin para evitar cortocircuitos.
+
+<!-- page p23.png -->
+
+DESCRIPCIÓN DEL DISPOSITIVO
+XTEINK
+*Pulsa el botón de encendido y empieza a leer
+(Consulte la ilustración de ejemplo para el estilo de presentación).
+1. Ranura para tarjeta microSD 2. Botón de página anterior
+3. Orificio para correa
+4. Botón RESET
+5. Botón de encendido
+6. Botón de página
+siguiente
+7. Atrás
+8. Confirmar
+9. Botón de página
+10. Botón de página anterior
+siguiente
+12. Puerto de carga
+11. Imán integrado
+magnético
+13. Indicador de carga
+14. Tira magnética de
+Cargando: luz roja
+alineacion
+Carga completa: luz blanca
+
+<!-- page p24.png -->
+
+EMPEZAR
+Escanee para abrir
+la aplicación XTEINK y
+consultar el manual
+digital del usuario.
+Con la aplicación XTEINK puede:
+1. Transferir de forma inalámbrica libros electrónicos,
+cómics, fondos de pantalla y fuentes;
+2. Sincronizar el progreso de lectura con la aplicación y
+recibir informes periódicos;
+3. Explorar la comunidad de fondos de pantalla, la
+tienda de puntos y mucho más.
+
+<!-- page p25.png -->
+
+Primer uso
+Nota: La interfaz puede cambiar con las
+actualizaciones del sistema. Consulte la pantalla real.
+Cargando
+_ Carga completa
+(1-2 horas)
+Adaptador magnético:
+Luz azul encendida
+Paso 1 | Cargar el dispositivo
+Cargue el dispositivo durante al menos 30 minutos
+antes del primer uso.
+Ajustes
+Paso 2 | Abrir Ajustes
+En la pantalla de inicio, pulse una vez el botón «Atrás» o,
+desde cualquier otra pantalla, púlselo dos veces seguidas
+para abrir la barra de funciones. Utilice los botones de
+dirección para seleccionar «Ajustes» y, a continuación,
+pulse el botón «Confirmar» para abrir la pantalla de
+ajustes.
+
+<!-- page p26.png -->
+
+03
+Red y conexión
+Wi-Fi/Bluetooth/Si
+Paso 3 | Conectarse a una red
+Seleccione «Red y conexión» y configure el Wi-Fi.
+Nota: El dispositivo solo admite Wi-Fi de 2,4 GHz. Al
+usar un punto de acceso móvil, active el «Modo de
+compatibilidadại del teléfono.
+04
+• Pontalla y personotización
+M Acerca del dispositivol
+Ajustes de lectu
+Paso 4 | Actualizar el sistema
+Tras conectarse al Wi-Fi, abra «Acerca del dispositivo»
+para buscar e instalar actualizaciones del sistema.
+Cuando finalice la actualización, el dispositivo estará
+listo para usarse.
+Nota: Mantenga la batería al 20 % o más y una conexión
+de red estable durante la actualización.
+
+<!-- page p27.png -->
+
+Preguntas frecuentes
+P: ¿Qué debo hacer si falla la actualización del sistema?
+R: Pulse el botón RESET y mantenga pulsado el botón de
+encendido para reiniciar el dispositivo. Si el problema continúa,
+pruebe otra red o acerque el dispositivo al router Wi-Fi. Las
+fluctuaciones temporales de la red también pueden provocar
+fallos; espere unos minutos e inténtelo de nuevo.
+P: ¿Qué debo hacer si el dispositivo no se conecta al Wi-Fi?
+R: Pruebe otra red o utilice un punto de acceso móvil. En ese
+caso, active el Modo de compatibilidad del teléfono.
+P: ¿Qué debo hacer si no se detecta ninguna red?
+R: Compruebe que el router tenga activada una red Wi-Fi de
+2,4 GHz y que el dispositivo se encuentre dentro del alcance
+de la señal.
+P: ¿Qué debo hacer si el dispositivo no responde o funciona
+lentamente?
+R: Pulse el botón RESET y mantenga pulsado el botón de
+encendido para reiniciarlo. Si sigue sin responder, conecte el
+cargador, espere unos minutos e inténtelo de nuevo para
+descartar que la batería esté agotada.
+P: ¿Qué debo hacer si el dispositivo no se carga
+correctamente?
+R: Compruebe que el cargador esté bien conectado. Revise los
+contactos metálicos del dispositivo y del cargador para
+detectar polvo, suciedad u objetos extraños que puedan
+causar un contacto deficiente. Si sigue sin cargar después de
+limpiar los contactos, pruebe otro adaptador o cable de carga.
+
+<!-- page p28.png -->
+
+PRECAUCIONES DE SEGURIDAD
+Este producto contiene una batería recargable de iones de
+litio. Para garantizar un uso seguro, respete estrictamente
+las siguientes precauciones:
+1. No desmonte, modifique ni intente reparar el producto.
+2. No exponga el producto al fuego ni al calor.
+3. No use, almacene ni cargue el producto en lugares con
+altas temperaturas, como bajo la luz solar directa, dentro de
+un vehiculo o cerca de aparatos de calefacción.
+4. No exponga el producto al agua ni lo use o almacene en
+lugares húmedos.
+5. No deje caer, golpee, aplaste ni someta el producto a
+impactos o presión intensos.
+6. Si durante la carga se produce sobrecalentamiento, olor
+inusual, decoloración, deformación, humo u otra anomalía,
+detenga la carga y deje de usarlo inmediatamente.
+7. Utilice el cable de carga suministrado y conéctelo a una
+fuente de alimentación que cumpla la potencia nominal
+especificada.
+8. No cubra el producto durante la carga ni lo coloque cerca
+de materiales inflamables, como mantas o papel.
+9. Deseche el producto conforme a la normativa local
+aplicable a equipos electrónicos que contienen baterías de
+iones de litio.
+INFORMACIÓN DE SEGURIDAD,
+NORMATIVA Y GARANTIA
+La información importante sobre seguridad, normativa y garantía
+de su lector electrónico XTEINK está disponible en:
+https://www.xteink.com/pages/support
+Para recibir asistencia, contacte con el
+equipo correspondiente según el canal
+de compra:
+Official Website Orders: support@xteink.com
+Pedidos en las tiendas oficiales de
+Amazon y TikTok Shop:
+help@xteink.com
+
+<!-- page p29.png -->
+
+FR
+XTEiNK
+XTEINK X4 Classic
+Read Freely.
+Guide de
+démarrage rapide
+
+<!-- page p30.png -->
+
+CONTENU DE LA BOITE
+Contenu de l'emballage :
+1 Liseuse X4 Classic × 1
+1 Carte microSD × 1
+(préinstallée dans le logement microSD)
+З
+Anneaux métalliques adhésifs × 2
+(4
+Protection d'écran × 1
+© Adaptateur Pogo Pin vers USB-C × 1
+6 Guide de démarrage rapide × 1
+Sécurité de charge :
+• Utilisez un chargeur conforme aux exigences de
+certification de sécurité applicables.
+• Pendant la charge, éloignez tout objet
+métallique ou conducteur des contacts Pin afin
+d'éviter un court-circuit.
+
+<!-- page p31.png -->
+
+PRESENTATION DE L'APPAREIL
+13
+XTEINK
+(8
+*Appuyez sur le bouton d'alimentation et commencez
+votre lecture.
+(La présentation peut reprendre l'illustration d'exemple.)
+1. Logement pour carte
+2. Bouton Page précédente
+microSD
+4. Bouton RESET
+3. Orifice pour dragonne
+6. Bouton Page suivante
+5. Bouton d'alimentation
+8. Confirmer
+7. Retour
+10. Bouton Page précédente
+9. Bouton Page suivante
+12. Port de charge
+11. Aimant intégré
+magnétique
+13. Voyant de charge
+14. Bande d'alignement
+En charge : voyant rouge
+magnétique
+Charge complète : voyant blanc
+
+<!-- page p32.png -->
+
+COMMENCER
+Scannez pour ouvrir
+l'application XTEINK
+et consulter le manuel
+d'utilisation numérique.
+Avec l'application XTEINK, vous pouvez :
+1. Transférer sans fil des livres numériques,
+bandes dessinées, fonds d'écran et polices ;
+2. Synchroniser votre progression de lecture avec
+l'application et recevoir des rapports périodiques ;
+3. Découvrir la communauté de fonds d'écran, la
+boutique de points et bien plus encore.
+
+<!-- page p33.png -->
+
+Première utilisation
+Remarque : l'interface peut évoluer avec les
+mises à jour du système. Référez-vous à l'écran réel.
+› En charge
+. Charge complète
+(1 à 2 heures)
+Adaptateur magnétique :
+Voyant bleu allumé
+Étape 1 | Charger l'appareil
+Chargez l'appareil pendant au moins 30 minutes avant
+la première utilisation.
+02
+•
+Parametres
+Étape 2 | Ouvrir les paramètres
+Sur l'écran d'accueil, appuyez une fois sur le bouton «
+Retourồại ou, depuis tout autre écran, appuyez
+rapidement deux fois dessus pour ouvrir la barre de
+fonctions. Utilisez les boutons directionnels pour
+sélectionner « Paramètres », puis appuyez sur le bouton «
+Confirmer » pour ouvrir l'écran des paramètres.
+
+<!-- page p34.png -->
+
+03
+Q Affichage et p
+Réseau et connexion
+Wi-Fi/Bluetooth/Synchr
+Étape 3 | Se connecter à un réseau
+Sélectionnez « Réseau et connexion » et configurez le Wi-Fi.
+Remarque : l'appareil prend uniquement en charge le Wi-Fi
+2,4 GHz. Lorsque vous utilisez un point d'accès mobile,
+activez le « Mode de compatibilité » du téléphone.
+04
+D Au pour de reneil
+1 A propos de p
+Étape 4 | Mettre le système à jour
+Après la connexion au Wi-Fi, ouvrez « A propos de l'appareil »
+pour rechercher et installer les mises à jour du système. Une
+fois la mise à jour terminée, l'appareil est prêt à l'emploi.
+Remarque : maintenez le niveau de batterie à au moins
+20 % et une connexion réseau stable pendant la mise à jour.
+
+<!-- page p35.png -->
+
+Questions fréquentes
+Q: Que faire si la mise à jour du système échoue ?
+R: Appuyez sur le bouton RESET, puis maintenez le bouton
+d'alimentation enfoncé pour redémarrer l'appareil. Si l'échec
+persiste, essayez un autre réseau ou rapprochez l'appareil du
+routeur Wi-Fi. Des fluctuations temporaires du réseau peuvent
+également provoquer un échec ; patientez puis réessayez.
+Q: Que faire si l'appareil ne se connecte pas au Wi-Fi ?
+R: Essayez un autre réseau ou utilisez un point d'accès
+mobile. Dans ce cas, activez le « Mode de compatibilité » du
+téléphone.
+Q: Que faire si aucun réseau n'est détecté ?
+R : Vérifiez que le Wi-Fi 2,4 GHz est activé sur le routeur et
+que l'appareil se trouve à portée du signal.
+Q: Que faire si l'appareil ne répond pas ou fonctionne
+lentement ?
+R: Appuyez sur le bouton RESET, puis maintenez le bouton
+d'alimentation enfoncé pour redémarrer l'appareil. S'il ne
+répond toujours pas, branchez le chargeur, patientez quelques
+instants, puis réessayez afin d'écarter l'hypothèse d'une
+batterie déchargée.
+Q: Que faire si l'appareil ne se charge pas correctement ?
+R: Vérifiez que le chargeur est correctement raccordé.
+Examinez les contacts métalliques de l'appareil et du chargeur
+afin de retirer toute poussière, saleté ou tout corps étranger
+susceptible de provoquer un mauvais contact. Si le problème
+persiste après le nettoyage, essayez un autre adaptateur ou
+câble de charge.charging cable.
+
+<!-- page p36.png -->
+
+CONSIGNES DE SÉCURITÉ
+Ce produit contient une batterie lithium-ion rechargeable.
+Pour une utilisation sûre, respectez strictement les consignes
+suivantes :
+1. Ne démontez pas, ne modifiez pas et ne tentez pas de
+réparer le produit.
+2. N'exposez pas le produit au feu ni à une source de chaleur.
+3. N'utilisez pas, ne stockez pas et ne chargez pas le produit
+dans un endroit soumis à des températures élevées,
+notamment en plein soleil, dans un véhicule ou près d'un
+appareil de chauffage.
+4. N'exposez pas le produit à l'eau et ne l'utilisez ou ne le
+stockez pas dans un endroit humide.
+5. Ne faites pas tomber, ne heurtez pas, n'écrasez pas et ne
+soumettez pas le produit à des chocs ou à une pression
+importante.
+6. En cas de surchauffe, d'odeur inhabituelle, de décoloration,
+de déformation, de fumée ou de toute autre anomalie pendant
+la charge, interrompez immédiatement la charge et cessez
+d'utiliser le produit.
+/. Utilisez le cable de charge fourni et raccordez-le à une
+source d'alimentation conforme aux caractéristiques nominales
+indiquées.
+8. Ne couvrez pas le produit pendant la charge et ne le placez
+pas à proximité de matériaux inflammables tels que des
+couvertures ou du papier.
+9. Mettez le produit au rebut conformément à la réglementa-
+tion locale relative aux équipements électroniques contenant
+une batterie lithium-ion.
+INFORMATIONS RELATIVES À LA SÉCURITE,
+À LA RÉGLEMENTATION ET À LA GARANTIE
+Les informations importantes sont disponibles à l'adresse suivante :
+https://www.xteink.com/pages/support
+Pour obtenir de l'aide, contactez l'équipe
+correspondant à votre canal d'achat :
+Commandes sur le site officiel :
+support@xteink.com
+Commandes dans les boutiques officielles
+Amazon et TikTok Shop :
+help@xteink.com
+
+<!-- page p37.png -->
+
+IT
+XTEiNK
+XTEINK X4 Classic
+Read Freely.
+Guida rapida
+
+<!-- page p38.png -->
+
+CONTENUTO DELLA CONFEZIONE
+La confezione include:
+1 E-reader X4 Classic × 1
+1 Scheda microSD × 1
+(preinstallata nello slot microSD)
+З
+Anelli metallici adesivi × 2
+4 Pellicola protettiva per lo schermo × 1
+1 Adattatore da Pogo Pin a USB-C × 1
+• Guida rapida × 1
+Sicurezza durante la ricarica:
+• Utilizzare un caricabatterie conforme ai
+requisiti di certificazione di sicurezza applicabili.
+• Durante la ricarica, tenere oggetti metallici o
+conduttivi lontani dai contatti Pin per evitare
+cortocircuiti.
+
+<!-- page p39.png -->
+
+PANORAMICA DEL DISPOSITIVO
+XTEINK
+*Premi il pulsante di accensione e inizia a leggere.
+(Per lo stile di presentazione, fare riferimento
+all'illustrazione di esempio.)
+1. Slot per scheda microSD
+2. Pulsante Pagina
+precedente
+3. Foro per cordino
+4. Pulsante RESET
+5. Pulsante di accensione
+6. Pulsante Pagina
+7. Indietro
+successiva
+8. Conferma
+9. Pulsante Pagina
+successiva
+10. Pulsante Pagina
+precedente
+11. Magnete integrato
+12. Porta di ricarica
+13. Indicatore di ricarica
+magnetica
+In carica: luce rossa
+14. Striscia magnetica di
+Ricarica completata: luce bianca
+allineamento
+
+<!-- page p40.png -->
+
+INIZIA
+→
+Scansiona per aprire
+l'app XTEINK e consultare il
+manuale utente digitale.
+Con l'app XTEINK puoi:
+1. Trasferire in modalità wireless e-book, fumetti,
+sfondi e caratteri;
+2. Sincronizzare con l'app i progressi di lettura e
+ricevere report periodici;
+3. Esplorare la community degli sfondi, il negozio
+punti e molto altro.
+
+<!-- page p41.png -->
+
+Titolo della pagina: Primo utilizzo
+Nota: l'interfaccia può cambiare con gli aggiornamenti
+di sistema. Fare riferimento alla schermata effettiva.
+• In carica
+. Ricarica completa (1-2 ore)
+Adattatore magnetico:
+Luce blu accesa
+Passaggio 1 | Ricaricare il dispositivo
+Prima del primo utilizzo, ricaricare il dispositivo per
+almeno 30 minuti.
+02
+Nessun libro
+Impostazioni
+Passaggio 2 | Aprire Impostazioni
+Nella schermata Home, premi una volta il pulsante
+"Indietro" oppure, da qualsiasi altra schermata, premilo
+due volte consecutive per aprire la barra delle funzioni.
+Utilizza i pulsanti direzionali per selezionare
+"Impostazioni", quindi premi il pulsante "Conferma"
+per aprire la schermata delle impostazioni.
+
+<!-- page p42.png -->
+
+03
+• ›chermo e per
+Rete e connessione
+->)
+Wi-Fi/Bluetooth/Sincroniz
+Passaggio 3 | Connettersi a una rete
+Selezionare "Rete e connessione" e completare la
+configurazione Wi-Fi.
+Nota: il dispositivo supporta solo reti Wi-Fi a 2,4 GHz.
+Se si utilizza un hotspot mobile, attivare la "Modalità
+compatibilità" sul telefono.
+04
+Informazioni sul
+dispositivo
+Impostazieni di let
+Aggiornamen
+Passaggio 4 | Aggiornare il sistema
+Dopo la connessione al Wi-Fi, aprireỗInformazioni sul
+dispositivo" per cercare e installare gli aggiornamenti di
+sistema. Al termine dell'aggiornamento, il dispositivo è
+pronto per l'uso.
+Nota: durante l'aggiornamento, mantenere la batteria
+almeno al 20% e una connessione di rete stabile.
+
+<!-- page p43.png -->
+
+Domande frequenti
+D: Cosa devo fare se l'aggiornamento di sistema non riesce?
+R: Premere il pulsante RESET, quindi tenere premuto il
+pulsante di accensione per riavviare il dispositivo. Se il
+problema persiste, provare un'altra rete o avvicinare il
+dispositivo al router Wi-Fi. Anche oscillazioni temporanee della
+rete possono causare errori; attendere e riprovare.
+D: Cosa devo fare se il dispositivo non si connette al Wi-Fi?
+R: Provare un'altra rete o utilizzare un hotspot mobile. In
+questo caso, attivare la "Modalità compatibilità" sul telefono.
+D: Cosa devo fare se non viene rilevata alcuna rete?
+R: Verificare che sul router sia attiva una rete Wi-Fi a 2,4 GHz
+e che il dispositivo si trovi nel raggio del segnale.
+D: Cosa devo fare se il dispositivo non risponde o è lento?
+R: Premere il pulsante RESET, quindi tenere premuto il
+pulsante di accensione per riavviare il dispositivo. Se continua
+a non rispondere, collegare il caricabatterie, attendere qualche
+minuto e riprovare per escludere che la batteria sia scarica.
+D: Cosa devo fare se il dispositivo non si ricarica
+correttamente?
+R: Verificare che il caricabatterie sia collegato saldamente.
+Controllare che sui contatti metallici del dispositivo e del
+caricabatterie non siano presenti polvere, sporco o corpi
+estranei. Se il problema persiste dopo la pulizia, provare un
+altro alimentatore o cavo di ricarica.
+
+<!-- page p44.png -->
+
+PRECAUZIONI DI SICUREZZA
+Questo prodotto contiene una batteria ricaricabile agli
+ioni di litio. Per un utilizzo sicuro, attenersi rigorosamente
+alle seguenti precauzioni:
+1. Non smontare, modificare o tentare di riparare il
+prodotto.
+2. Non esporre il prodotto al fuoco o a fonti di calore.
+3. Non utilizzare, conservare o ricaricare il prodotto in
+luoghi soggetti a temperature elevate, ad esempio alla
+luce solare diretta, all'interno di un veicolo o vicino ad
+apparecchi di riscaldamento.
+4. Non esporre il prodotto all'acqua e non utilizzarlo o
+conservarlo in luoghi umidi.
+5. Non far cadere, urtare o schiacciare il prodotto e non
+sottoporlo a forti impatti o pressioni.
+6. Se durante la ricarica si verificano surriscaldamento,
+odori insoliti, scolorimento, deformazione, fumo o altre
+anomalie, interrompere immediatamente la ricarica e
+l'utilizzo.
+7. Utilizzare il cavo di ricarica in dotazione e collegarlo a
+una fonte di alimentazione conforme ai valori nominali
+specificati.
+8. Non coprire il prodotto durante la ricarica e non
+collocarlo vicino a materiali infiammabili, come coperte o
+carta.
+9. Smaltire il prodotto secondo le normative locali
+applicabili alle apparecchiature elettroniche contenenti
+batterie agli ioni di litio.
+INFORMAZIONI SU SICUREZZA,
+NORMATIVE E GARANZIA
+Le informazioni importanti sono disponibili all'indirizzo:
+https://www.xteink.com/pages/support
+Per assistenza, contattare il team
+appropriato in base al canale di acquisto:
+Ordini dal sito ufficiale: support@xteink.com
+Ordini dagli store ufficiali
+Amazon e TikTok Shop:
+help@xteink.com
+
+<!-- page p45.png -->
+
+DE
+XTEiNK
+XTEINK X4 Classic
+Read Freely.
+Kurzanleitung
+
+<!-- page p46.png -->
+
+LIEFERUMFANG
+Im Lieferumfang enthalten:
+1 X4 Classic E-Reader × 1
+1 microSD-Karte × 1
+(im microSD-Kartensteckplatz vorinstalliert)
+1 Selbstklebende Metallringe × 2
+• Displayschutzfolie × 1
+© Pogo-Pin-auf-USB-C-Adapter × 1
+• Kurzanleitung × 1
+Sicheres Laden:
+• Verwenden Sie ein Ladegerät, das den
+geltenden Sicherheitszertifizierungen entspricht.
+• Halten Sie beim Laden Metall und andere
+leitfähige Gegenstände von den Pin-Kontakten
+fern, um Kurzschlüsse zu vermeiden.
+
+<!-- page p47.png -->
+
+GERÄTEÜBERSICHT
+XTEINI<
+*Drücken Sie die Ein/Aus-Taste und beginnen
+Sie zu lesen.
+(Die Darstellungsweise kann sich an der Beispielabbildung
+orientieren.)
+1. microSD-Kartensteckplatz 2. Taste „Vorherige Seite"
+3. Öffnung für Trageschlaufe 4. RESET-Taste
+5. Ein/Aus-Taste
+6. Taste „Nächste Seite"
+7. Zurück
+8. Bestätigen
+9. Taste „Nächste Seite"
+10. Taste „Vorherige Seite"
+11. Integrierter Magnet
+12. Magnetischer
+Ladeanschluss
+13. Ladeanzeige
+Wird geladen: rotes Licht
+14. Magnetische
+Vollständig geladen: weißes Licht Ausrichtungsleiste
+
+<!-- page p48.png -->
+
+ERSTE SCHRITTE
+Scannen Sie den Code,
+um die XTEINK App zu
+öffnen und das digitale
+Benutzerhandbuch aufzurufen.
+Mit der XTEINK App können Sie:
+1. E-Books, Comics, Hintergrundbilder und
+Schriftarten drahtlos übertragen;
+2. Den Lesefortschritt mit der App synchronisie-
+ren und regelmäßig Leseberichte erhalten;
+3. Die Wallpaper-Community, den Punkteshop
+und weitere Funktionen entdecken.
+
+<!-- page p49.png -->
+
+Erste Verwendung
+Hinweis: Die Benutzeroberfläche kann sich durch
+Systemaktualisierungen ändern.
+Maßgeblich ist die tatsächliche Anzeige.
+01
+• Wird geladen
+Vollständig geladen
+(1-2 Stunden)
+Magnetadapter:
+Blaues Licht leuchtet
+Schritt 1 | Gerät laden
+Laden Sie das Gerät vor der ersten Verwendung
+mindestens 30 Minuten lang.
+02
+Keine Bücher
+Einstellungen
+Schritt 2 | Einstellungen öffnen
+Drücken Sie auf dem Startbildschirm einmal die Taste
+„Zurück" oder auf jedem anderen Bildschirm zweimal
+kurz hintereinander, um die Funktionsleiste zu öffnen.
+Wählen Sie mit den Richtungstasten „Einstellungen" aus
+und drücken Sie anschließend die Taste „Bestätigen",
+um die Einstellungen zu öffnen.
+
+<!-- page p50.png -->
+
+03
+@ Netzwerk und Verbindung
+Schritt 3 | Mit einem Netzwerk verbinden
+Wählen Sie „Netzwerk & Verbindung" und schließen Sie
+die WLAN-Einrichtung ab.
+Hinweis: Das Gerät unterstützt ausschließlich
+2,4-GHz-WLAN. Aktivieren Sie bei Verwendung eines
+mobilen Hotspots den „Kompatibilitätsmodus" Ihres
+Smartphones.
+04
+Über das Gerät
+Aktualisierung/Name/Z
+1) Über das Gerde
+Schritt 4 | System aktualisieren
+Öffnen Sie nach der WLAN-Verbindung „Über das
+Gerät", um nach Systemaktualisierungen zu suchen und
+diese zu installieren. Nach Abschluss der Aktualisierung
+ist das Gerät einsatzbereit.
+Hinweis: Der Akkustand muss während der
+Aktualisierung mindestens 20 % betragen. Sorgen Sie
+außerdem für eine stabile Netzwerkverbindung.
+
+<!-- page p51.png -->
+
+Häufig gestellte Fragen
+F: Was kann ich tun, wenn die Systemaktualisierung
+fehlschlägt?
+A: Drücken Sie die RESET-Taste und halten Sie anschließend
+die Ein/Aus-Taste gedrückt, um das Gerät neu zu starten. Falls
+die Aktualisierung weiterhin fehlschlägt, verwenden Sie ein
+anderes Netzwerk oder bringen Sie das Gerät näher an den
+WLAN-Router. Kurzzeitige Netzwerkschwankungen können
+ebenfalls zu Fehlern führen; warten Sie etwas und versuchen
+Sie es erneut.
+F: Was kann ich tun, wenn das Gerät keine WLAN-Verbind-
+ung herstellen kann?
+A: Probieren Sie ein anderes Netzwerk oder einen mobilen
+Hotspot aus. Aktivieren Sie dabei den „Kompatibilitätsmodus"
+Ihres Smartphones.
+F: Was kann ich tun, wenn kein Netzwerk erkannt wird?
+A: Vergewissern Sie sich, dass am Router 2,4-GHz-WLAN
+aktiviert ist und sich das Gerät innerhalb der Signalreichweite
+befindet.
+F: Was kann ich tun, wenn das Gerät nicht reagiert oder
+langsam ist?
+A: Drücken Sie die RESET-Taste und halten Sie anschließend
+die Ein/Aus-Taste gedrückt, um das Gerät neu zu starten. Falls
+es weiterhin nicht reagiert, schließen Sie das Ladegerät an,
+warten Sie etwas und versuchen Sie es erneut, um einen
+leeren Akku auszuschließen.
+F: Was kann ich tun, wenn das Gerät nicht richtig geladen
+wird?
+A: Stellen Sie sicher, dass das Ladegerät fest angeschlossen
+ist. Prüfen Sie die Metallkontakte an Gerät und Ladegerät auf
+Staub, Fremdkörper oder Verschmutzungen. Falls das Gerät
+nach der Reinigung weiterhin nicht lädt, verwenden Sie ein
+anderes Netzteil oder Ladekabel.
+
+<!-- page p52.png -->
+
+SICHERHEITSHINWEISE
+Dieses Produkt enthält einen wiederaufladbaren
+Lithium-lonen-Akku. Beachten Sie für eine sichere
+Verwendung unbedingt die folgenden Hinweise:
+1. Zerlegen, verändern oder reparieren Sie das Produkt nicht
+selbst.
+2. Setzen Sie das Produkt weder Feuer noch Hitze aus.
+3. Verwenden, lagern oder laden Sie das Produkt nicht an
+Orten mit hohen Temperaturen, etwa in direkter
+Sonneneinstrahlung, in einem Fahrzeug oder in der Nähe von
+Heizgeräten.
+4. Setzen Sie das Produkt keinem Wasser aus und verwenden
+oder lagern Sie es nicht in feuchten Umgebungen.
+5. Lassen Sie das Produkt nicht fallen und setzen Sie es keinen
+starken Stößen, Quetschungen oder
+Druckbelastungen aus.
+6. Beenden Sie bei Uberhitzung, ungewöhnlichem Geruch,
+Verfärbung, Verformung, Rauch oder anderen Auffälligkeiten
+während des Ladens sofort den Ladevorgang und verwenden
+Sie das Produkt nicht weiter.
+7. Verwenden Sie das mitgelieferte Ladekabel und schließen
+Sie es an eine Stromquelle an, die den angegebenen
+Nennwerten entspricht.
+8. Decken Sie das Produkt während des Ladens nicht ab und
+legen Sie es nicht in die Nähe brennbarer Materialien wie
+Decken oder Papier.
+9. Entsorgen Sie das Produkt gemäß den örtlichen
+Vorschriften für elektronische Geräte mit Lithium-lonen-Akku.
+SICHERHEITS-, ZULASSUNGS- UND
+GARANTIEINFORMATIONEN
+Wichtige Informationen finden Sie unter:
+https://www.xteink.com/pages/support
+Wenden Sie sich je nach Kaufkanal an das
+zuständige Support-Team:
+Bestellungen über die offizielle Website:
+support@xteink.com
+Bestellungen über die offiziellen Shops bei
+Amazon und TikTok Shop:
+help@xteink.com
+
+<!-- page p53.png -->
+
+JP
+XTEiNK
+XTEINK X4 Classic
+Read Freely.
+
+<!-- page p54.png -->
+
+1 X4 Classic 7# -½- × 1
+1 microSDA - F × 1
+• 4X1
+© Pogo Pin- USB-C&7772- X 1
+0 179-+1X1
+
+<!-- page p55.png -->
+
+XTEINK
+1. microSDA- FZД» H
+3.7+551#-1
+4. RESETTA>
+6. КОХ -УКАЇ
+7. ES
+8. RE
+9. НОХ -ЇЖІІ
+111E757"+
+13.А1V2-
+14 777"28
+КЕФ:
+
+<!-- page p56.png -->
+
+→
+ZF+SLTXTEINK
+
+<!-- page p57.png -->
+
+01
+XTENK
+02
+AHOL
+
+<!-- page p58.png -->
+
+03
+7-7/8178026
+2317-02H4
+25+/175+/282
+Wi-Fi / Bluetooth (b 5
+[i] ERL. Wi-FIEL
+: *2.4GHWi-Fi@LT6. 77-
+04
+0120R/83/60/00-F
+FISZE
+•
+37547575-1
+774]
+: %. E
+
+<!-- page p59.png -->
+
+Wi-Fi-LT.
+A: ADENTE
+
+<!-- page p60.png -->
+
+RELOE
+2.XRD. DUT
+4. EL
+TEDLFUT<TEU.
+.EM R E RE
+ELEMELT<EU.
+KUTDLLT<EU.
+https://www.xteink.com/pages/support
+2at+1 bT@2x : support@xteink.com
+Amazon& UTikTok Shop Lit
+help@xteink.com
+
+<!-- page p61.png -->
+
+PT
+XTEiNK
+XTEINK X4 Classic
+Read Freely.
+Guia de início rápido
+
+<!-- page p62.png -->
+
+CONTEÚDO DA EMBALAGEM
+A embalagem inclui:
+1 Leitor digital X4 Classic × 1
+1 Cartão microSD × 1
+(pré-instalado no slot para microSD)
+3 Anéis metálicos adesivos × 2
+4 Película protetora de tela × 1
+S Adaptador Pogo Pin para USB-C × 1
+• Guia de início rápido × 1
+Segurança durante o carregamento:
+• Use um carregador que atenda aos requisitos
+de certificação de segurança aplicáveis.
+• Durante o carregamento, mantenha objetos
+metálicos ou condutores afastados dos contatos
+Pin para evitar curtos-circuitos.
+
+<!-- page p63.png -->
+
+VISÃO GERAL DO DISPOSITIVO
+XTEINIK
+*Pressione o botão de alimentação e comece a ler.
+(Consulte a ilustração de exemplo para definir a forma de
+apresentação.)
+1. Slot para cartão microSD
+2. Botão Página anterior
+3. Orifício para cordão
+4. Botão RESET
+5. Botão de alimentação
+6. Botão Próxima página
+7. Voltar
+8.
+Confirmar
+9. Botão Próxima página
+10. Botão Página anterior
+11. Ímã integrado
+12. Porta de carregamento
+magnética
+13. Indicador de carregamento
+Carregando: luz vermelha
+14. Faixa magnética de
+Carga completa: luz branca
+alinhamento
+
+<!-- page p64.png -->
+
+COMEÇAR
+→
+Leia o código para abrir o
+aplicativo XTEINK e consultar o
+manual digital do usuário.
+Com o aplicativo XTEINK, você pode:
+1. Transferir livros digitais, quadrinhos, papéis de
+parede e fontes sem fio;
+2. Sincronizar o progresso de leitura com o aplicativo
+e receber relatórios periódicos;
+3. Explorar a comunidade de papéis de parede, a loja
+de pontos e outros recursos.
+
+<!-- page p65.png -->
+
+Primeira utilização
+Observação: a interface pode mudar após atualizações
+do sistema. Consulte a tela exibida no dispositivo.
+01
+Carregando
+Carga completa (1-2 horas)
+Adaptador magnético:
+Luz azul acesa
+Etapa 1 | Carregar o dispositivo
+Antes da primeira utilização, carregue o dispositivo por
+pelo menos 30 minutos.
+02
+•
+Configurações
+Etapa 2 | Abrir as Configurações
+Na tela inicial, pressione uma vez o botão "Voltar" ou,
+em qualquer outra tela, pressione-o rapidamente duas
+vezes para abrir a barra de funções. Use os botões
+direcionais para selecionar "Configurações" e pressione
+o botão "Confirmar" para abrir a tela de configurações.
+
+<!-- page p66.png -->
+
+03
+Q Telo e personol.
+Rede e conexão
+Wi-Fi/Bluetooth/Si
+Etapa 3 | Conectar-se a uma rede
+Selecione "Rede e conexão" e conclua a configuração
+do Wi-Fi.
+Atenção: o dispositivo é compatível apenas com redes
+Wi-Fi de 2,4 GHz. Ao usar um ponto de acesso móvel,
+ative o "Modo de compatibilidade" no celular.
+04
+Sobre o dispositivo
+• Atuolizoção/Nome/Ce
+Configuroções de 1
+•
+Etapa 4 | Atualizar o sistema
+Após conectar-se ao Wi-Fi, abra "Sobre o dispositivo"
+para verificar e instalar atualizações do sistema. Quando
+a atualização for concluída, o dispositivo estará pronto
+para uso.
+Atenção: durante a atualização, mantenha o nível da
+bateria em pelo menos 20% e uma conexão de rede
+estável.
+
+<!-- page p67.png -->
+
+Perguntas frequentes
+P: O que devo fazer se a atualização do sistema falhar?
+R: Pressione o botão RESET e mantenha pressionado o botão
+de alimentação para reiniciar o dispositivo. Se a atualização
+continuar falhando, tente usar outra rede ou aproxime o
+dispositivo do roteador Wi-Fi. Oscilações temporárias da rede
+também podem causar falhas; aguarde alguns instantes e
+tente novamente.
+P: O que devo fazer se o dispositivo não conseguir se
+conectar ao Wi-Fi?
+R: Tente usar outra rede ou um ponto de acesso móvel. Ao
+usar um ponto de acesso móvel, ative o "Modo de
+compatibilidade" no celular.
+P: O que devo fazer se nenhuma rede for detectada?
+R: Verifique se a rede Wi-Fi de 2,4 GHz está ativada no
+roteador e se o dispositivo está dentro do alcance do sinal.
+P: O que devo fazer se o dispositivo não responder ou
+estiver lento?
+R: Pressione o botão RESET e mantenha pressionado o botão
+de alimentação para reiniciar o dispositivo. Se ele continuar
+sem responder, conecte o carregador, aguarde alguns
+instantes e tente novamente para verificar se a bateria estava
+descarregada.
+P: O que devo fazer se o dispositivo não carregar
+corretamente?
+R: Verifique se o carregador está conectado firmemente.
+Examine os contatos metálicos do dispositivo e do carregador
+e remova poeira, resíduos ou sujeira que possam causar mau
+contato. Se o dispositivo continuar sem carregar após a
+limpeza, tente usar outro adaptador de alimentação ou cabo
+de carregamento.
+
+<!-- page p68.png -->
+
+PRECAUÇÕES DE SEGURANÇA
+Este produto contém uma bateria recarregável de ions de
+lítio. Para garantir uma utilização segura, siga rigorosa-
+mente as precauções abaixo:
+1. Não desmonte, modifique nem tente reparar o produto.
+2. Não exponha o produto ao fogo ou ao calor.
+3. Não use, armazene ou carregue o produto em locais
+sujeitos a altas temperaturas, como sob luz solar direta,
+dentro de um veículo ou perto de aparelhos de aquecimento.
+4. Não exponha o produto à água nem o use ou armazene em
+locais úmidos.
+5. Não deixe o produto cair, não o golpeie, esmague ou
+submeta a impactos ou pressão fortes.
+6. Se ocorrer superaquecimento, odor incomum, descoloração,
+deformação, fumaça ou qualquer outra anormalidade durante
+o carregamento, interrompa imediatamente o carregamento e
+o uso.
+7. Use o cabo de carregamento fornecido e conecte-o a uma
+fonte de alimentação que atenda à classificação especificada.
+8. Não cubra o produto durante o carregamento nem o
+coloque perto de materiais inflamáveis, como cobertores ou
+papel.
+9. Descarte o produto de acordo com as normas locais
+aplicáveis a equipamentos eletrônicos que contêm baterias de
+íons de lítio.
+INFORMAÇÕES DE SEGURANÇA,
+REGULAMENTAÇÃO E GARANTIA
+As informações importantes estão disponíveis em:
+https://www.xteink.com/pages/support
+Para obter ajuda, entre em contato com a
+equipe correspondente ao canal de compra:
+Pedidos no site oficial: support@xteink.com
+Pedidos nas lojas oficiais da Amazon e
+TikTok Shop: help@xteink.com
+
+<!-- page p69.png -->
+
+RU
+XTEiNK
+XTEINK X4 Classic
+Read Freely.
+Краткое руководство
+пользователя
+
+<!-- page p70.png -->
+
+КОМПЛЕКТ ПОСТАВКИ
+В комплект входят:
+Электронная книга X4 Classic × 1
+2
+Карта microSD × 1
+(предустановлена в слоте microSD)
+Самоклеящиеся металлические кольца × 2
+Защитная пленка для экрана × 1
+(5)
+Адаптер Pogo Pin - USB-C × 1
+(6
+Краткое руководство пользователя × 1
+Безопасность при зарядке:
+• Используйте зарядное устройство,
+соответствующее применимым требованиям
+сертификации безопасности.
+• Во время зарядки не допускайте контакта
+металлических и других проводящих предметов с
+контактами Pin во избежание короткого
+замыкания.
+
+<!-- page p71.png -->
+
+ОБЗОР УСТРОЙСТВА
+XTEINK<
+*Нажмите кнопку питания и начните читать
+(Способ оформления см. на иллюстрации-примере.)
+1. Слот для карты microSD 2. Кнопка «Предыдущая
+страницаẠồ
+3. Отверстие для ремешка
+4. Кнопка RESET
+5. Кнопка питания
+6. Кнопка «Следующая
+7. Назад
+страницаồ
+9. Кнопка «Следующая
+8. Подтвердить
+страница»
+10. Кнопка «Предыдущая
+11. Встроенный магнит
+страницаồ
+12. Магнитный
+13. Индикатор зарядки
+зарядный порт
+Зарядка: красный свет
+Полный заряд: белый свет
+14. Магнитная
+направляющая планка
+
+<!-- page p72.png -->
+
+НАЧАЛО РАБОТЫ
+Отсканируйте код,
+чтобы открыть приложение
+XTEINK и просмотреть
+электронное руководство
+пользователя.
+С помощью приложения XTEINK можно:
+1. Передавать по беспроводной сети электронные
+книги, комиксы, обои и шрифты;
+2. Синхронизировать прогресс чтения с
+приложением и регулярно получать отчеты о
+чтении;
+3. Пользоваться сообществом обоев, магазином
+баллов и другими функциями.
+
+<!-- page p73.png -->
+
+Первое использование
+Примечание: интерфейс может изменяться после
+обновления системы. Ориентируйтесь на
+фактическое изображение на экране устройства.
+01
+Зарядка
+• Полностью заряжено
+(1-2 часа)
+Магнитный адаптер:
+горит синий индикатор
+Шаг 1 | Зарядите устройство
+Перед первым использованием заряжайте
+устройство не менее 30 минут.
+•
+Настройки
+Шаг 2 | Откройте настройки
+На главном экране один раз нажмите кнопку «Назад»
+либо на любом другом экране быстро нажмите ее два
+раза, чтобы открыть панель функций. С помощью
+кнопок направления выберите «Настройки», затем
+нажмите кнопку «Подтвердить», чтобы открыть экран
+настроек.
+
+<!-- page p74.png -->
+
+03
+Сеть и подключение
+Wi-Fi/Bluetooth/Обдачна
+Об усйстве
+Обновлене Названно Cę
+Шаг 3 | Подключитесь к сети
+Выберите «Сеть и подключение» и настройте Wi-Fi.
+Внимание! Устройство поддерживает только Wi-Fi 2,4
+ГГц. При использовании мобильной точки доступа
+включите на телефоне «Режим совместимости».
+04
+• Об устройстве
+Обновление/Назв
+Шаг 4 | Обновите систему
+После подключения к Wi-Fi откройте раздел «Об
+устройстве», проверьте наличие обновлений системы и
+установите их. После завершения обновления
+устройство будет готово к использованию.
+Внимание! Во время обновления уровень заряда
+аккумулятора должен быть не ниже 20%,
+а подключение к сети — стабильным.
+
+<!-- page p75.png -->
+
+Часто задаваемые вопросы
+В: Что делать, если не удалось обновить систему?
+О: Нажмите кнопку RESET, затем нажмите и удерживайте
+кнопку питания, чтобы перезапустить устройство. Если
+обновление по-прежнему не выполняется, подключитесь к
+другой сети или переместите устройство ближе к
+маршрутизатору Wi-Fi. Причиной сбоя также могут быть
+временные колебания сети; подождите немного и
+повторите попытку.
+В: Что делать, если устройство не подключается к Wi-Fi?
+О: Попробуйте подключиться к другой сети или
+использовать мобильную точку доступа. При
+использовании мобильной точки доступа включите на
+телефоне «Режим совместимости».
+В: Что делать, если устройство не обнаруживает сеть?
+О: Убедитесь, что на маршрутизаторе включена сеть Wi-Fi
+2,4 ГГц и устройство находится в зоне действия сигнала.
+В: Что делать, если устройство не отвечает или работает
+медленно?
+О: Нажмите кнопку RESET, затем нажмите и удерживайте
+кнопку питания, чтобы перезапустить устройство. Если
+устройство по-прежнему не отвечает, подключите
+зарядное устройство, подождите некоторое время и
+повторите попытку, чтобы исключить полную разрядку
+аккумулятора.
+В: Что делать, если устройство не заряжается должным
+образом?
+О: Убедитесь, что зарядное устройство надежно
+подключено. Проверьте металлические контакты на
+устройстве и зарядном устройстве и удалите пыль,
+посторонние частицы или загрязнения, которые могут
+ухудшать контакт. Если после очистки устройство
+по-прежнему не заряжается, попробуйте использовать
+другой адаптер питания или кабель для зарядки.
+
+<!-- page p76.png -->
+
+МЕРЫ ПРЕДОСТОРОЖНОСТИ
+В изделии используется перезаряжаемый
+литий-ионный аккумулятор. Для безопасной
+эксплуатации строго соблюдайте следующие меры
+предосторожности:
+1. Не разбирайте, не модифицируйте и не пытайтесь
+самостоятельно ремонтировать изделие.
+2. Не подвергайте изделие воздействию огня или тепла.
+3. Не используйте, не храните и не заряжайте изделие
+при высокой температуре, например под прямыми
+солнечными лучами, в автомобиле или рядом с
+отопительными приборами.
+4. Не допускайте попадания воды и не используйте или
+не храните изделие во влажных местах.
+5. Не роняйте, не ударяйте, не сдавливайте изделие и не
+подвергайте его сильному воздействию или давлению.
+6. При перегреве, необычном запахе, изменении цвета,
+деформации, появлении дыма или других отклонениях
+во время зарядки немедленно прекратите зарядку и
+использование.
+7. Используйте комплектный зарядный кабель и
+подключаите его к источнику питания с указанными
+номинальными параметрами.
+8. Не накрывайте изделие во время зарядки и не
+размещайте его рядом с легковоспламеняющимися
+материалами, такими как одеяла или бумага.
+9. Утилизируйте изделие в соответствии с местными
+правилами для электронного оборудования,
+содержащего литий-ионный аккумулятор.
+ИНФОРМАЦИЯ О БЕЗОПАСНОСТИ,
+НОРМАТИВНЫХ ТРЕБОВАНИЯХ И
+ГАРАНТИИ
+Важная информация доступна по адресу:
+https://www.xteink.com/pages/support
+Для получения помощи обратитесь в
+службу поддержки, соответствующую
+каналу покупки:
+Заказы на официальном сайте:
+support@xteink.com
+Заказы в официальных магазинах
+Amazon u TikTok Shop:
+help@xteink.com
