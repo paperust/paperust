@@ -8,7 +8,7 @@ use paperust_ui::*;
 
 type Draw = fn(&mut Renderer, &Theme);
 
-const ARABIC_TITLE: &str = "مرحبا بالعالم مرحبا بالعالم x";
+const ARABIC_TITLE: &str = "لوريم إيبسوم لوريم إيبسوم x";
 
 const SCENES: &[(&str, bool, Draw)] = &[
     ("title", false, |r, t| {
@@ -66,7 +66,7 @@ const SCENES: &[(&str, bool, Draw)] = &[
             t,
             t.reader_font_id,
             130,
-            "Глава вторая, в которой название длиннее строки и обрезается многоточием",
+            "Лорем ипсум, долор сит амет консектетур адиписцинг элит сед до эиусмод",
             2,
             true,
             false,
@@ -91,7 +91,7 @@ const SCENES: &[(&str, bool, Draw)] = &[
             current_page: 12,
             total_pages: 340,
             is_partial: false,
-            title: "The Count of Monte Cristo, volume one of five".as_bytes(),
+            title: "Lorem Ipsum Dolor Sit, consectetur adipiscing".as_bytes(),
         };
         draw_reader_status_bar(r, t, 10, 10, 40, &data);
     }),
@@ -177,7 +177,7 @@ const SCENES: &[(&str, bool, Draw)] = &[
             r,
             t,
             190,
-            "Очень длинное название папки, которое заведомо длиннее ста тридцати одного байта в UTF-8",
+            "Лорем ипсум долор сит амет, консектетур адиписцинг элит сед до эиусмод темпор в UTF-8",
             true,
             false,
         );
@@ -211,7 +211,7 @@ const SCENES: &[(&str, bool, Draw)] = &[
             r,
             t,
             100,
-            "Laying out a book takes a while: supercalifragilisticexpialidociousextraordinarilylongwordthatneverends and then the rest of the sentence goes on for quite a few more words than fit",
+            "Laying out a book takes a while: loremipsumdolorsitametconsecteturadipiscingelitseddoeiusmodtemporinci and then the rest of the sentence goes on for quite a few more words than fit",
             4,
         );
         draw_centered_text(
@@ -224,7 +224,7 @@ const SCENES: &[(&str, bool, Draw)] = &[
             r,
             t,
             400,
-            "Пожалуйста, подождите: книга раскладывается заново, а очень-очень-длинноесловобезпробеловкотороенепомещается переносится по частям",
+            "Лорем ипсум, долор сит: амет консектетур адиписцинг, а элит-элит-экзерцитатионемнецесситатибусрепрехендеритвольуп эиусмод ут лаборе",
             3,
         );
     }),
@@ -235,7 +235,7 @@ const SCENES: &[(&str, bool, Draw)] = &[
             r,
             t,
             300,
-            "Laying out a book takes a while: supercalifragilisticexpialidociousextraordinarilylongwordthatneverends and then the rest of the sentence goes on for quite a few more words than fit",
+            "Laying out a book takes a while: loremipsumdolorsitametconsecteturadipiscingelitseddoeiusmodtemporinci and then the rest of the sentence goes on for quite a few more words than fit",
             1,
         );
         draw_text_wrapped(r, t, 350, "word", 0);
@@ -295,7 +295,7 @@ const SCENES: &[(&str, bool, Draw)] = &[
         draw_popup_menu(r, t, "Menu", &[b"One", b"Two"], 0);
     }),
     ("home", false, |r, t| {
-        draw_home(r, t, &home_view(b"The Secret Garden", b"Frances Hodgson Burnett", true, 87, true))
+        draw_home(r, t, &home_view(b"Lorem Ipsum Dolor", b"Amet Consectetur Adipisci", true, 87, true))
     }),
     ("home_empty", false, |r, t| draw_home(r, t, &home_view(b"", b"", false, 87, true))),
     ("home_files", true, |r, t| draw_home(r, t, &home_view(b"", b"", false, 5, false))),

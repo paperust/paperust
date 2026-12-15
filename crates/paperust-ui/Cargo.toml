@@ -1,6 +1,6 @@
 [package]
 name = "paperust-ui"
-description = "UI elements and themes of the reader, ported from Elements.cpp"
+description = "UI elements and themes of the Paperust reader"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
