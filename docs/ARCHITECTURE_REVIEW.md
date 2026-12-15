@@ -101,19 +101,23 @@ Rules for the crates in their own repositories:
 - `tools/siblings` stays only as an optional local `[patch]` for working on such a crate next to
   this repository. It is not needed to build.
 
-Open question: should crates published for general use keep the `paperust-` prefix?
+Crates in their own repositories keep the `paperust-` prefix (owner's decision, 2026-12-15).
 
 ### D2. No compatibility with PapyriX; drop the C++ oracles — REWRITE
 
-Owner's decision (2026-12-15): Paperust keeps no compatibility with PapyriX. The only thing left
-is a one-time read of the PapyriX settings that do not conflict with ours.
+Owner's decision (2026-12-15): Paperust keeps no compatibility with PapyriX, except what is
+needed to install it from PapyriX without USB, and a one-time read of the PapyriX settings that
+do not conflict with ours.
+
+What stays, for installing without USB (owner's decision, 2026-12-15):
+- The partition table, as it is. An update from the card cannot change partitions, and the
+  first install has to remain possible from PapyriX through its card updater.
+- The board tag `PAPYRIX-BOARD-V1:<board>;` in the image (`platform/src/board.rs:57`), because
+  the PapyriX updater checks it. It becomes an install shim only: Paperust's own updater checks
+  its own descriptor in `esp_app_desc` (board, version, minimum bootloader; D6), and the tag is
+  written next to it.
 
 What goes away:
-- The board tag `PAPYRIX-BOARD-V1:` (`platform/src/board.rs:57`). In its place is Paperust's own
-  descriptor in `esp_app_desc`: board, version and minimum bootloader (D6).
-- The obligation to keep the PapyriX partition table. Paperust can have its own, but the first
-  install of an image with a new table has to be done over USB, since an update from the card
-  cannot change partitions.
 - The NVS namespace `papyrix_hw` and the C++ keys (`dev_ovr`, `dev_det`, `epd_ovr`, …). They are
   replaced by Paperust's own namespace.
 - `paperust-migrate`, and most of `app/src/migrate.rs` (764 lines): recent books, statistics,
@@ -450,7 +454,6 @@ Decided on 2026-12-15:
 4. C3 budget: one code base with a runtime memory profile, exclusive reading and network modes
    on the C3, and TLS built only into the S3 image (D8).
 
-Open:
-5. Should crates published for general use keep the `paperust-` prefix?
-6. Paperust's own partition table (a first install over USB), or keep the current table as it
-   is?
+5. Crates in their own repositories keep the `paperust-` prefix.
+6. The partition table stays as it is; installing without USB (an update from the card under
+   PapyriX) must remain possible.
