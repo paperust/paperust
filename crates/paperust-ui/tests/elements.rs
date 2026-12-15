@@ -381,7 +381,7 @@ fn game2048(r: &mut Renderer, t: &Theme, cells: [u8; 16], score: u32, touch: boo
 }
 
 fn golden(name: &str) -> Vec<u8> {
-    let path = format!("{}/../../testdata/golden/ui/{name}.pbm", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/testdata/golden/ui/{name}.pbm", env!("CARGO_MANIFEST_DIR"));
     let data = std::fs::read(&path).unwrap_or_else(|error| panic!("{path}: {error}"));
     let header = b"P4\n800 480\n";
     assert!(data.starts_with(header), "{name}: unexpected PBM header");
