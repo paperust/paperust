@@ -599,8 +599,8 @@ mod tests {
         assert_eq!(std::fs::read(root.join(".papyrix/recent.bin")).unwrap(), before, "the C++ files stay");
 
         // No place is kept for a book that is not on the card.
-        let alice = BookSource::file(root.join("books/Alice.epub"));
-        assert!(!crate::library::book_dir(&data_root, &alice).exists());
+        let lorem = BookSource::file(root.join("books/Lorem.epub"));
+        assert!(!crate::library::book_dir(&data_root, &lorem).exists());
 
         let settings = crate::settings::Settings::load(&data_root);
         let expected = "font_size=Large\nalignment=Left\nline_spacing=Wide\nindent=Large\nhyphenation=Off\n\
@@ -613,9 +613,9 @@ mod tests {
 
         let recent = RecentBooks::new(&data_root, &root).load();
         let titles: Vec<&str> = recent.iter().map(|book| book.title.as_str()).collect();
-        assert_eq!(titles, ["Alice's Adventures in Wonderland", "notes", "Псионик 2"]);
-        assert_eq!(recent[0].source, BookSource::file(root.join("books/Alice.epub")));
-        assert_eq!(recent[2].source, BookSource::file(root.join("books/Псионик 2.fb2")));
+        assert_eq!(titles, ["Lorem's Ipsum Dolor Sit Amet", "notes", "Лорем 2"]);
+        assert_eq!(recent[0].source, BookSource::file(root.join("books/Lorem.epub")));
+        assert_eq!(recent[2].source, BookSource::file(root.join("books/Лорем 2.fb2")));
 
         let stats = stats::Store::new(&data_root, &root).load();
         assert_eq!(stats.len(), 2);
@@ -640,13 +640,13 @@ mod tests {
     fn the_book_read_last_opens_at_start() {
         let root = card("last");
         std::fs::create_dir_all(root.join("books")).unwrap();
-        std::fs::write(root.join("books/Alice.epub"), "").unwrap();
+        std::fs::write(root.join("books/Lorem.epub"), "").unwrap();
         assert_eq!(migrate(&root, false)[1].outcome, Outcome::Moved(1));
         let last = crate::library::LastBook::new(&root.join(crate::DATA_DIR), &root);
-        assert_eq!(last.load(), Some(BookSource::file(root.join("books/Alice.epub"))));
+        assert_eq!(last.load(), Some(BookSource::file(root.join("books/Lorem.epub"))));
         // Only the progress of the C++ book is known: it opens at that percent.
-        let alice = BookSource::file(root.join("books/Alice.epub"));
-        let position = crate::library::book_dir(&root.join(crate::DATA_DIR), &alice).join("position.txt");
+        let lorem = BookSource::file(root.join("books/Lorem.epub"));
+        let position = crate::library::book_dir(&root.join(crate::DATA_DIR), &lorem).join("position.txt");
         assert_eq!(std::fs::read_to_string(position).unwrap(), "percent=47\n");
     }
 
@@ -664,7 +664,7 @@ mod tests {
         assert!(text.contains("font_size=Medium\nalignment=Left\nline_spacing=Tight\nindent=None\n"), "{text}");
 
         let current = std::fs::read(golden.join("card/.papyrix/settings.bin")).unwrap();
-        assert_eq!(parse_settings(&current).unwrap().last_book, b"/books/Alice.epub");
+        assert_eq!(parse_settings(&current).unwrap().last_book, b"/books/Lorem.epub");
         // Out-of-range values keep the defaults; cuts and other versions are refused or read.
         let mut wild = current.clone();
         wild[6..22].fill(0xEE);
@@ -673,7 +673,7 @@ mod tests {
         assert_eq!(
             parse_settings(&wild).unwrap(),
             CppSettings {
-                last_book: b"/books/Alice.epub".to_vec(),
+                last_book: b"/books/Lorem.epub".to_vec(),
                 light_timer: 3,
                 smooth_light: 1,
                 ..CppSettings::default()
@@ -699,11 +699,11 @@ mod tests {
         pending[transition] = 2;
         let moved = parse_settings(&pending).unwrap();
         assert!(moved.last_book.is_empty());
-        assert_eq!(moved.pending_book, b"/books/Alice.epub", "moved to the pending book");
+        assert_eq!(moved.pending_book, b"/books/Lorem.epub", "moved to the pending book");
         // The path as the last field read: nothing after it is needed.
         let mut short = pending[..transition].to_vec();
         short[5] = 18;
-        assert_eq!(parse_settings(&short).unwrap().last_book, b"/books/Alice.epub");
+        assert_eq!(parse_settings(&short).unwrap().last_book, b"/books/Lorem.epub");
         let mut many = current;
         many[5] = 35;
         assert!(parse_settings(&many).is_none());

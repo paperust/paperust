@@ -2295,11 +2295,11 @@ mod tests {
         let root = std::env::temp_dir().join(format!("paperust-shell-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let paragraph = "Съешь же ещё этих мягких французских булок, да выпей чаю. The quick brown fox jumps.\n\n";
+        let paragraph = "Лорем ипсум долор сит амет, жёщ консектетур адиписцинг элит. Lorem ipsum dolor amet.\n\n";
         std::fs::write(root.join("book.txt"), paragraph.repeat(400)).unwrap();
         std::fs::write(root.join("empty.txt"), "").unwrap();
         let section =
-            "<section><title><p>Глава</p></title><p>Текст <emphasis>курсивом</emphasis> и обычный.</p></section>";
+            "<section><title><p>Глава</p></title><p>Лорем <emphasis>ипсумом</emphasis> и долор.</p></section>";
         let fb2 = format!(
             "<?xml version=\"1.0\"?><FictionBook><description><title-info><lang>ru</lang></title-info></description><body>{}</body></FictionBook>",
             section.repeat(3)
@@ -2881,7 +2881,7 @@ mod tests {
     #[test]
     fn the_sleep_screen_shows_the_cover() {
         let root = card("sleep-cover");
-        let images = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/images");
+        let images = std::path::Path::new(env!("PAPERUST_IMAGE_DIR")).join("testdata/images");
         std::fs::copy(images.join("jpeg_progressive.jpg"), root.join("book.jpg")).unwrap();
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
@@ -2915,7 +2915,7 @@ mod tests {
     #[test]
     fn home_shows_the_cover_of_the_last_book() {
         let root = card("home-cover");
-        let images = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/images");
+        let images = std::path::Path::new(env!("PAPERUST_IMAGE_DIR")).join("testdata/images");
         // A picture named after the book is its cover.
         std::fs::copy(images.join("jpeg_progressive.jpg"), root.join("book.jpg")).unwrap();
         let mut renderer = renderer();
@@ -3022,7 +3022,8 @@ mod tests {
         let root = card("cardfont");
         let family = root.join(crate::DATA_DIR).join("fonts/Big");
         std::fs::create_dir_all(&family).unwrap();
-        let large = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/fonts/reader_large.epdfont"));
+        let large =
+            include_bytes!(concat!(env!("PAPERUST_BOOK_DIR"), "/crates/paperust-fonts/assets/reader_large.epdfont"));
         std::fs::write(family.join("regular.epdfont"), large).unwrap();
         // Not a font: never offered as the size's family loads.
         std::fs::create_dir_all(root.join(crate::DATA_DIR).join("fonts/Broken")).unwrap();
@@ -3320,7 +3321,7 @@ mod tests {
         let chapter = |title: &str| {
             format!(
                 "<section><title><p>{title}</p></title>{}</section>",
-                "<p>Абзац текста главы, достаточно длинный, чтобы занять несколько строк на экране читалки.</p>"
+                "<p>Эиусмод циллум жюрем оккаекат нулла цыфэлю эа долоре лаборум дуис инцидидунт цыфэлю.</p>"
                     .repeat(60)
             )
         };
@@ -3380,7 +3381,7 @@ mod tests {
         let chapter = |title: &str| {
             format!(
                 "<section><title><p>{title}</p></title>{}</section>",
-                "<p>Абзац текста главы, достаточно длинный, чтобы занять несколько строк на экране читалки.</p>"
+                "<p>Эиусмод циллум жюрем оккаекат нулла цыфэлю эа долоре лаборум дуис инцидидунт цыфэлю.</p>"
                     .repeat(60)
             )
         };
@@ -3461,7 +3462,7 @@ mod tests {
         let chapter = |title: &str| {
             format!(
                 "<section><title><p>{title}</p></title>{}</section>",
-                "<p>Абзац текста главы, достаточно длинный, чтобы занять несколько строк на экране читалки.</p>"
+                "<p>Эиусмод циллум жюрем оккаекат нулла цыфэлю эа долоре лаборум дуис инцидидунт цыфэлю.</p>"
                     .repeat(80)
             )
         };
@@ -3518,7 +3519,7 @@ mod tests {
         let chapter = |title: &str| {
             format!(
                 "<section><title><p>{title}</p></title>{}</section>",
-                "<p>Абзац текста главы, достаточно длинный, чтобы занять несколько строк на экране читалки.</p>"
+                "<p>Эиусмод циллум жюрем оккаекат нулла цыфэлю эа долоре лаборум дуис инцидидунт цыфэлю.</p>"
                     .repeat(80)
             )
         };
@@ -3780,7 +3781,7 @@ mod tests {
     #[test]
     fn a_page_with_a_picture_is_shown_in_two_steps() {
         let root = card("smoothpicture");
-        let books = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/books");
+        let books = std::path::Path::new(env!("PAPERUST_BOOK_DIR")).join("testdata/books");
         for entry in std::fs::read_dir(&root).unwrap() {
             std::fs::remove_file(entry.unwrap().path()).unwrap();
         }
@@ -4395,7 +4396,7 @@ mod tests {
     #[test]
     fn reads_books_from_archives() {
         let root = card("archives");
-        let books = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/books"));
+        let books = std::path::Path::new(concat!(env!("PAPERUST_BOOK_DIR"), "/testdata/books"));
         for file in std::fs::read_dir(&root).unwrap().flatten() {
             std::fs::remove_file(file.path()).unwrap();
         }

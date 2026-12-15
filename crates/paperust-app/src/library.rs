@@ -669,7 +669,7 @@ mod tests {
         assert_eq!(store.load().len(), 1);
         // An archive without the entry is gone too.
         std::fs::copy(
-            PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/books/two.txt.zip")),
+            PathBuf::from(concat!(env!("PAPERUST_BOOK_DIR"), "/testdata/books/two.txt.zip")),
             root.join("two.zip"),
         )
         .unwrap();
