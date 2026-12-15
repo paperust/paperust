@@ -100,8 +100,9 @@ the ESP32-S3; the X3 / X4 steps are in the guide.
 
 Before you flash, read [Installing](https://paperust-site.paperust.workers.dev/guides/installing/):
 a firmware update always writes the other slot, so an update started from Paperust in `app1`
-overwrites `app0`; a new image boots as pending and must reach its first screen to confirm
-itself, or the next boot returns to the previous slot; images are checked (size, magic, chip ID,
+overwrites `app0`; a new image boots as pending and confirms itself 30 seconds after its first
+screen (or before an earlier sleep or update, once that screen is shown), and if it crashes or
+restarts before that, the next boot returns to the previous slot; images are checked (size, magic, chip ID,
 segments, checksum, SHA-256, board tag) before anything is written. Moving PapyriX data over:
 [Migrating from PapyriX](https://paperust-site.paperust.workers.dev/guides/migrating/). The update
 procedure of PapyriX itself: [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md).

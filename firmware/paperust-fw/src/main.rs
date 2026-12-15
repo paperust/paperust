@@ -184,11 +184,12 @@ fn main() -> Result<(), sys::EspError> {
         // Asleep with the clock: back to it, and the timer redraws it at once.
         if let Some(frame) = kept_clock {
             clock_wake::keep(&frame);
-            update::confirm_running();
             power::deep_sleep_with_timer(Duration::from_secs(1));
         }
-        // Confirmed before any sleep: a wake that sleeps at once must not leave it pending.
-        update::confirm_running();
+        // Not confirmed: the first start of a new image is the restart after its update, not a
+        // wake. A pending image gets here only if the power went between the update and that
+        // restart; it then goes back to the previous slot at the next start, as one that
+        // never showed its first screen.
         power::deep_sleep();
     }
 
@@ -353,6 +354,7 @@ fn main() -> Result<(), sys::EspError> {
     }
 
     let card_mounted = sd.is_some();
+    let confirmation = update::Confirmation::new();
     // The same application runs in the simulator; here its actions drive the panel and power.
     let mut apply = |action: Action, app: &mut Shell, renderer: &mut Renderer<'static>| {
         // The time of a clock drawn for the sleep was read just before this.
@@ -386,9 +388,8 @@ fn main() -> Result<(), sys::EspError> {
         let ok = panel.display(&mut bus, renderer.framebuffer().as_bytes(), mode, true);
         log::info!("refresh {mode:?}: ok={ok}, {} ms", start.elapsed().as_millis());
         if action == Action::Sleep {
-            // A sleep before the first screen was confirmed (from `start` or `settle`) confirms
-            // the image here; confirming again is harmless.
-            update::confirm_running();
+            // A deep sleep is a start: a new image past its first screen is confirmed first.
+            confirmation.before_restart();
             front_light.off_for_sleep();
             let slept = panel.deep_sleep(&mut bus);
             log::info!("panel deep sleep: {slept}, bus fault={}", bus.faulted());
@@ -471,8 +472,8 @@ fn main() -> Result<(), sys::EspError> {
             action => apply(action, &mut app, &mut renderer),
         }
     }
-    // The reader is up and drew its first screen: this image works.
-    update::confirm_running();
+    // The reader is up and drew its first screen; a new image is confirmed a while later.
+    confirmation.first_screen();
 
     // The radio of the file transfer screen; off until the screen asks for it.
     // The printer's page is the screen in portrait.
@@ -495,6 +496,7 @@ fn main() -> Result<(), sys::EspError> {
     let mut last_report = Instant::now();
     loop {
         let mut handled = false;
+        confirmation.poll();
         let action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
         apply(action, &mut app, &mut renderer);
         // Shown from the next drawing of a page.
@@ -525,6 +527,8 @@ fn main() -> Result<(), sys::EspError> {
             // restart after the result was shown (`firmwareCompleteMs_`).
             if let Some(file) = app.take_firmware_update() {
                 log::info!("update: {}", file.display());
+                // ESP-IDF refuses an update from a pending image.
+                confirmation.before_restart();
                 let result = update::run(
                     &file,
                     &update_rules,

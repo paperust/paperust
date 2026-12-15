@@ -173,7 +173,7 @@ fn main() -> Result<(), sys::EspError> {
         // Waveforms of the wrong controller can harm the panel: no guess. Power tries again.
         log::error!("board unknown (stored {kept:?}, probe {probed:?}, panel {looks:?}); the panel stays off");
         std::thread::sleep(Duration::from_secs(5));
-        update::confirm_running();
+        // Not confirmed: a new image that cannot tell the board goes back at the next start.
         power::deep_sleep(Board::X4, supply::usb_host());
     };
     stored.keep_board(&selection);
@@ -214,7 +214,10 @@ fn main() -> Result<(), sys::EspError> {
     // USB plugged into a switched-off device starts the chip: back to sleep, the X4 latch on.
     if power::usb_cold_boot(external_now.get()) {
         log::info!("started by USB; sleeping again");
-        update::confirm_running();
+        // Not confirmed: the first start of a new image is the restart after its update, not a
+        // wake. A pending image gets here only if the power went between the update and that
+        // restart; it then goes back to the previous slot at the next start, as one that
+        // never showed its first screen.
         power::deep_sleep(board, true);
     }
     // A short touch of the power button must not wake the device.
@@ -224,10 +227,8 @@ fn main() -> Result<(), sys::EspError> {
         // Asleep with the clock: back to it, and the timer redraws it at once.
         if let Some(frame) = kept_clock {
             kept_frame::keep(&frame);
-            update::confirm_running();
             power::deep_sleep_with_timer(board, Duration::from_secs(1));
         }
-        update::confirm_running();
         power::deep_sleep(board, external_now.get());
     }
 
@@ -306,6 +307,7 @@ fn main() -> Result<(), sys::EspError> {
     log_heap("with the shell");
 
     let card_mounted = sd.is_some();
+    let confirmation = update::Confirmation::new();
     let mut apply = |action: Action, app: &mut Shell, renderer: &mut Renderer<'static>| {
         // The time of a clock drawn for the sleep was read just before this.
         let started = Instant::now();
@@ -336,7 +338,8 @@ fn main() -> Result<(), sys::EspError> {
         panel_window.close();
         log::info!("refresh {mode:?}: ok={ok}, {} ms", start.elapsed().as_millis());
         if action == Action::Sleep {
-            update::confirm_running();
+            // A deep sleep is a start: a new image past its first screen is confirmed first.
+            confirmation.before_restart();
             let slept = panel.deep_sleep(&mut bus);
             panel_window.close();
             log::info!("panel deep sleep: {slept}, bus fault={}", bus.faulted());
@@ -418,7 +421,8 @@ fn main() -> Result<(), sys::EspError> {
             action => apply(action, &mut app, &mut renderer),
         }
     }
-    update::confirm_running();
+    // A new image is confirmed a while after its first screen.
+    confirmation.first_screen();
     log_heap("with the first screen");
 
     let page = (i32::from(width.min(height)), i32::from(width.max(height)));
@@ -444,6 +448,7 @@ fn main() -> Result<(), sys::EspError> {
     let mut last_report = Instant::now();
     loop {
         let mut handled = false;
+        confirmation.poll();
         let action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
         apply(action, &mut app, &mut renderer);
         let now_ms = boot.elapsed().as_millis() as u32;
@@ -477,6 +482,8 @@ fn main() -> Result<(), sys::EspError> {
             }
             if let Some(file) = app.take_firmware_update() {
                 log::info!("update: {}", file.display());
+                // ESP-IDF refuses an update from a pending image.
+                confirmation.before_restart();
                 let result = update::run(
                     &file,
                     &update_rules,

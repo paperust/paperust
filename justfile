@@ -77,7 +77,10 @@ fw_mounts := '-v "' + justfile_directory() + '":/work ' + sibling_mounts + ' -v 
 
 # The C3 image: its own target, chip and sdkconfig; the partition table is the same as for C++.
 fw_c3_env := "-e MCU=esp32c3 -e 'ESP_IDF_SDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.c3.defaults'"
-fw_c3_build := "bash -c 'cargo build --release --target riscv32imc-esp-espidf --no-default-features --features xteink-c3 && espflash save-image --chip esp32c3 --flash-size 16mb --partition-table partitions.csv target/riscv32imc-esp-espidf/release/paperust-fw-c3 target/paperust-xteink-c3.bin'"
+# Extra firmware features, comma-separated, such as `rollback-test` (see firmware/paperust-fw/Cargo.toml).
+fw_extra := env("PAPERUST_FW_FEATURES", "")
+fw_extra_arg := if fw_extra == "" { "" } else { "," + fw_extra }
+fw_c3_build := "bash -c 'cargo build --release --target riscv32imc-esp-espidf --no-default-features --features xteink-c3" + fw_extra_arg + " && espflash save-image --chip esp32c3 --flash-size 16mb --partition-table partitions.csv target/riscv32imc-esp-espidf/release/paperust-fw-c3 target/paperust-xteink-c3.bin'"
 
 # Build the firmware in Docker and write the application image to out/fw/paperust-<board>.bin.
 # Boards: x4pro (ESP32-S3), xteink-c3 (X3 and X4 on ESP32-C3, one image for both).
@@ -87,7 +90,7 @@ fw board="x4pro":
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
       chown esp:esp /work/firmware/paperust-fw/target /work/firmware/paperust-fw/.embuild /home/esp/.cargo/registry
     docker run --rm {{fw_mounts}} {{ if board == "xteink-c3" { fw_c3_env } else { "" } }} -w /work/firmware/paperust-fw {{fw_image}} \
-      {{ if board == "xteink-c3" { fw_c3_build } else { "bash -c 'cargo build --release --no-default-features --features " + board + " && espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv target/xtensa-esp32s3-espidf/release/paperust-fw target/paperust-" + board + ".bin'" } }}
+      {{ if board == "xteink-c3" { fw_c3_build } else { "bash -c 'cargo build --release --no-default-features --features " + board + fw_extra_arg + " && espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv target/xtensa-esp32s3-espidf/release/paperust-fw target/paperust-" + board + ".bin'" } }}
     # The build user cannot write to the bind mount on every host; copy the image out as root.
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
       bash -c 'cp /work/firmware/paperust-fw/target/paperust-{{board}}.bin /work/out/fw/ && chown {{uid}} /work/out/fw/paperust-{{board}}.bin'

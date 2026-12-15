@@ -13,6 +13,10 @@ x4pro = []
 # Xteink X3 and X4 (ESP32-C3): one image that tells the boards apart at start, as in C++.
 # Build for `riscv32imc-esp-espidf` with `sdkconfig.c3.defaults` (`just fw xteink-c3`).
 xteink-c3 = []
+# A test image that panics 10 s after its first screen while it is still pending, to check that
+# the next start goes back to the other slot (`PAPERUST_FW_FEATURES=rollback-test just fw x4pro`).
+# Never for release.
+rollback-test = []
 
 [[bin]]
 name = "paperust-fw"

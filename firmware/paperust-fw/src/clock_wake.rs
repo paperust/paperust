@@ -23,7 +23,7 @@ use paperust_gfx::Renderer;
 use paperust_platform::Framebuffer;
 
 use crate::probe_io::GpioProbeIo;
-use crate::{BOARD, DISPLAY_PINS, DISPLAY_SPI_HZ, battery, clock, kept_frame, power, update};
+use crate::{BOARD, DISPLAY_PINS, DISPLAY_SPI_HZ, battery, clock, kept_frame, power};
 
 pub use crate::kept_frame::{keep, take};
 
@@ -34,6 +34,8 @@ pub fn sleep(frame: &ClockFrame, utc_seconds: i64, spent: Duration) -> ! {
     power::deep_sleep_with_timer(kept_frame::timer_delay(utc_seconds, spent))
 }
 
+// A timer wake is never the first start of a new image (that is the restart after the update),
+// so nothing here confirms it: see `update::Confirmation`.
 /// A timer wake with the frame drawn before: the clock at the new minute, then sleep. A held
 /// Power button, external power, or a clock without time starts the reader instead, as does
 /// anything else that fails before the panel is touched.
@@ -52,7 +54,6 @@ fn power_held(button: &PinDriver<'_, Input>) -> bool {
 /// After a failed refresh the panel may show anything: no clock waits for the timer, only Power
 /// wakes, and the reader draws the screen anew.
 fn sleep_without_clock() -> ! {
-    update::confirm_running();
     power::deep_sleep()
 }
 
@@ -98,7 +99,6 @@ fn draw_and_sleep(peripherals: Peripherals, previous: ClockFrame, boot: Instant)
     // Woke early: the panel already shows this minute.
     if utc.div_euclid(60) == previous.utc_seconds.div_euclid(60) {
         log::info!("clock wake: {utc} is still the minute shown");
-        update::confirm_running();
         sleep(&previous, utc, read_at.elapsed());
     }
     let percent = battery::quick_gauge(i2c).read_status(boot.elapsed().as_millis() as u32).percentage;
@@ -169,6 +169,5 @@ fn draw_and_sleep(peripherals: Peripherals, previous: ClockFrame, boot: Instant)
     // A minute that turned since the last pass wakes at once to be drawn.
     let spent = if now.div_euclid(60) == shown.utc_seconds.div_euclid(60) { read_at.elapsed() } else { Duration::MAX };
     log::info!("clock wake: {} drawn in {} ms", shown.utc_seconds, boot.elapsed().as_millis());
-    update::confirm_running();
     sleep(&shown, now, spent)
 }

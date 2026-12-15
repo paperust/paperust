@@ -23,7 +23,7 @@ use paperust_platform::{Board, Framebuffer, xteink_c3_power};
 
 use crate::probe_io::GpioProbeIo;
 use crate::wall_clock::{RtcI2c, WallClock};
-use crate::{DISPLAY_PINS, board, kept_frame, panel, power, supply, update};
+use crate::{DISPLAY_PINS, board, kept_frame, panel, power, supply};
 
 /// Sleeps with `frame` on the panel: until Power, and until the timer at the start of the
 /// minute after `utc_seconds`, read `spent` ago.
@@ -32,6 +32,8 @@ pub fn sleep(board: Board, frame: &ClockFrame, utc_seconds: i64, spent: Duration
     power::deep_sleep_with_timer(board, kept_frame::timer_delay(utc_seconds, spent))
 }
 
+// A timer wake is never the first start of a new image (that is the restart after the update),
+// so nothing here confirms it: see `update::Confirmation`.
 /// A timer wake with the frame drawn before: the clock at the new minute, then sleep. A held
 /// Power button, external power, or a clock without time starts the reader instead, as does
 /// anything else that fails before the panel is touched.
@@ -52,7 +54,6 @@ fn power_held(button: &PinDriver<'_, Input>) -> bool {
 /// After a failed refresh the panel may show anything: no clock waits for the timer, only Power
 /// wakes, and the reader draws the screen anew.
 fn sleep_without_clock() -> ! {
-    update::confirm_running();
     power::deep_sleep(Board::X3, false)
 }
 
@@ -97,7 +98,6 @@ fn draw_and_sleep(
     // Woke early: the panel already shows this minute.
     if utc.div_euclid(60) == previous.utc_seconds.div_euclid(60) {
         log::info!("clock wake: {utc} is still the minute shown");
-        update::confirm_running();
         sleep(Board::X3, &previous, utc, read_at.elapsed());
     }
     let percent = battery.percentage;
@@ -180,6 +180,5 @@ fn draw_and_sleep(
     // A minute that turned since the last pass wakes at once to be drawn.
     let spent = if now.div_euclid(60) == shown.utc_seconds.div_euclid(60) { read_at.elapsed() } else { Duration::MAX };
     log::info!("clock wake: {} drawn in {} ms", shown.utc_seconds, boot.elapsed().as_millis());
-    update::confirm_running();
     sleep(Board::X3, &shown, now, spent)
 }

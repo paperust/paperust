@@ -8,9 +8,11 @@
 //! are the bytes verified even if the file changed in between; `esp_ota_end` checks the image
 //! once more before the boot slot is set.
 
+use std::cell::Cell;
 use std::fs::File;
 use std::io::{self, BufReader};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use esp_idf_svc::ota::{EspOta, EspOtaUpdate};
 use esp_idf_svc::sys;
@@ -127,16 +129,81 @@ pub fn pending_verify() -> bool {
     read == sys::ESP_OK && state == sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY
 }
 
-/// Confirms the running image (`esp_ota_mark_app_valid_cancel_rollback`) once the reader has
-/// drawn its first screen, or before a deep sleep that comes first. The bootloader on the
-/// device comes from the C++ (Arduino) build, which has rollback on: an image the C++ updater
-/// installed boots as pending, and without this mark the bootloader would go back to the other
-/// slot at the next start. Rollback is on in this firmware's sdkconfig too (owner's decision,
-/// 2026-12-14), so images it installs boot as pending in the same way.
-pub fn confirm_running() {
-    match EspOta::new().and_then(|mut ota| ota.mark_running_slot_valid()) {
-        Ok(()) => log::info!("update: the running image is confirmed"),
-        Err(error) => log::warn!("update: the running image is not confirmed: {error}"),
+/// How long a new image has to run after its first screen before it is confirmed.
+pub const CONFIRM_AFTER: Duration = Duration::from_secs(30);
+
+/// When a new image confirms itself.
+///
+/// The bootloader on the device has rollback on (the C++ build's bootloader, and this
+/// firmware's sdkconfig too, owner's decision 2026-12-14): an image installed by an update boots
+/// as pending, and if it starts again without being confirmed, the bootloader goes back to the
+/// other slot. A deep sleep is a start too.
+///
+/// A pending image is confirmed once it has drawn its first screen and then run for
+/// [`CONFIRM_AFTER`], so that a crash soon after the start (opening the last book, the first
+/// screens) still goes back to the previous firmware. Before that it is confirmed only when the
+/// reader, past its first screen, goes to sleep or starts an update: a sleep is a start, and
+/// ESP-IDF refuses an update from a pending image. An image that sleeps or restarts before its
+/// first screen is not confirmed, and the next start goes back.
+pub struct Confirmation {
+    pending: Cell<bool>,
+    first_screen: Cell<Option<Instant>>,
+}
+
+impl Confirmation {
+    /// Reads whether the running image waits for its confirmation.
+    pub fn new() -> Self {
+        let pending = pending_verify();
+        if pending {
+            log::info!(
+                "update: the running image is new; confirmed {} s after its first screen",
+                CONFIRM_AFTER.as_secs()
+            );
+        }
+        Self { pending: Cell::new(pending), first_screen: Cell::new(None) }
+    }
+
+    /// The reader drew its first screen.
+    pub fn first_screen(&self) {
+        if self.first_screen.get().is_none() {
+            self.first_screen.set(Some(Instant::now()));
+        }
+    }
+
+    /// Confirms a pending image whose first screen is [`CONFIRM_AFTER`] old; called on every
+    /// pass of the main loop.
+    pub fn poll(&self) {
+        #[cfg(feature = "rollback-test")]
+        if self.pending.get() && self.first_screen.get().is_some_and(|at| at.elapsed() >= Duration::from_secs(10)) {
+            panic!("rollback-test: a crash before the image is confirmed");
+        }
+        if self.pending.get() && self.first_screen.get().is_some_and(|at| at.elapsed() >= CONFIRM_AFTER) {
+            self.confirm();
+        }
+    }
+
+    /// Before a deep sleep or an update: confirms a pending image past its first screen. One
+    /// before its first screen stays pending, and the next start goes back to the other slot.
+    pub fn before_restart(&self) {
+        if !self.pending.get() {
+            return;
+        }
+        if self.first_screen.get().is_some() {
+            self.confirm();
+        } else {
+            log::warn!("update: the new image stops before its first screen; the next start goes back");
+        }
+    }
+
+    /// A failed mark is tried again at the next call.
+    fn confirm(&self) {
+        match EspOta::new().and_then(|mut ota| ota.mark_running_slot_valid()) {
+            Ok(()) => {
+                self.pending.set(false);
+                log::info!("update: the running image is confirmed");
+            }
+            Err(error) => log::warn!("update: the running image is not confirmed: {error}"),
+        }
     }
 }
 
