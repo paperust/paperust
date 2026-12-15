@@ -1,0 +1,365 @@
+# Paperust: architecture review and improvement plan
+
+Date: 2026-12-15. Scope: every repository of the workspace (about 72 thousand lines of Rust): the
+firmware, the simulator, `paperust-migrate`, and the libraries app, ui, gfx, platform, epd,
+formats, layout, text, hyphen, fonts, image and net.
+
+The premise of this review: **parity with the C++ firmware is no longer a goal.** Every design is
+judged on its own merits, as Rust code for two targets: the ESP32-C3 (about 380 KB of RAM, no
+PSRAM) and the ESP32-S3 (8 MB of PSRAM), plus the PC simulator. What the port carried over only to
+match the C++ reference output is marked for removal or redesign.
+
+Line references are to the `main` branches as of the date above.
+
+## 1. Verdict in brief
+
+The foundation is sound:
+- hostile-input limits everywhere;
+- no `unsafe` in the libraries and no production panics;
+- streaming decoders with bounded memory;
+- sans-IO cores for most network protocols;
+- event-driven scenario tests for the app.
+
+The weak points are the structural ones the port inherited:
+
+1. **There is no document model.** Every format parser paginates by itself, so the pagination
+   code exists four times.
+2. **The reading position is a page index** plus heuristics. It does not survive a relayout.
+3. **The app is one god object.** `Shell`, in `shell.rs`, has 5,266 lines, a 14-variant `State`
+   enum, integer menu codes and three different screen protocols.
+4. **The main loop exists three times:** in the S3 firmware, the C3 firmware and the simulator.
+   It is an implicit protocol documented only in doc comments.
+5. **Persistence is not crash-safe.** `write_atomically` deletes the old file before the rename.
+6. **There is no security model.** The hotspot is open, the web API has no authentication, and
+   firmware images are not signed.
+7. **There is no runtime power management.** The CPU polls every 10 ms while reading.
+8. **The multi-repo layout costs far more than it gives:** 13 repositories, `[patch]` glue, lock
+   files kept by hand, and CI behind a personal access token.
+
+## 2. Keep as is
+
+| What | Where |
+| --- | --- |
+| Limits on hostile input (`MAX_DEPTH`, `EventLimit`, unpacked-size caps, path guards) | formats, net, image |
+| `unsafe_code = "forbid"` in libraries; FFI only in the firmware, with SAFETY comments | all |
+| Row-streaming image decoders with bounded memory | image |
+| Sans-IO cores: LocalSend, the Calibre session, the IPP service, the mDNS `Responder`; `NetRequest`/`NetEvent` in the app | net, app |
+| Cooperative stop of the network workers (`worker.rs`) | net |
+| The panel `Bus` abstraction and probing the panel before touching it | epd |
+| Firmware image check before writing (verify twice, then write) | platform, fw |
+| Scenario tests driven by events | app |
+| `Secret` redaction, and the `Text` macro that keeps both languages complete | app |
+| Fuzz targets for formats, image and the HTTP parser | formats, image, net |
+
+## 3. Cross-cutting decisions
+
+These are the decisions that the per-layer work depends on. Each one should get an owner's yes or
+no before work starts.
+
+### D1. One monorepo instead of 13 repositories — REWRITE
+
+What the split costs today:
+- 13 justfiles and 13 `flake.nix` files that differ only in comments;
+- 12 identical `rustfmt.toml` files and 9 variants of `check.yaml`;
+- an `oracle.Dockerfile` in every library;
+- about 80 of the 188 lines of the main CI exist only to check out the siblings with
+  `SIBLINGS_TOKEN`;
+- the lock files are repaired by hand (PLAN 4.8);
+- the git dependencies are untagged, so a release cannot be rebuilt from its manifests;
+- every refactor that crosses layers (most of this plan does) means N pull requests with no
+  atomic CI.
+
+Publishing crates on their own does not need separate repositories.
+
+Target:
+- one repository with `crates/*`, `bins/*` and `firmware/` (still a workspace of its own because
+  of the ESP target);
+- shared `[workspace.dependencies]`, one lock file, one flake, one justfile or `cargo xtask`, one
+  CI matrix;
+- `tools/siblings` and `SIBLINGS_TOKEN` are removed;
+- the history is merged with `git filter-repo --to-subdirectory-filter`;
+- `paperust-site` can stay separate.
+
+### D2. Drop the C++ oracles — REWRITE
+
+What the oracles cost: Docker images that build `papyrix-reader` in every library; 2.1 MB of epd
+bus traces; `tools/oracle`.
+
+What exists only for parity:
+- `WidthMode::AdvanceSum` (`layout/src/measure.rs:20`);
+- `plain_text_hyphenation` (`layout/src/config.rs:19`);
+- the truncated gray LUTs (`image/src/dither.rs:4-7`);
+- `Codepoints` stopping at NUL.
+
+Target:
+- freeze today's goldens as snapshots the project owns, regenerated from Rust with `--bless`, or
+  through `insta`;
+- epd and the chip drivers: transaction tests on `embedded-hal-mock`;
+- delete the parity modes;
+- layout: replace the golden pages with property tests: no line wider than the viewport, the
+  multiset of words is preserved, `SourcePos` grows monotonically, and the batch size does not
+  change the result.
+
+Open question: the board tag `PAPYRIX-BOARD-V1:` (`platform/src/board.rs:57`) and the shared
+partition table are kept only so the two firmwares can update each other. Keep them as a
+compatibility shim, or replace the tag with an `esp_app_desc`-based descriptor (see D6)?
+
+### D3. One runtime loop over a `Host` trait — REWRITE
+
+`firmware/paperust-fw/src/main.rs` (587 lines), `src/c3/main.rs` (524) and
+`bins/paperust-sim/src/device.rs` (713) each re-implement the same loop:
+- handle the input;
+- call `settle` until it returns `None`;
+- call `idle`, then `idle_sleep`;
+- call `take_net_request`, then `front_light`;
+- map `Action` to the panel, including the gray path and the sleep sequence;
+- run the update from the settings.
+
+Target:
+- a `paperust-runtime` crate (or a module of the app) with `run<H: Host>(app)`;
+- the app returns `Vec<Effect>` from each step instead of the `take_*` getters;
+- `Host` has these methods: `show(frame, refresh)`, `next_event(deadline)`, `radio(req)`,
+  `light(level)`, `sleep(kind) -> !`, `now_ms()`, `ota()`;
+- the firmware and the simulator shrink to board adapters;
+- the loop becomes testable on a PC.
+
+### D4. A document IR between the parsers and layout — REWRITE
+
+The page-filling code exists four times:
+- `formats/src/html/chapter.rs:716-860`;
+- `formats/src/fb2.rs:265-356, 650-690`;
+- `formats/src/markdown/mod.rs:197-277`;
+- `layout/src/plain_text.rs:61-90`.
+
+Each copy has its own `next_y`, image placement and `pending_*` state. As a result, widows and
+orphans, larger headings, footnotes or tables would each have to be built four times.
+
+Target:
+- a new crate, `paperust-doc`, with no dependencies. It defines a resumable stream of events:
+  `BlockStart{style, role}`, `Run{text, InlineStyle}`, `Image{handle, w, h}`, `Anchor{id}`,
+  `PageBreak` and `BlockEnd`, each tagged with a `SourcePos`;
+- the parsers only turn markup into events, so they can be fuzzed without fonts;
+- one `Paginator` in layout;
+- dependency direction:
+  - formats depends on doc and on an `ImageSink` trait;
+  - layout depends on doc and on the `Shaper` and `Hyphenate` traits;
+  - the app wires in fonts, hyphen and image;
+- `plain_text.rs` and the encoding detection move to formats.
+
+### D5. A stable reading position, `SourcePos` — REWRITE
+
+Today the position is a page index, plus chapter and permille, plus a fuzzy word search
+(`app/src/reader.rs:47, 100, 155, 261`). `TextLine.source_first/last` count words inside one
+`ParsedText` only. Bookmarks do not survive a change of font or margins.
+
+Target:
+- `SourcePos { spine: u16, byte: u32 }`: an offset in the decompressed chapter, at the start of a
+  word;
+- every page record stores its first `SourcePos`, and a page is found again after a relayout by
+  binary search;
+- table-of-contents entries, anchors and bookmarks are stored as `SourcePos`.
+
+This is also the base for search, highlights and footnotes.
+
+### D6. Security model — IMPROVE, a product priority
+
+Today:
+- the hotspot is open (`fw/src/net.rs:372`, `AuthMethod::None`);
+- the web API has no authentication. The `Origin`/`Host` checks (`net/src/server.rs:404-409`)
+  pass when the header is missing;
+- `/api/firmware` (`server.rs:448`) stages an image that is checked only for integrity, not
+  signed;
+- LocalSend and IPP accept any sender;
+- tokens come from `RandomState` (`net/src/lib.rs:22`).
+
+Target:
+- a WPA2 hotspot with a random passphrase, shown on screen as text and as a QR code;
+- a session PIN or token shown on the screen, required for every POST;
+- the user confirms on the device before an update is written;
+- images signed with Ed25519 (`ed25519-compact`);
+- a `Rng` trait over `esp_fill_random` and `getrandom`.
+
+### D7. Crash-safe storage behind a trait — IMPROVE
+
+`library::write_atomically` (`app/src/library.rs:25`) and `Settings::save` write the temporary
+file, then `remove_file(path)`, then `rename`. A power cut between the remove and the rename
+leaves no file, and there is no `sync_all`. Three other modules (wifi, calibre_password,
+game2048) each do it differently, and better. About 15 modules call `std::fs` directly. The text
+formats have no version.
+
+Target:
+- `trait Storage` (read, `write_durable`, list, metadata), passed in through the context;
+- a std implementation for the firmware's VFS and for the simulator, and an in-memory one for
+  tests and fault injection (power cut, full card);
+- `write_durable` writes the temporary file and calls fsync, renames the old file to `.bak`, then
+  renames the new one;
+- `read_durable` falls back to `.bak`;
+- a `v=` line in every format.
+
+## 4. Findings by layer
+
+Severity: H high, M medium, L low.
+
+### 4.1 App, UI, gfx
+
+| # | Sev | Verdict | Problem | Target |
+| --- | --- | --- | --- | --- |
+| A1 | H | REWRITE | `Shell` (`shell.rs:327`, about 40 fields). `Box<Reader>` sits in 7 `State` variants, and the same 7-arm `match` is repeated. 12 transitions use `mem::replace(&mut self.state, State::Browser)`, so an early return silently drops into Browser | `App { session: Option<OpenBook>, settings, stores, power, nav: Vec<Box<dyn Screen>> }`. `Screen::event(ev, &mut Ctx) -> Transition` (Stay, Redraw, Push, Pop, Replace) and `Screen::draw`. One module per screen |
+| A2 | M | REWRITE | Three screen protocols: `MiniApp`, `networks::Outcome` (also used by the Calibre and firmware pages) and `transfer::Outcome`, each with its own `after_*` glue | One `Screen` trait (generalise `MiniApp`) |
+| A3 | H | REWRITE | Menus are integer codes (`MENU_*`, `shell.rs:47-58`, arithmetic with the light row offset). `Settings.chosen: [usize; 14]` is a set of indexes into `CHOICES` | `MenuItem { label, value, action: MenuAction }`. A typed `Settings` (`FontSize`, `Language`, `Orientation`…) with a declarative key=value codec and a version |
+| A4 | M | IMPROVE | `Result<_, String>` everywhere (reader.rs, fonts.rs) | `enum AppError { Io, Layout, BookGone, CacheCorrupt, … }`, translated on the message screen. Recovery policy, for example a relayout on `CacheCorrupt` |
+| A5 | M | IMPROVE | Every key press rebuilds all menu rows with `format!`; the settings screen reads `wifi.txt` from the card on every cursor move (`shell.rs:596-655`) | A list widget over `RowSource { len(), row(i, &mut buf) }` that draws only the visible rows. Cached counters |
+| A6 | M | IMPROVE | A gray refresh reads the page from the card and decodes its images 3 or 4 times (`reader.rs:657-684`) | Load a `PageView` once, then `draw(page, plane)` |
+| A7 | M | IMPROVE | Power is loose flags (`worked`, `light_timed_out`, `sleeping`, `standby`, …) plus "return home" flags in three places | `enum Power { Awake{…}, Standby{…}, Asleep }`. The return target comes from the navigation stack |
+| A8 | M | REWRITE (shrink) | About 25 public `draw_*` functions in paperust-ui are never called. `Theme` is a bag of bools and a `u8` color. Text is `AsRef<[u8]>`. The keyboard control codes are `u8`, and a board quirk (`front_lrbc`) lives in the UI | Move the list, dialogs, keyboard and status bar into ui as widgets that keep state. `&str`. `Theme { ink, paper, metrics }` in `Ctx`. Delete the dead ports |
+| A9 | L/M | IMPROVE | gfx: the orientation and the render mode are sticky renderer state (touch depends on "the orientation drawn last"). `fill_rect` maps every pixel through the rotation. `draw_text` clones the `FontFamily` on every call | A `Canvas { fb, orientation, mode }` per frame that collects dirty rectangles. Fills by byte spans. A `FontId` newtype |
+| A10 | L | IMPROVE | `migrate.rs` (764 lines) is in the app | Behind a feature, or only in `paperust-migrate` |
+| A11 | L | IMPROVE | Device capabilities are ad hoc setters (`set_touch_screen`, `set_front_light`) | `Capabilities` given to the constructor |
+
+### 4.2 The book pipeline: formats, layout, text, hyphen, fonts
+
+| # | Sev | Verdict | Problem | Target |
+| --- | --- | --- | --- | --- |
+| B1 | H | REWRITE | No IR; four paginators | D4 |
+| B2 | H | REWRITE | Fragile position | D5 |
+| B3 | H | IMPROVE | Suspension lives only in memory: after a restart a book is parsed again from the start (`app/src/reader.rs:300-308`). About 10 `pending_*` fields (`chapter.rs:353-425`) | Layout per spine item with checkpoints at block boundaries (spine, byte, stack of open styles). One page file per chapter, so a relayout starts at the current chapter |
+| B4 | M | IMPROVE | `pages.bin` has no magic and no version. The key is `fnv(format!("{config:?}"))` (`app/src/library.rs:76`), which breaks when fields change order and does not change when the algorithm does. `open()` seeks once per page. Every `LineWord` owns a `Vec<u8>` | A header `{magic, fmt, algo_ver, config_hash over explicit fields, source_fingerprint}`, an offset index at the end, and a page as one byte arena plus spans |
+| B5 | M | IMPROVE | Greedy line breaking. The pixels left over when justifying are dropped (`parsed_text.rs:467`). No widows or orphans, no keep-with-next. One line height for the whole book. The indent is em-spaces inside the word. A soft hyphen in the content marks the pieces of a split word | Spread the leftover pixels. Widow and orphan control and keep-with-next in the shared paginator. Font key `{family, size_step, style}`. The indent becomes a box property. A `hyphen_after` flag. Knuth-Plass over the 512-word window, on the S3 only |
+| B6 | M | IMPROVE | CSS: only `tag`, `.class` and `tag.class`; no specificity; two `format!` calls per class per element (`css.rs:338-366`). No `font-size`, `text-indent`, `line-height`, `break-*`, `white-space` or `display: inline` | Selectors compiled to `(tag_id, class_hash, specificity, order)`. One descendant combinator over the stack of open elements. The missing properties, with sizes as 5 to 7 steps |
+| B7 | M | REWRITE | Shaping is bolted on. Latin is measured by its ink box, Arabic and Thai by the sum of advances (`epdfont.rs:283-310`). RTL only flips the alignment, with no bidi. CJK has no kinsoku | A `Shaper` trait: `shape(run, font) -> [GlyphPos]`, used by layout and by the renderer. Advances everywhere. Minimal UAX #9 and UAX #14 |
+| B8 | H on C3 | IMPROVE | `.epdfont` v1: advances are integer `u8`, there is no kerning and no glyph IDs, and every measurement does a binary search with no cache. A font from the card is read whole into RAM (about 220 KB per face) | `.epdfont` v2: a directory of sections, metrics read from the file in place, an LRU glyph cache of 16 to 32 KB, kerning pairs, advances in 1/16 px, string IDs |
+| B9 | M | IMPROVE | ZIP: the central directory becomes `Vec<ZipEntry{name: String}>` with limits of 10k entries and 4 MB. The archive is opened again for every chapter and every image (`source.rs:157`, `images.rs:256`) | Open once and keep a compact index (name hash, offset, sizes) behind `Rc`. Limits per target |
+| B10 | L | IMPROVE | Text is `Vec<u8>`. There are two UTF-8 decoders with different error handling. `detect_language` maps all Latin text to `en` | Validate once at the source, then `&str`. One decoder. Trigrams for the 7 languages |
+| B11 | L | IMPROVE | About 40 scattered limit constants | `Limits` per target (C3, S3, PC) |
+| B12 | L | IMPROVE | No fuzzing of `PageStore`, `EpdFont::parse`, the hyphenation tries or shaping | Add targets |
+
+### 4.3 Images
+
+| # | Sev | Verdict | Problem | Target |
+| --- | --- | --- | --- | --- |
+| I1 | M | REWRITE (delete) | Two inflate implementations in the firmware: `miniz_oxide` in formats and a tinfl port in `image/src/inflate.rs` (879 lines) | `miniz_oxide::InflateState` everywhere |
+| I2 | M | REWRITE | No common decoder interface. PNG calls back once per pixel. The scale → tone → dither → encode glue is repeated four times in `convert.rs` | `trait RowSource { info(); next_row(&mut [u8]) }` and one `Pipeline<S>` |
+| I3 | M | IMPROVE | Only Atkinson dithering, which drops 1/4 of the error and crushes the shadows. Contrast is fixed at 1.35. Scaling averages in gamma space | `Dither { Atkinson, FloydSteinberg (serpentine), Ordered/BlueNoise }`, a tone LUT, averaging in linear light, levels measured on the panel |
+| I4 | L/M | IMPROVE | Uneven memory limits: PNG scanlines up to 64 KB, BMP width at most 2048, JPEG up to 16384². Progressive JPEG refuses files over 512 KB, so real covers silently fail | A `MemoryBudget` per board in `ConvertConfig` |
+
+### 4.4 Network
+
+| # | Sev | Verdict | Problem | Target |
+| --- | --- | --- | --- | --- |
+| N1 | H | IMPROVE | No authentication | D6 |
+| N2 | M | REWRITE | Four HTTP or framing stacks and three transport traits: `http.rs`, `localsend/http.rs` and `net.rs`, `ipp/http.rs` and `transport.rs`, and Calibre's `Wire`. They differ in limits, keep-alive and chunked encoding | One `http_core`: the head parser (`httparse` or the LocalSend `HeaderParser`), one body decoder (`ChunkDecoder`), and one buffered `Conn` with a deadline budget (`Budgeted` moves from the firmware) |
+| N3 | M | IMPROVE | The web server runs on the main loop, one connection at a time, for up to 30 s plus the data budget (`fw/src/net.rs:517-526`). The UI freezes | A worker thread on the same pattern as `worker.rs`. Later, one network thread for all the sans-IO services |
+| N4 | M | IMPROVE | Uploads are processed byte by byte: `Instant::now()` per byte, and a `Vec` per partial match of the boundary (`http.rs:264, 609-650`) | `memchr::memmem` over the buffer, and whole slices to `UploadSink` |
+| N5 | M | IMPROVE | Only HTTP is fuzzed. IPP attributes, raster RLE, mDNS (compression pointers), chunked and the JSON scanners are not | One fuzz target each, run in CI with a short time budget |
+| N6 | L/M | IMPROVE | mDNS is one service per socket with no probing. The web server is not advertised | One responder on port 5353 with a registry of services: `paperust.local`, `_http._tcp`, IPP |
+| N7 | L | IMPROVE | IPP has its own BMP writer and scaler; there are two JSON scanners and their own SHA-1 and SHA-256 in different crates | Reuse image (`RowEncoder`, `RowScaler`) and one crypto module (or `sha1_smol`, `sha2`) |
+
+### 4.5 Platform, panels, firmware
+
+| # | Sev | Verdict | Problem | Target |
+| --- | --- | --- | --- | --- |
+| P1 | H | IMPROVE | No runtime power management: no `CONFIG_PM_ENABLE` or tickless idle; `FREERTOS_HZ=1000`. The main loop and the input thread poll every 10 ms | DFS and automatic light sleep. Buttons and the GT911 INT pin as GPIO interrupts. `next_event(deadline)` with the deadline taken from the app |
+| P2 | H | REWRITE | Two firmware `main`s with copied code | D3 |
+| P3 | M | REWRITE | platform is at the wrong level. `Display` and `Clock` have no implementations. `RefreshMode` is defined twice (`platform/src/display.rs:6`, `epd/src/lib.rs:24`). Every chip has its own bus trait (`RegisterBus`, `RtcBus`, `Bq27220Bus`) | `paperust-hal`: the traits the app uses, with one `RefreshMode`. `paperust-drivers`: GT911, BQ27220, the RTCs and epd, all over `embedded-hal` `I2c` and `SpiDevice` |
+| P4 | M | IMPROVE | `Panel` returns `bool` (`epd/src/lib.rs:44`). A gray frame takes 4 ordered calls. `X4ProDriver` lives in epd, but `C3Panel` lives in the firmware | `Result<_, PanelError>`, `show(FrameRef::{Mono, Gray4}, mode)`, `probe() -> AnyPanel` in epd. A refresh scheduler (partial-refresh counter, forced full refresh, ghosting) in the runtime |
+| P5 | M | IMPROVE | OTA is confirmed on the first screen and before *any* deep sleep (`main.rs:187-191, 391`). A crash after the first screen is already permanent | Confirm after N seconds of uptime, one successful read from the card and a quiet idle, never on the way to sleep. A counter of unconfirmed boots. A signature (D6) |
+| P6 | L/M | IMPROVE | The S3 picks its board through a feature and a `const BOARD`; the C3 detects it at runtime | One bin per chip family, the board found at runtime, boards described as data (pins, panel, capabilities) |
+| P7 | L | IMPROVE | About 80 `unsafe` sites spread over the firmware (`heap.rs` 11, `c3/power.rs` 10…) | One safe module `esp_sys_ext` |
+| P8 | M | IMPROVE | CI builds only the X4 Pro image; the C3 image is never compiled | A `{x4pro, xteink-c3}` matrix with a size report and heap regression checks (`just heap`) |
+| P9 | L | IMPROVE | `xteink_c3_power.rs` (1,275 lines) mixes the ADC curve, the BQ27220 driver and the board's power policy | Split into the driver, the battery estimate and the policy in the board descriptor |
+| P10 | L | IMPROVE | The toolchain is `channel = "esp"` with no version; `sdkconfig` is split over three files and is not checked | Pin the toolchain version. Commit an sdkconfig lock or a diff check |
+| P11 | L | IMPROVE | `lut.rs` has 18 lines: no temperature compensation, no fast A2-type mode | Waveform management per panel, with temperature input |
+
+## 5. Plan
+
+The order follows the dependencies. Sizes: S up to 2 days, M up to a week, L 1 to 3 weeks. Each
+step ends, as now, with a green `just check`. From step 1 on, it also needs the firmware build of
+both images.
+
+### Stage 0. Urgent fixes (S, independent of each other)
+
+1. `write_durable` and `read_durable` (D7, without the trait for now) in place of
+   `write_atomically` and `Settings::save`; fsync.
+2. OTA confirmation policy (P5).
+3. A WPA2 hotspot with a random password and a session PIN for POST requests (part of D6).
+4. CI builds the C3 image (P8).
+5. A header with magic and version for `pages.bin`; a config hash over explicit fields (part of
+   B4).
+
+### Stage 1. Foundation (L)
+
+1. Monorepo (D1). Do it first: everything after it crosses layers.
+2. Leave the C++ oracles behind (D2): freeze the goldens as the project's own snapshots, then
+   delete the Docker oracles and the parity modes.
+3. `paperust-hal` and `paperust-drivers` (P3, P4): one `RefreshMode`, `Result` from the panel,
+   `AnyPanel` in epd.
+4. `paperust-runtime` with `Host` (D3): one loop for the S3, the C3 and the simulator, and
+   `Effect`s instead of `take_*`.
+5. `Storage` as a trait with an in-memory implementation (D7, all of it).
+
+### Stage 2. The app (L)
+
+1. The `Screen` trait and the navigation stack; `Shell` taken apart into screen modules (A1, A2).
+2. Typed `Settings` and `MenuItem` (A3); `AppError` (A4); `Power` (A7).
+3. ui: list, dialog and status bar widgets; dead code removed (A5, A8).
+4. gfx: `Canvas` with dirty rectangles (A9). Partial refresh of a region in the panel
+   (growth G2).
+
+### Stage 3. The book pipeline (L, the largest)
+
+1. `paperust-doc` and one `Paginator` (D4); the parsers moved to events, one by one: TXT,
+   Markdown, FB2, HTML/EPUB.
+2. `SourcePos` in the page records, bookmarks and the table of contents (D5); migration of the
+   saved positions.
+3. Page cache v2: per chapter, checkpoints, an index (B3, B4).
+4. Layout: leftover pixels, widows and orphans, keep-with-next, headings by size steps (B5); CSS
+   cascade and properties (B6).
+5. ZIP index opened once (B9); `Limits` (B11).
+6. `.epdfont` v2 with a glyph cache (B8), and then the `Shaper` and bidi (B7).
+
+### Stage 4. Power and panels (M)
+
+1. Light sleep, interrupts, `next_event(deadline)` (P1). Measure the current draw before and after.
+2. Refresh scheduler, waveforms with temperature (P4, P11).
+3. Boards as data, one bin per chip family (P6); `esp_sys_ext` (P7); split `xteink_c3_power`
+   (P9).
+
+### Stage 5. Network and images (M, can run in parallel with stages 3 and 4)
+
+1. `http_core`, the web server on a worker thread, slice-based multipart (N2–N4).
+2. One mDNS responder with `paperust.local` (N6); `Rng`; signed images (D6, the rest).
+3. Fuzzing every network parser (N5).
+4. image: `RowSource`, `Pipeline`, `miniz_oxide` in place of its own inflate (I1, I2); dithering
+   and tone options (I3); `MemoryBudget` (I4).
+
+## 6. Growth areas (after the stages that make them possible)
+
+| # | What | Depends on |
+| --- | --- | --- |
+| G1 | Footnotes (EPUB `noteref`, FB2 `type="note"`) in a popup or at the bottom of the page | D4, D5 |
+| G2 | Partial refresh of a region: menu cursor, clock, progress bar | A9, P4 |
+| G3 | Internal links and a map of link rectangles per page | D4, D5 |
+| G4 | Search in the book and highlights | D5 |
+| G5 | Simple tables in place of `[Table omitted]` (`chapter.rs:947`) | D4 |
+| G6 | Typographic scale: heading sizes, drop caps, small caps | B5, B6, B8 |
+| G7 | Kerning and better justification (Knuth-Plass on the S3) | B5, B8 |
+| G8 | Correct RTL and mixed text (bidi), kinsoku for CJK | B7 |
+| G9 | Hyphenation patterns from the card (pl, cs, nl, pt…) | — |
+| G10 | Layout on a background thread on the S3 (cooperative on the C3) | A1, D3 |
+| G11 | Firmware update over Wi-Fi, signed | D6, N2 |
+| G12 | An OPDS client; LocalSend over HTTPS (mbedTLS, S3 only) | N2 |
+| G13 | Language files from the card, more interface languages | A3 |
+| G14 | New formats as IR producers: DOCX, Mobi/AZW3, RTF | D4 |
+| G15 | A heap high-water mark per screen on the C3 | D3 |
+| G16 | New boards as a descriptor plus a panel driver | P3, P6 |
+| G17 | A `no_std` build (esp-hal) for the C3, once the app depends only on HAL traits | P3, D7 |
+
+## 7. Questions for the owner
+
+1. Monorepo (D1): yes or no? Most of the plan is cheaper with it.
+2. Interoperation with PapyriX (D2): keep the board tag, the partition table and the shared
+   card, or give them up? Keep `paperust-migrate` and `migrate.rs`, or retire them by a date?
+3. Rewrite in place layer by layer, as above, or start new crates alongside the current ones
+   (`paperust-doc`, `paperust-runtime`) and move over to them?
+4. The C3 budget: which features are allowed to be S3-only (Knuth-Plass, TLS, the glyph cache
+   size, background layout)?
