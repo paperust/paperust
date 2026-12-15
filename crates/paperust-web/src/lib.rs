@@ -628,6 +628,9 @@ impl<H: Host> Server<H> {
                 None => return Response::text(400, "Invalid path"),
             },
         };
+        if is_hidden_name(&name) {
+            return Response::text(403, "Reserved name");
+        }
         let Some(folder) = append_path_component(&parent, &name) else {
             return Response::text(400, "Path is too long");
         };
@@ -697,6 +700,9 @@ impl<H: Host> Server<H> {
         };
         if is_hidden_name(base_name(&path)) {
             return Response::text(403, "Cannot rename system files");
+        }
+        if is_hidden_name(&new_name) {
+            return Response::text(403, "Reserved name");
         }
         let local = self.local(&path);
         if fs::symlink_metadata(&local).is_err() {
@@ -787,7 +793,8 @@ impl<H: Host> Server<H> {
                     self.upload.error = "Path is too long".into();
                     return;
                 };
-                if !is_uploadable(&name) {
+                // Reserved names (`firmware.bin`, …) are written only by their own routes.
+                if !is_uploadable(&name) || is_hidden_name(&name) {
                     self.upload.error = "Unsupported file type".into();
                     return;
                 }

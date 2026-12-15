@@ -31,7 +31,8 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   refuses every request until a new one starts. Requests without a code do not count.
 - Every path goes through `paperust_net::names`; `Server` maps any path that is not plain names
   to one on which every `std::fs` call fails. Hidden names (`is_hidden_name`) are neither listed
-  nor touched.
+  nor touched, and no upload, rename or new folder takes one: `firmware.bin` and the translation
+  file are written only by their own routes.
 - Uploads take only books, images, fonts, firmware images and themes; the limits of the
   connection are those of `paperust_net::http`.
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`). The routes are fuzzed

@@ -355,6 +355,17 @@ fn requests_cannot_leave_the_card() {
         let named = request(&mut server, &multipart("/upload", &[], Some((name, b"x"))));
         assert_ne!(named.status(), Some(200), "upload named {}", short(name));
     }
+    // Reserved names are written only by their own routes (`/api/firmware`, …).
+    std::fs::write(root.join("update.bin"), "image").unwrap();
+    for (attempt, what) in [
+        (request(&mut server, &multipart("/upload", &[], Some(("firmware.bin", b"x")))), "upload"),
+        (request(&mut server, &multipart("/upload", &[], Some(("force_update.bin", b"x")))), "upload"),
+        (post(&mut server, "/rename?path=/update.bin&newName=force_update.bin"), "rename"),
+        (post(&mut server, "/mkdir?name=sleep"), "mkdir"),
+    ] {
+        assert_ne!(attempt.status(), Some(200), "{what} of a reserved name");
+    }
+    std::fs::remove_file(root.join("update.bin")).unwrap();
     assert_eq!(read(&outside.join("secret.txt")), "secret");
     assert_eq!(read(&root.join(".config/paperust/wifi.txt")), "password");
     assert_eq!(read(&root.join("book.txt")), "book");
