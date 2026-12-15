@@ -15,7 +15,7 @@ use paperust_fonts::{FontFamily, Style};
 use paperust_formats::BookSource;
 use paperust_gfx::{Orientation, RenderMode, Renderer};
 use paperust_image::BmpReader;
-use paperust_layout::{ContentParser, FontMeasure, PageElement, RenderConfig, Section, WidthMode};
+use paperust_layout::{ContentParser, FontMeasure, PageElement, RenderConfig, Section};
 use paperust_platform::Color;
 
 use crate::Plane;
@@ -132,7 +132,6 @@ impl Reader {
             spacing_level: 1,
             paragraph_alignment: settings.alignment(),
             hyphenation: settings.hyphenation(),
-            plain_text_hyphenation: settings.hyphenation(),
             show_images: true,
             viewport_width: (screen_width - 2 * settings.side_margin()) as u16,
             viewport_height: (screen_height - MARGIN_TOP - MARGIN_BOTTOM) as u16,
@@ -299,7 +298,7 @@ impl Reader {
             self.parser = Some(parser);
         }
         let Some(parser) = self.parser.as_mut() else { return Ok(false) };
-        let measure = FontMeasure::new(&self.family, WidthMode::BoundingBox);
+        let measure = FontMeasure::new(&self.family);
 
         let before = (self.store.len(), self.skip_pages);
         let mut failure = None;
