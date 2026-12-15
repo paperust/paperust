@@ -243,7 +243,9 @@ pull requests. The library repositories are private, so both jobs check them out
 with `SIBLINGS_TOKEN` (a fine-grained token with read access to their contents):
 
 - `host`: `nix develop -c sh -c 'just siblings && just check'`;
-- `firmware`: `just fw x4pro` in Docker, uploaded as the `paperust-x4pro` artifact.
+- `firmware`: `just fw x4pro` and `just fw xteink-c3` in Docker, each image uploaded as an
+  artifact (`paperust-x4pro`, `paperust-xteink-c3`) with its share of the application slot in the
+  job summary; an image larger than the slot fails the job.
 
 The CI of each library repository checks out the other libraries and the `tools/siblings` folder of
 this repository and installs the same configuration.
