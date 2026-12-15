@@ -56,53 +56,96 @@ The weak points are the structural ones the port inherited:
 These are the decisions that the per-layer work depends on. Each one should get an owner's yes or
 no before work starts.
 
-### D1. One monorepo instead of 13 repositories — REWRITE
+### D1. Product crates in one repository, general-purpose crates in their own — REWRITE
 
-What the split costs today:
+Owner's decision (2026-12-15): a crate that is of use only inside Paperust moves into this
+repository. A crate that any Rust program could use (a general algorithm, a parser, a converter,
+a driver) keeps a repository of its own.
+
+What the current split costs:
 - 13 justfiles and 13 `flake.nix` files that differ only in comments;
 - 12 identical `rustfmt.toml` files and 9 variants of `check.yaml`;
-- an `oracle.Dockerfile` in every library;
 - about 80 of the 188 lines of the main CI exist only to check out the siblings with
   `SIBLINGS_TOKEN`;
 - the lock files are repaired by hand (PLAN 4.8);
 - the git dependencies are untagged, so a release cannot be rebuilt from its manifests;
-- every refactor that crosses layers (most of this plan does) means N pull requests with no
-  atomic CI.
+- a refactor across the product layers means N pull requests with no atomic CI.
 
-Publishing crates on their own does not need separate repositories.
+| Crate today | Goes to | Notes |
+| --- | --- | --- |
+| app, ui, gfx | this repository | gfx depends on the product frame buffer; it can later implement the `embedded-graphics` `DrawTarget` |
+| platform: traits, boards, power policy, firmware image check | this repository, as `paperust-hal` | the chip drivers leave it (next row) |
+| platform: GT911, BQ27220, BM8563, DS3231 | the epd repository, which becomes a drivers repository, or existing crates (`ds323x`, …) where they are good enough | all on `embedded-hal` |
+| epd | own repository | `AnyPanel` and `probe()` move in from the firmware |
+| image | own repository | |
+| text | own repository | |
+| hyphen | own repository | |
+| fonts: the `.epdfont` format | own repository | |
+| fonts: the built-in faces (`assets/*.epdfont`) | this repository | they are a product choice |
+| formats: EPUB, FB2, HTML, Markdown, ZIP, CSS, encodings | own repository, once it emits `paperust-doc` events (D4) | until then it depends on layout, fonts and image and cannot stand alone |
+| formats: cover search and the cover and thumbnail files | this repository | reader policy (folder names, file markers) |
+| doc (new, D4) | own repository | the contract between formats and layout |
+| layout: line breaking, justification, pagination | own repository, over the `Shaper` and `Hyphenate` traits (D4) | |
+| layout: `PageStore`, `RenderConfig` | this repository | the cache format is a product detail |
+| net: HTTP core, Calibre, LocalSend, IPP, mDNS, SNTP | own repository | the protocol cores are useful anywhere |
+| net: the web server routes, `card.rs` | this repository | the reader's file manager; the only reason net depends on formats today (`server.rs:68`) |
+| runtime (new, D3) | this repository | |
 
-Target:
-- one repository with `crates/*`, `bins/*` and `firmware/` (still a workspace of its own because
-  of the ESP target);
-- shared `[workspace.dependencies]`, one lock file, one flake, one justfile or `cargo xtask`, one
-  CI matrix;
-- `tools/siblings` and `SIBLINGS_TOKEN` are removed;
-- the history is merged with `git filter-repo --to-subdirectory-filter`;
-- `paperust-site` can stay separate.
+Rules for the crates in their own repositories:
+- They depend only on each other and on crates.io, never on this repository.
+- Their versions are tagged and, when ready, published. This repository depends on versions, not
+  on untagged git heads.
+- Each one has its own CI with no sibling checkouts and no token, and keeps its own tests and
+  fuzz targets.
+- Paperust-specific limits are not hard-coded: they are configuration (B11, I4).
+- `tools/siblings` stays only as an optional local `[patch]` for working on such a crate next to
+  this repository. It is not needed to build.
 
-### D2. Drop the C++ oracles — REWRITE
+Open question: should crates published for general use keep the `paperust-` prefix?
 
-What the oracles cost: Docker images that build `papyrix-reader` in every library; 2.1 MB of epd
-bus traces; `tools/oracle`.
+### D2. No compatibility with PapyriX; drop the C++ oracles — REWRITE
 
-What exists only for parity:
-- `WidthMode::AdvanceSum` (`layout/src/measure.rs:20`);
-- `plain_text_hyphenation` (`layout/src/config.rs:19`);
-- the truncated gray LUTs (`image/src/dither.rs:4-7`);
-- `Codepoints` stopping at NUL.
+Owner's decision (2026-12-15): Paperust keeps no compatibility with PapyriX. The only thing left
+is a one-time read of the PapyriX settings that do not conflict with ours.
 
-Target:
-- freeze today's goldens as snapshots the project owns, regenerated from Rust with `--bless`, or
-  through `insta`;
-- epd and the chip drivers: transaction tests on `embedded-hal-mock`;
-- delete the parity modes;
-- layout: replace the golden pages with property tests: no line wider than the viewport, the
+What goes away:
+- The board tag `PAPYRIX-BOARD-V1:` (`platform/src/board.rs:57`). In its place is Paperust's own
+  descriptor in `esp_app_desc`: board, version and minimum bootloader (D6).
+- The obligation to keep the PapyriX partition table. Paperust can have its own, but the first
+  install of an image with a new table has to be done over USB, since an update from the card
+  cannot change partitions.
+- The NVS namespace `papyrix_hw` and the C++ keys (`dev_ovr`, `dev_det`, `epd_ovr`, …). They are
+  replaced by Paperust's own namespace.
+- `paperust-migrate`, and most of `app/src/migrate.rs` (764 lines): recent books, statistics,
+  progress, bookmarks and the 2048 save are no longer carried over.
+- The shared files of PLAN 3.1 (`/config/themes`, `/config/calibre.ini`, `/.papyrix/locale.txt`).
+- The C++ oracles: the Docker images that build `papyrix-reader` in every library, 2.1 MB of epd
+  bus traces, and `tools/oracle`.
+- The modes that exist only for parity:
+  - `WidthMode::AdvanceSum` (`layout/src/measure.rs:20`);
+  - `plain_text_hyphenation` (`layout/src/config.rs:19`);
+  - the truncated gray LUTs (`image/src/dither.rs:4-7`);
+  - `Codepoints` stopping at NUL;
+  - the tests of C++ quirks, such as `a_job_of_several_pages_keeps_the_first_as_cpp_does`.
+
+The one-time import runs on the device:
+- On the first start, if `/.config/paperust/` does not exist and `/.papyrix/settings.bin` does, it
+  reads the fields that have a direct equivalent: font size, line spacing, alignment,
+  hyphenation, text smoothing, orientation, auto-sleep, front light timer and smoothing, sleep
+  screen, and startup behaviour.
+- It writes Paperust's own settings and an `imported` mark, so it never runs again.
+- It never writes to `/.papyrix/`.
+- It does not import the last or pending book, recent books, statistics, progress, bookmarks or
+  game saves.
+- It takes about 150 lines (`parse_settings` and the mapping) instead of 764.
+
+What replaces the oracle tests:
+- Today's goldens are frozen as snapshots the project owns, regenerated from Rust with `--bless`,
+  or through `insta`.
+- epd and the chip drivers get transaction tests on `embedded-hal-mock`.
+- Layout: property tests replace the golden pages. No line is wider than the viewport, the
   multiset of words is preserved, `SourcePos` grows monotonically, and the batch size does not
   change the result.
-
-Open question: the board tag `PAPYRIX-BOARD-V1:` (`platform/src/board.rs:57`) and the shared
-partition table are kept only so the two firmwares can update each other. Keep them as a
-compatibility shim, or replace the tag with an `esp_app_desc`-based descriptor (see D6)?
 
 ### D3. One runtime loop over a `Host` trait — REWRITE
 
@@ -213,7 +256,7 @@ Severity: H high, M medium, L low.
 | A7 | M | IMPROVE | Power is loose flags (`worked`, `light_timed_out`, `sleeping`, `standby`, …) plus "return home" flags in three places | `enum Power { Awake{…}, Standby{…}, Asleep }`. The return target comes from the navigation stack |
 | A8 | M | REWRITE (shrink) | About 25 public `draw_*` functions in paperust-ui are never called. `Theme` is a bag of bools and a `u8` color. Text is `AsRef<[u8]>`. The keyboard control codes are `u8`, and a board quirk (`front_lrbc`) lives in the UI | Move the list, dialogs, keyboard and status bar into ui as widgets that keep state. `&str`. `Theme { ink, paper, metrics }` in `Ctx`. Delete the dead ports |
 | A9 | L/M | IMPROVE | gfx: the orientation and the render mode are sticky renderer state (touch depends on "the orientation drawn last"). `fill_rect` maps every pixel through the rotation. `draw_text` clones the `FontFamily` on every call | A `Canvas { fb, orientation, mode }` per frame that collects dirty rectangles. Fills by byte spans. A `FontId` newtype |
-| A10 | L | IMPROVE | `migrate.rs` (764 lines) is in the app | Behind a feature, or only in `paperust-migrate` |
+| A10 | L | REWRITE (shrink) | `migrate.rs` (764 lines) carries over C++ data | Only the one-time settings import of D2 (about 150 lines); `paperust-migrate` is removed |
 | A11 | L | IMPROVE | Device capabilities are ad hoc setters (`set_touch_screen`, `set_front_light`) | `Capabilities` given to the constructor |
 
 ### 4.2 The book pipeline: formats, layout, text, hyphen, fonts
@@ -288,9 +331,12 @@ both images.
 
 ### Stage 1. Foundation (L)
 
-1. Monorepo (D1). Do it first: everything after it crosses layers.
-2. Leave the C++ oracles behind (D2): freeze the goldens as the project's own snapshots, then
-   delete the Docker oracles and the parity modes.
+1. Repository layout (D1). Move the product crates into this repository first: the product
+   refactors below cross them. The general-purpose crates get their own CI without siblings and
+   tagged versions as each one becomes independent (formats, layout and doc only after stage 3).
+2. Leave PapyriX behind (D2): freeze the goldens as the project's own snapshots, delete the
+   Docker oracles and the parity modes, replace `migrate.rs` and `paperust-migrate` with the
+   one-time settings import, and use Paperust's own board descriptor and NVS namespace.
 3. `paperust-hal` and `paperust-drivers` (P3, P4): one `RefreshMode`, `Result` from the panel,
    `AnyPanel` in epd.
 4. `paperust-runtime` with `Host` (D3): one loop for the S3, the C3 and the simulator, and
@@ -354,12 +400,16 @@ both images.
 | G16 | New boards as a descriptor plus a panel driver | P3, P6 |
 | G17 | A `no_std` build (esp-hal) for the C3, once the app depends only on HAL traits | P3, D7 |
 
-## 7. Questions for the owner
+## 7. Owner's decisions and open questions
 
-1. Monorepo (D1): yes or no? Most of the plan is cheaper with it.
-2. Interoperation with PapyriX (D2): keep the board tag, the partition table and the shared
-   card, or give them up? Keep `paperust-migrate` and `migrate.rs`, or retire them by a date?
-3. Rewrite in place layer by layer, as above, or start new crates alongside the current ones
-   (`paperust-doc`, `paperust-runtime`) and move over to them?
-4. The C3 budget: which features are allowed to be S3-only (Knuth-Plass, TLS, the glyph cache
-   size, background layout)?
+Decided on 2026-12-15:
+1. Repositories: product crates in this repository, general-purpose crates in their own (D1).
+2. PapyriX: no compatibility, only a one-time import of the settings that do not conflict (D2).
+3. Rewrite in place, layer by layer. New crates (`paperust-doc`, `paperust-runtime`) appear only
+   where there is no current crate to grow from.
+
+Open:
+4. The C3 budget: which features may be S3-only.
+5. Should crates published for general use keep the `paperust-` prefix?
+6. Paperust's own partition table (a first install over USB), or keep the current table as it
+   is?
