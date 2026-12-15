@@ -34,7 +34,7 @@ const SAMPLES: [&[u8]; 9] = [
 ];
 
 fn golden(name: &str) -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/golden/gfx")).join(name)
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/golden/gfx")).join(name)
 }
 
 fn renderer() -> Renderer<'static> {
