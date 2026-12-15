@@ -30,14 +30,14 @@ required-features = ["xteink-c3"]
 embedded-hal = "1.0"
 esp-idf-svc = "0.54"
 log = "0.4"
-paperust-app = { path = "../../crates/paperust-app" }
-paperust-gfx = { path = "../../crates/paperust-gfx" }
-paperust-platform = { path = "../../crates/paperust-platform" }
 # Libraries of the sibling repositories: a tag or rev is pinned when they are published. The
 # Docker build mounts them read-only with the `[patch]` of tools/siblings/config.toml (`just fw`).
+paperust-app = { git = "https://github.com/paperust/paperust-app" }
 paperust-epd = { git = "https://github.com/paperust/paperust-epd" }
-paperust-fonts = { git = "https://github.com/paperust/paperust-book" }
+paperust-fonts = { git = "https://github.com/paperust/paperust-fonts" }
+paperust-gfx = { git = "https://github.com/paperust/paperust-gfx" }
 paperust-net = { git = "https://github.com/paperust/paperust-net" }
+paperust-platform = { git = "https://github.com/paperust/paperust-platform" }
 
 [build-dependencies]
 embuild = "0.33"

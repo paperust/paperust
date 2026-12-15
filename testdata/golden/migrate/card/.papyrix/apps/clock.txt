@@ -1,7 +1,0 @@
-utcOffset=3
-use24h=0
-ntpSync=1
-dateFmt=3
-ntpServers=pool.ntp.org,time.nist.gov
-face=3
-powerMode=1

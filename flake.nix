@@ -13,8 +13,6 @@
           packages = with pkgs; [
             # Rust for host crates and the simulator. Firmware is built in Docker (see justfile).
             cargo rustc clippy rustfmt rust-analyzer cargo-nextest
-            # Fuzzing of the parsers (fuzz/, `just fuzz`); runs on this stable rustc, see justfile.
-            cargo-fuzz
             just
             # C++ oracles from papyrix-reader (make test, reader-test, screens)
             cmake gnumake pkg-config expat coreutils

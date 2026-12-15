@@ -97,7 +97,7 @@ The price of the decision: the S3 needs a separate Xtensa toolchain, the C3 need
 
 ### 4.2 Workspace structure
 
-Below is the original design; for where the crates live now, see 4.8 (some were moved to sibling repositories).
+Below is the original design; for where the crates live now, see 4.8 (every library is a repository of its own).
 
 ```text
 paperust/
@@ -206,23 +206,33 @@ To check in phase 0: the current `espressif/idf-rust` tag with ESP-IDF 5.5 suppo
 
 ### 4.8 Repositories and `[patch]`
 
-Owner's decision (2026-12-14): independent libraries are moved to separate repositories next to this one, with the history of their paths (`git filter-repo`) and the `MIT OR Apache-2.0` license (each has `LICENSE-MIT`, `LICENSE-APACHE` and a `NOTICE` with the PapyriX license). What stays here: the firmware, `paperust-app`, `-gfx`, `-platform`, `-ui`, the simulator and `paperust-migrate`.
+Owner's decisions (2026-12-14 and 2026-12-15): every library is a repository of its own next to this one, one crate per repository at the repository root, with the history of its paths (`git filter-repo`, then squashed into large blocks) and the `MIT OR Apache-2.0` license (each has `LICENSE-MIT`, `LICENSE-APACHE` and a `NOTICE` with the PapyriX license). What stays here: the firmware, the simulator, `paperust-migrate`, the tools about the whole reader (`tools/oracle` for `screens`, `pages`, `cpp-tests`; `tools/heap`, `tools/otadata.py`, `tools/web`, `tools/siblings`) and the docs. The interim `paperust-book` repository (text, fonts, hyphenation, layout and formats in one workspace) is no longer used.
 
-| Repository | Crates | References and oracles |
+| Repository | Depends on | References, oracles, fuzzing |
 |---|---|---|
-| `paperust-epd` | `paperust-epd` | bus traces `testdata/golden/epd`, `just oracle` (`epd_trace`, `probe_trace`, `display_trace`) |
-| `paperust-image` | `paperust-image` | `testdata/images`, `testdata/golden/images` (conversions and the `images_*.pbm` scenes), `tools/gen_images.py`, `just oracle`; fuzzing `jpeg`, `png` |
-| `paperust-book` | `paperust-text`, `-fonts`, `-hyphen`, `-layout`, `-formats` (one workspace; depends on `paperust-image`) | books and `golden/pages`, `golden/text`, `golden/hyphen`, fonts `crates/paperust-fonts/assets`, hyphenation tries `crates/paperust-hyphen/assets`, `tools/gen_books.py`, `just oracle golden\|fonts\|hyphen\|text`; parser fuzzing |
-| `paperust-net` | `paperust-net` (depends on `paperust-book`, in tests on `paperust-image`) | no C++ references (the tests are a port of the C++ tests); fuzzing `http` |
-| `paperust` (this one) | application, rendering, platform, UI, firmware | `golden/gfx`, `golden/ui`, `golden/migrate`, `just oracle gfx\|migrate\|screens`; fuzzing `bmp`, `epdfont` |
+| `paperust-epd` | — | bus traces `testdata/golden/epd`, `just oracle` (`epd_trace`, `probe_trace`, `display_trace`) |
+| `paperust-image` | — | `testdata/images`, `testdata/golden/images` (conversions and the `images_*.pbm` scenes), `tools/gen_images.py`, `just oracle`; fuzzing `jpeg`, `png` |
+| `paperust-text` | — | `testdata/text`, `golden/text`, `tools/gen_nfc_table.py`, `just oracle` (`text`) |
+| `paperust-fonts` | text | the built-in fonts `assets/*.epdfont`, `just oracle` (`fonts`) |
+| `paperust-hyphen` | text | tries `assets/*.trie`, `testdata/hyphen/words.txt`, `golden/hyphen`, `tools/gen_hyphen_words.py`, `tools/lorem.py`, `tools/prose.py`, `just oracle` (`hyphen`) |
+| `paperust-layout` | text, fonts, hyphen | reads the books and `golden/pages` of `paperust-formats` |
+| `paperust-formats` | text, fonts, hyphen, layout, image | `testdata/books` (with `hostile/`), `golden/pages`, five copied images, `tools/gen_books.py`, `tools/gen_html_entities.py`, `just oracle` (`golden`, reader-test with the image converters); fuzzing of the parsers |
+| `paperust-net` | formats, text; image in tests | no C++ references (the tests are a port of the C++ tests); fuzzing `http` |
+| `paperust-platform` | — | `just oracle` (`bq27220`) |
+| `paperust-gfx` | text, fonts, image, platform | `golden/gfx`, `just oracle` (`gfx`); reads the image goldens of `paperust-image`; fuzzing `bmp`, `epdfont` |
+| `paperust-ui` | fonts, gfx, image, platform | `golden/ui`, `just oracle` (`ui`) |
+| `paperust-app` | fonts, formats, gfx, image, layout, platform, ui | `golden/migrate`, `just oracle` (`migrate`); reads books, fonts and images of the siblings |
+| `paperust` (this one) | app, fonts, gfx, net, platform; the firmware also epd | `just oracle build\|screens\|pages\|cpp-tests` |
 
-Dependencies in the manifests are git: `{ git = "https://github.com/paperust/<repository>" }`, without a tag (a tag or rev will appear on publication). For local work all repositories lie side by side in one directory (`<root>/paperust`, `<root>/paperust-epd`, …), and `<root>/.cargo/config.toml` holds `[patch."https://github.com/paperust/<repository>"]` with paths to the sibling directories. The template is `tools/siblings/config.toml`; `just siblings` installs it. Why this way: Cargo reads `.cargo/config.toml` in all parent directories, and the paths in it are resolved from the directory above `.cargo`, so one file works in the main checkout, in the worktrees inside it (`.claude/worktrees/…`, where `../paperust-epd` would point to the wrong place), and in the sibling repositories themselves. The `justfile` finds `<root>` through the git common directory (`git rev-parse --git-common-dir`), so `just` from a worktree sees the same siblings and the same `papyrix-reader`; the override is `PAPERUST_SIBLINGS`.
+Dependencies in the manifests are git: `{ git = "https://github.com/paperust/<repository>" }`, without a tag (a tag or rev will appear on publication). For local work all repositories lie side by side in one directory (`<root>/paperust`, `<root>/paperust-epd`, …), and `<root>/.cargo/config.toml` holds `[patch."https://github.com/paperust/<repository>"]` with paths to the sibling directories, one for every library repository. The template is `tools/siblings/config.toml`; `just siblings` installs it. Why this way: Cargo reads `.cargo/config.toml` in all parent directories, and the paths in it are resolved from the directory above `.cargo`, so one file works in the main checkout, in the worktrees inside it (`.claude/worktrees/…`, where `../paperust-epd` would point to the wrong place), and in the sibling repositories themselves. The `justfile` finds `<root>` through the git common directory (`git rev-parse --git-common-dir`), so `just` from a worktree sees the same siblings and the same `papyrix-reader`; the override is `PAPERUST_SIBLINGS`.
 
-- The same file sets `PAPERUST_BOOK_DIR` and `PAPERUST_IMAGE_DIR` (`[env]`, `relative = true`): the tests of this repository read books, images, their conversions and the built-in fonts directly from the sibling repositories, without copies. Five images of `paperust-image` are deliberately copied into `paperust-book` (the reference books embed them and the cover tests read them) — these are inputs, not references.
+- The same file sets `PAPERUST_FORMATS_DIR`, `PAPERUST_FONTS_DIR` and `PAPERUST_IMAGE_DIR` (`[env]`, `relative = true`): tests read books and page references (`paperust-layout`, `paperust-app`), the built-in fonts (`paperust-app`), images, their conversions and the C++ frames (`paperust-gfx`, `paperust-app`) directly from the sibling repositories, without copies. Five images of `paperust-image` are deliberately copied into `paperust-formats` (the reference books embed them and the cover tests read them) — these are inputs, not references.
+- The lorem ipsum generator `tools/lorem.py` and the sentences of the reference books `tools/prose.py` live in `paperust-hyphen`, the lowest repository that needs them (its word list is made from them); `tools/gen_books.py` of `paperust-formats` imports both from the `paperust-hyphen` checkout next to it (or `PAPERUST_HYPHEN_DIR`). There are no copies.
+- CI: every repository with git dependencies checks out all library repositories next to itself and this repository (sparse, `tools/siblings`), and copies `tools/siblings/config.toml` to `.cargo/config.toml` above the checkouts — the same file as on a developer machine, no copies to keep in step. `paperust-epd`, `-image`, `-text` and `-platform` depend on no other repository and build alone. The sibling checkouts use the `SIBLINGS_TOKEN` secret (a fine-grained token with read access).
 - `just fw` and `just heap` mount the siblings into the container read-only at `/paperust-*`, and the template at `/.cargo/config.toml`: the paths in it are resolved from `/`, and the build sees the same patches.
-- Until the repositories are published, `Cargo.lock` must already contain the patched packages: without it Cargo first goes to the git URL and fails. A lost lock is restored like this: for one `cargo metadata` run replace the git dependencies with paths, then put them back.
-- Cargo loads all patches in every workspace (all siblings are needed), warns about unused ones (`patch … was not used in the crate graph`) and writes them to `Cargo.lock` as `[[patch.unused]]` — this is expected. So `Cargo.lock` of `paperust-epd` and `paperust-image` (libraries without git dependencies) is not kept.
-- References are still only generated: an oracle lives in the repository whose references it makes (each has its own `docker/oracle.Dockerfile` and `just oracle`). The export of the built-in fonts (`tools/oracle/fonts` in `paperust-book`) is separated from the text scenes (`tools/oracle/gfx` here).
+- Until the repositories are published, `Cargo.lock` must already contain the patched packages: without it Cargo first goes to the git URL and fails. A lost lock is restored like this: for one `cargo metadata` run replace the git dependencies with paths (in every sibling manifest, since the libraries depend on each other by git too), then put them back.
+- Cargo loads all patches in every workspace (all siblings are needed), warns about unused ones (`patch … was not used in the crate graph`) and writes them to `Cargo.lock` as `[[patch.unused]]` — this is expected. So `Cargo.lock` of the libraries without git dependencies (`paperust-epd`, `-image`, `-text`, `-platform`) is not kept.
+- References are still only generated: an oracle lives in the repository whose references it makes (each has its own `docker/oracle.Dockerfile` and `just oracle`). The C++ renderer is built by three of them: the export of the built-in fonts (`paperust-fonts`), the text scenes (`paperust-gfx`) and the UI element scenes (`paperust-ui`, with the QR code library).
 
 ## 5. Plan by phase
 

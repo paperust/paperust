@@ -6,7 +6,9 @@ what an executor needs: what to read, what to write, how to check it and where t
 
 State as of 2026-12-12. The C++ original lies next to the repository: `../papyrix-reader`
 (the `PAPYRIX_CPP` variable in the `justfile`). Paths like `lib/…` and `src/…` below are in it; paths like
-`crates/…`, `bins/…`, `firmware/…` are in this repository.
+`bins/…`, `firmware/…` are in this repository. The crates were in `crates/…` here when the tasks were
+written; each now is a repository of its own next to this one, so `crates/paperust-x/…` below is
+`paperust-x/…` there (see 4.8 in `PLAN.md`).
 
 ## 1. How to use this document
 
@@ -60,14 +62,14 @@ These rules are part of every task. Breaking any of them is a reason to stop and
 - The port is literal. First repeat the C++ behaviour (quirks included), and simplify only after
   the golden matches. "Improvements" to the layout algorithm are forbidden: page numbers depend on
   pixel widths.
-- No platform calls in the `crates/*` crates: time, card files and restart come in as
+- No platform calls in the library crates: time, card files and restart come in as
   parameters or through traits. `std::fs` is allowed (on the device it is FAT); `std::time::Instant` and
   `SystemTime` in logic are not.
 - Memory: input from a file always has a limit. Any string, list or buffer that depends on
   the book's content is limited by a constant with a comment (samples: `MAX_SECTIONS`,
   `MAX_SECTION_TITLE_BYTES`, `EventLimit` in `fb2.rs`, the 64 MiB limit in zip decompression). A file on
   the card is treated as hostile: no `unwrap` on file data, no unchecked indexes.
-- No `unsafe` in `crates/*`. In `firmware/`, only calls into `esp_idf_svc::sys` with a `SAFETY` comment.
+- No `unsafe` in the library crates. In `firmware/`, only calls into `esp_idf_svc::sys` with a `SAFETY` comment.
 - New dependencies come only from table 4.4 in `PLAN.md`. For any other, ask.
 - Comments are in English and explain "why", not "what". Documentation in `docs/` is in English, like everything else in the repository.
 - Tests are written together with the code: unit tests in the same file, golden comparison in `tests/`.

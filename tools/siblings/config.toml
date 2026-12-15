@@ -1,24 +1,30 @@
 # Cargo configuration for the Paperust repositories checked out side by side:
 #
-#   <root>/paperust/          the firmware (this repository; worktrees may sit deeper inside it)
-#   <root>/paperust-epd/      <root>/paperust-image/      <root>/paperust-book/      <root>/paperust-net/
-#   <root>/.cargo/config.toml this file (`just siblings` in the firmware repository installs it)
+#   <root>/paperust/            the firmware, the simulator and the tools (this repository;
+#                               worktrees may sit deeper inside it)
+#   <root>/paperust-epd/        <root>/paperust-image/      <root>/paperust-net/
+#   <root>/paperust-text/       <root>/paperust-fonts/      <root>/paperust-hyphen/
+#   <root>/paperust-layout/     <root>/paperust-formats/
+#   <root>/paperust-platform/   <root>/paperust-gfx/        <root>/paperust-ui/
+#   <root>/paperust-app/
+#   <root>/.cargo/config.toml   this file (`just siblings` in the firmware repository installs it)
 #
 # Cargo reads .cargo/config.toml from every parent of the working directory, and the paths of
 # this file are relative to <root>, so the same file serves the main checkout, any worktree inside
-# it and every sibling repository. The firmware build in Docker mounts it at /.cargo/config.toml
-# with the siblings at /paperust-* (see `fw_mounts` in the justfile).
+# it and every library repository. The firmware build in Docker mounts it at /.cargo/config.toml
+# with the libraries at /paperust-* (see `fw_mounts` in the justfile). The CI of every repository
+# copies it from a checkout of this repository to <root>/.cargo/config.toml.
 #
 # The manifests depend on the GitHub repositories; these patches build the local checkouts
-# instead. Only crates that some repository depends on by git are listed (paperust-hyphen is
-# reached through the path dependencies inside paperust-book). Cargo loads every patch in every
-# workspace, so all siblings must be present; it warns about the patches a crate graph does not
-# use ("patch ... was not used in the crate graph") and records them as [[patch.unused]] in
-# Cargo.lock. Both are expected.
+# instead. Every library repository is listed. Cargo loads every patch in every workspace, so all
+# of them must be present; it warns about the patches a crate graph does not use ("patch ... was
+# not used in the crate graph") and records them as [[patch.unused]] in Cargo.lock. Both are
+# expected.
 #
 # Until the repositories are published, Cargo.lock must already hold the patched packages:
-# without it Cargo first tries to fetch the GitHub URLs, which fails. To rebuild a lost lock
-# file, swap the git dependencies for paths for one `cargo metadata` run and swap them back.
+# without it Cargo first tries to fetch the GitHub URLs, which fails for private repositories
+# (unless `CARGO_NET_GIT_FETCH_WITH_CLI=true` lets git use its own credentials). To rebuild a lost
+# lock file, swap the git dependencies for paths for one `cargo metadata` run and swap them back.
 
 [patch."https://github.com/paperust/paperust-epd"]
 paperust-epd = { path = "paperust-epd" }
@@ -26,17 +32,40 @@ paperust-epd = { path = "paperust-epd" }
 [patch."https://github.com/paperust/paperust-image"]
 paperust-image = { path = "paperust-image" }
 
-[patch."https://github.com/paperust/paperust-book"]
-paperust-fonts = { path = "paperust-book/crates/paperust-fonts" }
-paperust-formats = { path = "paperust-book/crates/paperust-formats" }
-paperust-layout = { path = "paperust-book/crates/paperust-layout" }
-paperust-text = { path = "paperust-book/crates/paperust-text" }
-
 [patch."https://github.com/paperust/paperust-net"]
 paperust-net = { path = "paperust-net" }
 
-# Test data of the lower repositories that the tests of the firmware repository read
-# (books, images and their C++ conversions, built-in fonts).
+[patch."https://github.com/paperust/paperust-text"]
+paperust-text = { path = "paperust-text" }
+
+[patch."https://github.com/paperust/paperust-fonts"]
+paperust-fonts = { path = "paperust-fonts" }
+
+[patch."https://github.com/paperust/paperust-hyphen"]
+paperust-hyphen = { path = "paperust-hyphen" }
+
+[patch."https://github.com/paperust/paperust-layout"]
+paperust-layout = { path = "paperust-layout" }
+
+[patch."https://github.com/paperust/paperust-formats"]
+paperust-formats = { path = "paperust-formats" }
+
+[patch."https://github.com/paperust/paperust-platform"]
+paperust-platform = { path = "paperust-platform" }
+
+[patch."https://github.com/paperust/paperust-gfx"]
+paperust-gfx = { path = "paperust-gfx" }
+
+[patch."https://github.com/paperust/paperust-ui"]
+paperust-ui = { path = "paperust-ui" }
+
+[patch."https://github.com/paperust/paperust-app"]
+paperust-app = { path = "paperust-app" }
+
+# Test data that the tests of one repository read from another: the reference books
+# (paperust-layout, paperust-app), the built-in fonts (paperust-app), and the test images with their
+# C++ conversions and frames (paperust-gfx, paperust-app).
 [env]
-PAPERUST_BOOK_DIR = { value = "paperust-book", relative = true }
+PAPERUST_FONTS_DIR = { value = "paperust-fonts", relative = true }
+PAPERUST_FORMATS_DIR = { value = "paperust-formats", relative = true }
 PAPERUST_IMAGE_DIR = { value = "paperust-image", relative = true }

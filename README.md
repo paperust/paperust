@@ -190,32 +190,30 @@ Paperust is split into one repository per layer under
 | [paperust-net](https://github.com/paperust/paperust-net) | web server, Calibre, LocalSend, IPP, mDNS, SNTP |
 | [paperust-site](https://github.com/paperust/paperust-site) | the documentation site |
 
-The split is in progress. Until it is done, `paperust-app`, `paperust-ui`, `paperust-gfx` and
-`paperust-platform` are crates in `crates/` of this repository, and `paperust-text`,
-`paperust-fonts`, `paperust-hyphen`, `paperust-layout` and `paperust-formats` are crates of the
-[paperust-book](https://github.com/paperust/paperust-book) repository, which goes away
-afterwards.
-
 In this repository:
 
 ```text
 firmware/paperust-fw       ESP-IDF firmware (separate Cargo workspace, built in Docker)
 bins/paperust-sim          PC simulator
 bins/paperust-migrate      PapyriX data migration
-crates/                    paperust-platform, -gfx, -ui, -app until they move to their repositories
-fuzz/                      cargo-fuzz targets through the renderer (bmp, epdfont)
-tools/oracle               builds and runs the C++ reference tools
+tools/oracle               builds and runs the C++ reference tools of the whole reader
 tools/heap                 heap measurements under valgrind
 tools/otadata.py           builds and decodes the OTA boot-slot selector
-tools/siblings             the shared Cargo [patch] configuration for side-by-side checkouts
-testdata/golden            golden outputs of the renderer, UI scenes and migration
+tools/web                  HTTP limit and load checks of the web server on a reader
+tools/siblings             the shared Cargo [patch] and [env] configuration for side-by-side checkouts
 docs/                      plan, task list, navigation, firmware update notes, interface design
 ```
 
-The library repositories are git dependencies. To build against local checkouts, put them next
-to this one and run `nix develop -c just siblings`: it installs `tools/siblings/config.toml` as
-`.cargo/config.toml` in the parent directory, which redirects every git dependency to the local
-copy with `[patch]`.
+Each library repository holds its crate at the root with its own test data, goldens, C++ oracle
+(`just oracle`), generators and fuzz targets, and its own CI.
+
+The library repositories are git dependencies. To build against local checkouts, put all of them
+next to this one (Cargo loads every patch, so every library repository must be present) and run
+`nix develop -c just siblings`: it installs `tools/siblings/config.toml` as `.cargo/config.toml` in
+the parent directory, which redirects every git dependency to the local copy with `[patch]` and
+sets the test-data directories that tests read from other repositories (`PAPERUST_FORMATS_DIR`,
+`PAPERUST_FONTS_DIR`, `PAPERUST_IMAGE_DIR`). The CI of every repository with git dependencies
+checks the siblings out the same way and copies this file from a checkout of this repository.
 
 ## Building
 
@@ -223,7 +221,7 @@ All tools come from Nix (with flakes) or Docker. Nothing is installed system-wid
 
 | Task | Where it runs |
 | --- | --- |
-| Host build, tests, simulator, fuzzing | Nix dev shell (`flake.nix`) |
+| Host build, tests, simulator | Nix dev shell (`flake.nix`) |
 | Firmware build | Docker, `espressif/idf-rust` pinned by digest in the `justfile` |
 | C++ oracles | Docker, `docker/oracle.Dockerfile` |
 | Flashing and USB log | host, `esptool` and `espflash` from the Nix shell |
@@ -302,27 +300,22 @@ set `PAPYRIX_CPP`. The oracles build in a Linux container (their CMake files nee
 nix develop -c just oracle build       # reader-test and papyrix-screens
 nix develop -c just oracle screens     # UI scenes for each profile
 nix develop -c just oracle pages BOOK  # page dump of one book
-nix develop -c just oracle gfx         # text scenarios and UI element scenes -> testdata/golden
-nix develop -c just oracle migrate     # PapyriX data files for the migration tests
-nix develop -c just oracle bq27220     # the BQ27220 design-capacity writes
 nix develop -c just oracle cpp-tests   # the C++ unit tests
 ```
 
-The goldens of the libraries (page layout, fonts, hyphenation, text helpers, panel traces, image
-conversions) are made in their repositories with `just oracle` there. Goldens are committed;
-tests compare against them, so `just check` does not need Docker.
+The goldens are made in the repositories whose tests read them, with `just oracle` there: text
+helpers (paperust-text), built-in fonts (paperust-fonts), hyphenation (paperust-hyphen), page
+layout (paperust-formats), the BQ27220 writes (paperust-platform), text scenarios (paperust-gfx),
+UI element scenes (paperust-ui), PapyriX data files for the migration (paperust-app), panel traces
+(paperust-epd) and image conversions (paperust-image). Goldens are committed; tests compare
+against them, so `just check` does not need Docker.
 
 ### Fuzzing
 
-```sh
-nix develop -c just fuzz               # every target for 300 s in parallel
-nix develop -c just fuzz 60 bmp        # named targets for 60 s
-```
-
-Targets here: `bmp` and `epdfont`, through the renderer. The parsers are fuzzed in their
-repositories: zip, fb2, markdown, txt, html_normalizer, html_chapter, opf, toc, css and epub in
-`paperust-book`, jpeg and png in `paperust-image`, http in `paperust-net`. Findings land in
-`fuzz/artifacts/<target>`. Memory is capped at 256 MB and each input at 10 s.
+The parsers and the renderer are fuzzed in their repositories with `just fuzz`: zip, fb2,
+markdown, txt, html_normalizer, html_chapter, opf, toc, css and epub in `paperust-formats`, bmp and
+epdfont (through the renderer) in `paperust-gfx`, jpeg and png in `paperust-image`, http in
+`paperust-net`.
 
 ### Heap
 

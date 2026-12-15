@@ -25,9 +25,9 @@ for board in x3 x4; do
   run_sim "$board-home" $board ""
   run_sim "$board-novel-cold" $board "power,power,idle,down,down,down"
   run_sim "$board-novel-warm" $board "power,power,down,down,down-hold,down"
-  fresh /paperust-book/testdata/books/images.epub
+  fresh /paperust-formats/testdata/books/images.epub
   run_sim "$board-images-epub" $board "power,power,idle,down,down,down,down"
-  fresh /paperust-book/testdata/books/reference.fb2
+  fresh /paperust-formats/testdata/books/reference.fb2
   run_sim "$board-fb2" $board "power,power,idle,down,down"
 done
 for test in "calibre_net a_book_is_received_and_another_deleted" \
