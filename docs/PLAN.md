@@ -218,7 +218,7 @@ Owner's decisions (2026-12-14 and 2026-12-15): every library is a repository of 
 | `paperust-epd` | — | bus traces `testdata/golden/epd`, `just oracle` (`epd_trace`, `probe_trace`, `display_trace`) |
 | `paperust-image` | — | `testdata/images`, `testdata/golden/images` (conversions and the `images_*.pbm` scenes), `tools/gen_images.py`, `just oracle`; fuzzing `jpeg`, `png` |
 | `paperust-text` | — | `testdata/text`, `golden/text`, `tools/gen_nfc_table.py`, `just oracle` (`text`) |
-| `paperust-fonts` | text | the built-in fonts `assets/*.epdfont`, `just oracle` (`fonts`) |
+| `paperust-fonts` | text | — (the built-in faces moved to `crates/paperust-builtin-fonts`, 2026-12) |
 | `paperust-hyphen` | text | tries `assets/*.trie`, `testdata/hyphen/words.txt`, `golden/hyphen`, `tools/gen_hyphen_words.py`, `tools/lorem.py`, `tools/prose.py`, `just oracle` (`hyphen`) |
 | `paperust-layout` | text, fonts, hyphen | reads the books and `golden/pages` of `paperust-formats` |
 | `paperust-formats` | text, fonts, hyphen, layout, image | `testdata/books` (with `hostile/`), `golden/pages`, five copied images, `tools/gen_books.py`, `tools/gen_html_entities.py`, `just oracle` (`golden`, reader-test with the image converters); fuzzing of the parsers |
@@ -226,7 +226,7 @@ Owner's decisions (2026-12-14 and 2026-12-15): every library is a repository of 
 | `paperust-platform` | — | `just oracle` (`bq27220`) |
 | `paperust-gfx` | text, fonts, image, platform | `golden/gfx`, `just oracle` (`gfx`); reads the image goldens of `paperust-image`; fuzzing `bmp`, `epdfont` |
 | `paperust-ui` | fonts, gfx, image, platform | `golden/ui`, `just oracle` (`ui`) |
-| `paperust-app` | fonts, formats, gfx, image, layout, platform, ui | `golden/migrate`, `just oracle` (`migrate`); reads books, fonts and images of the siblings |
+| `paperust-app` | fonts, formats, gfx, image, layout, platform, ui | `golden/migrate`, `just oracle` (`migrate`); reads books and images of the siblings |
 | `paperust` (this one) | app, fonts, gfx, net, platform; the firmware also epd | `just oracle build\|screens\|pages\|cpp-tests` |
 
 Dependencies in the manifests are git: `{ git = "https://github.com/paperust/<repository>" }`, without a tag (a tag or rev will appear on publication). For local work all repositories lie side by side in one directory (`<root>/paperust`, `<root>/paperust-epd`, …), and `<root>/.cargo/config.toml` holds `[patch."https://github.com/paperust/<repository>"]` with paths to the sibling directories, one for every library repository. The template is `tools/siblings/config.toml`; `just siblings` installs it. Why this way: Cargo reads `.cargo/config.toml` in all parent directories, and the paths in it are resolved from the directory above `.cargo`, so one file works in the main checkout, in the worktrees inside it (`.claude/worktrees/…`, where `../paperust-epd` would point to the wrong place), and in the sibling repositories themselves. The `justfile` finds `<root>` through the git common directory (`git rev-parse --git-common-dir`), so `just` from a worktree sees the same siblings and the same `papyrix-reader`; the override is `PAPERUST_SIBLINGS`.

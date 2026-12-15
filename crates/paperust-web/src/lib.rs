@@ -50,9 +50,12 @@ pub trait Host {
     fn status(&self) -> Status;
 }
 
-/// `FsHelpers::isHiddenFsItem`, with the dot rule of the routes.
+/// `FsHelpers::isHiddenFsItem`, with the dot rule of the routes. The card is FAT, which ignores
+/// ASCII case and drops trailing dots and spaces, so `Firmware.bin.` names `firmware.bin` and is
+/// hidden too.
 pub fn is_hidden_name(name: &str) -> bool {
-    name.starts_with('.') || HIDDEN_FS_ITEMS.contains(&name)
+    let on_card = name.trim_end_matches(['.', ' ']);
+    name.starts_with('.') || HIDDEN_FS_ITEMS.iter().any(|item| item.eq_ignore_ascii_case(on_card))
 }
 
 /// `FsHelpers::hasExtension`: the text after the last dot, ignoring ASCII case.

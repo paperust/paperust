@@ -360,6 +360,10 @@ fn requests_cannot_leave_the_card() {
     for (attempt, what) in [
         (request(&mut server, &multipart("/upload", &[], Some(("firmware.bin", b"x")))), "upload"),
         (request(&mut server, &multipart("/upload", &[], Some(("force_update.bin", b"x")))), "upload"),
+        (request(&mut server, &multipart("/upload", &[], Some(("FORCE_UPDATE.BIN", b"x")))), "upload"),
+        (request(&mut server, &multipart("/upload", &[], Some(("Firmware.bin.", b"x")))), "upload"),
+        (post(&mut server, "/rename?path=/update.bin&newName=Force_Update.bin"), "rename"),
+        (post(&mut server, "/mkdir?name=Sleep"), "mkdir"),
         (post(&mut server, "/rename?path=/update.bin&newName=force_update.bin"), "rename"),
         (post(&mut server, "/mkdir?name=sleep"), "mkdir"),
     ] {

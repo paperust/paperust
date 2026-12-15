@@ -1,7 +1,7 @@
 # Cargo configuration for the Paperust repositories checked out side by side:
 #
-#   <root>/paperust/            the product: app, ui, gfx, platform, the firmware, the simulator
-#                               and the tools (this repository; worktrees may sit deeper inside it)
+#   <root>/paperust/            the product: app, ui, gfx, platform, builtin-fonts, web, the
+#                               firmware, the simulator and the tools (this repository; worktrees may sit deeper inside it)
 #   <root>/paperust-epd/        <root>/paperust-image/      <root>/paperust-net/
 #   <root>/paperust-text/       <root>/paperust-fonts/      <root>/paperust-hyphen/
 #   <root>/paperust-layout/     <root>/paperust-formats/

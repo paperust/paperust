@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 # The general-purpose libraries live in sibling repositories (docs/PLAN.md 4.8); the product
-# crates (app, ui, gfx, platform) are in this one, under crates/. Each job checks all of them out
+# crates (app, ui, gfx, platform, builtin-fonts, web) are in this one, under crates/. Each job checks all of them out
 # next to this one (Cargo loads every patch) and installs the shared `[patch]` (`just siblings`), as
 # on a developer machine; the tests also read their test data. The siblings are private:
 # SIBLINGS_TOKEN is a fine-grained token with read access to their contents.

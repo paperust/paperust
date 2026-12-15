@@ -1,14 +1,15 @@
 #!/bin/bash
 # Peak heap of the reader under valgrind massif: the simulator on the X3 and X4 profiles (home,
 # a novel opened cold and warm, pictures, FB2), its web server with a novel uploaded and
-# downloaded, and the Calibre, LocalSend, IPP and web sessions of `paperust-net` against the fake
-# peers of their tests. Runs in the image of `tools/heap/Dockerfile` (`just heap`); the repository
+# downloaded, the Calibre, LocalSend and IPP sessions of `paperust-net` against the fake peers of
+# their tests, and an upload session of `paperust-web`. Runs in the image of `tools/heap/Dockerfile` (`just heap`); the repository
 # is at /work, the sibling repositories at /paperust-* with their `[patch]` at /.cargo/config.toml,
 # results go to /out.
 set -eu
 export CARGO_TARGET_DIR=/target
 cd /work
 cargo build -q --release -p paperust-sim
+cargo test -q --release -p paperust-web --no-run 2>/dev/null
 # paperust-net is a workspace of its own; its tests build into the same target directory.
 (cd /paperust-net && cargo test -q --release --no-run 2>/dev/null)
 M="valgrind -q --tool=massif --detailed-freq=1 --threshold=0.0"
@@ -35,7 +36,8 @@ for test in "calibre_net a_book_is_received_and_another_deleted" \
             "ipp_net jobs_are_printed_to_printouts" \
             "server uploads_replace_files_safely"; do
   set -- $test
-  binary=$(find /target/release -type f -perm -u+x -name "$1-*" | grep -v '\.d$' | head -1)
+  # The newest build: the target volume persists and may hold binaries of older layouts.
+  binary=$(find /target/release -type f -perm -u+x -name "$1-*" -printf '%T@ %p\n' | grep -v '\.d$' | sort -rn | head -1 | cut -d' ' -f2)
   $M --massif-out-file="$OUT/test-$1" "$binary" --exact "$2" --test-threads 1 >/dev/null 2>&1
 done
 fresh /tmp/novel.epub
