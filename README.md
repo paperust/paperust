@@ -117,7 +117,7 @@ Rust program could use have repositories of their own:
 | --- | --- |
 | [paperust](https://github.com/paperust/paperust) | The product: the application, UI, renderer, platform and built-in font crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes |
 | [paperust-formats](https://github.com/paperust/paperust-formats) | Book formats: EPUB 2/3 with CSS, FB2, HTML, Markdown, ZIP, pictures, covers and metadata |
-| [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination, the page store, plain text with its encodings, and the `ContentParser` trait |
+| [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination, plain text with its encodings, and the `ContentParser` trait |
 | [paperust-hyphen](https://github.com/paperust/paperust-hyphen) | Hyphenation at explicit hyphens and by Liang patterns for seven languages |
 | [paperust-fonts](https://github.com/paperust/paperust-fonts) | The `.epdfont` font format and font families |
 | [paperust-text](https://github.com/paperust/paperust-text) | UTF-8 decoding of untrusted text, NFC composition, Thai and Arabic shaping, and language detection for hyphenation |

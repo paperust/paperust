@@ -15,12 +15,13 @@ use paperust_fonts::{FontFamily, Style};
 use paperust_formats::BookSource;
 use paperust_gfx::{Orientation, RenderMode, Renderer};
 use paperust_image::BmpReader;
-use paperust_layout::{ContentParser, FontMeasure, PageElement, PageStore, RenderConfig, Section, WidthMode};
+use paperust_layout::{ContentParser, FontMeasure, PageElement, RenderConfig, Section, WidthMode};
 use paperust_platform::Color;
 
 use crate::Plane;
 use crate::fonts::ReaderFont;
 use crate::library::{BookFiles, Bookmark, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, Position, bookmark_label};
+use crate::page_store::PageStore;
 use crate::settings::Settings;
 use crate::strings::{Language, Text};
 

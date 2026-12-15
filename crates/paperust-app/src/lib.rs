@@ -13,6 +13,7 @@ mod library;
 mod list;
 pub mod migrate;
 mod networks;
+mod page_store;
 mod reader;
 mod screens;
 pub mod secrets;

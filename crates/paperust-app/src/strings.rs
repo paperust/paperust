@@ -553,10 +553,11 @@ mod tests {
                     let words =
                         text.split(|c: char| !c.is_alphabetic()).filter(|word| word.chars().count() >= 2).count();
                     // The stored names of the settings' values, the file formats of the Wi-Fi
-                    // networks and the Calibre password, and the C++ files read by the
-                    // migration (no interface text).
-                    let stored_value = ["settings.rs", "wifi.rs", "calibre_password.rs", "migrate.rs", "secrets.rs"]
-                        .contains(&name.as_str());
+                    // networks, the Calibre password and the page cache, and the C++ files read
+                    // by the migration (no interface text).
+                    let stored_value =
+                        ["settings.rs", "wifi.rs", "calibre_password.rs", "migrate.rs", "secrets.rs", "page_store.rs"]
+                            .contains(&name.as_str());
                     if words > 0 && !TECHNICAL.contains(&literal.as_str()) && !stored_value {
                         found.push(format!("{name}: {literal:?}"));
                     }

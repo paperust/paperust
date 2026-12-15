@@ -24,7 +24,9 @@ of the paperust repository drive the same `Shell`; the PC tool `bins/paperust-mi
   recent books first; a zip archive named after a book format (`novel.fb2.zip`, `book.fbz`) opens
   as a book when it holds exactly one file of that format, any other archive like a folder.
 - **Reader**: pages laid out a few ahead and, while idle, to the end of the book, kept in a page
-  cache per book on the card, so a book reopens at once on its page; chapter jumps, the table of
+  cache per book on the card (`page_store`: `pages.bin`, a header with the magic `PRPG`, the
+  format version and the layout key, then one record per page), so a book reopens at once on its
+  page; chapter jumps, the table of
   contents, bookmarks, "Go to" in 5 % steps, reading statistics (time, sessions, progress, pages
   turned), reader fonts from the card. Pages with anti-aliased text come back as
   `Action::RefreshGray`, and the platform asks for each grayscale `Plane` with
@@ -63,6 +65,9 @@ Every file on the card is treated as hostile: it is read up to a fixed size, a d
 oversized file counts as absent, and every write goes through a temporary file, so a power loss
 leaves the previous version.
 
+- `page_store` reads page records through a bounds-checked cursor: a truncated record, an
+  unknown element kind, block style or font style, or a length that does not match the index is
+  an `io::Error`, not a panic.
 - Recent books: `MAX_RECENT` (20), a file of at most 64 KiB; bookmarks: `MAX_BOOKMARKS` (50) per
   book, labels of `MAX_BOOKMARK_LABEL_BYTES` (63), a file of at most 64 KiB; page numbers read
   from these files above 1 000 000 are damaged lines.
