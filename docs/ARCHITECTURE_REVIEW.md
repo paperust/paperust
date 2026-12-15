@@ -239,6 +239,41 @@ Target:
 - `read_durable` falls back to `.bak`;
 - a `v=` line in every format.
 
+### D8. One code base for the C3 and the S3, with a memory profile — IMPROVE
+
+Owner's decision (2026-12-15).
+
+The numbers this is based on are heap measurements in the simulator (PLAN, section 8), with the
+frame buffer (about 51 KB) and the font table included:
+- opening and laying out a text book takes about 160 KB of the C3's 380 KB;
+- an EPUB with PNG pictures takes about 196 KB.
+
+The network part (the Wi-Fi driver, lwIP, thread stacks of 16 to 24 KB) has not been measured on
+a device. A font from the card is read whole into RAM today, about 220 KB, so it does not fit on
+the C3.
+
+The rules:
+- **One code base, a runtime profile.** The board gives a `Profile` (`Lite` on the C3, `Full` on
+  the S3 and the PC). Features are the same; the profile sets limits and quality: `Limits` (B11),
+  `MemoryBudget` (I4), the glyph cache size, the layout window and page pre-rendering. A
+  feature is absent on `Lite` only where it physically does not fit. The simulator runs `Lite`
+  with `--board x3` or `--board x4`.
+- **Exclusive memory modes on the C3.** While the radio is on, the open book is unloaded: layout
+  state, glyph cache, images. When the radio goes off, the book is reopened at the same
+  `SourcePos` (D5), without a reboot. Only one network service runs at a time.
+- **Compile-time features only for TLS.** mbedTLS and everything built on it (OPDS, LocalSend
+  over HTTPS, update download over HTTPS) is built only into the S3 image.
+
+| | Both | Reduced on the C3 | S3 only |
+| --- | --- | --- | --- |
+| Books | all formats, CSS, hyphenation, widow and orphan control, `SourcePos`, footnotes | greedy line breaking, a glyph cache of 8 to 16 KB, smaller image limits, no page pre-rendering | Knuth-Plass, layout on a background thread, page pre-rendering in PSRAM |
+| Fonts | `.epdfont` v2, read from the card on demand | small glyph cache | a whole font held in RAM |
+| Network | web server, Calibre, LocalSend over HTTP, IPP, mDNS, signed updates | one service at a time, the book unloaded | TLS: OPDS, LocalSend over HTTPS, update over Wi-Fi |
+
+The first step is to measure on an X3 or an X4 how much heap is free once the radio is up (the
+`before the radio` and `with the radio` lines of the device log). That number sets the `Lite`
+limits for the network.
+
 ## 4. Findings by layer
 
 Severity: H high, M medium, L low.
@@ -342,6 +377,8 @@ both images.
 4. `paperust-runtime` with `Host` (D3): one loop for the S3, the C3 and the simulator, and
    `Effect`s instead of `take_*`.
 5. `Storage` as a trait with an in-memory implementation (D7, all of it).
+6. `Profile` (`Lite`, `Full`) given by the board, and a device measurement of the free heap with
+   the radio up on an X3 or an X4 (D8).
 
 ### Stage 2. The app (L)
 
@@ -367,7 +404,9 @@ both images.
 
 1. Light sleep, interrupts, `next_event(deadline)` (P1). Measure the current draw before and after.
 2. Refresh scheduler, waveforms with temperature (P4, P11).
-3. Boards as data, one bin per chip family (P6); `esp_sys_ext` (P7); split `xteink_c3_power`
+3. Exclusive reading and network modes on the C3: unload the book while the radio is on, then
+   reopen it at its `SourcePos` (D8; needs D5).
+4. Boards as data, one bin per chip family (P6); `esp_sys_ext` (P7); split `xteink_c3_power`
    (P9).
 
 ### Stage 5. Network and images (M, can run in parallel with stages 3 and 4)
@@ -408,8 +447,10 @@ Decided on 2026-12-15:
 3. Rewrite in place, layer by layer. New crates (`paperust-doc`, `paperust-runtime`) appear only
    where there is no current crate to grow from.
 
+4. C3 budget: one code base with a runtime memory profile, exclusive reading and network modes
+   on the C3, and TLS built only into the S3 image (D8).
+
 Open:
-4. The C3 budget: which features may be S3-only.
 5. Should crates published for general use keep the `paperust-` prefix?
 6. Paperust's own partition table (a first install over USB), or keep the current table as it
    is?
