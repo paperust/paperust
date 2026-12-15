@@ -12,22 +12,22 @@ jobs:
   host:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: paperust
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: paperust/paperust-epd
           path: paperust-epd
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: paperust/paperust-image
           path: paperust-image
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: paperust/paperust-book
           path: paperust-book
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: paperust/paperust-net
           path: paperust-net
@@ -40,22 +40,22 @@ jobs:
   firmware:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: paperust
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: paperust/paperust-epd
           path: paperust-epd
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: paperust/paperust-image
           path: paperust-image
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: paperust/paperust-book
           path: paperust-book
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: paperust/paperust-net
           path: paperust-net
@@ -66,7 +66,7 @@ jobs:
       - name: Build the X4 Pro image in Docker
         working-directory: paperust
         run: just fw x4pro
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: paperust-x4pro
           path: paperust/out/fw/paperust-x4pro.bin
