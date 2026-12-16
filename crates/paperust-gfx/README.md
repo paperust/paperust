@@ -136,7 +136,8 @@ repositories: [paperust-fonts](https://github.com/paperust/paperust-fonts),
 [paperust-text](https://github.com/paperust/paperust-text). The fuzz workspace also uses
 paperust-fonts, paperust-image and paperust-platform directly.
 
-Used by [paperust-ui](../paperust-ui), [paperust-app](../paperust-app), the firmware
+Used by [paperust-ui](../paperust-ui), [paperust-app](../paperust-app),
+[paperust-runtime](../paperust-runtime), the firmware
 (`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).
 
 ## Documentation

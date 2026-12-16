@@ -1,0 +1,25 @@
+[package]
+name = "paperust-runtime"
+description = "The loop of the reader over a Host trait, shared by the firmware and the simulator"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# A product crate of this repository: not published.
+publish = false
+
+[dependencies]
+log = "0.4"
+paperust-app.workspace = true
+paperust-epd.workspace = true
+paperust-gfx.workspace = true
+paperust-hal.workspace = true
+paperust-platform.workspace = true
+
+[dev-dependencies]
+paperust-builtin-fonts.workspace = true
+
+[lints]
+workspace = true

@@ -137,7 +137,7 @@ those in `out/fw` of this repository (`just fw`), and any listed in `PAPERUST_FW
 None.
 
 Used by [paperust-gfx](../paperust-gfx), [paperust-ui](../paperust-ui),
-[paperust-app](../paperust-app), the firmware (`firmware/paperust-fw`) and the simulator
+[paperust-app](../paperust-app), [paperust-runtime](../paperust-runtime), the firmware (`firmware/paperust-fw`) and the simulator
 (`bins/paperust-sim`).
 
 ## Documentation

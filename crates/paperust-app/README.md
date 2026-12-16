@@ -188,7 +188,8 @@ In this repository: [paperust-builtin-fonts](../paperust-builtin-fonts),
 [paperust-image](https://github.com/paperust/paperust-image),
 [paperust-layout](https://github.com/paperust/paperust-layout).
 
-Used by the firmware (`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).
+Used by [paperust-runtime](../paperust-runtime), the firmware (`firmware/paperust-fw`) and the
+simulator (`bins/paperust-sim`).
 
 ## Documentation
 

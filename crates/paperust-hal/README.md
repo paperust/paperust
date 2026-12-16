@@ -53,8 +53,8 @@ The tests read no test data.
 
 [paperust-epd](https://github.com/paperust/paperust-epd), for `RefreshMode`.
 
-Used by [paperust-app](../paperust-app), the firmware
-(`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).
+Used by [paperust-app](../paperust-app), [paperust-runtime](../paperust-runtime), the
+firmware (`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).
 
 ## Documentation
 

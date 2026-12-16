@@ -1,33 +1,44 @@
-//! The simulated device: renderer, application and the frame currently on the "panel".
+//! The simulated device: the loop of the firmware (paperust-runtime) on a simulated board,
+//! whose "panel" keeps the frame shown last.
 
 use std::path::Path;
 
 use paperust_app::{
-    Action, CalibreStatus, FirmwareResult, NetEvent, NetRequest, Plane, ScannedNetwork, Service, Shell, TimeStatus,
+    CalibreStatus, ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, ScannedNetwork, Service, Shell, TimeStatus,
 };
 use paperust_builtin_fonts as builtin;
+use paperust_epd::gray::Plane;
+use paperust_epd::{FrameRef, PanelError};
 use paperust_gfx::{Orientation, Renderer};
-use paperust_hal::RefreshMode;
+use paperust_hal::{Clock, RefreshMode};
 use paperust_platform::{Board, Button, Framebuffer, InputEvent};
+use paperust_runtime::{Host, Power, Runtime};
 
 pub struct Device {
+    runtime: Runtime<SimBoard>,
+}
+
+/// The simulated board under the loop: the panel, the clocks and a radio that answers at once.
+struct SimBoard {
     board: Board,
-    renderer: Renderer<'static>,
-    app: Shell,
     /// What the panel shows: the framebuffer at the last refresh, seen in portrait, as the
     /// window and touch points see the device.
     shown: Renderer<'static>,
     /// How the application held the screen at the last refresh; PGM frames are turned so.
     shown_orientation: Orientation,
-    /// The grayscale planes on top of [`Device::shown`] after a frame with anti-aliased text:
-    /// least and most significant, as frames in the panel's byte order.
+    /// The grayscale planes on top of [`SimBoard::shown`] after a frame with anti-aliased
+    /// text: least and most significant, as frames in the panel's byte order.
     gray: Option<(Framebuffer, Framebuffer)>,
     last_refresh: Option<RefreshMode>,
     last_gray: bool,
+    /// The level the loop gave the front light last.
+    light: Light,
     asleep: bool,
     /// The clock given to the application, in milliseconds.
     clock_ms: u64,
-    /// Frames shown and replaced within one event, such as the progress of long work: the
+    /// A frame was shown since the device was last called.
+    changed: bool,
+    /// Frames shown and replaced within one call, such as the progress of long work: the
     /// status and the PGM picture of each.
     passed: Vec<(String, Vec<u8>)>,
     /// UTC seconds when the clock reads 0, and whether external power is connected.
@@ -36,7 +47,7 @@ pub struct Device {
     ntp_servers: Vec<String>,
     /// Asleep on battery in "Power saving": the clock on the panel, which a timer wake moves
     /// on at every new minute, as the firmware does without the shell.
-    sleep_clock: Option<paperust_app::ClockFrame>,
+    sleep_clock: Option<ClockFrame>,
 }
 
 /// How the firmware would end an update from the image at `path` for `board`, and the
@@ -44,9 +55,13 @@ pub struct Device {
 fn firmware_result(board: Board, path: &Path) -> (FirmwareResult, u64) {
     use paperust_platform::firmware::{ImageError, ImageRules, board_tag, verify_image};
     let tag = board_tag(board);
-    let Some(rules) = ImageRules::for_board(board, &tag) else { return (FirmwareResult::Failed, 0) };
+    let Some(rules) = ImageRules::for_board(board, &tag) else {
+        return (FirmwareResult::Failed, 0);
+    };
     let opened = std::fs::File::open(path).and_then(|file| Ok((file.metadata()?.len(), file)));
-    let Ok((len, file)) = opened else { return (FirmwareResult::Failed, 0) };
+    let Ok((len, file)) = opened else {
+        return (FirmwareResult::Failed, 0);
+    };
     let result = match verify_image(std::io::BufReader::new(file), len, &rules) {
         Ok(_) => FirmwareResult::Updated,
         Err(ImageError::BadChip | ImageError::BadBoard) => FirmwareResult::WrongDevice,
@@ -55,117 +70,7 @@ fn firmware_result(board: Board, path: &Path) -> (FirmwareResult, u64) {
     (result, len)
 }
 
-impl Device {
-    pub fn new(board: Board, sd_root: &Path) -> Self {
-        Self::new_at(board, sd_root, 0)
-    }
-
-    /// A device started when the clock reads `now_ms`.
-    pub fn new_at(board: Board, sd_root: &Path, now_ms: u64) -> Self {
-        let (width, height) = board.panel_size();
-        let new_renderer = || {
-            let mut renderer = Renderer::new(Framebuffer::new(width, height));
-            for (id, family) in builtin::families() {
-                renderer.insert_font(*id, family.clone());
-            }
-            renderer
-        };
-        let mut device = Self {
-            board,
-            renderer: new_renderer(),
-            app: Shell::new(sd_root, format!("simulator, {}", board.name())),
-            shown: new_renderer(),
-            shown_orientation: Orientation::Portrait,
-            gray: None,
-            last_refresh: None,
-            last_gray: false,
-            asleep: false,
-            clock_ms: now_ms,
-            passed: Vec::new(),
-            wall_clock: None,
-            ntp_servers: Vec::new(),
-            sleep_clock: None,
-        };
-        device.app.set_touch_screen(board.has_touch());
-        device.app.set_front_light(board.has_front_light());
-        let action = device.app.start(&mut device.renderer, now_ms);
-        let changed = device.apply(action);
-        let changed = device.settle(changed);
-        device.auto_sleep(changed);
-        device
-    }
-
-    /// Sets the clock that times the reading, in milliseconds. With a wall clock, also the
-    /// time of day: the clock shown asleep on external power moves on. The device falls
-    /// asleep after the auto-sleep time of the settings without input. Returns true if the
-    /// panel changed.
-    pub fn set_clock(&mut self, now_ms: u64) -> bool {
-        self.clock_ms = now_ms;
-        let mut changed = false;
-        if let Some((utc_at_zero, plugged)) = self.wall_clock {
-            let utc = utc_at_zero + (now_ms / 1000) as i64;
-            if self.asleep {
-                return self.timer_wake(utc);
-            }
-            self.app.set_clock(Some(utc), plugged);
-            if self.app.shows_clock() {
-                let action = self.app.tick(&mut self.renderer);
-                changed = self.apply(action);
-                changed = self.answer_radio(changed);
-            }
-        }
-        self.auto_sleep(changed)
-    }
-
-    /// The timer wake of the clock asleep on battery at `utc`: a new minute is drawn from the
-    /// kept frame, with a fast refresh, and the device sleeps on. Returns true if the panel
-    /// changed.
-    fn timer_wake(&mut self, utc: i64) -> bool {
-        let Some(frame) = self.sleep_clock else { return false };
-        if utc.div_euclid(60) == frame.utc_seconds.div_euclid(60) {
-            return false;
-        }
-        let battery = u16::try_from(frame.battery_percent).ok();
-        let frame = frame.at(utc, battery);
-        paperust_app::draw_clock_frame(&mut self.renderer, &frame, false);
-        *self.shown.framebuffer_mut() = self.renderer.framebuffer().clone();
-        self.shown_orientation = self.renderer.orientation();
-        self.last_refresh = Some(RefreshMode::Fast);
-        self.last_gray = false;
-        self.gray = None;
-        self.sleep_clock = Some(frame);
-        true
-    }
-
-    /// The auto-sleep at the current clock, as the firmware looks at it once a pass after the
-    /// input. `changed`: whether a frame was already shown.
-    fn auto_sleep(&mut self, mut changed: bool) -> bool {
-        if self.asleep {
-            return changed;
-        }
-        let action = self.app.idle_sleep(&mut self.renderer, self.clock_ms);
-        if action == Action::None {
-            return changed;
-        }
-        // The radio goes off before the device sleeps, as the firmware asks.
-        changed = self.answer_radio(changed);
-        if changed {
-            self.passed.push((self.status(), self.shown_pgm()));
-        }
-        self.apply(action) | changed
-    }
-
-    /// Gives the device a wall clock reading `utc_at_zero` when the clock reads 0, and the
-    /// state of external power.
-    pub fn set_wall_clock(&mut self, utc_at_zero: i64, plugged: bool) {
-        self.wall_clock = Some((utc_at_zero, plugged));
-    }
-
-    /// The NTP servers a time sync asks, for real, as the firmware does.
-    pub fn set_ntp_servers(&mut self, servers: Vec<String>) {
-        self.ntp_servers = servers;
-    }
-
+impl SimBoard {
     /// A time sync with [`paperust_net::sntp`], waited for: the wall clock is set to its time.
     fn sync_time(&mut self) -> TimeStatus {
         if self.ntp_servers.is_empty() {
@@ -175,7 +80,9 @@ impl Device {
             servers: self.ntp_servers.clone(),
             total_wait: paperust_net::sntp::TOTAL_WAIT,
         };
-        let Ok(mut link) = paperust_net::sntp::Link::start(options) else { return TimeStatus::Failed };
+        let Ok(mut link) = paperust_net::sntp::Link::start(options) else {
+            return TimeStatus::Failed;
+        };
         let update = loop {
             if let Some(update) = link.poll() {
                 break update;
@@ -193,186 +100,8 @@ impl Device {
         }
     }
 
-    /// Disconnects external power.
-    pub fn unplug(&mut self) {
-        if let Some((_, plugged)) = &mut self.wall_clock {
-            *plugged = false;
-        }
-    }
-
-    /// Feeds a button event to the application. Returns true if the panel changed.
-    pub fn handle(&mut self, event: InputEvent) -> bool {
-        if self.asleep {
-            // Only a long press of Power wakes the device, as the firmware's wake check does.
-            if event != InputEvent::LongPress(Button::Power) {
-                return false;
-            }
-            self.asleep = false;
-            self.sleep_clock = None;
-            let action = self.app.start(&mut self.renderer, self.clock_ms);
-            let changed = self.apply(action);
-            return self.settle(changed);
-        }
-        let action = self.app.handle(&mut self.renderer, event, self.clock_ms);
-        let changed = self.apply(action);
-        let changed = self.answer_radio(changed);
-        let changed = self.update_firmware(changed);
-        let changed = self.settle(changed);
-        self.auto_sleep(changed)
-    }
-
-    /// An update the settings asked for: the image is verified as the firmware verifies it,
-    /// but nothing is written and nothing restarts. `changed`: whether the event already
-    /// showed a frame.
-    fn update_firmware(&mut self, mut changed: bool) -> bool {
-        let Some(file) = self.app.take_firmware_update() else { return changed };
-        let (result, len) = firmware_result(self.board, &file);
-        for action in [
-            self.app.firmware_progress(&mut self.renderer, len, len),
-            self.app.firmware_finished(&mut self.renderer, result),
-        ] {
-            if action != Action::None && changed {
-                self.passed.push((self.status(), self.shown_pgm()));
-            }
-            changed |= self.apply(action);
-        }
-        changed
-    }
-
-    /// The simulated radio answers every request at once, on 127.0.0.1, and hears three fixed
-    /// networks; it has nothing to stop. No Calibre is on its network: a Calibre session is
-    /// over at once with "not found" (the session itself is tested against a fake Calibre in
-    /// `paperust-net`). Nor is a LocalSend sender: the LocalSend screen waits for files that
-    /// never come (the receiver is tested against a fake sender in `paperust-net`), nor a
-    /// printing client: the printer screen waits (tested against a fake client there too). A
-    /// time sync asks the servers of [`Device::set_ntp_servers`] and waits for them.
-    /// `changed`: whether the event already showed a frame.
-    fn answer_radio(&mut self, mut changed: bool) -> bool {
-        loop {
-            let Some(request) = self.app.take_net_request() else {
-                let event = match self.app.service() {
-                    Some(Service::Calibre) => NetEvent::Calibre(CalibreStatus::NotFound),
-                    Some(Service::Time) => NetEvent::Time(self.sync_time()),
-                    _ => return changed,
-                };
-                let action = self.app.net_event(&mut self.renderer, event);
-                if action != Action::None && changed {
-                    self.passed.push((self.status(), self.shown_pgm()));
-                }
-                changed |= self.apply(action);
-                continue;
-            };
-            let event = match request {
-                NetRequest::Connect { .. } => NetEvent::Connected { ip: "127.0.0.1".into() },
-                NetRequest::StartHotspot => match self.app.hotspot_password() {
-                    Some(_) => {
-                        NetEvent::HotspotStarted { ssid: paperust_app::HOTSPOT_SSID.into(), ip: "127.0.0.1".into() }
-                    }
-                    None => NetEvent::HotspotFailed,
-                },
-                // One open network, one secured and one weak, all heard at once.
-                NetRequest::Scan => NetEvent::ScanDone(vec![
-                    ScannedNetwork { ssid: b"Paperust Cafe".to_vec(), rssi: -55, secured: false },
-                    ScannedNetwork { ssid: b"Home".to_vec(), rssi: -40, secured: true },
-                    ScannedNetwork { ssid: b"Neighbour".to_vec(), rssi: -92, secured: true },
-                ]),
-                NetRequest::Stop => continue,
-            };
-            let action = self.app.net_event(&mut self.renderer, event);
-            if action != Action::None && changed {
-                self.passed.push((self.status(), self.shown_pgm()));
-            }
-            changed |= self.apply(action);
-        }
-    }
-
-    /// Long work that the screen just announced, showing its progress as it goes. `changed`:
-    /// whether the event already showed a frame.
-    fn settle(&mut self, mut changed: bool) -> bool {
-        loop {
-            match self.app.settle(&mut self.renderer) {
-                Action::None => return changed,
-                action => {
-                    if changed {
-                        self.passed.push((self.status(), self.shown_pgm()));
-                    }
-                    changed |= self.apply(action);
-                    changed = self.answer_radio(changed);
-                }
-            }
-        }
-    }
-
-    /// The frames shown and replaced since the last call, oldest first.
-    pub fn take_passed(&mut self) -> Vec<(String, Vec<u8>)> {
-        std::mem::take(&mut self.passed)
-    }
-
-    /// A touch-screen event for points given in screen coordinates; the application gets
-    /// panel coordinates, as from a touch controller. `None` if a point is off the screen.
-    pub fn touch_event(&self, from: (i32, i32), to: Option<(i32, i32)>) -> Option<InputEvent> {
-        let panel = |(x, y): (i32, i32)| self.shown.to_panel(x, y).map(|(x, y)| (x as i16, y as i16));
-        let from = panel(from)?;
-        Some(match to {
-            Some(to) => InputEvent::Swipe { from, to: panel(to)? },
-            None => InputEvent::Tap { x: from.0, y: from.1 },
-        })
-    }
-
-    /// A swipe across a third of the screen through its middle, in a direction as the reader
-    /// sees the screen shown: on a landscape page, to the left of the landscape page.
-    pub fn swipe_event(&self, dx: i32, dy: i32) -> Option<InputEvent> {
-        let mut screen = Renderer::new(self.shown.framebuffer().clone());
-        screen.set_orientation(self.shown_orientation);
-        let (width, height) = (screen.screen_width(), screen.screen_height());
-        let (reach_x, reach_y) = (dx * width / 6, dy * height / 6);
-        let panel = |(x, y): (i32, i32)| screen.to_panel(x, y).map(|(x, y)| (x as i16, y as i16));
-        let from = panel((width / 2 - reach_x, height / 2 - reach_y))?;
-        let to = panel((width / 2 + reach_x, height / 2 + reach_y))?;
-        Some(InputEvent::Swipe { from, to })
-    }
-
-    fn apply(&mut self, action: Action) -> bool {
-        let (mode, gray) = match action {
-            Action::None => return false,
-            Action::Refresh(mode) => (mode, false),
-            Action::RefreshGray { mode, .. } => (mode, true),
-            Action::Sleep => {
-                self.asleep = true;
-                self.sleep_clock = self.app.sleep_clock();
-                (RefreshMode::Full, false)
-            }
-        };
-        // The simulated panel has grayscale waveforms: the planes are drawn as the firmware
-        // asks for them, the black-and-white frame last.
-        self.gray = gray.then(|| {
-            self.app.draw_plane(&mut self.renderer, Plane::GrayLsb);
-            let lsb = self.renderer.framebuffer().clone();
-            self.app.draw_plane(&mut self.renderer, Plane::GrayMsb);
-            let msb = self.renderer.framebuffer().clone();
-            self.app.draw_plane(&mut self.renderer, Plane::Bw);
-            (lsb, msb)
-        });
-        *self.shown.framebuffer_mut() = self.renderer.framebuffer().clone();
-        self.shown_orientation = self.renderer.orientation();
-        self.last_refresh = Some(mode);
-        self.last_gray = gray;
-        true
-    }
-
-    /// Gives the application idle time. Returns whether it has more background work.
-    pub fn idle(&mut self) -> bool {
-        !self.asleep && self.app.idle()
-    }
-
-    /// The frame on the panel.
-    #[cfg(feature = "window")]
-    pub fn shown(&self) -> &Renderer<'static> {
-        &self.shown
-    }
-
     /// The frame on the panel as a PGM image, with the gray levels of anti-aliased text.
-    pub fn shown_pgm(&self) -> Vec<u8> {
+    fn shown_pgm(&self) -> Vec<u8> {
         // As the reader holds the device: a landscape page comes out landscape.
         let plane = |frame: &Framebuffer| {
             let mut renderer = Renderer::new(frame.clone());
@@ -380,7 +109,9 @@ impl Device {
             renderer.to_pgm()
         };
         let mut pgm = plane(self.shown.framebuffer());
-        let Some((lsb, msb)) = &self.gray else { return pgm };
+        let Some((lsb, msb)) = &self.gray else {
+            return pgm;
+        };
         let (lsb, msb) = (plane(lsb), plane(msb));
         // The three images share their header, which holds no zero byte, so the header stays.
         for ((pixel, lsb), msb) in pgm.iter_mut().zip(&lsb).zip(&msb) {
@@ -393,11 +124,11 @@ impl Device {
         pgm
     }
 
-    /// The last refresh, sleep and the front light when it is on, as the frames are named.
-    pub fn status(&self) -> String {
+    /// The last refresh, sleep and the front light at `light` when it is on, as the frames
+    /// are named.
+    fn status(&self, light: Light) -> String {
         let refresh = self.last_refresh.map_or("none".to_string(), |mode| format!("{mode:?}").to_lowercase());
         let gray = if self.last_gray { " gray" } else { "" };
-        let light = self.app.front_light();
         let light = if light.brightness > 0 {
             format!(", light {} % warm {} %", light.brightness, light.warmth)
         } else {
@@ -410,8 +141,321 @@ impl Device {
         };
         format!("refresh {refresh}{gray}{asleep}{light}")
     }
+
+    /// A frame of `bytes` in the panel's byte order, as the framebuffer holds it.
+    fn frame(&self, bytes: &[u8]) -> Framebuffer {
+        let shown = self.shown.framebuffer();
+        let mut frame = Framebuffer::new(shown.width(), shown.height());
+        frame.as_bytes_mut().copy_from_slice(bytes);
+        frame
+    }
 }
 
+impl Clock for SimBoard {
+    fn now_ms(&self) -> u64 {
+        self.clock_ms
+    }
+}
+
+impl Host for SimBoard {
+    /// The simulated panel has grayscale waveforms.
+    fn grayscale(&self) -> bool {
+        true
+    }
+
+    fn show(&mut self, frame: FrameRef<'_>, mode: RefreshMode, orientation: Orientation) -> Result<(), PanelError> {
+        // A frame shown before in the same call is passed.
+        if self.changed {
+            self.passed.push((self.status(self.light), self.shown_pgm()));
+        }
+        self.changed = true;
+        let (bw, gray) = match frame {
+            FrameRef::Mono(bytes) => (self.frame(bytes), None),
+            // The planes are drawn as the firmware asks for them, the black-and-white frame
+            // last.
+            FrameRef::Gray4 { planes, .. } => {
+                let lsb = self.frame(planes.plane(Plane::GrayLsb));
+                let msb = self.frame(planes.plane(Plane::GrayMsb));
+                (self.frame(planes.plane(Plane::Bw)), Some((lsb, msb)))
+            }
+        };
+        self.last_gray = gray.is_some();
+        self.gray = gray;
+        *self.shown.framebuffer_mut() = bw;
+        self.shown_orientation = orientation;
+        self.last_refresh = Some(mode);
+        Ok(())
+    }
+
+    fn light(&mut self, light: Light) {
+        self.light = light;
+    }
+
+    fn sleep(&mut self, clock: Option<ClockFrame>) {
+        self.asleep = true;
+        self.sleep_clock = clock;
+        // The light goes out after the sleep screen, as on the device.
+        self.light.brightness = 0;
+    }
+
+    /// The script gives the events to [`Device::handle`].
+    fn next_event(&mut self) -> Option<InputEvent> {
+        None
+    }
+
+    fn rest(&mut self) {}
+
+    /// No battery gauge.
+    fn power(&mut self, _: bool) -> Power {
+        let utc_seconds = self.wall_clock.map(|(utc_at_zero, _)| utc_at_zero + (self.clock_ms / 1000) as i64);
+        Power { battery: None, utc_seconds, external: self.wall_clock.is_some_and(|(_, plugged)| plugged) }
+    }
+
+    /// The simulated radio answers every request at once, on 127.0.0.1, and hears three fixed
+    /// networks; it has nothing to stop.
+    fn radio(&mut self, request: NetRequest, app: &mut Shell) -> Option<NetEvent> {
+        Some(match request {
+            NetRequest::Connect { .. } => NetEvent::Connected { ip: "127.0.0.1".into() },
+            NetRequest::StartHotspot => match app.hotspot_password() {
+                Some(_) => NetEvent::HotspotStarted { ssid: paperust_app::HOTSPOT_SSID.into(), ip: "127.0.0.1".into() },
+                None => NetEvent::HotspotFailed,
+            },
+            // One open network, one secured and one weak, all heard at once.
+            NetRequest::Scan => NetEvent::ScanDone(vec![
+                ScannedNetwork { ssid: b"Paperust Cafe".to_vec(), rssi: -55, secured: false },
+                ScannedNetwork { ssid: b"Home".to_vec(), rssi: -40, secured: true },
+                ScannedNetwork { ssid: b"Neighbour".to_vec(), rssi: -92, secured: true },
+            ]),
+            NetRequest::Stop => return None,
+        })
+    }
+
+    /// No Calibre is on the simulated network: a Calibre session is over at once with "not
+    /// found" (the session itself is tested against a fake Calibre in `paperust-net`). Nor is a
+    /// LocalSend sender: the LocalSend screen waits for files that never come (the receiver is
+    /// tested against a fake sender in `paperust-net`), nor a printing client: the printer
+    /// screen waits (tested against a fake client there too). A time sync asks the servers of
+    /// [`Device::set_ntp_servers`] and waits for them.
+    fn radio_news(&mut self, app: &mut Shell) -> Option<NetEvent> {
+        match app.service() {
+            Some(Service::Calibre) => Some(NetEvent::Calibre(CalibreStatus::NotFound)),
+            Some(Service::Time) => Some(NetEvent::Time(self.sync_time())),
+            _ => None,
+        }
+    }
+
+    /// The web server of the simulator runs on its own, after the script (`--web`).
+    fn serve(&mut self, _: &mut Shell) {}
+
+    /// The image is verified as the firmware verifies it, but nothing is written.
+    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut Self, u64, u64)) -> FirmwareResult {
+        let (result, len) = firmware_result(self.board, image);
+        progress(self, len, len);
+        result
+    }
+
+    /// Nothing restarts.
+    fn restart(&mut self) {}
+}
+
+impl Device {
+    pub fn new(board: Board, sd_root: &Path) -> Self {
+        Self::new_at(board, sd_root, 0)
+    }
+
+    /// A device started when the clock reads `now_ms`.
+    pub fn new_at(board: Board, sd_root: &Path, now_ms: u64) -> Self {
+        let (width, height) = board.panel_size();
+        let new_renderer = || {
+            let mut renderer = Renderer::new(Framebuffer::new(width, height));
+            for (id, family) in builtin::families() {
+                renderer.insert_font(*id, family.clone());
+            }
+            renderer
+        };
+        let host = SimBoard {
+            board,
+            shown: new_renderer(),
+            shown_orientation: Orientation::Portrait,
+            gray: None,
+            last_refresh: None,
+            last_gray: false,
+            light: Light { brightness: 0, warmth: 0, smooth: false },
+            asleep: false,
+            clock_ms: now_ms,
+            changed: false,
+            passed: Vec::new(),
+            wall_clock: None,
+            ntp_servers: Vec::new(),
+            sleep_clock: None,
+        };
+        let mut app = Shell::new(sd_root, format!("simulator, {}", board.name()));
+        app.set_touch_screen(board.has_touch());
+        app.set_front_light(board.has_front_light());
+        let mut device = Self { runtime: Runtime::new(host, app, new_renderer()) };
+        device.runtime.start();
+        device.runtime.auto_sleep();
+        device
+    }
+
+    fn host(&mut self) -> &mut SimBoard {
+        self.runtime.host_mut()
+    }
+
+    /// Starts a call of the device, at whose end [`Device::changed`] tells whether it showed
+    /// a frame.
+    fn begin(&mut self) {
+        self.host().changed = false;
+    }
+
+    fn changed(&self) -> bool {
+        self.runtime.host().changed
+    }
+
+    /// Sets the clock that times the reading, in milliseconds, and runs a pass of the
+    /// firmware's loop without input: the radio, the clock, the auto-sleep. With a wall clock,
+    /// also the time of day: the clock shown asleep on external power moves on. The device
+    /// falls asleep after the auto-sleep time of the settings without input. Returns true if
+    /// the panel changed.
+    pub fn set_clock(&mut self, now_ms: u64) -> bool {
+        self.begin();
+        let host = self.host();
+        host.clock_ms = now_ms;
+        if host.asleep {
+            return match host.wall_clock {
+                Some((utc_at_zero, _)) => self.timer_wake(utc_at_zero + (now_ms / 1000) as i64),
+                None => false,
+            };
+        }
+        self.runtime.drive_radio();
+        self.runtime.clock();
+        self.auto_sleep();
+        self.changed()
+    }
+
+    /// The timer wake of the clock asleep on battery at `utc`: a new minute is drawn from the
+    /// kept frame, with a fast refresh, and the device sleeps on. Returns true if the panel
+    /// changed.
+    fn timer_wake(&mut self, utc: i64) -> bool {
+        let Some(frame) = self.host().sleep_clock else {
+            return false;
+        };
+        if utc.div_euclid(60) == frame.utc_seconds.div_euclid(60) {
+            return false;
+        }
+        let battery = u16::try_from(frame.battery_percent).ok();
+        let frame = frame.at(utc, battery);
+        let renderer = self.runtime.renderer_mut();
+        paperust_app::draw_clock_frame(renderer, &frame, false);
+        let (drawn, orientation) = (renderer.framebuffer().clone(), renderer.orientation());
+        let host = self.host();
+        *host.shown.framebuffer_mut() = drawn;
+        host.shown_orientation = orientation;
+        host.last_refresh = Some(RefreshMode::Fast);
+        host.last_gray = false;
+        host.gray = None;
+        host.sleep_clock = Some(frame);
+        true
+    }
+
+    /// The auto-sleep at the current clock, as the firmware looks at it once a pass after the
+    /// input.
+    fn auto_sleep(&mut self) {
+        if !self.host().asleep {
+            self.runtime.auto_sleep();
+        }
+    }
+
+    /// Gives the device a wall clock reading `utc_at_zero` when the clock reads 0, and the
+    /// state of external power.
+    pub fn set_wall_clock(&mut self, utc_at_zero: i64, plugged: bool) {
+        self.host().wall_clock = Some((utc_at_zero, plugged));
+    }
+
+    /// The NTP servers a time sync asks, for real, as the firmware does.
+    pub fn set_ntp_servers(&mut self, servers: Vec<String>) {
+        self.host().ntp_servers = servers;
+    }
+
+    /// Disconnects external power.
+    pub fn unplug(&mut self) {
+        if let Some((_, plugged)) = &mut self.host().wall_clock {
+            *plugged = false;
+        }
+    }
+
+    /// Feeds an input event to the loop, as a pass of the firmware does with each event that
+    /// waits, then looks at the auto-sleep. Returns true if the panel changed.
+    pub fn handle(&mut self, event: InputEvent) -> bool {
+        self.begin();
+        let host = self.host();
+        if host.asleep {
+            // Only a long press of Power wakes the device, as the firmware's wake check does.
+            if event != InputEvent::LongPress(Button::Power) {
+                return false;
+            }
+            host.asleep = false;
+            host.sleep_clock = None;
+            self.runtime.start();
+            return self.changed();
+        }
+        self.runtime.handle(event);
+        self.auto_sleep();
+        self.changed()
+    }
+
+    /// The frames shown and replaced since the last call, oldest first.
+    pub fn take_passed(&mut self) -> Vec<(String, Vec<u8>)> {
+        std::mem::take(&mut self.host().passed)
+    }
+
+    /// A touch-screen event for points given in screen coordinates; the application gets
+    /// panel coordinates, as from a touch controller. `None` if a point is off the screen.
+    pub fn touch_event(&self, from: (i32, i32), to: Option<(i32, i32)>) -> Option<InputEvent> {
+        let shown = &self.runtime.host().shown;
+        let panel = |(x, y): (i32, i32)| shown.to_panel(x, y).map(|(x, y)| (x as i16, y as i16));
+        let from = panel(from)?;
+        Some(match to {
+            Some(to) => InputEvent::Swipe { from, to: panel(to)? },
+            None => InputEvent::Tap { x: from.0, y: from.1 },
+        })
+    }
+
+    /// A swipe across a third of the screen through its middle, in a direction as the reader
+    /// sees the screen shown: on a landscape page, to the left of the landscape page.
+    pub fn swipe_event(&self, dx: i32, dy: i32) -> Option<InputEvent> {
+        let host = self.runtime.host();
+        let mut screen = Renderer::new(host.shown.framebuffer().clone());
+        screen.set_orientation(host.shown_orientation);
+        let (width, height) = (screen.screen_width(), screen.screen_height());
+        let (reach_x, reach_y) = (dx * width / 6, dy * height / 6);
+        let panel = |(x, y): (i32, i32)| screen.to_panel(x, y).map(|(x, y)| (x as i16, y as i16));
+        let from = panel((width / 2 - reach_x, height / 2 - reach_y))?;
+        let to = panel((width / 2 + reach_x, height / 2 + reach_y))?;
+        Some(InputEvent::Swipe { from, to })
+    }
+
+    /// Gives the application idle time. Returns whether it has more background work.
+    pub fn idle(&mut self) -> bool {
+        !self.runtime.host().asleep && self.runtime.idle()
+    }
+
+    /// The frame on the panel.
+    #[cfg(feature = "window")]
+    pub fn shown(&self) -> &Renderer<'static> {
+        &self.runtime.host().shown
+    }
+
+    /// The frame on the panel as a PGM image, with the gray levels of anti-aliased text.
+    pub fn shown_pgm(&self) -> Vec<u8> {
+        self.runtime.host().shown_pgm()
+    }
+
+    /// The last refresh, sleep and the front light when it is on, as the frames are named.
+    pub fn status(&self) -> String {
+        self.runtime.host().status(self.runtime.app().front_light())
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,9 +503,11 @@ mod tests {
         for event in press(Button::Power) {
             device.handle(event);
         }
-        assert_eq!(device.take_passed().len(), 1, "\"Connecting...\" shows on the way");
+        // As the firmware does: the answer of the radio, which comes at once, shows before the
+        // frame of the press, which then shows the framebuffer the answer drew.
+        assert_eq!(device.take_passed().len(), 1, "the answer, then the press");
         assert_ne!(device.shown_pgm(), modes, "the server screen is shown");
-        assert!(device.app.service() == Some(Service::Web));
+        assert!(device.runtime.app().service() == Some(Service::Web));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -474,18 +520,18 @@ mod tests {
         for event in press(Button::Down).into_iter().chain(press(Button::Power)) {
             device.handle(event);
         }
-        // "Join Network" is the first choice: "Scanning..." on the way, then the list.
+        // "Join Network" is the first choice: the list, as the scan answers at once.
         device.take_passed();
         for event in press(Button::Power) {
             device.handle(event);
         }
-        assert_eq!(device.take_passed().len(), 1, "\"Scanning...\" shows on the way");
-        assert_ne!(device.app.service(), Some(Service::Web));
+        assert_eq!(device.take_passed().len(), 1, "the answer, then the press");
+        assert_ne!(device.runtime.app().service(), Some(Service::Web));
         // Strongest first: "Home" (secured), then "Paperust Cafe" (open).
         for event in press(Button::Down).into_iter().chain(press(Button::Power)) {
             device.handle(event);
         }
-        assert!(device.app.service() == Some(Service::Web), "the open network joins without a password");
+        assert!(device.runtime.app().service() == Some(Service::Web), "the open network joins without a password");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -588,8 +634,8 @@ mod tests {
         assert_ne!(device.shown_pgm(), first);
         // Power wakes as from any sleep; the timer is gone.
         device.handle(InputEvent::LongPress(Button::Power));
-        assert!(!device.asleep);
-        assert_eq!(device.sleep_clock, None);
+        assert!(!device.runtime.host().asleep);
+        assert_eq!(device.runtime.host().sleep_clock, None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -636,13 +682,14 @@ mod tests {
         for event in press(Button::Power) {
             device.handle(event);
         }
-        assert_eq!(device.take_passed().len(), 2, "\"Connecting...\" and \"Waiting for Calibre...\" on the way");
-        assert_eq!(device.app.service(), None, "not found: the session is over");
+        // The connection and Calibre's absence come in one pass of the radio, shown once.
+        assert_eq!(device.take_passed().len(), 1, "the answers, then the press");
+        assert_eq!(device.runtime.app().service(), None, "not found: the session is over");
         // Power tries again, and again finds none.
         for event in press(Button::Power) {
             device.handle(event);
         }
-        assert_eq!(device.app.service(), None);
+        assert_eq!(device.runtime.app().service(), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -651,7 +698,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("paperust-sim-ntp-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let mut device = Device::new_at(Board::X4Pro, &root, 5000);
-        assert_eq!(device.sync_time(), TimeStatus::Failed, "no server");
+        assert_eq!(device.host().sync_time(), TimeStatus::Failed, "no server");
         // A server on loopback at 2026-12-14 00:00:00 UTC.
         let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let address = server.local_addr().unwrap().to_string();
@@ -666,8 +713,8 @@ mod tests {
             server.send_to(&packet, from).unwrap();
         });
         device.set_ntp_servers(vec![address]);
-        assert_eq!(device.sync_time(), TimeStatus::Synced { utc_seconds: 1_797_206_400 });
-        assert_eq!(device.wall_clock, Some((1_797_206_395, false)));
+        assert_eq!(device.host().sync_time(), TimeStatus::Synced { utc_seconds: 1_797_206_400 });
+        assert_eq!(device.runtime.host().wall_clock, Some((1_797_206_395, false)));
         answer.join().unwrap();
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -687,11 +734,11 @@ mod tests {
         for event in press(Button::Power).into_iter().chain(press(Button::Down)).chain(press(Button::Power)) {
             device.handle(event);
         }
-        assert_eq!(device.app.service(), Some(Service::LocalSend), "waiting for files on the hotspot");
+        assert_eq!(device.runtime.app().service(), Some(Service::LocalSend), "waiting for files on the hotspot");
         for event in press(Button::Power) {
             device.handle(event);
         }
-        assert_eq!(device.app.service(), None);
+        assert_eq!(device.runtime.app().service(), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -710,11 +757,11 @@ mod tests {
         for event in press(Button::Power).into_iter().chain(press(Button::Down)).chain(press(Button::Power)) {
             device.handle(event);
         }
-        assert_eq!(device.app.service(), Some(Service::Printer), "waiting for print on the hotspot");
+        assert_eq!(device.runtime.app().service(), Some(Service::Printer), "waiting for print on the hotspot");
         for event in press(Button::Back) {
             device.handle(event);
         }
-        assert_eq!(device.app.service(), None);
+        assert_eq!(device.runtime.app().service(), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

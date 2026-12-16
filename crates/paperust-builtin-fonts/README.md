@@ -60,7 +60,7 @@ replacing a face changes the layout of every book and the snapshots of the rende
 Libraries of their own repositories: [paperust-fonts](https://github.com/paperust/paperust-fonts).
 
 Used by [paperust-app](../paperust-app), [paperust-ui](../paperust-ui), the tests of
-[paperust-gfx](../paperust-gfx), the firmware (`firmware/paperust-fw`) and the simulator
+[paperust-gfx](../paperust-gfx) and [paperust-runtime](../paperust-runtime), the firmware (`firmware/paperust-fw`) and the simulator
 (`bins/paperust-sim`).
 
 ## Documentation

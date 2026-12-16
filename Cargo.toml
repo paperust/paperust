@@ -25,6 +25,7 @@ paperust-builtin-fonts = { path = "crates/paperust-builtin-fonts" }
 paperust-gfx = { path = "crates/paperust-gfx" }
 paperust-hal = { path = "crates/paperust-hal" }
 paperust-platform = { path = "crates/paperust-platform" }
+paperust-runtime = { path = "crates/paperust-runtime" }
 paperust-ui = { path = "crates/paperust-ui" }
 paperust-web = { path = "crates/paperust-web" }
 # The general-purpose libraries live in their own repositories. A tag or rev is pinned here when

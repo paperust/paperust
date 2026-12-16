@@ -457,17 +457,32 @@ name = "paperust-platform"
 version = "0.0.0"
 
 [[package]]
+name = "paperust-runtime"
+version = "0.0.0"
+dependencies = [
+ "log",
+ "paperust-app",
+ "paperust-builtin-fonts",
+ "paperust-epd",
+ "paperust-gfx",
+ "paperust-hal",
+ "paperust-platform",
+]
+
+[[package]]
 name = "paperust-sim"
 version = "0.0.0"
 dependencies = [
  "minifb",
  "paperust-app",
  "paperust-builtin-fonts",
+ "paperust-epd",
  "paperust-fonts",
  "paperust-gfx",
  "paperust-hal",
  "paperust-net",
  "paperust-platform",
+ "paperust-runtime",
  "paperust-web",
 ]
 

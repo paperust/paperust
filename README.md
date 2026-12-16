@@ -1,6 +1,6 @@
 # Paperust
 
-The product: the application, UI, renderer, hardware traits, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the oracle, heap and web tools, and the design notes.
+The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the oracle, heap and web tools, and the design notes.
 
 Paperust is an independent, open-source e-reader firmware in Rust for [Xteink](https://www.xteink.com)
 e-paper readers: the X4 Pro (ESP32-S3) and the X3 / X4 (ESP32-C3). It was written with an eye on
@@ -125,7 +125,7 @@ Rust program could use have repositories of their own:
 
 | Repository | Contents |
 | --- | --- |
-| [paperust](https://github.com/paperust/paperust) | The product: the application, UI, renderer, hardware traits, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the oracle, heap and web tools, and the design notes |
+| [paperust](https://github.com/paperust/paperust) | The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the oracle, heap and web tools, and the design notes |
 | [paperust-formats](https://github.com/paperust/paperust-formats) | Book formats: EPUB 2/3 with CSS, FB2, HTML, Markdown, ZIP, pictures, covers and metadata |
 | [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination, plain text with its encodings, and the `ContentParser` trait |
 | [paperust-hyphen](https://github.com/paperust/paperust-hyphen) | Hyphenation at explicit hyphens and by Liang patterns for seven languages |
@@ -144,14 +144,15 @@ In this repository:
 
 ```text
 crates/paperust-app            the application: screens, reader, library, settings, apps, network screens
+crates/paperust-runtime        the loop of the reader over the Host trait, for both chips and the simulator
 crates/paperust-ui             UI elements, themes, the keyboard, the home and clock views, QR codes
 crates/paperust-gfx            the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
 crates/paperust-hal            hardware traits: Clock, and RefreshMode of paperust-epd
 crates/paperust-platform       boards, input, touch, battery, RTC, front light, firmware image check
 crates/paperust-builtin-fonts  the fonts built into the firmware
 crates/paperust-web            the web file manager: the routes of the web server and its page (fuzz/: fuzz target)
-firmware/paperust-fw           ESP-IDF firmware (separate Cargo workspace, built in Docker)
-bins/paperust-sim              PC simulator
+firmware/paperust-fw           ESP-IDF firmware: the boards under the runtime (separate Cargo workspace, built in Docker)
+bins/paperust-sim              PC simulator: a simulated board under the runtime
 tools/heap                     heap measurements under valgrind
 tools/otadata.py               builds and decodes the OTA boot-slot selector
 tools/web                      HTTP limit and load checks of the web server on a reader
@@ -216,8 +217,9 @@ caches live in named Docker volumes. Details:
 
 ## Simulator
 
-The PC simulator runs the same application as the firmware on the boards `x4pro`, `x4` and `x3`.
-The SD card is the directory `out/sdcard`, or `--sd DIR`.
+The PC simulator runs the same application and the same loop (paperust-runtime) as the firmware on
+the boards `x4pro`, `x4` and `x3`; its simulated board answers the radio at once. The SD card is
+the directory `out/sdcard`, or `--sd DIR`.
 
 ```sh
 nix develop -c just sim x4pro --script down,power,idle,tap:400:400,power-hold   # frames -> out/sim/*.pgm
