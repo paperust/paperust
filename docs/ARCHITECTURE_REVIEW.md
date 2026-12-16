@@ -453,8 +453,10 @@ both images.
    before (the `embedded-hal` methods of `I2cDriver` would wait forever). Platform keeps what
    the boards make of the chips: touch gestures, `GaugeMonitor` (the polled and filtered gauge
    reading, P9), the ADC battery and the power policy of the C3 boards, and `rtc::DateTime`,
-   re-exported. The CW2017 gauge of the X4 Pro (`battery::Cw2017` over `GaugeBus`) is not on
-   the list yet.
+   re-exported. The CW2017 gauge of the X4 Pro followed the same day: `cw2017::Cw2017` in
+   paperust-drivers sets the gauge up and restarts it as before, and platform's
+   `battery::Cw2017Monitor` polls it once a second and keeps the last good value; `GaugeBus` is
+   gone, and the firmware gives the gauge a `SharedI2c` with its 10 ms timeout.
 4. `paperust-runtime` with `Host` (D3): one loop for the S3, the C3 and the simulator, and
    `Effect`s instead of `take_*`.
    Done 2026-12-16: `Shell::step(Step) -> Vec<Effect>` (`Radio`, `Show`, `Update`) is the
