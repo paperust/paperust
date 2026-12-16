@@ -1,6 +1,6 @@
 # paperust-app
 
-The application: screens, reader, library, settings, apps, network screens and migration logic.
+The application: screens, reader, library, settings, apps, network screens and the one-time import of the PapyriX settings.
 
 The application of [Paperust](https://github.com/paperust/paperust), an independent firmware for
 Xteink e-paper readers, without any platform code. `Shell` is a state machine of screens: the
@@ -8,8 +8,7 @@ platform feeds it input events and the current time, and carries out the `Action
 refresh of the frame it drew, a grayscale refresh, or sleep). It never touches the hardware: the
 radio is reached through `NetRequest` and `NetEvent`, files through `std::fs` under the card's
 mount point. The firmware (`firmware/paperust-fw`) and the PC simulator (`bins/paperust-sim`)
-of the paperust repository drive the same `Shell`; the PC tool `bins/paperust-migrate` calls
-`migrate::migrate`.
+of the paperust repository drive the same `Shell`.
 
 ## Features
 
@@ -52,12 +51,13 @@ of the paperust repository drive the same `Shell`; the PC tool `bins/paperust-mi
 - **Clock asleep on battery**: `ClockFrame` packs what a timer wake needs into `FRAME_WORDS`
   words with a magic, a version and a checksum; `draw_clock_frame` redraws the clock without the
   card or the settings, and `next_minute_delay` sets the next wake.
-- **Migration** (`migrate`): moves the PapyriX data of `/.papyrix` into `/.config/paperust`:
-  `settings.bin` (versions 3 to 19) and the clock settings of `apps/clock.txt`, the last book,
-  `recent.bin`, `reading-stats.bin` (with the place in each book as a percentage),
-  `apps/2048.bin` and `wifi.bin`. It only reads the PapyriX files, keeps a Paperust file that
-  already exists, and has a dry run. At start the shell also moves the data folder of earlier
-  Paperust versions (`.paperust`) and takes over `wifi.bin` while there is no `wifi.txt`.
+- **PapyriX settings import** (`import`): on the first start, when the card has no
+  `/.config/paperust` yet, `Shell::new` reads `/.papyrix/settings.bin` (versions 3 to 19) and
+  writes the settings that have an equivalent (font size, line spacing, alignment, hyphenation,
+  text smoothing, orientation, auto-sleep, front light timer and fades, sleep screen) to
+  `settings.txt`. That write creates the data folder, which marks the import as done. Nothing
+  else of PapyriX is read, and `/.papyrix` is never written. Before it, the shell moves the data
+  folder of earlier Paperust versions (`.paperust`).
 
 ## Limits and security
 
@@ -79,8 +79,7 @@ leaves the previous version.
 - Reader fonts: at most 64 families, names of `MAX_NAME_BYTES` (31), font files of at most
   4 MiB; a file that is not a font falls back to the built-in font.
 - Books folder: at most 255 bytes. 2048 save: at most 1 KiB.
-- Migration: PapyriX files of at most 66 242 bytes (the largest `reading-stats.bin`),
-  `apps/clock.txt` of at most 4 KiB, the first 10 recent books.
+- PapyriX settings: a `settings.bin` of at most 16 KiB.
 - Wi-Fi and Calibre passwords are kept in base64 (not encryption, as the files say) and never
   go to the log: the `Debug` output of `NetRequest` and `CalibrePassword` leaves them out.
 - `unsafe_code = "forbid"` for the whole workspace; there is no `unwrap` or `expect` outside the
@@ -132,10 +131,10 @@ the test images of paperust-image (`PAPERUST_IMAGE_DIR`). They also load the fac
 
 | Golden | Produced by | Compared in |
 | --- | --- | --- |
-| `testdata/golden/migrate/card/.papyrix/` | the serialization code of PapyriX (`RecentBooksStore`, `ReadingStatsStore`, the settings, `Game2048Store`, the clock settings), built against the mocks of its unit tests | the tests of `src/migrate.rs` |
-| `testdata/golden/migrate/old-settings/.papyrix/settings.bin` | the same program: a version 7 settings file, written field by field | the tests of `src/migrate.rs` |
+| `testdata/papyrix/settings.bin` | the serialization code of the PapyriX settings, built against the mocks of its unit tests: a version 19 file | the tests of `src/import.rs` |
+| `testdata/papyrix/settings-v7.bin` | the same program: a version 7 settings file, written field by field | the tests of `src/import.rs` |
 
-The migration tests copy the card to a temporary folder, run `migrate::migrate` on it and check
+The import tests put the settings file on a card in a temporary folder, run the import and check
 what it wrote. The other tests are unit tests in `src/`; they build their cards in temporary
 folders and read the data of the sibling repositories through the directories above.
 
@@ -154,8 +153,7 @@ In this repository: [paperust-builtin-fonts](../paperust-builtin-fonts),
 [paperust-image](https://github.com/paperust/paperust-image),
 [paperust-layout](https://github.com/paperust/paperust-layout).
 
-Used by the firmware (`firmware/paperust-fw`), the simulator (`bins/paperust-sim`) and the
-migration tool (`bins/paperust-migrate`).
+Used by the firmware (`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).
 
 ## Documentation
 
@@ -165,7 +163,7 @@ migration tool (`bins/paperust-migrate`).
 - [Features](https://paperust-site.paperust.workers.dev/features/)
 - [Screen map](https://paperust-site.paperust.workers.dev/interface/screen-map/)
 - [Settings](https://paperust-site.paperust.workers.dev/guides/settings/)
-- [Migrating from PapyriX](https://paperust-site.paperust.workers.dev/guides/migrating/)
+- [Switching from PapyriX](https://paperust-site.paperust.workers.dev/guides/migrating/)
 - [Simulator](https://paperust-site.paperust.workers.dev/developers/simulator/)
 
 ## License

@@ -13,9 +13,6 @@
 //! `wifi.bin`. Saving writes a temporary file and keeps the previous one as `.bak` until the
 //! new one is in place, and loading falls back to it, so a power loss loses at most the last
 //! change. Passwords never go to the log.
-//!
-//! `wifi.bin` of the C++ firmware (`/.papyrix/wifi.bin`) is read once, when there is no
-//! `wifi.txt` yet; it stays on the card for the C++ firmware in the other slot.
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -28,8 +25,6 @@ pub const MAX_SSID_BYTES: usize = 32;
 pub const MAX_PASSWORD_BYTES: usize = 64;
 /// The file of the networks in the data folder.
 pub const FILE: &str = "wifi.txt";
-/// The file of the C++ firmware, relative to the card.
-pub const CPP_FILE: &str = ".papyrix/wifi.bin";
 /// Larger files are not read: eight networks take well under a kilobyte.
 const MAX_FILE_BYTES: u64 = 16 * 1024;
 const HEADER: &str =
@@ -122,43 +117,6 @@ fn parse_text(text: &str) -> Option<Vec<Credential>> {
             return None;
         }
         credentials.push(Credential { ssid, password });
-    }
-    Some(credentials)
-}
-
-const CPP_KEY: [u8; 7] = *b"Papyrix";
-
-/// The networks of a C++ `wifi.bin` (version 1: count, then length-prefixed names and
-/// XOR-masked passwords), or `None` if it is damaged, as `loadFromFile` decides.
-pub fn parse_cpp(data: &[u8]) -> Option<Vec<Credential>> {
-    let mut bytes = data.iter().copied();
-    if bytes.next()? != 1 {
-        return None;
-    }
-    let count = usize::from(bytes.next()?);
-    if count > MAX_NETWORKS {
-        return None;
-    }
-    let mut credentials = Vec::with_capacity(count);
-    for _ in 0..count {
-        let ssid_len = usize::from(bytes.next()?);
-        if ssid_len == 0 || ssid_len > MAX_SSID_BYTES {
-            return None;
-        }
-        let ssid: Vec<u8> = bytes.by_ref().take(ssid_len).collect();
-        let password_len = usize::from(bytes.next().filter(|_| ssid.len() == ssid_len)?);
-        if password_len > MAX_PASSWORD_BYTES {
-            return None;
-        }
-        let password: Vec<u8> =
-            bytes.by_ref().take(password_len).enumerate().map(|(i, byte)| byte ^ CPP_KEY[i % 7]).collect();
-        if password.len() != password_len || !valid(&ssid, &password) {
-            return None;
-        }
-        // C++ keeps a repeated name and finds the first; so does this, by keeping only it.
-        if !credentials.iter().any(|known: &Credential| known.ssid == ssid) {
-            credentials.push(Credential { ssid, password });
-        }
     }
     Some(credentials)
 }
@@ -331,25 +289,6 @@ pub fn saved_count(data_root: &Path) -> usize {
     store.credentials().len()
 }
 
-/// Brings the networks of the C++ firmware over when there is no `wifi.txt` yet (nor its
-/// backup). `wifi.bin` itself stays. True when networks were written.
-pub fn migrate_cpp(sd_root: &Path, data_root: &Path) -> bool {
-    let mut store = WifiStore::new(data_root);
-    // A card that cannot say whether the file is there counts as having it.
-    let present = |path: &Path| path.try_exists().unwrap_or(true);
-    if present(&store.path) || present(&store.backup()) {
-        return false;
-    }
-    let cpp = sd_root.join(CPP_FILE);
-    let data = read_bounded(&cpp).or_else(|_| read_bounded(&cpp.with_extension("bin.bak")));
-    let Some(credentials) = data.ok().as_deref().and_then(parse_cpp) else { return false };
-    if credentials.is_empty() {
-        return false;
-    }
-    store.credentials = credentials;
-    store.save().is_ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -476,77 +415,5 @@ mod tests {
         assert!(store.load());
         assert_eq!(store.find(&[b'S'; 32]).unwrap().password, [b'P'; 64]);
         assert!(store.find(b"Open").unwrap().password.is_empty(), "open networks have no password");
-    }
-
-    fn cpp_record(ssid: &[u8], password: &[u8]) -> Vec<u8> {
-        let mut data = vec![ssid.len() as u8];
-        data.extend_from_slice(ssid);
-        data.push(password.len() as u8);
-        data.extend(password.iter().enumerate().map(|(i, byte)| byte ^ CPP_KEY[i % 7]));
-        data
-    }
-
-    /// The damaged files of `WifiCredentialOrderTest.cpp`.
-    #[test]
-    fn cpp_files_parse_as_cpp_reads_them() {
-        let valid = [vec![1, 1], cpp_record(b"Keep", b"pass")].concat();
-        assert_eq!(parse_cpp(&valid).unwrap(), [Credential { ssid: b"Keep".to_vec(), password: b"pass".to_vec() }]);
-        let damaged: Vec<Vec<u8>> = vec![
-            vec![],
-            vec![1],
-            vec![2, 0],
-            vec![1, 9],
-            vec![1, 1],
-            vec![1, 1, 0],
-            [vec![1, 1], cpp_record(&[b'S'; 33], b"pass")].concat(),
-            b"\x01\x01\x04Ke".to_vec(),
-            valid[..7].to_vec(),
-            [vec![1, 1], cpp_record(b"Keep", &[b'P'; 65])].concat(),
-            valid[..valid.len() - 1].to_vec(),
-            [vec![1, 2], cpp_record(b"Other", b"changed")].concat(),
-            [vec![1, 1], cpp_record(b"A\0B", b"pass")].concat(),
-            [vec![1, 1], cpp_record(b"Keep", b"a\0b")].concat(),
-        ];
-        for data in damaged {
-            assert!(parse_cpp(&data).is_none(), "{data:?}");
-        }
-        let repeated = [vec![1, 2], cpp_record(b"Home", b"a"), cpp_record(b"Home", b"b")].concat();
-        let parsed = parse_cpp(&repeated).unwrap();
-        assert_eq!(parsed.len(), 1);
-        assert_eq!(parsed[0].password, b"a", "the first of a repeated name, as C++ finds it");
-        let repeated = [vec![1, 2], cpp_record(b"Home", b"a"), cpp_record(b"Home", b"b")].concat();
-        let parsed = parse_cpp(&repeated).unwrap();
-        assert_eq!(parsed.len(), 1);
-        assert_eq!(parsed[0].password, b"a", "the first of a repeated name, as C++ finds it");
-        let boundary = [vec![1, 2], cpp_record(&[b'S'; 32], &[b'P'; 64]), cpp_record(b"Open", b"")].concat();
-        let parsed = parse_cpp(&boundary).unwrap();
-        assert_eq!(parsed[0].password, [b'P'; 64]);
-        assert!(parsed[1].password.is_empty());
-    }
-
-    #[test]
-    fn cpp_networks_move_over_once() {
-        let card = temp("migrate");
-        let data = card.join(crate::DATA_DIR);
-        std::fs::create_dir_all(card.join(".papyrix")).unwrap();
-        let cpp = [vec![1, 2], cpp_record(b"Home", b"secret"), cpp_record(b"Cafe", b"")].concat();
-        std::fs::write(card.join(CPP_FILE), &cpp).unwrap();
-        assert!(migrate_cpp(&card, &data));
-        assert!(card.join(CPP_FILE).is_file(), "wifi.bin stays for the C++ firmware");
-        let mut store = WifiStore::new(&data);
-        assert!(store.load());
-        assert_eq!(ssids(&store), [b"Home".as_slice(), b"Cafe"]);
-        assert_eq!(store.find(b"Home").unwrap().password, b"secret");
-        // Once there, wifi.txt wins: changes made here are not overwritten.
-        assert!(store.remove(b"Cafe"));
-        assert!(!migrate_cpp(&card, &data));
-        assert!(store.load());
-        assert_eq!(ssids(&store), [b"Home".as_slice()]);
-
-        let other = temp("migrate-damaged");
-        std::fs::create_dir_all(other.join(".papyrix")).unwrap();
-        std::fs::write(other.join(CPP_FILE), [1, 1, 0]).unwrap();
-        assert!(!migrate_cpp(&other, &other.join(crate::DATA_DIR)));
-        assert!(!other.join(crate::DATA_DIR).join(FILE).exists());
     }
 }

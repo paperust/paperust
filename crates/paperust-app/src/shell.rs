@@ -400,8 +400,8 @@ impl Shell {
     pub fn new(sd_root: impl Into<PathBuf>, footer: impl Into<String>) -> Self {
         let sd_root = sd_root.into();
         crate::migrate_old_data(&sd_root);
+        crate::import::import_settings(&sd_root);
         let data_root = sd_root.join(crate::DATA_DIR);
-        crate::wifi::migrate_cpp(&sd_root, &data_root);
         let settings = Settings::load(&data_root);
         let calibre_password = crate::CalibrePassword::load(&data_root);
         Self {
@@ -3235,38 +3235,18 @@ mod tests {
     }
 
     #[test]
-    fn a_book_moved_from_the_cpp_firmware_opens_where_it_was_read_to() {
-        let root = card("moved");
-        let data_root = root.join(crate::DATA_DIR);
-        let source = paperust_formats::BookSource::file(root.join("book.txt"));
-        assert!(crate::library::write_start_percent(&data_root, &source, 50).unwrap());
+    fn long_work_shows_how_far_it_got() {
+        let root = card("progress");
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
         start(&mut shell, &mut renderer);
         press(&mut shell, &mut renderer, POWER);
-        let (page, total) = shell.reading_position().unwrap();
-        assert!(shell.book_is_complete());
-        assert_eq!(page, ((total - 1) * 50 + 50) / 100, "page {page} of {total}");
-
-        // The place read to from then on is kept, not the percent.
-        press(&mut shell, &mut renderer, DOWN);
-        assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(Button::Power), clock()), Action::Sleep);
-        let mut shell = Shell::new(&root, "test");
-        start(&mut shell, &mut renderer);
-        assert_eq!(shell.reading_position().unwrap().0, page + 1);
-        assert!(!crate::library::write_start_percent(&data_root, &source, 10).unwrap(), "a saved place is kept");
-    }
-
-    #[test]
-    fn long_work_shows_how_far_it_got() {
-        let root = card("progress");
-        let data_root = root.join(crate::DATA_DIR);
-        let source = paperust_formats::BookSource::file(root.join("book.txt"));
-        crate::library::write_start_percent(&data_root, &source, 90).unwrap();
-        let mut renderer = renderer();
-        let mut shell = Shell::new(&root, "test");
-        start(&mut shell, &mut renderer);
-        // The book is laid out to its end with the bar on the screen, which fills up.
+        assert!(!shell.book_is_complete());
+        // "Go to" lays the book out to its end with the bar on the screen, which fills up.
+        press(&mut shell, &mut renderer, POWER);
+        while shell.menu_selection() != Some(MENU_GO_TO) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
         shell.handle(&mut renderer, InputEvent::Press(POWER), clock());
         let shown = shell.handle(&mut renderer, InputEvent::Release { button: POWER, long: false }, clock());
         assert_eq!(shown, Action::Refresh(RefreshMode::Fast));
@@ -3295,11 +3275,15 @@ mod tests {
     fn an_error_found_during_long_work_is_shown() {
         let root = card("work-error");
         let source = paperust_formats::BookSource::file(root.join("empty.txt"));
-        crate::library::write_start_percent(&root.join(crate::DATA_DIR), &source, 50).unwrap();
+        // A place in a chapter with no pages laid out: opening lays the book out to find it.
+        let position = crate::library::book_dir(&root.join(crate::DATA_DIR), &source).join("position.txt");
+        std::fs::create_dir_all(position.parent().unwrap()).unwrap();
+        std::fs::write(&position, "page=3\nchapter=1\npermille=500\n").unwrap();
         let mut renderer = renderer();
         let mut shell = Shell::new(&root, "test");
         start(&mut shell, &mut renderer);
         let shown = shell.open_book(&mut renderer, source);
+        assert!(matches!(shell.state, State::Working(_)), "the place is looked for as long work");
         settle(&mut shell, &mut renderer, shown);
         assert!(matches!(shell.state, State::Message { home: false }));
         assert!(shell.last_book.load().is_none(), "an empty book is not the last one");

@@ -175,8 +175,8 @@ pub struct Settings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Light {
     /// Percent, 0 for off. C++ keeps brightness and warmth in NVS (`frontlight/x4pro_b`,
-    /// `x4pro_w`), not in `settings.bin`; `paperust-migrate` does not bring them over (the
-    /// owner's decision, 2026-12-14).
+    /// `x4pro_w`), not in `settings.bin`; the import of the PapyriX settings does not bring
+    /// them over (the owner's decision, 2026-12-14).
     brightness: u8,
     /// Percent of warm light.
     warmth: u8,

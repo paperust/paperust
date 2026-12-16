@@ -92,19 +92,15 @@ pub struct Reader {
 #[derive(Debug, Clone, Copy)]
 struct Opening {
     target: Option<Target>,
-    /// The place found replaces the percent of a book moved from the C++ firmware.
-    save: bool,
-    /// Laying out failed on the way to a percent: the book opens on its first page.
-    failed: bool,
 }
 
+/// The same place in a chapter after the pages were made again; the page number is the best
+/// guess left if the book has fewer chapters now.
 #[derive(Debug, Clone, Copy)]
-enum Target {
-    /// The same place in a chapter after the pages were made again; the page number is the
-    /// best guess left if the book has fewer chapters now.
-    Chapter { chapter: usize, permille: u32, page: usize },
-    /// A percent of the whole book.
-    Percent(usize),
+struct Target {
+    chapter: usize,
+    permille: u32,
+    page: usize,
 }
 
 impl Reader {
@@ -175,19 +171,13 @@ impl Reader {
             opening: None,
         };
         reader.bookmarks = reader.files.bookmarks();
-        let mut opening = Opening { target: None, save: false, failed: false };
+        let mut opening = Opening { target: None };
         if rebuilt && let Some((chapter, permille)) = saved.chapter {
             // The pages are made again, for a changed book or changed settings. Page numbers
             // move with the layout; the chapter and the distance into it do not. Lay out to
             // the end of that chapter and find the same place.
             reader.current = 0;
-            opening.target = Some(Target::Chapter { chapter, permille, page: saved.page });
-        } else if reader.files.position().is_none()
-            && let Some(percent) = reader.files.start_percent()
-        {
-            // A book moved from the C++ firmware: only how far it was read is known. The percent
-            // is used once: from then on the book opens on the page found.
-            opening = Opening { target: Some(Target::Percent(percent)), save: true, failed: false };
+            opening.target = Some(Target { chapter, permille, page: saved.page });
         }
         reader.opening = Some(opening);
         Ok(reader)
@@ -195,53 +185,25 @@ impl Reader {
 
     /// Whether opening the book has long work left: laying out to the place it was left.
     pub fn is_opening(&self) -> bool {
-        match self.opening.and_then(|opening| opening.target) {
-            // A book laid out to its end already finds a percent at once.
-            Some(Target::Percent(_)) => !self.complete,
-            target => target.is_some(),
-        }
+        self.opening.and_then(|opening| opening.target).is_some()
     }
 
     /// Does a part of the work of opening the book. Returns whether more is left.
     pub fn open_step(&mut self) -> Result<bool, String> {
-        let Some(mut opening) = self.opening else { return Ok(false) };
-        match opening.target {
-            Some(Target::Chapter { chapter, permille, page }) => {
-                if !self.complete && self.sections.len() <= chapter.saturating_add(1) {
-                    self.extend_step(BATCH_PAGES)?;
-                    return Ok(true);
-                }
-                self.current = self.find_in_chapter(chapter, permille)?.unwrap_or(page);
+        let Some(opening) = self.opening else { return Ok(false) };
+        if let Some(Target { chapter, permille, page }) = opening.target {
+            if !self.complete && self.sections.len() <= chapter.saturating_add(1) {
+                self.extend_step(BATCH_PAGES)?;
+                return Ok(true);
             }
-            Some(Target::Percent(percent)) => match self.extend_step(BATCH_PAGES) {
-                Ok(true) => return Ok(true),
-                Ok(false) => self.current = self.page_at_percent(percent),
-                // A book that cannot be laid out to its end still opens, on its first page, if
-                // any of it could be.
-                Err(error) if self.store.is_empty() => {
-                    self.opening = None;
-                    return Err(error);
-                }
-                Err(_) => {
-                    self.current = 0;
-                    opening.failed = true;
-                }
-            },
-            None => {}
+            self.current = self.find_in_chapter(chapter, permille)?.unwrap_or(page);
         }
         self.opening = None;
-        if let Err(error) = self.extend_to_lookahead()
-            && !opening.failed
-        {
-            return Err(error);
-        }
+        self.extend_to_lookahead()?;
         if self.store.is_empty() {
             return Err(Text::EmptyBook.get(self.language).to_string());
         }
         self.current = self.current.min(self.store.len() - 1);
-        if opening.save {
-            self.save_position();
-        }
         Ok(false)
     }
 

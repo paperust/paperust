@@ -204,12 +204,6 @@ impl BookFiles {
         Some(Position { page, chapter: chapter.zip(permille) })
     }
 
-    /// Where a book moved from the C++ firmware opens the first time, in percent of its pages:
-    /// C++ kept its place in its own chapters, which Paperust does not count the same way.
-    pub fn start_percent(&self) -> Option<usize> {
-        read_value(&self.position_path(), "percent")?.parse().ok().filter(|percent| *percent <= 100)
-    }
-
     pub fn write_position(&self, position: &Position) -> io::Result<()> {
         let mut content = format!("page={}\n", position.page);
         if let Some((chapter, permille)) = position.chapter {
@@ -217,18 +211,6 @@ impl BookFiles {
         }
         write_atomically(&self.position_path(), &content)
     }
-}
-
-/// Makes a book with no saved place open at `percent` of its pages (see
-/// [`BookFiles::start_percent`]). A saved place is kept.
-pub fn write_start_percent(data_root: &Path, source: &BookSource, percent: u8) -> io::Result<bool> {
-    let path = book_dir(data_root, source).join("position.txt");
-    // The backup of an interrupted write is a saved place too.
-    if crate::store::open(&path).is_ok() || path.try_exists().unwrap_or(true) {
-        return Ok(false);
-    }
-    write_atomically(&path, &format!("percent={}\n", percent.min(100)))?;
-    Ok(true)
 }
 
 /// Bookmarks kept per book, as in the C++ firmware.
@@ -621,7 +603,6 @@ mod tests {
         assert_eq!(last.load(), None);
         let position = files.dir().join("position.txt");
         std::fs::rename(&position, crate::store::backup_path(&position)).unwrap();
-        assert!(!write_start_percent(&data, &source, 50).unwrap(), "the backup is a saved place");
         assert_eq!(files.position(), Some(in_chapter));
         std::fs::remove_dir_all(&root).unwrap();
     }

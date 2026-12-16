@@ -184,7 +184,7 @@ Key extension points:
 | A2 | Clock | X | A1, D3 | |
 | C1 | ESP32-C3 boards: panel drivers | O | — | ✔ |
 | C2 | `xteink-c3` image and memory measurements | X | C1 | ◐ |
-| M1 | `paperust-migrate` converter | O | D1, D2, R3 | ✔ |
+| M1 | `paperust-migrate` converter (replaced by the settings import of review D2) | O | D1, D2, R3 | ✔ |
 
 ## 5. Task cards
 
@@ -842,6 +842,10 @@ the X4.
 ---
 
 ### M1. `paperust-migrate` converter — O
+
+Replaced (2026-12-16): D2 of [ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md) removes
+`paperust-migrate`; the reader imports the PapyriX settings once on the first start
+(`app/src/import.rs`). The task below is kept as history.
 
 **Read.** section 3.3 in `PLAN.md`, `src/core/SettingsSerialization.cpp`, `src/content/*Store*`,
 `ProgressManager.cpp`, `BookmarkManager.cpp`.

@@ -1,6 +1,6 @@
 # Paperust
 
-The product: the application, UI, renderer, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes.
+The product: the application, UI, renderer, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the oracle, heap and web tools, and the design notes.
 
 Paperust is an independent, open-source e-reader firmware in Rust for [Xteink](https://www.xteink.com)
 e-paper readers: the X4 Pro (ESP32-S3) and the X3 / X4 (ESP32-C3). It was written with an eye on
@@ -75,10 +75,11 @@ page.
 - **Power and clock:** sleep screen with the cover or text, a clock while on external power, an
   optional deep-sleep clock on battery, auto-sleep, front light on the X4 Pro.
 - **System:** firmware update from `/firmware.bin` or `/force_update.bin` with image checks and
-  rollback, migration of PapyriX data with `paperust-migrate`, the PC simulator.
+  rollback, a one-time import of the PapyriX settings on the first start, the PC simulator.
 
 Paperust keeps its data in `/.config/paperust/` and never writes to `/.papyrix/`, so it can share
-an SD card with PapyriX. Where it behaves differently from the other firmwares on purpose is
+an SD card with PapyriX. It keeps no compatibility with PapyriX data: on the first start it
+imports the PapyriX settings once, and nothing else. Where it behaves differently from the other firmwares on purpose is
 listed in [Compared with other firmwares](https://paperust-site.paperust.workers.dev/differences/)
 and recorded in [docs/PLAN.md](docs/PLAN.md).
 
@@ -104,8 +105,8 @@ a firmware update always writes the other slot, so an update started from Paperu
 overwrites `app0`; a new image boots as pending and confirms itself 30 seconds after its first
 screen (or before an earlier sleep or update, once that screen is shown), and if it crashes or
 restarts before that, the next boot returns to the previous slot; images are checked (size, magic, chip ID,
-segments, checksum, SHA-256, board tag) before anything is written. Moving PapyriX data over:
-[Migrating from PapyriX](https://paperust-site.paperust.workers.dev/guides/migrating/). The update
+segments, checksum, SHA-256, board tag) before anything is written. What is taken over from PapyriX:
+[Switching from PapyriX](https://paperust-site.paperust.workers.dev/guides/migrating/). The update
 procedure of PapyriX itself: [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md).
 
 ## Repositories
@@ -116,7 +117,7 @@ Rust program could use have repositories of their own:
 
 | Repository | Contents |
 | --- | --- |
-| [paperust](https://github.com/paperust/paperust) | The product: the application, UI, renderer, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the PapyriX data migration tool, the oracle, heap and web tools, and the design notes |
+| [paperust](https://github.com/paperust/paperust) | The product: the application, UI, renderer, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the oracle, heap and web tools, and the design notes |
 | [paperust-formats](https://github.com/paperust/paperust-formats) | Book formats: EPUB 2/3 with CSS, FB2, HTML, Markdown, ZIP, pictures, covers and metadata |
 | [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination, plain text with its encodings, and the `ContentParser` trait |
 | [paperust-hyphen](https://github.com/paperust/paperust-hyphen) | Hyphenation at explicit hyphens and by Liang patterns for seven languages |
@@ -142,7 +143,6 @@ crates/paperust-builtin-fonts  the fonts built into the firmware
 crates/paperust-web            the web file manager: the routes of the web server and its page (fuzz/: fuzz target)
 firmware/paperust-fw           ESP-IDF firmware (separate Cargo workspace, built in Docker)
 bins/paperust-sim              PC simulator
-bins/paperust-migrate          PapyriX data migration
 tools/heap                     heap measurements under valgrind
 tools/otadata.py               builds and decodes the OTA boot-slot selector
 tools/web                      HTTP limit and load checks of the web server on a reader
@@ -261,8 +261,8 @@ this repository and installs the same configuration.
   for Xteink readers.
 - [CrossInk](https://github.com/uxjulia/CrossInk): a fork of CrossPoint.
 - [PapyriX](https://github.com/bigbag/papyrix-reader): C++ firmware for Xteink readers and other
-  ESP32 e-paper boards. Paperust shares its partition layout, board tag and SD card, migrates its
-  data; the first snapshots of the tests were made from its sources.
+  ESP32 e-paper boards. Paperust shares its partition layout, board tag and SD card, imports its
+  settings once; the first snapshots of the tests were made from its sources.
 
 More on the [Related projects](https://paperust-site.paperust.workers.dev/related/) page.
 
