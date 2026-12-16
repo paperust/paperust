@@ -1,6 +1,6 @@
 #!/bin/bash
 # Peak heap of the reader under valgrind massif: the simulator on the X3 and X4 profiles (home,
-# a novel opened cold and warm, pictures, FB2), its web server with a novel uploaded and
+# a novel opened cold and warm, pictures, FB2, the custom sleep image), its web server with a novel uploaded and
 # downloaded, the Calibre, LocalSend and IPP sessions of `paperust-net` against the fake peers of
 # their tests, and an upload session of `paperust-web`. Runs in the image of `tools/heap/Dockerfile` (`just heap`); the repository
 # is at /work, the sibling repositories at /paperust-* with their `[patch]` at /.cargo/config.toml,
@@ -17,7 +17,9 @@ SIM=/target/release/paperust-sim
 OUT=/out/massif
 rm -rf "$OUT"; mkdir -p "$OUT"
 python3 /work/tools/heap/genbook.py /tmp/novel.epub
-fresh() { rm -rf /tmp/card /tmp/frames; mkdir -p /tmp/card /tmp/frames; cp "$@" /tmp/card/; }
+mkdir -p /tmp/pictures
+python3 /work/tools/heap/genimage.py /tmp/pictures
+fresh() { rm -rf /tmp/card /tmp/frames; mkdir -p /tmp/card /tmp/frames; [ $# -eq 0 ] || cp "$@" /tmp/card/; }
 run_sim() { # name board script
   $M --massif-out-file="$OUT/$1" $SIM --board "$2" --sd /tmp/card --out /tmp/frames --script "$3" >/dev/null 2>&1
 }
@@ -30,6 +32,14 @@ for board in x3 x4; do
   run_sim "$board-images-epub" $board "power,power,idle,down,down,down,down"
   fresh /paperust-formats/testdata/books/reference.fb2
   run_sim "$board-fb2" $board "power,power,idle,down,down"
+  # The custom sleep image converted at the first sleep, from pictures of the largest size.
+  for picture in baseline.jpg progressive.jpg rgba.png; do
+    fresh
+    mkdir -p /tmp/card/.config/paperust/sleep
+    printf 'sleep_screen=Custom image\n' > /tmp/card/.config/paperust/settings.txt
+    cp "/tmp/pictures/$picture" /tmp/card/.config/paperust/sleep/image
+    run_sim "$board-sleep-${picture%.*}" $board "power-hold"
+  done
 done
 for test in "calibre_net a_book_is_received_and_another_deleted" \
             "localsend_net the_device_announces_itself_and_answers_senders" \
