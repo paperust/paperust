@@ -341,3 +341,80 @@ fn the_shell_starts_on_a_card_in_memory() {
     assert_eq!(storage.read(&data_root().join("settings.txt")).as_deref(), Some(&b"language=Russian\n"[..]));
     assert!(!storage.is_dir(&old));
 }
+
+/// A card with the PapyriX settings and one Wi-Fi network, on the card for good.
+fn papyrix_card() -> Rc<MemoryStorage> {
+    let storage = new_card();
+    let settings = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/papyrix/settings.bin")).unwrap();
+    let wifi = [&[1u8, 1, 4][..], b"home", &[0]].concat();
+    storage.create_dir_all(&Path::new(CARD).join(".papyrix")).unwrap();
+    for (name, data) in [("settings.bin", settings), ("wifi.bin", wifi)] {
+        let mut file = storage.create(&Path::new(CARD).join(".papyrix").join(name)).unwrap();
+        std::io::Write::write_all(&mut file, &data).unwrap();
+        file.sync().unwrap();
+    }
+    storage
+}
+
+/// What an import leaves: the data folder's settings, networks and list, and every file under
+/// the card's `.config`.
+#[derive(Debug, PartialEq)]
+struct Imported {
+    settings: Option<Vec<u8>>,
+    wifi: Option<Vec<u8>>,
+    pending: Vec<&'static str>,
+    files: Vec<PathBuf>,
+}
+
+fn imported(storage: &Rc<MemoryStorage>) -> Imported {
+    Imported {
+        settings: storage.read(&data_root().join("settings.txt")),
+        wifi: storage.read(&data_root().join("wifi.txt")),
+        pending: crate::import::pending(&**storage, &data_root()),
+        files: storage.files().into_iter().filter(|path| path.starts_with("/card/.config")).collect(),
+    }
+}
+
+/// The one-time import of PapyriX: the data folder, its mark, comes last, so a power loss or a
+/// failed operation at any point leaves no data folder (and the next start imports) or the
+/// whole import; never a data folder without the settings or the list.
+#[test]
+fn the_import_of_papyrix() {
+    let (operations, complete) = {
+        let storage = papyrix_card();
+        let before = storage.operations();
+        assert!(crate::import::import(&as_storage(&storage), Path::new(CARD)));
+        (storage.operations() - before, imported(&storage))
+    };
+    assert!(complete.settings.is_some() && complete.wifi.is_some());
+    assert_eq!(complete.pending, [".papyrix/settings.bin", ".papyrix/wifi.bin"]);
+    assert!(complete.files.iter().all(|path| path.starts_with(data_root())), "{:?}", complete.files);
+    let interrupted = |storage: &Rc<MemoryStorage>, label: &str| {
+        if storage.is_dir(&data_root()) {
+            assert_eq!(imported(storage), complete, "{label}: a data folder holds the whole import");
+            assert!(!crate::import::import(&as_storage(storage), Path::new(CARD)), "{label}: imported once");
+        } else {
+            // The next start imports.
+            assert!(crate::import::import(&as_storage(storage), Path::new(CARD)), "{label}");
+        }
+        assert_eq!(imported(storage), complete, "{label}");
+    };
+    for cut in 0..=operations {
+        let storage = papyrix_card();
+        storage.cut_power_after(cut);
+        crate::import::import(&as_storage(&storage), Path::new(CARD));
+        storage.restore_power();
+        interrupted(&storage, &format!("cut at {cut} of {operations}"));
+    }
+    for failed in 0..operations {
+        let storage = papyrix_card();
+        storage.fail_after(failed);
+        crate::import::import(&as_storage(&storage), Path::new(CARD));
+        interrupted(&storage, &format!("operation {failed} of {operations} failed"));
+    }
+    // A card whose data folder is there imports nothing, whatever PapyriX left.
+    let storage = papyrix_card();
+    storage.create_dir_all(&data_root()).unwrap();
+    assert!(!crate::import::import(&as_storage(&storage), Path::new(CARD)));
+    assert!(storage.read(&data_root().join("settings.txt")).is_none());
+}

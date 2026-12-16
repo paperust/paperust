@@ -86,10 +86,13 @@ of the paperust repository drive the same `Shell`.
   Sleep tab: the BMP files of PapyriX's `/sleep` folder are not used) to `settings.txt`. It also
   reads the saved networks of `/.papyrix/wifi.bin` (or of `wifi.bin.bak` when that does not
   read) and adds those Paperust does not have to `wifi.txt`; a network already saved keeps its
-  password. These writes create the data folder, which marks the import as done. Nothing else
-  of PapyriX is read. Before it, the shell moves the data folder of earlier Paperust versions
-  (`.paperust`); while that folder remains, nothing is imported. When nothing could be written,
-  the empty data folder is removed, so the import runs again.
+  password. The data folder marks the import as done, so it comes last: the files and the list
+  below are written, flushed to the card, to `/.config/paperust.import`, which is then renamed
+  to `/.config/paperust`. A power loss or a failed write before the rename leaves no data
+  folder, and the next start clears the staging folder and imports again; a card that has the
+  data folder never imports. Nothing else of PapyriX is read. Before it, the shell moves the
+  data folder of earlier Paperust versions (`.paperust`); while that folder remains, nothing is
+  imported. When there is nothing to import, no data folder is made.
 - **Erasing what was imported**: the import lists the PapyriX files it read in
   `/.config/paperust/papyrix-import.txt`; with `wifi.bin` it also lists `wifi.bin.bak` when there
   is one, since it holds the same masked passwords and PapyriX falls back to it. While that list is there, `Step::Start` shows a

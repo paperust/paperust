@@ -485,38 +485,38 @@ both images.
    Done 2026-12-16: `paperust_hal::storage::Storage` (hal, as the card is hardware the app, the
    firmware and the simulator share, and the trait speaks only `std::io` and paths) has the
    operations of a file system (`open`, `create` with `WriteFile::sync`, `metadata`, `list`,
-   `create_dir_all`, `rename`, `remove_file`, `remove_dir`) and, on top of them,
-   `write_durable`, `open_durable`, `read_durable_to_string` and `remove_durable`, the
-   algorithm of step 0.1 moved from `app/src/store.rs` without a change: the same paths, the
-   same order (temporary file, fsync, old file to `.bak`, rename, backup removed), the same
-   errors. `StdStorage` is `std::fs` (FAT under the VFS on the device, a folder in the
-   simulator); `MemoryStorage` is a card in memory with the rules of FAT (no rename over a
-   file), which fails any one operation, cuts the power before any one (unsynced data is lost)
-   or fills up. `Shell::new(storage, sd_root, footer)` takes an `Rc<dyn Storage>`; the objects
-   that keep a file (last and recent books, statistics, `BookFiles`, Wi-Fi, the update and
-   password screens, the browser) hold a clone, functions take `&dyn Storage`, and
-   `apps::Context` carries it. Everything the app reads and writes itself goes through it:
-   settings, the place, bookmarks, chapters and cache state of a book, the last and recent
-   books, statistics, Wi-Fi, the Calibre and hotspot passwords, the 2048 save, the import and
-   its list, the move of the old data folder, the sleep picture, frame and record, font
-   families and files, listings, thumbnails, page pictures and the firmware file. Kept on
-   `std::fs`: `PageStore` (`pages.bin`, read and written in place, a cache rebuilt when lost;
-   it moves with page cache v2, B3) and the removal of the book's `images/`; what
-   paperust-formats reads and writes itself (books, covers, thumbnails, pictures; D4);
-   paperust-web, which serves any file of the card on the server thread through the upload
-   helpers of paperust-net; and paperust-net, whose `card.rs` keeps its data-folder paths: a
-   library of its own repository cannot depend on hal (D1), so the configuration of those paths
-   waits for a trait in a crate below both. `src/storage_tests.rs` of the app writes every
-   durable file on a `MemoryStorage` that fails or loses its power at each operation in turn.
-   They found that the sleep frame of another screen, or one whose record a power loss cut off,
-   was never replaced on FAT (the rename onto it failed, and the picture was marked failed);
-   the old frame is now removed first. They also show, kept as it was, that a power loss during
-   the one-time import after the data folder is made skips the import at the next start (the
-   folder is its mark). Not done: the `v=` line in every format, a change of the files. The
-   sleep picture is converted between `File`s (`Storage::open_std`, `create_std`), for which
-   paperust-formats builds the converter of paperust-image already: through the boxed files it
-   was built a second time, 27.6 KB; the tests convert on the card in memory through those.
-   The image grows by about 5.5 KB (x4pro 4,644,848 B, C3 4,674,048 B).
+   `create_dir_all`, `rename`, `remove_file`, `remove_dir`) and, on top of them, `write_durable`,
+   `open_durable`, `read_durable_to_string` and `remove_durable`, the algorithm of step 0.1 moved
+   from `app/src/store.rs` without a change: the same paths, the same order (temporary file, fsync,
+   old file to `.bak`, rename, backup removed), the same errors. `StdStorage` is `std::fs` (FAT
+   under the VFS on the device, a folder in the simulator); `MemoryStorage` is a card in memory with
+   the rules of FAT (no rename over a file), which fails any one operation, cuts the power before
+   any one (unsynced data is lost) or fills up. `Shell::new(storage, sd_root, footer)` takes an
+   `Rc<dyn Storage>`; the objects that keep a file (last and recent books, statistics, `BookFiles`,
+   Wi-Fi, the update and password screens, the browser) hold a clone, functions take `&dyn Storage`,
+   and `apps::Context` carries it. Everything the app reads and writes itself goes through it:
+   settings, the place, bookmarks, chapters and cache state of a book, the last and recent books,
+   statistics, Wi-Fi, the Calibre and hotspot passwords, the 2048 save, the import and its list, the
+   move of the old data folder, the sleep picture, frame and record, font families and files,
+   listings, thumbnails, page pictures and the firmware file. Kept on `std::fs`: `PageStore`
+   (`pages.bin`, read and written in place, a cache rebuilt when lost; it moves with page cache v2,
+   B3) and the removal of the book's `images/`; what paperust-formats reads and writes itself
+   (books, covers, thumbnails, pictures; D4); paperust-web, which serves any file of the card on the
+   server thread through the upload helpers of paperust-net; and paperust-net, whose `card.rs` keeps
+   its data-folder paths: a library of its own repository cannot depend on hal (D1), so the
+   configuration of those paths waits for a trait in a crate below both. `src/storage_tests.rs` of
+   the app writes every durable file on a `MemoryStorage` that fails or loses its power at each
+   operation in turn. They found that the sleep frame of another screen, or one whose record a power
+   loss cut off, was never replaced on FAT (the rename onto it failed, and the picture was marked
+   failed); the old frame is now removed first. They also showed that a power loss during the
+   one-time import after the data folder was made skipped the import at the next start (the folder
+   is its mark): the import now writes to `/.config/paperust.import` and renames it to the data
+   folder last, and a failed write, too, leaves no data folder. Not done: the `v=` line in every
+   format, a change of the files. The sleep picture is converted between `File`s
+   (`Storage::open_std`, `create_std`), for which paperust-formats builds the converter of
+   paperust-image already: through the boxed files it was built a second time, 27.6 KB; the tests
+   convert on the card in memory through those. The image grows by about 6.5 KB (x4pro 4,646,048 B,
+   C3 4,675,536 B).
 6. `Profile` (`Lite`, `Full`) given by the board, and a device measurement of the free heap with
    the radio up on an X3 or an X4 (D8).
 

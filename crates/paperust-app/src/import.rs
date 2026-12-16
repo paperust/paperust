@@ -3,12 +3,19 @@
 //!
 //! On the first start, when the card has no Paperust data folder yet, the reading and power
 //! settings that Paperust has an equivalent for are written to Paperust's `settings.txt`, and
-//! the networks are added to its `wifi.txt`. Those writes create the data folder, which is the
-//! mark: the import never runs again. When something was imported, the files read are listed
-//! in [`PENDING_FILE`], and the shell asks once whether to erase them: erasing those files is
-//! the only write ever made to `/.papyrix`, and the answer removes the list. Nothing else of
+//! the networks are added to its `wifi.txt`. When something was imported, the files read are
+//! listed in [`PENDING_FILE`], and the shell asks once whether to erase them: erasing those files
+//! is the only write ever made to `/.papyrix`, and the answer removes the list. Nothing else of
 //! PapyriX is read.
+//!
+//! The data folder is the mark: the import never runs again once it is there. So that a power
+//! loss cannot leave the mark without the import, the files are written to a folder of their own
+//! next to it ([`STAGING_SUFFIX`]), flushed to the card, and that folder is renamed to the data
+//! folder last. An import cut short leaves the staging folder, which the next start clears
+//! before it imports again.
 
+use std::io;
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -26,6 +33,12 @@ const ERASABLE: [&str; 3] = [SETTINGS_FILE, WIFI_FILE, WIFI_BACKUP];
 const PENDING_FILE: &str = "papyrix-import.txt";
 const PENDING_HEADER: &str = "# PapyriX files read at the first start; Paperust asks once whether to erase them.\n";
 const PENDING_KEY: &str = "file=";
+/// Appended to the data folder's path for the folder the import writes to before it becomes
+/// the data folder.
+const STAGING_SUFFIX: &str = ".import";
+/// Entries a staging folder holds: the three files with their temporary files and backups.
+const MAX_STAGING_ENTRIES: usize = 16;
+
 /// Larger lists are not read: three names take well under a hundred bytes.
 const MAX_PENDING_BYTES: u64 = 1024;
 
@@ -173,13 +186,15 @@ fn settings_text(papyrix: &PapyrixSettings) -> String {
     )
 }
 
-/// Imports the PapyriX settings. True when they were written.
-fn import_settings(storage: &dyn Storage, sd_root: &Path, data_root: &Path) -> bool {
+/// Imports the PapyriX settings. True when they were written, false when there are none that
+/// read; an error when they could not be written.
+fn import_settings(storage: &dyn Storage, sd_root: &Path, data_root: &Path) -> io::Result<bool> {
     let Some(Ok(data)) = crate::apps::read_save(storage, &sd_root.join(SETTINGS_FILE), MAX_SETTINGS_BYTES) else {
-        return false;
+        return Ok(false);
     };
-    let Some(papyrix) = parse_settings(&data) else { return false };
-    crate::settings::Settings::parse(&settings_text(&papyrix)).save(storage, data_root).is_ok()
+    let Some(papyrix) = parse_settings(&data) else { return Ok(false) };
+    crate::settings::Settings::parse(&settings_text(&papyrix)).save(storage, data_root)?;
+    Ok(true)
 }
 
 /// Larger files are not read: eight networks take well under a kilobyte.
@@ -226,24 +241,25 @@ fn parse_wifi(data: &[u8]) -> Option<Vec<crate::wifi::Credential>> {
 /// Imports the PapyriX networks Paperust does not have yet, from `wifi.bin` or, when that does
 /// not read, its backup. When networks were added, the files to offer for erasing: the file
 /// read, and with `wifi.bin` its backup if there is one, which holds the same kind of passwords
-/// and which PapyriX would fall back to.
-fn import_wifi(storage: &Rc<dyn Storage>, sd_root: &Path, data_root: &Path) -> Vec<&'static str> {
+/// and which PapyriX would fall back to. An error when networks to add could not be written.
+fn import_wifi(storage: &Rc<dyn Storage>, sd_root: &Path, data_root: &Path) -> io::Result<Vec<&'static str>> {
     let Some((file, credentials)) = [WIFI_FILE, WIFI_BACKUP].into_iter().find_map(|file| {
         let Some(Ok(data)) = crate::apps::read_save(&**storage, &sd_root.join(file), MAX_WIFI_BYTES) else {
             return None;
         };
         Some((file, parse_wifi(&data)?))
     }) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     if !crate::wifi::add_unsaved(Rc::clone(storage), data_root, &credentials) {
-        return Vec::new();
+        // Every network read is valid: none to add, or a failed write.
+        return if credentials.is_empty() { Ok(Vec::new()) } else { Err(io::ErrorKind::Other.into()) };
     }
     let mut files = vec![file];
     if file == WIFI_FILE && storage.is_file(&sd_root.join(WIFI_BACKUP)) {
         files.push(WIFI_BACKUP);
     }
-    files
+    Ok(files)
 }
 
 /// Imports the PapyriX settings and Wi-Fi networks when the card has no Paperust data folder
@@ -258,24 +274,55 @@ pub(crate) fn import(storage: &Rc<dyn Storage>, sd_root: &Path) -> bool {
     if present(&data_root) || present(&old_data) {
         return false;
     }
-    let mut imported = Vec::new();
-    if import_settings(&**storage, sd_root, &data_root) {
-        imported.push(SETTINGS_FILE);
-    }
-    imported.extend(import_wifi(storage, sd_root, &data_root));
-    if imported.is_empty() {
-        // The folder is the mark: a failed write leaves none, so the import runs again at the
-        // next start. Only an empty folder is removed.
-        let _ = storage.remove_dir(&data_root);
+    let mut staging = data_root.clone().into_os_string();
+    staging.push(STAGING_SUFFIX);
+    let staging = std::path::PathBuf::from(staging);
+    // What an import cut short left; a folder that cannot be cleared is tried at the next start.
+    if clear(&**storage, &staging).is_err() {
         return false;
     }
-    let mut text = PENDING_HEADER.to_string();
-    for file in imported {
-        text.push_str(&format!("{PENDING_KEY}{file}\n"));
+    let staged = (|| -> io::Result<bool> {
+        let mut imported = Vec::new();
+        if import_settings(&**storage, sd_root, &staging)? {
+            imported.push(SETTINGS_FILE);
+        }
+        imported.extend(import_wifi(storage, sd_root, &staging)?);
+        if imported.is_empty() {
+            return Ok(false);
+        }
+        let mut text = PENDING_HEADER.to_string();
+        for file in imported {
+            text.push_str(&format!("{PENDING_KEY}{file}\n"));
+        }
+        storage.write_durable(&staging.join(PENDING_FILE), text.as_bytes())?;
+        // The mark, last: the files are on the card already, flushed by their writes.
+        storage.rename(&staging, &data_root)?;
+        Ok(true)
+    })();
+    if !matches!(staged, Ok(true)) {
+        // Nothing to import, or a write that failed: no data folder, so the import runs again at
+        // the next start.
+        let _ = clear(&**storage, &staging);
+        return false;
     }
-    // Without the list the question is not asked, and `/.papyrix` stays as it is.
-    let _ = storage.write_durable(&data_root.join(PENDING_FILE), text.as_bytes());
     true
+}
+
+/// Removes the files of a staging folder and the folder; nothing there is no error.
+fn clear(storage: &dyn Storage, folder: &Path) -> io::Result<()> {
+    let mut names = Vec::new();
+    let listed = storage.list(folder, &mut |name, _| {
+        names.push(name.to_os_string());
+        if names.len() < MAX_STAGING_ENTRIES { ControlFlow::Continue(()) } else { ControlFlow::Break(()) }
+    });
+    match listed {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        listed => listed?,
+    }
+    for name in names {
+        storage.remove_file(&folder.join(name))?;
+    }
+    storage.remove_dir(folder)
 }
 
 /// The PapyriX files imported and not yet asked about. Only the names of [`ERASABLE`] count,
