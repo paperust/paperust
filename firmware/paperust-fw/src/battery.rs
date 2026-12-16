@@ -7,9 +7,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use esp_idf_svc::hal::delay::TickType;
+use embedded_hal::delay::DelayNs;
 use esp_idf_svc::hal::i2c::I2cDriver;
-use paperust_platform::battery::{CW2017_ADDRESS, Cw2017, Cw2017Config, GaugeBus, Status, X4PRO_PROFILE};
+use paperust_drivers::cw2017::{Config, Cw2017};
+use paperust_platform::battery::{Cw2017Monitor, Status, X4PRO_PROFILE};
+
+use crate::i2c::SharedI2c;
 
 const TIMEOUT_MS: u64 = 10;
 /// The last status, packed: charge in the high half, millivolts in the low one, `UNKNOWN` for
@@ -17,38 +20,35 @@ const TIMEOUT_MS: u64 = 10;
 static LAST: AtomicU32 = AtomicU32::new(u32::MAX);
 const UNKNOWN: u32 = 0xFFFF;
 
-pub struct GaugeI2c<'d> {
-    i2c: Arc<Mutex<I2cDriver<'d>>>,
-}
+/// The waits of the gauge's restart: the thread sleeps.
+pub struct Sleep;
 
-impl GaugeBus for GaugeI2c<'_> {
-    fn read(&mut self, register: u8) -> Option<u8> {
-        let mut i2c = self.i2c.lock().ok()?;
-        let mut value = [0u8];
-        let timeout = TickType::new_millis(TIMEOUT_MS).ticks();
-        i2c.write_read(CW2017_ADDRESS, &[register], &mut value, timeout).ok()?;
-        Some(value[0])
-    }
-
-    fn write(&mut self, register: u8, value: u8) -> bool {
-        let Ok(mut i2c) = self.i2c.lock() else { return false };
-        let timeout = TickType::new_millis(TIMEOUT_MS).ticks();
-        i2c.write(CW2017_ADDRESS, &[register, value], timeout).is_ok()
+impl DelayNs for Sleep {
+    fn delay_ns(&mut self, nanoseconds: u32) {
+        std::thread::sleep(Duration::from_nanos(nanoseconds.into()));
     }
 
     fn delay_ms(&mut self, milliseconds: u32) {
-        std::thread::sleep(Duration::from_millis(u64::from(milliseconds)));
+        std::thread::sleep(Duration::from_millis(milliseconds.into()));
     }
 }
 
+/// The CW2017 on the I2C bus it shares with the touch controller and the clock.
+pub type Gauge<'d> = Cw2017Monitor<SharedI2c<'d>, Sleep>;
+
+fn x4pro_gauge(i2c: Arc<Mutex<I2cDriver<'_>>>, allow_configuration: bool) -> Gauge<'_> {
+    let config = Config { profile: Some(&X4PRO_PROFILE), allow_configuration };
+    Cw2017Monitor::new(Cw2017::new(SharedI2c::new(i2c, TIMEOUT_MS), Sleep, config))
+}
+
 /// The gauge of X4 Pro, which may be repaired.
-pub fn gauge(i2c: Arc<Mutex<I2cDriver<'_>>>) -> Cw2017<GaugeI2c<'_>> {
-    Cw2017::new(GaugeI2c { i2c }, Cw2017Config { profile: Some(&X4PRO_PROFILE), allow_configuration: true })
+pub fn gauge(i2c: Arc<Mutex<I2cDriver<'_>>>) -> Gauge<'_> {
+    x4pro_gauge(i2c, true)
 }
 
 /// The gauge read once, without repairs, which can take a second: the clock asleep on battery.
-pub fn quick_gauge(i2c: Arc<Mutex<I2cDriver<'_>>>) -> Cw2017<GaugeI2c<'_>> {
-    Cw2017::new(GaugeI2c { i2c }, Cw2017Config { profile: Some(&X4PRO_PROFILE), allow_configuration: false })
+pub fn quick_gauge(i2c: Arc<Mutex<I2cDriver<'_>>>) -> Gauge<'_> {
+    x4pro_gauge(i2c, false)
 }
 
 /// Keeps a status for `last`.

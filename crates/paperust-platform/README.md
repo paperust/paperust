@@ -7,9 +7,9 @@ for Xteink e-paper readers: the types the application needs from a board, and th
 logic that can run without ESP-IDF (what the boards make of their chips, button and touch
 recognition, board selection, firmware image checks), so that it is tested on a PC. The ESP-IDF
 firmware and the PC simulator feed it pin levels, chip readings and the time; paperust-gfx,
-paperust-ui and paperust-app use its types. The drivers of the GT911, BQ27220, BM8563 and DS3231
-are in [paperust-drivers](https://github.com/paperust/paperust-drivers); the hardware traits the
-application uses (`Clock`, the refresh mode) are in [paperust-hal](../paperust-hal).
+paperust-ui and paperust-app use its types. The drivers of the GT911, BQ27220, CW2017, BM8563 and
+DS3231 are in [paperust-drivers](https://github.com/paperust/paperust-drivers); the hardware
+traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](../paperust-hal).
 
 ## Features
 
@@ -27,8 +27,11 @@ application uses (`Clock`, the refresh mode) are in [paperust-hal](../paperust-h
   the panel, and `TouchTracker` turns readings into `InputEvent::Tap` and `InputEvent::Swipe` and
   the touch key below the screen into a press of Back.
 - Battery:
-  - `battery::Cw2017`: the CW2017 gauge of the X4 Pro over a `GaugeBus`; its battery profile is
-    written only with `allow_configuration`.
+  - `battery::Cw2017Monitor`: the CW2017 gauge of the X4 Pro (the driver of paperust-drivers,
+    which sets the gauge up, writes its battery profile only with `allow_configuration` and
+    restarts it when it stops), read as the board shows it: charge and voltage each polled at
+    most once a second (`CW2017_POLL_MS`), a poll without a value replaced by the last good one.
+    `battery::X4PRO_PROFILE` is the battery profile of the X4 Pro.
   - `xteink_c3_power::GaugeMonitor`: the BQ27220 gauge of the X3 (the driver of
     paperust-drivers, which also loads the design capacity, `X3_DESIGN_CAPACITY_MAH` = 650), read
     as the board shows it: each value polled at most once a second (`BQ27220_POLL_MS`), a failed
@@ -124,8 +127,8 @@ The tests read none of the `PAPERUST_*_DIR` test-data directories.
 ## Test data
 
 The tests are unit tests in `src/`; many follow the C++ unit tests of
-[PapyriX](https://github.com/bigbag/papyrix-reader) for the same code (touch transform, CW2017,
-battery, board selection, firmware updater). The tests of the chip drivers, with the frozen
+[PapyriX](https://github.com/bigbag/papyrix-reader) for the same code (touch transform, battery,
+board selection, firmware updater). The tests of the chip drivers, with the frozen
 BQ27220 design-capacity writes, moved with them to paperust-drivers.
 
 `firmware::tests::real_images_when_present` also checks real firmware images when they exist:
