@@ -68,7 +68,7 @@ of the paperust repository drive the same `Shell`.
   the empty data folder is removed, so the import runs again.
 - **Erasing what was imported**: the import lists the PapyriX files it read in
   `/.config/paperust/papyrix-import.txt`; with `wifi.bin` it also lists `wifi.bin.bak` when there
-  is one, since it holds the same masked passwords and PapyriX falls back to it. While that list is there, `Shell::start` shows a
+  is one, since it holds the same masked passwords and PapyriX falls back to it. While that list is there, `Step::Start` shows a
   Yes/No dialog ("Erase the imported PapyriX files from the card?", "No" selected) before
   anything else. "Yes" erases the listed files, "No" or Back keeps them; either answer removes
   the list (or empties it, if it cannot be removed), so the question is asked once. A list that
@@ -125,22 +125,43 @@ for (id, family) in builtin::families() {
 }
 // The card is mounted at /sdcard; the second argument is the footer of the library.
 let mut shell = Shell::new("/sdcard", "Paperust");
-let mut effects = shell.step(&mut renderer, Step::Start { now_ms: now_ms() });
-loop {
+
+/// Carries out the effects of a step in their order: the request to the radio, the frame, the
+/// update. True if a frame was shown.
+fn carry_out(shell: &mut Shell, renderer: &mut Renderer, effects: Vec<Effect>) -> bool {
     let mut shown = false;
     for effect in effects {
         match effect {
+            // An answer of the radio goes back to the shell as a step of its own.
+            Effect::Radio(request) => {
+                if let Some(event) = radio(request) {
+                    let answered = shell.step(renderer, Step::Net(event));
+                    shown |= carry_out(shell, renderer, answered);
+                }
+            }
             // The platform sends the frame to the panel, or sleeps.
-            Effect::Show(action) => shown = show(&renderer, action),
-            Effect::Radio(request) => radio(request),
+            Effect::Show(action) => {
+                show(renderer, action);
+                shown = true;
+            }
             Effect::Update(image) => update(image),
         }
     }
-    // Long work comes back in steps until there is nothing more to show.
-    effects = shell.step(&mut renderer, Step::Settle);
-    if !shown && effects.is_empty() {
-        let event = InputEvent::Release { button: Button::Down, long: false };
-        effects = shell.step(&mut renderer, Step::Input { event, now_ms: now_ms() });
+    shown
+}
+
+let started = shell.step(&mut renderer, Step::Start { now_ms: now_ms() });
+carry_out(&mut shell, &mut renderer, started);
+loop {
+    let event = InputEvent::Release { button: Button::Down, long: false };
+    let effects = shell.step(&mut renderer, Step::Input { event, now_ms: now_ms() });
+    carry_out(&mut shell, &mut renderer, effects);
+    // Long work announced by the event goes on in steps while they show progress.
+    loop {
+        let effects = shell.step(&mut renderer, Step::Settle);
+        if !carry_out(&mut shell, &mut renderer, effects) {
+            break;
+        }
     }
 }
 ```

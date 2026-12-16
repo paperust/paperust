@@ -27,11 +27,12 @@ slot an update is written to) stay in [paperust-platform](../paperust-platform);
 ```rust,ignore
 use std::time::Instant;
 
+use paperust_app::{Action, Effect, Step};
 use paperust_hal::{Clock, RefreshMode};
 
 let boot = Instant::now();
-let action = shell.handle(&mut renderer, event, boot.now_ms());
-if let Action::Refresh(RefreshMode::Full) = action {
+let effects = shell.step(&mut renderer, Step::Input { event, now_ms: boot.now_ms() });
+if effects.contains(&Effect::Show(Action::Refresh(RefreshMode::Full))) {
     // A full refresh clears the ghosting.
 }
 ```
