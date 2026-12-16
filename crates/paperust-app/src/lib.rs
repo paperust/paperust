@@ -1,7 +1,8 @@
 //! Application logic shared by the simulator and the firmware.
 //!
 //! [`Shell`] is the application: a file browser and a reader for the supported book formats. The platform feeds
-//! it button events and carries out the [`Action`] it returns.
+//! it each [`Step`] (button events, the time, news from the radio) and carries out the
+//! [`Effect`]s it returns: frames to show, requests to the radio, a firmware update.
 
 pub mod apps;
 mod browser;
@@ -25,7 +26,10 @@ mod strings;
 mod transfer;
 pub mod wifi;
 
+use std::path::PathBuf;
+
 use paperust_hal::RefreshMode;
+use paperust_platform::InputEvent;
 
 pub use calibre_password::CalibrePassword;
 pub use clock_sleep::{ClockFrame, FRAME_WORDS, draw_clock_frame, next_minute_delay};
@@ -149,4 +153,54 @@ pub enum Action {
     /// Show the framebuffer (the sleep screen), then power down until the power button wakes
     /// the device.
     Sleep,
+}
+
+/// What the platform tells the application, or asks it to go on with: the argument of
+/// [`Shell::step`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// Draw the first screen, also after waking from sleep; `now_ms` is the platform's clock,
+    /// in milliseconds from any start, which times the reading.
+    Start { now_ms: u64 },
+    /// An input event at the platform's clock `now_ms`.
+    Input { event: InputEvent, now_ms: u64 },
+    /// Go on with long work that the last frame announced. The platform asks after showing every
+    /// frame of [`Step::Start`] or [`Step::Input`], and again after showing what this returns,
+    /// until it shows nothing: long work comes back now and then with the progress bar.
+    Settle,
+    /// Keep the clock on the screen current, while [`Shell::shows_clock`].
+    Tick,
+    /// Look at the auto-sleep at the platform's clock `now_ms`, once a pass of the platform's
+    /// loop, after the input of the pass.
+    IdleSleep { now_ms: u64 },
+    /// News from the radio.
+    Net(NetEvent),
+    /// `done` of the `total` bytes of a firmware update are written.
+    FirmwareProgress { done: u64, total: u64 },
+    /// The firmware update of [`Effect::Update`] ended.
+    FirmwareFinished(FirmwareResult),
+    /// Draw the notice of the update at start from [`FORCED_FIRMWARE_FILE`], once the image
+    /// passed its first check and before anything else.
+    FirmwareNotice,
+    /// Draw the message of [`ForcedEnd::FileKept`], before [`Step::Start`].
+    FirmwareFileKept,
+}
+
+/// What the platform must do after a [`Step`], in the order [`Shell::step`] returns them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    /// Bring the radio to this state and answer with [`Step::Net`]. A newer request replaces
+    /// one the platform has not carried out yet. It goes before the frame of the same step, so
+    /// that [`NetRequest::Stop`] comes before [`Action::Sleep`]; the platform carries it out
+    /// after [`Step::Input`] and the auto-sleep of [`Step::IdleSleep`], and in every pass of
+    /// its loop.
+    Radio(NetRequest),
+    /// Show the frame in the renderer's framebuffer, or sleep; never [`Action::None`]. Before
+    /// every frame but the sleep, the platform gives the front light [`Shell::front_light`].
+    Show(Action),
+    /// Update the firmware from this image: after the frames of [`Step::Input`] and its long
+    /// work, the platform verifies the image while writing it to the spare slot, reports with
+    /// [`Step::FirmwareProgress`] and [`Step::FirmwareFinished`], and restarts after
+    /// [`FirmwareResult::Updated`].
+    Update(PathBuf),
 }

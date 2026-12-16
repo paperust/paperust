@@ -4,21 +4,25 @@ The application: screens, reader, library, settings, apps, network screens and t
 
 The application of [Paperust](https://github.com/paperust/paperust), an independent firmware for
 Xteink e-paper readers, without any platform code. `Shell` is a state machine of screens: the
-platform feeds it input events and the current time, and carries out the `Action` it returns (a
-refresh of the frame it drew, a grayscale refresh, or sleep). It never touches the hardware: the
-radio is reached through `NetRequest` and `NetEvent`, files through `std::fs` under the card's
-mount point. The firmware (`firmware/paperust-fw`) and the PC simulator (`bins/paperust-sim`)
+platform gives it each `Step` (an input event with the current time, the auto-sleep, a clock
+tick, news from the radio) through `Shell::step`, and carries out the `Effect`s it returns, in
+order: a request to the radio (`Effect::Radio`), the frame it drew (`Effect::Show` of an
+`Action`: a refresh, a grayscale refresh, or sleep) and a firmware update (`Effect::Update`). It
+never touches the hardware: the radio is reached through `NetRequest` and `NetEvent`, files
+through `std::fs` under the card's mount point. The loop that carries out the effects is
+[paperust-runtime](../paperust-runtime); the firmware (`firmware/paperust-fw`) and the PC
+simulator (`bins/paperust-sim`)
 of the paperust repository drive the same `Shell`.
 
 ## Features
 
 - **Shell** (`Shell`): home, library, reader, book menu, settings, apps and network screens,
   driven by buttons (`InputEvent` of paperust-platform), taps and swipes. Long work (opening a
-  book, applying settings, laying out to the end) runs in steps through `Shell::settle`, which
+  book, applying settings, laying out to the end) runs in steps through `Step::Settle`, which
   returns a progress frame now and then; `Shell::idle` lays out more of the open book while
-  there is no input, and `Shell::idle_sleep` handles the auto-sleep.
+  there is no input, and `Step::IdleSleep` handles the auto-sleep.
 - **Home and sleep**: the card of the last book with its cover, title and author; a sleep screen
-  with the cover or text; the clock while on external power (`Shell::set_clock`, `Shell::tick`).
+  with the cover or text; the clock while on external power (`Shell::set_clock`, `Step::Tick`).
 - **Library**: a browser rooted at the books folder of the settings (or the whole card), the
   recent books first; a zip archive named after a book format (`novel.fb2.zip`, `book.fbz`) opens
   as a book when it holds exactly one file of that format, any other archive like a folder.
@@ -42,12 +46,13 @@ of the paperust repository drive the same `Shell`.
   tried), a scan, the hotspot `HOTSPOT_SSID` with its password (`secrets`, made once from
   the random source of `Shell::set_random` and kept in `hotspot.txt`), the web server screen
   with its access code (`Shell::web_access_code`), the Calibre, LocalSend and
-  printer screens and time sync. `Shell::take_net_request` and `Shell::net_event` exchange
-  requests and events with the platform's radio, and `Shell::service` tells which service of
-  paperust-net the platform should run.
-- **Firmware update**: the update screen for `/firmware.bin` (`Shell::take_firmware_update`,
-  `Shell::firmware_progress`, `Shell::firmware_finished`) and the notices of the update at start
-  from `FORCED_FIRMWARE_FILE`; the platform verifies and writes the image.
+  printer screens and time sync. `Effect::Radio` and `Step::Net` exchange requests and events
+  with the platform's radio, and `Shell::service` tells which service of paperust-net the
+  platform should run.
+- **Firmware update**: the update screen for `/firmware.bin` (`Effect::Update`,
+  `Step::FirmwareProgress`, `Step::FirmwareFinished`) and the notices of the update at start
+  from `FORCED_FIRMWARE_FILE` (`Step::FirmwareNotice`, `Step::FirmwareFileKept`); the platform
+  verifies and writes the image.
 - **Clock asleep on battery**: `ClockFrame` packs what a timer wake needs into `FRAME_WORDS`
   words with a magic, a version and a checksum; `draw_clock_frame` redraws the clock without the
   card or the settings, and `next_minute_delay` sets the next wake.
@@ -109,7 +114,7 @@ leaves the previous version.
 ## Usage
 
 ```rust,ignore
-use paperust_app::{Action, Shell};
+use paperust_app::{Effect, Shell, Step};
 use paperust_builtin_fonts as builtin;
 use paperust_gfx::Renderer;
 use paperust_platform::{Button, Framebuffer, InputEvent};
@@ -120,14 +125,22 @@ for (id, family) in builtin::families() {
 }
 // The card is mounted at /sdcard; the second argument is the footer of the library.
 let mut shell = Shell::new("/sdcard", "Paperust");
-let mut action = shell.start(&mut renderer, now_ms());
+let mut effects = shell.step(&mut renderer, Step::Start { now_ms: now_ms() });
 loop {
-    show(&renderer, action); // the platform sends the frame to the panel, or sleeps
+    let mut shown = false;
+    for effect in effects {
+        match effect {
+            // The platform sends the frame to the panel, or sleeps.
+            Effect::Show(action) => shown = show(&renderer, action),
+            Effect::Radio(request) => radio(request),
+            Effect::Update(image) => update(image),
+        }
+    }
     // Long work comes back in steps until there is nothing more to show.
-    action = shell.settle(&mut renderer);
-    if action == Action::None {
+    effects = shell.step(&mut renderer, Step::Settle);
+    if !shown && effects.is_empty() {
         let event = InputEvent::Release { button: Button::Down, long: false };
-        action = shell.handle(&mut renderer, event, now_ms());
+        effects = shell.step(&mut renderer, Step::Input { event, now_ms: now_ms() });
     }
 }
 ```

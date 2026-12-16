@@ -529,6 +529,36 @@ impl Shell {
         }
     }
 
+    /// Takes a step: what the platform tells the shell, or asks it to go on with. Returns what
+    /// the platform must do, in order: the request to the radio the step made, the frame it
+    /// drew, the firmware update it asked for.
+    pub fn step(&mut self, renderer: &mut Renderer, step: crate::Step) -> Vec<crate::Effect> {
+        use crate::{Effect, Step};
+        let action = match step {
+            Step::Start { now_ms } => self.start(renderer, now_ms),
+            Step::Input { event, now_ms } => self.handle(renderer, event, now_ms),
+            Step::Settle => self.settle(renderer),
+            Step::Tick => self.tick(renderer),
+            Step::IdleSleep { now_ms } => self.idle_sleep(renderer, now_ms),
+            Step::Net(event) => self.net_event(renderer, event),
+            Step::FirmwareProgress { done, total } => self.firmware_progress(renderer, done, total),
+            Step::FirmwareFinished(result) => self.firmware_finished(renderer, result),
+            Step::FirmwareNotice => self.draw_firmware_notice(renderer),
+            Step::FirmwareFileKept => self.draw_firmware_file_kept(renderer),
+        };
+        let mut effects = Vec::new();
+        if let Some(request) = self.take_net_request() {
+            effects.push(Effect::Radio(request));
+        }
+        if action != Action::None {
+            effects.push(Effect::Show(action));
+        }
+        if let Some(file) = self.take_firmware_update() {
+            effects.push(Effect::Update(file));
+        }
+        effects
+    }
+
     /// Draws the first screen, also after waking from sleep: the book that was open, on its
     /// page, or the home screen.
     pub fn start(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
@@ -2841,6 +2871,47 @@ mod tests {
         assert!(matches!(&shell.state, State::Page(..)));
         assert_eq!(shell.draw_firmware_notice(&mut renderer), Action::Refresh(RefreshMode::Full));
         assert_eq!(shell.draw_firmware_file_kept(&mut renderer), Action::Refresh(RefreshMode::Full));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_step_returns_the_request_before_its_frame_and_the_update_after_it() {
+        use crate::{Effect, Step};
+        let root = card("step-effects");
+        std::fs::write(root.join(crate::firmware_update::FILE), vec![0u8; 100_000]).unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        let started = shell.step(&mut renderer, Step::Start { now_ms: clock() });
+        assert_eq!(started, [Effect::Show(Action::Refresh(RefreshMode::Full))]);
+        let release = |button| Step::Input { event: InputEvent::Release { button, long: false }, now_ms: clock() };
+
+        // The update screen of the settings: Power hands the image over after its frame.
+        press(&mut shell, &mut renderer, UP);
+        let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+        let row = settings_update_row(edited);
+        while shell.menu_selection() != Some(row) {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        press(&mut shell, &mut renderer, POWER);
+        let effects = shell.step(&mut renderer, release(POWER));
+        assert_eq!(
+            effects.last(),
+            Some(&Effect::Update(root.join(crate::firmware_update::FILE))),
+            "after the frame: {effects:?}"
+        );
+        assert_eq!(shell.take_firmware_update(), None, "handed over once");
+        let finished = shell.step(&mut renderer, Step::FirmwareFinished(crate::FirmwareResult::Failed));
+        assert_eq!(finished, [Effect::Show(Action::Refresh(RefreshMode::Half))]);
+        assert_eq!(shell.step(&mut renderer, Step::Settle), []);
+
+        // A step that turns the radio off and sleeps: the stop comes first.
+        let mut shell = Shell::new(&root, "test");
+        open_transfer(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, DOWN);
+        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
+        let held = shell.step(&mut renderer, Step::Input { event: InputEvent::LongPress(POWER), now_ms: clock() });
+        assert_eq!(held, [Effect::Radio(NetRequest::Stop), Effect::Show(Action::Sleep)]);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
