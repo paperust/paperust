@@ -1,8 +1,8 @@
 //! The firmware update screen of the settings (`FirmwareUpdateView` and the firmware part of
 //! `SettingsState` in C++): the image `/firmware.bin` on the card, a press to start, the
-//! progress, and how it ended. The platform does the update: it takes the request from
-//! [`crate::Shell::take_firmware_update`], verifies the image while writing it to the spare
-//! slot, reports the progress and the end, and restarts after a success.
+//! progress, and how it ended. The platform does the update: it gets the request as
+//! [`crate::Effect::Update`], verifies the image while writing it to the spare slot, reports the
+//! progress and the end, and restarts after a success.
 //!
 //! The update at start from `/force_update.bin` is the platform's alone; the shell only draws
 //! its notice ([`draw_notice`]).

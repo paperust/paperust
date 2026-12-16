@@ -561,7 +561,7 @@ impl Shell {
 
     /// Draws the first screen, also after waking from sleep: the book that was open, on its
     /// page, or the home screen.
-    pub fn start(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
+    pub(crate) fn start(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
         self.now_ms = now_ms;
         self.active_ms = now_ms;
         self.input_ms = now_ms;
@@ -1040,7 +1040,7 @@ impl Shell {
 
     /// Acts on an input event; `now_ms` is the platform's clock, in milliseconds from any
     /// start, which times the reading.
-    pub fn handle(&mut self, renderer: &mut Renderer, event: InputEvent, now_ms: u64) -> Action {
+    pub(crate) fn handle(&mut self, renderer: &mut Renderer, event: InputEvent, now_ms: u64) -> Action {
         self.now_ms = now_ms;
         self.active_ms = now_ms;
         self.input_ms = now_ms;
@@ -1372,10 +1372,10 @@ impl Shell {
     /// on external power. A joined network or a hotspot up under a service screen, long work
     /// ([`Shell::settle`]), laying out a book in [`Shell::idle`] and input count as activity
     /// up to the first look after them, as they reset the idle timer of C++. The platform
-    /// calls it every pass of its loop, after the input of the pass, with its clock in
-    /// milliseconds, then takes the request to the radio and carries out the action as after
-    /// [`Shell::handle`].
-    pub fn idle_sleep(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
+    /// asks with [`crate::Step::IdleSleep`] every pass of its loop, after the input of the
+    /// pass, with its clock in milliseconds, then carries out the request to the radio and the
+    /// action as after an input event.
+    pub(crate) fn idle_sleep(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
         if self.standby.is_some() {
             return Action::None;
         }
@@ -1580,24 +1580,23 @@ impl Shell {
         self.redraw(renderer, RefreshMode::Half)
     }
 
-    /// The request to the radio made since the last call. The platform asks after every
-    /// [`Shell::handle`], [`Shell::settle`], [`Shell::tick`] and [`Shell::net_event`], before
-    /// it carries out the returned action: [`NetRequest::Stop`] comes before [`Action::Sleep`].
-    /// A newer request replaces one not taken yet.
-    pub fn take_net_request(&mut self) -> Option<NetRequest> {
+    /// The request to the radio made since the last call: [`crate::Effect::Radio`] of
+    /// [`Shell::step`], which puts it before the step's frame, so that [`NetRequest::Stop`]
+    /// comes before [`Action::Sleep`]. A newer request replaces one not taken yet.
+    pub(crate) fn take_net_request(&mut self) -> Option<NetRequest> {
         self.net_request.take()
     }
 
-    /// True if a request other than [`NetRequest::Stop`] waits for [`Shell::take_net_request`]:
-    /// a platform that starts its radio driver only when needed (ESP32-C3) looks here first.
-    pub fn wants_radio(&self) -> bool {
+    /// True if a request other than [`NetRequest::Stop`] waits for [`Shell::take_net_request`].
+    #[cfg(test)]
+    fn wants_radio(&self) -> bool {
         self.net_request.as_ref().is_some_and(|request| !matches!(request, NetRequest::Stop))
     }
 
     /// News from the radio, for the file transfer screen; ignored elsewhere. Books Calibre
     /// and LocalSend sent show in the library, and those Calibre deleted leave the recent
     /// list, wherever the news finds the shell.
-    pub fn net_event(&mut self, renderer: &mut Renderer, event: NetEvent) -> Action {
+    pub(crate) fn net_event(&mut self, renderer: &mut Renderer, event: NetEvent) -> Action {
         match &event {
             NetEvent::Calibre(CalibreStatus::Received)
             | NetEvent::LocalSend(LocalSendStatus::Received { .. })
@@ -1647,10 +1646,11 @@ impl Shell {
         &self.calibre_password
     }
 
-    /// The firmware image the settings asked to update from. The platform then verifies it
-    /// while writing it to the spare slot, reports through [`Shell::firmware_progress`] and
-    /// [`Shell::firmware_finished`], and restarts after [`crate::FirmwareResult::Updated`].
-    pub fn take_firmware_update(&mut self) -> Option<PathBuf> {
+    /// The firmware image the settings asked to update from: [`crate::Effect::Update`]. The
+    /// platform then verifies it while writing it to the spare slot, reports through
+    /// [`crate::Step::FirmwareProgress`] and [`crate::Step::FirmwareFinished`], and restarts
+    /// after [`crate::FirmwareResult::Updated`].
+    pub(crate) fn take_firmware_update(&mut self) -> Option<PathBuf> {
         self.firmware_request.take()
     }
 
@@ -1665,14 +1665,14 @@ impl Shell {
     }
 
     /// `done` of the `total` bytes of the update are written: the bar, now and then.
-    pub fn firmware_progress(&mut self, renderer: &mut Renderer, done: u64, total: u64) -> Action {
+    pub(crate) fn firmware_progress(&mut self, renderer: &mut Renderer, done: u64, total: u64) -> Action {
         self.worked = true;
         let moved = self.update_screen().is_some_and(|screen| screen.progress(done, total));
         if moved { self.redraw(renderer, RefreshMode::Fast) } else { Action::None }
     }
 
     /// The update ended: its result on the screen.
-    pub fn firmware_finished(&mut self, renderer: &mut Renderer, result: crate::FirmwareResult) -> Action {
+    pub(crate) fn firmware_finished(&mut self, renderer: &mut Renderer, result: crate::FirmwareResult) -> Action {
         self.worked = true;
         match self.update_screen() {
             Some(screen) => {
@@ -1685,13 +1685,13 @@ impl Shell {
 
     /// Draws the notice of the update at start from [`crate::FORCED_FIRMWARE_FILE`], which
     /// the platform does before anything else (`showEmergencyUpdateNotice`).
-    pub fn draw_firmware_notice(&self, renderer: &mut Renderer) -> Action {
+    pub(crate) fn draw_firmware_notice(&self, renderer: &mut Renderer) -> Action {
         crate::firmware_update::draw_notice(renderer, self.settings.language());
         Action::Refresh(RefreshMode::Full)
     }
 
     /// Draws the message of [`crate::ForcedEnd::FileKept`], before [`Shell::start`].
-    pub fn draw_firmware_file_kept(&self, renderer: &mut Renderer) -> Action {
+    pub(crate) fn draw_firmware_file_kept(&self, renderer: &mut Renderer) -> Action {
         crate::firmware_update::draw_file_kept(renderer, self.settings.language());
         Action::Refresh(RefreshMode::Full)
     }
@@ -2177,7 +2177,7 @@ impl Shell {
     /// Goes on with work that the screen drawn by the last action announced. The platform
     /// calls this after showing every action, and again after showing what it returns, until
     /// it returns [`Action::None`]: long work comes back now and then with the progress bar.
-    pub fn settle(&mut self, renderer: &mut Renderer) -> Action {
+    pub(crate) fn settle(&mut self, renderer: &mut Renderer) -> Action {
         if !matches!(self.state, State::Working(_)) {
             return Action::None;
         }
@@ -2311,21 +2311,21 @@ impl Shell {
 
     /// The time and the power supply, from the platform: UTC seconds (`None` without a set
     /// clock) and whether external power is connected. With both, sleep shows a clock instead of
-    /// the sleep screen and the device stays awake: see [`Shell::tick`].
+    /// the sleep screen and the device stays awake: see [`crate::Step::Tick`].
     pub fn set_clock(&mut self, utc_seconds: Option<i64>, external_power: bool) {
         self.wall_clock = utc_seconds;
         self.external_power = external_power;
     }
 
-    /// The clock is on the screen instead of sleep: the platform calls [`Shell::tick`] every
-    /// second or so, and passes input to [`Shell::handle`], which wakes on holding Power.
+    /// The clock is on the screen instead of sleep: the platform gives [`crate::Step::Tick`]
+    /// every pass of its loop, and input as usual, which wakes on holding Power.
     pub fn shows_clock(&self) -> bool {
         self.standby.is_some()
     }
 
     /// Keeps the clock current after [`Shell::set_clock`]: a new minute redraws it; without
     /// external power the device goes to sleep as usual.
-    pub fn tick(&mut self, renderer: &mut Renderer) -> Action {
+    pub(crate) fn tick(&mut self, renderer: &mut Renderer) -> Action {
         let Some(shown) = self.standby else { return Action::None };
         if !self.external_power {
             self.standby = None;
