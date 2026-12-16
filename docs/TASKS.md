@@ -693,7 +693,7 @@ by buttons (Up/Down move over the keys, Power presses). It returns a string of u
 
 **Read.** `lib/BatteryMonitor/Cw2017Backend.cpp`, `Cw2017Policy.h`, the tests `test/unit/hal/Cw2017*`,
 `firmware/paperust-fw/src/touch.rs` (the shared I2C bus: SDA 39, SCL 38; the gauge address is 0x63),
-`crates/paperust-platform/src/touch.rs` (the sample: the `RegisterBus` trait, a mock, tests).
+`crates/paperust-platform/src/touch.rs` (now paperust-drivers; the sample: the `RegisterBus` trait, a mock, tests).
 
 **Do.** `paperust-platform::battery`: a driver over a bus trait with 8-bit registers,
 the policy from `Cw2017Policy.h`, the C++ tests ported. In the firmware the I2C bus is shared between the touch controller and
