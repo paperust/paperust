@@ -1065,6 +1065,7 @@ dependencies = [
  "paperust-hal",
  "paperust-net",
  "paperust-platform",
+ "paperust-runtime",
  "paperust-web",
 ]
 
@@ -1115,6 +1116,18 @@ dependencies = [
 [[package]]
 name = "paperust-platform"
 version = "0.0.0"
+
+[[package]]
+name = "paperust-runtime"
+version = "0.0.0"
+dependencies = [
+ "log",
+ "paperust-app",
+ "paperust-epd",
+ "paperust-gfx",
+ "paperust-hal",
+ "paperust-platform",
+]
 
 [[package]]
 name = "paperust-text"

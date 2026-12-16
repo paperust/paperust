@@ -16,10 +16,16 @@ use std::time::{Duration, Instant};
 
 use esp_idf_svc::ota::{EspOta, EspOtaUpdate};
 use esp_idf_svc::sys;
-use paperust_app::FirmwareResult;
+use paperust_app::{FirmwareResult, ForcedEnd, Step};
 use paperust_platform::firmware::{
     APP_SLOT_SIZE, ImageError, ImageRules, MIN_IMAGE_SIZE, UpdateError, UpdateSlot, verify_image, write_update,
 };
+use paperust_runtime::{Host, Runtime};
+
+/// "Update complete" stays this long before the restart, as in C++.
+pub const UPDATED_WAIT: Duration = Duration::from_secs(2);
+/// The message that `force_update.bin` stayed is read before the reader starts.
+const FILE_KEPT_WAIT: Duration = Duration::from_secs(5);
 
 /// The spare slot, being written.
 struct OtaSlot<'a>(EspOtaUpdate<'a>);
@@ -110,6 +116,46 @@ pub fn run(
         Err(error) => {
             log::warn!("update: {} not written: {error}", path.display());
             result(error)
+        }
+    }
+}
+
+/// The update at start from `force_update.bin` on the card mounted at `card` (`earlyInit` of
+/// C++), before the reader starts: with a notice once the image passed; the file goes whatever
+/// the result, and a success restarts. An image that waits for its confirmation cannot start
+/// an update: the file stays for the next start, which comes after this one is confirmed.
+pub fn forced_at_start<H: Host>(runtime: &mut Runtime<H>, card: &Path, rules: &ImageRules<'_>) {
+    let forced = card.join(paperust_app::FORCED_FIRMWARE_FILE);
+    if !forced.is_file() {
+        return;
+    }
+    if pending_verify() {
+        log::info!("update: {} waits for a confirmed start", forced.display());
+        return;
+    }
+    log::info!("update: {} at start", forced.display());
+    let result = run(&forced, rules, || runtime.show(Step::FirmwareNotice), |_, _| {});
+    let removed = match std::fs::remove_file(&forced) {
+        Ok(()) => true,
+        Err(error) => {
+            log::warn!("update: {} stays: {error}", forced.display());
+            false
+        }
+    };
+    match paperust_app::forced_end(result, removed) {
+        ForcedEnd::Restart => {
+            std::thread::sleep(UPDATED_WAIT);
+            esp_idf_svc::hal::reset::restart();
+        }
+        ForcedEnd::Boot => log::warn!("update at start: {result:?}; the reader starts as it was"),
+        ForcedEnd::FileKept => {
+            // Restarting would update from the file again at every start; any later reset (a
+            // wake from sleep) must not reach the new image either.
+            if result == FirmwareResult::Updated {
+                boot_running();
+            }
+            runtime.show(Step::FirmwareFileKept);
+            std::thread::sleep(FILE_KEPT_WAIT);
         }
     }
 }

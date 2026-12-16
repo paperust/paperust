@@ -17,10 +17,9 @@ use esp_idf_svc::sys;
 use esp_idf_svc::wifi::config::ScanConfig;
 use esp_idf_svc::wifi::{AccessPointConfiguration, AuthMethod, ClientConfiguration, Configuration, EspWifi};
 use paperust_app::{
-    Action, CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus,
-    MAX_SCANNED, NetEvent, NetRequest, PRINTER_FOLDER, PrinterStatus, ScannedNetwork, Service, Shell, TimeStatus,
+    CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,
+    NetEvent, NetRequest, PRINTER_FOLDER, PrinterStatus, ScannedNetwork, Service, Shell, TimeStatus,
 };
-use paperust_gfx::Renderer;
 use paperust_net::calibre;
 use paperust_net::calibre::net::{End, Options, Update};
 use paperust_net::card::FreeSpace;
@@ -30,11 +29,17 @@ use paperust_net::localsend;
 use paperust_web::{Host, Server, Status};
 use paperust_net::sntp;
 
+// The loop of the C3 image until it runs on paperust-runtime, which holds the rest.
+#[cfg(feature = "xteink-c3")]
+use paperust_app::Action;
+
 /// News from the radio handled in one pass of the main loop, at most.
+#[cfg(feature = "xteink-c3")]
 const MAX_NET_EVENTS: usize = 8;
 
 /// The refresh for two screens drawn one after the other and shown once: the last, with the
 /// stronger of two refreshes (a fast refresh after a half one would leave ghosts).
+#[cfg(feature = "xteink-c3")]
 fn merged(first: Action, then: Action) -> Action {
     let rank = |mode: paperust_hal::RefreshMode| match mode {
         paperust_hal::RefreshMode::Fast => 0,
@@ -53,72 +58,88 @@ fn merged(first: Action, then: Action) -> Action {
 /// cannot hold the loop. The screens drawn on the way are shown once, with the strongest refresh
 /// any of them asked for. Without a radio, requests fail at once. `set_time` keeps the time of
 /// a sync (Unix milliseconds) and returns it in UTC seconds, before the shell hears of it.
+#[cfg(feature = "xteink-c3")]
 pub fn drive(
     radio: &mut Option<Radio>,
     app: &mut Shell,
-    renderer: &mut Renderer<'static>,
+    renderer: &mut paperust_gfx::Renderer<'static>,
     mut set_time: impl FnMut(i64) -> i64,
 ) -> Action {
     let mut shown = Action::None;
-    let Some(radio) = radio else {
-        while let Some(request) = app.take_net_request() {
-            let event = match request {
-                NetRequest::Stop => continue,
-                NetRequest::Scan => NetEvent::ScanDone(Vec::new()),
-                _ => NetEvent::Failed,
-            };
-            shown = merged(shown, app.net_event(renderer, event));
-        }
-        return shown;
-    };
-    let mut news = 0;
+    let mut news_taken = 0;
     loop {
         let event = match app.take_net_request() {
-            Some(NetRequest::StartHotspot) => {
-                let stored = app.stored_hotspot_password();
-                Some(radio.start_hotspot(stored, || app.hotspot_password()))
-            }
-            Some(request) => radio.request(request),
-            None if news >= MAX_NET_EVENTS => break,
-            None => match radio.poll() {
+            Some(asked) => request(radio.as_mut(), asked, app),
+            None if radio.is_none() => break,
+            None if news_taken >= MAX_NET_EVENTS => break,
+            None => match news(radio.as_mut(), app, &mut set_time) {
                 Some(event) => Some(event),
-                None => {
-                    let service = app.service();
-                    let calibre = service == Some(Service::Calibre);
-                    let localsend = service == Some(Service::LocalSend);
-                    let printer = service == Some(Service::Printer);
-                    let time = service == Some(Service::Time);
-                    let news = radio
-                        .calibre(calibre, || (app.books_folder(), app.calibre_password().clone()))
-                        .or_else(|| radio.localsend(localsend))
-                        .or_else(|| radio.printer(printer))
-                        .or_else(|| {
-                            let status = match radio.time(time)? {
-                                sntp::Update::Synced { unix_ms } => {
-                                    TimeStatus::Synced { utc_seconds: set_time(unix_ms) }
-                                }
-                                sntp::Update::Failed => TimeStatus::Failed,
-                            };
-                            Some(NetEvent::Time(status))
-                        });
-                    match news {
-                        Some(event) => Some(event),
-                        None => break,
-                    }
-                }
+                None => break,
             },
         };
         if let Some(event) = event {
-            news += 1;
+            news_taken += 1;
             shown = merged(shown, app.net_event(renderer, event));
         }
     }
+    serve(radio.as_mut(), app);
+    shown
+}
+
+/// Carries out a request of the shell; the answer if there already is one. Without a radio a
+/// request fails at once.
+pub fn request(radio: Option<&mut Radio>, request: NetRequest, app: &mut Shell) -> Option<NetEvent> {
+    let Some(radio) = radio else {
+        return match request {
+            NetRequest::Stop => None,
+            NetRequest::Scan => Some(NetEvent::ScanDone(Vec::new())),
+            _ => Some(NetEvent::Failed),
+        };
+    };
+    match request {
+        NetRequest::StartHotspot => {
+            let stored = app.stored_hotspot_password();
+            Some(radio.start_hotspot(stored, || app.hotspot_password()))
+        }
+        request => radio.request(request),
+    }
+}
+
+/// The next news of the radio, then of the service the shell wants: Calibre, LocalSend, the
+/// printer or a time sync. `set_time` keeps the time of a sync (Unix milliseconds) and returns
+/// it in UTC seconds, before the shell hears of it.
+pub fn news(radio: Option<&mut Radio>, app: &Shell, set_time: impl FnOnce(i64) -> i64) -> Option<NetEvent> {
+    let radio = radio?;
+    if let Some(event) = radio.poll() {
+        return Some(event);
+    }
+    let service = app.service();
+    let calibre = service == Some(Service::Calibre);
+    let localsend = service == Some(Service::LocalSend);
+    let printer = service == Some(Service::Printer);
+    let time = service == Some(Service::Time);
+    radio
+        .calibre(calibre, || (app.books_folder(), app.calibre_password().clone()))
+        .or_else(|| radio.localsend(localsend))
+        .or_else(|| radio.printer(printer))
+        .or_else(|| {
+            let status = match radio.time(time)? {
+                sntp::Update::Synced { unix_ms } => TimeStatus::Synced { utc_seconds: set_time(unix_ms) },
+                sntp::Update::Failed => TimeStatus::Failed,
+            };
+            Some(NetEvent::Time(status))
+        })
+}
+
+/// Answers a waiting client of the web server while the shell serves; the books deleted
+/// through it leave the shell's lists.
+pub fn serve(radio: Option<&mut Radio>, app: &mut Shell) {
+    let Some(radio) = radio else { return };
     let code = app.web_access_code().map(str::to_string);
     let deleted = radio.serve(code.as_deref());
     if !deleted.is_empty() {
         app.forget_deleted(deleted);
     }
-    shown
 }
 
 /// Random bytes of the hardware generator, for the shell's secrets. They are truly random only
@@ -290,7 +311,7 @@ impl Radio {
             NetRequest::Stop => None,
             NetRequest::Connect { ssid, password } => self.connect(&ssid, &password).err(),
             NetRequest::Scan => self.start_station(),
-            // `drive` starts it with its password.
+            // `request` starts it with its password.
             NetRequest::StartHotspot => Some(NetEvent::HotspotFailed),
         }
     }
