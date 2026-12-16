@@ -141,11 +141,14 @@ impl Core {
             host.light(self.app.front_light());
         }
         let orientation = self.renderer.orientation();
+        let inverted = self.app.inverted();
         let mode = match action {
             Action::None => return,
             Action::Refresh(mode) => mode,
             Action::Sleep => RefreshMode::Full,
-            Action::RefreshGray { mode, pictures } if host.grayscale() => {
+            // Inverted, a page with anti-aliased text goes black and white: the grayscale
+            // waveforms only lighten black pixels.
+            Action::RefreshGray { mode, pictures } if host.grayscale() && !inverted => {
                 let planes = &mut Planes { app: &mut self.app, renderer: &mut self.renderer };
                 // A failed frame is logged by the host; the next one goes on as usual.
                 let _ = host.show(FrameRef::Gray4 { planes, pictures }, mode, orientation);
@@ -153,7 +156,16 @@ impl Core {
             }
             Action::RefreshGray { mode, .. } => mode,
         };
+        // The dark theme inverts the frame on its way to the panel and back after it, so that
+        // the application keeps drawing on white: two passes over some 50 KB, next to a refresh
+        // of hundreds of milliseconds, and every panel and the simulator see the same frame.
+        if inverted {
+            self.renderer.framebuffer_mut().invert();
+        }
         let shown = host.show(FrameRef::Mono(self.renderer.framebuffer().as_bytes()), mode, orientation);
+        if inverted {
+            self.renderer.framebuffer_mut().invert();
+        }
         if action == Action::Sleep {
             // After a failed refresh the panel may not show the clock, so only Power wakes.
             host.sleep(self.app.sleep_clock().filter(|_| shown.is_ok()));

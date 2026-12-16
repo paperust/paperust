@@ -28,6 +28,10 @@ radio rules are written once, here, and tested on the PC.
   goes off (or starts its fade to off) when the shell falls asleep, before the sleep screen is
   drawn. After the sleep screen, `Host::sleep`, with the clock for a timer wake only when the
   screen was shown.
+- The dark theme (`Shell::inverted`): the frame is inverted in the framebuffer on its way to
+  the panel and inverted back after it, so the application keeps drawing black on white and
+  every host gets the same frame; a page with anti-aliased text then goes black and white,
+  since the grayscale waveforms only lighten black. The sleep screen is never inverted.
 - The radio: every request of the application, then at most `MAX_NET_EVENTS` (8) pieces of news
   a pass (`Host::radio`, `Host::radio_news`), then the web server (`Host::serve`).
   `Host::radio_demand` before and after lets a host start its radio driver only when it is
@@ -75,7 +79,7 @@ cargo test -p paperust-runtime  # this crate only
 
 The tests run the loop on a scripted host (events and news go in, the calls on the host are
 recorded) with a shell on a card in a temporary folder: a page turn, the grayscale path, the
-front light, the auto-sleep and the sleep with the clock, the clock on external power, a request
+dark theme, the front light, the auto-sleep and the sleep with the clock, the clock on external power, a request
 to the radio and the bound on news, and an update from the settings.
 
 ## Paperust dependencies

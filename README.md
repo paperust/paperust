@@ -62,8 +62,8 @@ page.
   UTF-8, Windows-1251, KOI8-R or Windows-1252; a zip with exactly one book inside opens as the
   book. Images in EPUB and FB2 (BMP, baseline and progressive JPEG, PNG), dithered to the panel.
 - **Layout and text:** justified or left-aligned text, line spacing, first-line indent, page
-  margins, four font sizes, four orientations; hyphenation for en, fr, de, ru, es, it and uk;
-  15 built-in faces and `.epdfont` families from the card (`/.config/paperust/fonts/<family>/`,
+  margins, four font sizes, four orientations, a light or dark theme; hyphenation for en, fr,
+  de, ru, es, it and uk; 15 built-in faces and `.epdfont` families from the card (`/.config/paperust/fonts/<family>/`,
   uploaded from the web file manager's Fonts tab); Thai clusters and Arabic shaping;
   optional grayscale text smoothing. Pages are cached on the card and laid out in the background.
 - **Reading:** table of contents, chapter jumps, bookmarks, "Go to" by percent, reading
@@ -73,8 +73,9 @@ page.
 - **Network:** Wi-Fi (saved networks, scan, WPA2 hotspot `Paperust`), a web server for file
   transfer with a QR code and an access code on the screen, Calibre wireless device, LocalSend receiver, a driverless IPP printer
   with mDNS, time sync over NTP.
-- **Power and clock:** sleep screen with the cover or text, a clock while on external power, an
-  optional deep-sleep clock on battery, auto-sleep, front light on the X4 Pro.
+- **Power and clock:** sleep screen with the cover, text or your own picture (uploaded from the
+  web file manager's Sleep tab), a clock while on external power, an optional deep-sleep clock
+  on battery, auto-sleep, front light on the X4 Pro.
 - **System:** firmware update from `/firmware.bin` or `/force_update.bin` with image checks and
   rollback, a one-time import of the PapyriX settings and Wi-Fi networks on the first start, the PC
   simulator.

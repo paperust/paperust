@@ -14,8 +14,8 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
 
 - `Server`, an `http::Handler` over the card mounted at a directory: the page itself,
   `/api/status`, `/api/files`, `/download`, `/upload`, `/mkdir`, `/delete`, `/rename`, the
-  reader fonts, and the upload and removal of a translation file (`LOCALE_PATH`) and of
-  `/firmware.bin`.
+  reader fonts, the custom sleep image, and the upload and removal of a translation file
+  (`LOCALE_PATH`) and of `/firmware.bin`.
 - Reader fonts go where the reader reads them, `FONTS_PATH` (`/.config/paperust/fonts`), a
   folder per family with `regular.epdfont` and an optional `bold.epdfont` (`FONT_FILES`):
   `GET /api/fonts` lists the families the reader offers, counted as it counts them (a folder
@@ -25,6 +25,13 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   `POST /api/font-delete?family=<name>[&face=bold]` removes the bold face or the family. Every
   listed family can take faces and be deleted. The general routes still refuse the hidden data
   folder.
+- The custom sleep image goes where the reader reads it, `SLEEP_IMAGE_PATH`
+  (`/.config/paperust/sleep/image`): `GET /api/sleep` answers
+  `{"exists":true,"size":123456,"format":"jpeg"}` or `{"exists":false}`; `GET /api/sleep-image`
+  sends the picture for the page to show; `POST /api/sleep` takes a picture of any name and
+  replaces the one before; `POST /api/sleep-delete` removes it. A new picture or its removal also
+  removes `SLEEP_FRAME_PATH`, the frame the reader converted from the old one, which it makes
+  again at its next sleep with "Sleep screen" on "Custom image".
 - The page (`assets/app.html`) is gzipped into the binary at build time (`build.rs`) and served
   with an `ETag`.
 - Uploads go to a temporary file in the data folder and are renamed into place when complete;
@@ -34,9 +41,14 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   code (the `paperust_code` cookie the page sets after `/?code=`, or the `X-Paperust-Code`
   header); the page itself loads without it and asks for the code.
 - `Host` is the device side: `/api/status` reports its `Status`.
-- Not used by the reader yet: the page's Themes tab uploads `.theme` files to `/config/themes`
-  and its Locale tab a translation to `LOCALE_PATH`; the reader has no themes to choose and
-  only its built-in English and Russian texts.
+- The page's Sleep tab shows the sleep image and uploads a new one. A JPEG, PNG (not
+  interlaced) or BMP file of at most 512 KiB within 1056 × 1600 pixels goes as it is; any other
+  picture the browser can show is scaled to fit 1056 × 1600 and sent as a JPEG, so that a phone
+  photo (larger than the 2048 × 3072 the reader converts) works and the reader converts it
+  quickly. The light or dark theme is a setting on the reader, not a file: the page has no
+  Themes tab.
+- Not used by the reader yet: the page's Locale tab uploads a translation to `LOCALE_PATH`; the
+  reader has only its built-in English and Russian texts.
 
 ## Limits and security
 
@@ -46,8 +58,8 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   to one on which every `std::fs` call fails. Hidden names (`is_hidden_name`) are neither listed
   nor touched, and no upload, rename or new folder takes one: `firmware.bin` and the translation
   file are written only by their own routes.
-- Uploads take only books, images, fonts, firmware images and themes; the limits of the
-  connection are those of `paperust_net::http`.
+- Uploads take only books, images, fonts and firmware images; the limits of the connection are
+  those of `paperust_net::http`.
 - Fonts: a new family needs a browser name (`paperust_net::names`, stored in NFC) of at most
   `MAX_FONT_NAME_BYTES` (31) bytes, without leading or trailing spaces or a trailing dot, and
   not a hidden name; it is refused when `MAX_FONT_FAMILIES` (64) families exist, and its regular
@@ -55,6 +67,11 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   at most `MAX_FONT_BYTES` (4 MiB): the limits of the reader. The rest of the file is checked
   when the reader loads it (a broken font falls back to the built-in one). A family folder made
   for a refused upload is removed; a family folder that holds other files is not deleted.
+- Sleep image: it starts as a JPEG, PNG or BMP file (`paperust_image::detect_format`, as the
+  reader tells them) and is at most `MAX_SLEEP_IMAGE_BYTES` (4 MiB); anything else is refused as
+  it arrives and the picture before stays. The reader's memory does not depend on the file size:
+  it converts row by row and refuses pictures over 2048 × 3072 pixels or that it cannot decode,
+  showing the default sleep screen instead.
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`). The routes are fuzzed
   (see [Fuzzing](#fuzzing)).
 
@@ -111,7 +128,8 @@ read none of the test-data directories.
 
 Libraries of their own repositories:
 [paperust-net](https://github.com/paperust/paperust-net) (the HTTP core, names and the card),
-[paperust-formats](https://github.com/paperust/paperust-formats) (which files count as books).
+[paperust-formats](https://github.com/paperust/paperust-formats) (which files count as books),
+[paperust-image](https://github.com/paperust/paperust-image) (which files are pictures).
 
 Used by the firmware (`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).
 

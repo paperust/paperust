@@ -32,7 +32,7 @@ use crate::library::{LastBook, RecentBook, RecentBooks, book_dir};
 use crate::list::{ListState, Row};
 use crate::reader::Reader;
 use crate::screens::{draw_message, draw_working};
-use crate::settings::Settings;
+use crate::settings::{Settings, SleepScreen};
 use crate::stats::{self, Session};
 use crate::strings::Text;
 use crate::transfer::{CalibreStatus, LocalSendStatus, NetEvent, NetRequest, PrinterStatus, Service, Transfer};
@@ -65,6 +65,22 @@ fn menu_light_rows(light: bool) -> usize {
 /// Rows of the "Go to" screen: 0 % to 100 % in steps of this many percent.
 const GO_TO_STEP_PERCENT: usize = 5;
 const GO_TO_ROWS: usize = 100 / GO_TO_STEP_PERCENT + 1;
+
+/// A picture converted for the sleep screen (a cover or the custom image), centred on white
+/// over the whole portrait screen; false, drawing nothing, if it cannot be read.
+fn draw_sleep_picture(renderer: &mut Renderer, path: &std::path::Path) -> bool {
+    let Some(mut bitmap) = std::fs::File::open(path)
+        .ok()
+        .and_then(|file| paperust_image::BmpReader::new(std::io::BufReader::new(file), false).ok())
+    else {
+        return false;
+    };
+    let (width, height) = (renderer.screen_width(), renderer.screen_height());
+    let rect = paperust_ui::centered_rect(bitmap.width(), bitmap.height(), 0, 0, width, height);
+    renderer.clear_screen(paperust_platform::Color::White);
+    renderer.draw_bitmap(&mut bitmap, rect.x, rect.y, rect.width, rect.height);
+    true
+}
 
 /// A plane without anything on it: white, or no gray pixels.
 fn empty_plane(plane: Plane) -> paperust_platform::Color {
@@ -512,7 +528,18 @@ impl Shell {
         }
     }
 
-    /// The settings the light follows: those being edited, so that a change shows at once.
+    /// Whether the platform shows the frame inverted, white on black: the dark theme of the
+    /// settings (those being edited, so that a change shows at once). The sleep screen and the
+    /// clock asleep keep their colours: a cover or a picture is not shown as a negative, and the
+    /// clock of a timer wake is drawn on the sleep screen's frame. A grayscale frame
+    /// ([`Action::RefreshGray`]) is then shown black and white: the gray waveforms only lighten
+    /// black.
+    pub fn inverted(&self) -> bool {
+        self.light_settings().dark() && !self.sleeping && self.standby.is_none()
+    }
+
+    /// The settings the light and the theme follow: those being edited, so that a change shows
+    /// at once.
     fn light_settings(&self) -> &Settings {
         match &self.state {
             State::Settings(_, _, edited) | State::Page(_, _, edited) => edited,
@@ -1453,7 +1480,12 @@ impl Shell {
             return Action::Sleep;
         }
         self.sleep_clock = None;
-        if !(self.settings.sleep_cover() && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book))) {
+        // The custom image, without one the cover, without one the text.
+        let screen = self.settings.sleep_screen();
+        let drawn = (screen == SleepScreen::CustomImage && self.draw_sleep_image(renderer))
+            || (screen != SleepScreen::Text
+                && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book)));
+        if !drawn {
             let language = self.settings.language();
             draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
         }
@@ -1820,16 +1852,17 @@ impl Shell {
         else {
             return false;
         };
-        let Some(mut bitmap) = std::fs::File::open(&path)
-            .ok()
-            .and_then(|file| paperust_image::BmpReader::new(std::io::BufReader::new(file), false).ok())
-        else {
-            return false;
-        };
-        let rect = paperust_ui::centered_rect(bitmap.width(), bitmap.height(), 0, 0, width, height);
-        renderer.clear_screen(paperust_platform::Color::White);
-        renderer.draw_bitmap(&mut bitmap, rect.x, rect.y, rect.width, rect.height);
-        true
+        draw_sleep_picture(renderer, &path)
+    }
+
+    /// The sleep screen of "Custom image": the picture from the web file manager on the whole
+    /// screen, converted for it at the first sleep ([`crate::sleep_image`]). False, drawing
+    /// nothing, without one or when it cannot be read.
+    fn draw_sleep_image(&self, renderer: &mut Renderer) -> bool {
+        renderer.set_orientation(Orientation::Portrait);
+        let (width, height) = (renderer.screen_width(), renderer.screen_height());
+        crate::sleep_image::frame(&self.data_root, width, height)
+            .is_some_and(|path| draw_sleep_picture(renderer, &path))
     }
 
     /// Lists the fonts and folders the settings screen offers.
@@ -1980,6 +2013,7 @@ impl Shell {
             return self.leave_settings(renderer);
         }
         if let State::Settings(_, _, edited) = &mut self.state {
+            let dark = edited.dark();
             if selected <= edited.len() {
                 edited.cycle(selected - 1);
             } else if selected == settings_font_row(edited) {
@@ -2005,7 +2039,9 @@ impl Shell {
             } else {
                 return Action::None;
             }
-            return self.redraw(renderer, RefreshMode::Fast);
+            // The theme shows at once; the whole screen changes, so the refresh is full.
+            let mode = if edited.dark() != dark { RefreshMode::Full } else { RefreshMode::Fast };
+            return self.redraw(renderer, mode);
         }
         Action::None
     }
@@ -3187,16 +3223,95 @@ mod tests {
         assert!(sleep(&mut shell, &mut renderer) == cover);
         // A book without a cover, or the setting on Text: the text.
         shell.settings.cycle(SLEEP_SCREEN_ROW);
-        assert!(!shell.settings.sleep_cover());
+        assert_eq!(shell.settings.sleep_screen(), SleepScreen::Text);
         assert!(sleep(&mut shell, &mut renderer) == text);
+        shell.settings.cycle(SLEEP_SCREEN_ROW);
         shell.settings.cycle(SLEEP_SCREEN_ROW);
         shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("novel.fb2")));
         assert!(sleep(&mut shell, &mut renderer) == text);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    #[test]
+    fn the_sleep_screen_shows_the_custom_image_or_falls_back() {
+        let root = card("sleep-custom");
+        let images = std::path::Path::new(env!("PAPERUST_IMAGE_DIR")).join("testdata/images");
+        std::fs::copy(images.join("jpeg_progressive.jpg"), root.join("book.jpg")).unwrap();
+        let folder = root.join(crate::DATA_DIR).join(crate::SLEEP_DIR);
+        let image = folder.join(crate::SLEEP_IMAGE_FILE);
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        let sleep = |shell: &mut Shell, renderer: &mut Renderer| {
+            assert_eq!(shell.handle(renderer, InputEvent::LongPress(POWER), clock()), Action::Sleep);
+            assert!(!shell.inverted(), "the sleep screen keeps its colours");
+            renderer.framebuffer().clone()
+        };
+        start(&mut shell, &mut renderer);
+        let text = sleep(&mut shell, &mut renderer);
+        shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")));
+        let cover = sleep(&mut shell, &mut renderer);
+        shell.settings.cycle(SLEEP_SCREEN_ROW);
+        shell.settings.cycle(SLEEP_SCREEN_ROW);
+        assert_eq!(shell.settings.sleep_screen(), SleepScreen::CustomImage);
+        // No picture yet: the cover, and the text without a book.
+        assert!(sleep(&mut shell, &mut renderer) == cover);
+        // A picture: converted once to fit the portrait screen, shown centred.
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::copy(images.join("png_fixed.png"), &image).unwrap();
+        let custom = sleep(&mut shell, &mut renderer);
+        assert!(custom != cover && custom != text);
+        let frame = folder.join(crate::SLEEP_FRAME_FILE);
+        let bitmap =
+            paperust_image::BmpReader::new(std::io::BufReader::new(std::fs::File::open(&frame).unwrap()), false)
+                .unwrap();
+        assert_eq!((bitmap.width(), bitmap.height()), (300, 200), "not enlarged");
+        assert!(sleep(&mut shell, &mut renderer) == custom, "from the frame made before");
+        // A picture the reader cannot read: the cover again, and no frame is kept.
+        std::fs::write(&image, b"\xFF\xD8\xFF broken").unwrap();
+        std::fs::remove_file(&frame).unwrap();
+        assert!(sleep(&mut shell, &mut renderer) == cover);
+        assert!(!frame.exists());
+        shell.last_book.clear();
+        shell.go_home(&mut renderer);
+        shell.home = None;
+        assert!(sleep(&mut shell, &mut renderer) == text, "no book: the text");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_dark_theme_inverts_the_screens_and_switches_with_a_full_refresh() {
+        let root = card("theme");
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        start(&mut shell, &mut renderer);
+        assert!(!shell.inverted(), "light by default");
+        shell.go_home(&mut renderer);
+        shell.state = State::Settings(None, ListState::at(0), shell.settings.clone());
+        // The theme row: a full refresh at each switch, shown at once while being edited.
+        assert_eq!(shell.choose_in_settings(&mut renderer, THEME_ROW + 1), Action::Refresh(RefreshMode::Full));
+        assert!(shell.inverted());
+        assert!(!shell.settings.dark(), "not applied yet");
+        assert_eq!(shell.choose_in_settings(&mut renderer, THEME_ROW + 1), Action::Refresh(RefreshMode::Full));
+        assert!(!shell.inverted());
+        // Another row: fast, as before.
+        assert_eq!(shell.choose_in_settings(&mut renderer, SLEEP_SCREEN_ROW + 1), Action::Refresh(RefreshMode::Fast));
+        assert_eq!(shell.choose_in_settings(&mut renderer, THEME_ROW + 1), Action::Refresh(RefreshMode::Full));
+        // Applied and saved; the screens stay inverted, asleep they are not.
+        shell.choose_in_settings(&mut renderer, SETTINGS_BACK);
+        assert!(shell.settings.dark() && shell.inverted());
+        assert!(Settings::load(&shell.data_root).dark());
+        assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock()), Action::Sleep);
+        assert!(!shell.inverted());
+        let mut woken = Shell::new(&root, "test");
+        start(&mut woken, &mut renderer);
+        assert!(woken.inverted(), "kept across a restart");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// Index of the sleep screen among the settings.
     const SLEEP_SCREEN_ROW: usize = 9;
+    /// Index of the theme among the settings.
+    const THEME_ROW: usize = 14;
 
     #[test]
     fn home_shows_the_cover_of_the_last_book() {

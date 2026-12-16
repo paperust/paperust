@@ -70,4 +70,11 @@ mod tests {
         assert_eq!(paperust_web::MAX_FONT_NAME_BYTES, paperust_app::MAX_FONT_NAME_BYTES);
         assert_eq!(paperust_web::MAX_FONT_FAMILIES, paperust_app::MAX_FONT_FAMILIES);
     }
+
+    #[test]
+    fn the_web_server_puts_the_sleep_image_where_the_reader_reads_it() {
+        let folder = format!("/{}/{}", paperust_app::DATA_DIR, paperust_app::SLEEP_DIR);
+        assert_eq!(paperust_web::SLEEP_IMAGE_PATH, format!("{folder}/{}", paperust_app::SLEEP_IMAGE_FILE));
+        assert_eq!(paperust_web::SLEEP_FRAME_PATH, format!("{folder}/{}", paperust_app::SLEEP_FRAME_FILE));
+    }
 }

@@ -595,6 +595,64 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// A 24-bit BMP of `width` × `height`, a gray ramp from left to right.
+    fn ramp_bmp(width: u32, height: u32) -> Vec<u8> {
+        let row = (width * 3).div_ceil(4) * 4;
+        let mut bmp = b"BM".to_vec();
+        for value in [54 + row * height, 0, 54, 40, width, height] {
+            bmp.extend_from_slice(&value.to_le_bytes());
+        }
+        bmp.extend_from_slice(&[1, 0, 24, 0]);
+        bmp.extend_from_slice(&[0; 24]);
+        for _ in 0..height {
+            let start = bmp.len();
+            bmp.extend((0..width).flat_map(|x| [(x * 255 / width) as u8; 3]));
+            bmp.resize(start + row as usize, 0);
+        }
+        bmp
+    }
+
+    /// The share of black pixels of a frame as PGM, whose header ends with its third newline.
+    fn black_share(pgm: &[u8]) -> f32 {
+        let body = pgm.iter().enumerate().filter(|(_, byte)| **byte == b'\n').nth(2).map_or(0, |(at, _)| at + 1);
+        let pixels = &pgm[body..];
+        pixels.iter().filter(|pixel| **pixel == 0).count() as f32 / pixels.len() as f32
+    }
+
+    #[test]
+    fn the_custom_sleep_image_fits_each_board_and_the_dark_theme_spares_it() {
+        // Portrait screens: X4 Pro 480 × 800, X3 528 × 792.
+        for (board, frame_size) in [(Board::X4Pro, (480, 768)), (Board::X3, (495, 792))] {
+            let root = std::env::temp_dir().join(format!("paperust-sim-sleep-image-{}-{board:?}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let data = root.join(paperust_app::DATA_DIR);
+            let folder = data.join(paperust_app::SLEEP_DIR);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(data.join("settings.txt"), "sleep_screen=Custom image\ntheme=Dark\n").unwrap();
+            std::fs::write(folder.join(paperust_app::SLEEP_IMAGE_FILE), ramp_bmp(1000, 1600)).unwrap();
+            let mut device = Device::new(board, &root);
+            assert!(black_share(&device.shown_pgm()) > 0.5, "{board:?}: the home screen is white on black");
+            device.handle(InputEvent::LongPress(Button::Power));
+            assert_eq!(device.status(), "refresh full, asleep");
+            let frame = folder.join(paperust_app::SLEEP_FRAME_FILE);
+            // The width and the (top-down, negative) height of the BMP header.
+            let header = std::fs::read(&frame).unwrap();
+            let field = |at: usize| i32::from_le_bytes(header[at..at + 4].try_into().unwrap());
+            assert_eq!((field(18), -field(22)), frame_size, "{board:?}: scaled to fit the screen");
+            // The ramp, dithered, on white: as drawn, not inverted.
+            let asleep = device.shown_pgm();
+            let share = black_share(&asleep);
+            assert!((0.3..0.7).contains(&share), "{board:?}: {share}");
+            // Without the picture: the text, as the default sleep screen without a book.
+            std::fs::remove_file(folder.join(paperust_app::SLEEP_IMAGE_FILE)).unwrap();
+            device.handle(InputEvent::LongPress(Button::Power));
+            device.handle(InputEvent::LongPress(Button::Power));
+            assert_eq!(device.status(), "refresh full, asleep");
+            assert!(black_share(&device.shown_pgm()) < 0.1, "{board:?}: the text on white");
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
     /// An image as the ESP-IDF tools lay it out: one segment of `size` bytes holding `tag`, the
     /// checksum, no SHA-256.
     fn image(chip: u16, tag: &[u8]) -> Vec<u8> {

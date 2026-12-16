@@ -101,7 +101,6 @@
   <button data-tab="books" class="active">Books</button>
   <button data-tab="sleep">Sleep</button>
   <button data-tab="fonts">Fonts</button>
-  <button data-tab="themes">Themes</button>
   <button data-tab="locale">Locale</button>
   <button data-tab="firmware">Firmware</button>
 </nav>
@@ -122,12 +121,12 @@
   <!-- Sleep Panel -->
   <div class="panel" id="panel-sleep">
     <div class="toolbar">
-      <div class="toolbar-left"><span class="info-text">BMP images shown when device sleeps. Set sleep mode to "Custom" in settings.</span></div>
+      <div class="toolbar-left"><span class="info-text">The picture the reader shows while it sleeps (JPEG, PNG or BMP). Choose it on the reader in Settings &gt; Sleep screen &gt; Custom image.</span></div>
       <div class="toolbar-right">
-        <button class="btn btn-accent" onclick="openUpload('sleep')">Upload</button>
+        <button class="btn btn-accent" onclick="openSleepUpload()">Upload</button>
       </div>
     </div>
-    <div class="card"><div id="sleep-table"><div class="loader-wrap"><div class="loader"></div></div></div></div>
+    <div class="card"><div id="sleep-card" style="padding:20px"><div class="loader-wrap"><div class="loader"></div></div></div></div>
   </div>
 
   <!-- Fonts Panel -->
@@ -139,17 +138,6 @@
       </div>
     </div>
     <div class="card"><div id="fonts-table"><div class="loader-wrap"><div class="loader"></div></div></div></div>
-  </div>
-
-  <!-- Themes Panel -->
-  <div class="panel" id="panel-themes">
-    <div class="toolbar">
-      <div class="toolbar-left"><span class="info-text">Theme files (.theme) for custom CJK font themes.</span></div>
-      <div class="toolbar-right">
-        <button class="btn btn-accent" onclick="openUpload('themes')">Upload</button>
-      </div>
-    </div>
-    <div class="card"><div id="themes-table"><div class="loader-wrap"><div class="loader"></div></div></div></div>
   </div>
 
   <!-- Locale Panel -->
@@ -262,6 +250,21 @@
   </div>
 </div>
 
+<!-- Sleep Image Upload Modal -->
+<div class="overlay" id="sleepUploadModal">
+  <div class="modal">
+    <button class="modal-x" onclick="closeModal('sleepUploadModal')">&times;</button>
+    <h3>Upload Sleep Image</h3>
+    <label>Select a picture; a large one is scaled down before it is sent</label>
+    <input type="file" id="sleepFileInput" accept="image/*" onchange="onSleepFileSelected()">
+    <button class="btn btn-accent" id="sleepUploadBtn" onclick="doSleepUpload()" disabled>Upload</button>
+    <div class="progress-wrap" id="sleepProgress">
+      <div class="progress-bar"><div class="progress-fill" id="sleepFill"></div></div>
+      <div class="progress-text" id="sleepText"></div>
+    </div>
+  </div>
+</div>
+
 <!-- Locale Upload Modal -->
 <div class="overlay" id="localeUploadModal">
   <div class="modal">
@@ -299,9 +302,7 @@ var activeTab = 'books';
 var booksPath = '/';
 
 var TAB_CFG = {
-  books:  {base:'/',             accept:'.epub,.fb2,.xtc,.xtch,.xtg,.xth,.txt,.text,.md,.markdown,.html,.htm,.jpg,.jpeg,.png,.bmp', browsable:true},
-  sleep:  {base:'/sleep',        accept:'.bmp', browsable:false},
-  themes: {base:'/config/themes',accept:'.theme', browsable:false}
+  books:  {base:'/',             accept:'.epub,.fb2,.xtc,.xtch,.xtg,.xth,.txt,.text,.md,.markdown,.html,.htm,.jpg,.jpeg,.png,.bmp'}
 };
 
 // --- Utilities ---
@@ -343,7 +344,7 @@ function switchTab(tab){
   booksPath='/';
   document.querySelectorAll('#tabs button').forEach(function(b){b.classList.toggle('active',b.dataset.tab===tab)});
   document.querySelectorAll('.panel').forEach(function(p){p.classList.toggle('active',p.id==='panel-'+tab)});
-  if(tab==='locale'){loadLocale()}else if(tab==='firmware'){loadFirmware()}else if(tab==='fonts'){loadFonts()}else{loadTabData(tab)}
+  if(tab==='locale'){loadLocale()}else if(tab==='firmware'){loadFirmware()}else if(tab==='fonts'){loadFonts()}else if(tab==='sleep'){loadSleep()}else{loadTabData(tab)}
 }
 
 // --- Data Loading ---
@@ -399,16 +400,6 @@ function navigateFolder(tab,path){
 // --- Table Rendering ---
 function renderTable(tab,files){
   var el=document.getElementById(tab+'-table');
-  var cfg=TAB_CFG[tab];
-
-  if(!cfg.browsable){
-    var exts=cfg.accept.split(',');
-    files=files.filter(function(f){
-      if(f.isDirectory)return false;
-      var n=f.name.toLowerCase();
-      return exts.some(function(e){return n.endsWith(e)});
-    });
-  }
 
   files.sort(function(a,b){
     if(a.isDirectory&&!b.isDirectory)return -1;
@@ -503,19 +494,6 @@ function onFileSelected(){
   document.getElementById('uploadBtn').disabled=!f;
 }
 
-function ensureDirectory(path){
-  if(path==='/')return Promise.resolve();
-  var parts=path.split('/').filter(Boolean);
-  var chain=Promise.resolve();
-  var built='';
-  parts.forEach(function(p){
-    built+='/'+p;
-    var dir=built;
-    chain=chain.then(function(){return post('/mkdir',{name:p,path:dir.substring(0,dir.lastIndexOf('/'))||'/'}).catch(function(){})});
-  });
-  return chain;
-}
-
 function doUpload(){
   var inp=document.getElementById('uploadFileInput');
   var file=inp.files[0];
@@ -545,24 +523,19 @@ function doUpload(){
   pt.textContent='Preparing...';
 
   var uploadPath=getPath(uploadForTab);
-  var cfg=TAB_CFG[uploadForTab];
-
-  var prep=(!cfg.browsable&&uploadPath!=='/')?ensureDirectory(uploadPath):Promise.resolve();
-  prep.then(function(){
-    var fd=new FormData();
-    fd.append('file',file);
-    var xhr=new XMLHttpRequest();
-    xhr.open('POST','/upload?path='+encodeURIComponent(uploadPath),true);
-    xhr.upload.onprogress=function(e){
-      if(e.lengthComputable){var pct=Math.round(e.loaded/e.total*100);pf.style.width=pct+'%';pt.textContent='Uploading: '+pct+'%'}
-    };
-    xhr.onload=function(){
-      if(xhr.status===200){pt.textContent='Done!';setTimeout(function(){closeModal('uploadModal');loadTabData(activeTab)},800)}
-      else{pt.textContent='Error: '+xhr.responseText;pf.style.background='#991b1b';btn.disabled=false}
-    };
-    xhr.onerror=function(){pt.textContent='Network error';pf.style.background='#991b1b';btn.disabled=false};
-    xhr.send(fd);
-  });
+  var fd=new FormData();
+  fd.append('file',file);
+  var xhr=new XMLHttpRequest();
+  xhr.open('POST','/upload?path='+encodeURIComponent(uploadPath),true);
+  xhr.upload.onprogress=function(e){
+    if(e.lengthComputable){var pct=Math.round(e.loaded/e.total*100);pf.style.width=pct+'%';pt.textContent='Uploading: '+pct+'%'}
+  };
+  xhr.onload=function(){
+    if(xhr.status===200){pt.textContent='Done!';setTimeout(function(){closeModal('uploadModal');loadTabData(activeTab)},800)}
+    else{pt.textContent='Error: '+xhr.responseText;pf.style.background='#991b1b';btn.disabled=false}
+  };
+  xhr.onerror=function(){pt.textContent='Network error';pf.style.background='#991b1b';btn.disabled=false};
+  xhr.send(fd);
 }
 
 // Folder
@@ -738,6 +711,113 @@ function doFontDelete(family,face){
   var params={family:family};
   if(face)params.face=face;
   post('/api/font-delete',params).then(loadFonts).catch(function(err){alert('Error: '+err)});
+}
+
+// --- Sleep image ---
+// Sent as it is: a JPEG, PNG (not interlaced) or BMP file of at most SLEEP_PASS_BYTES within
+// SLEEP_MAX_W x SLEEP_MAX_H. Anything else the browser can show is scaled to fit that size and
+// sent as a JPEG: the reader converts pictures of at most 2048 x 3072 pixels, and a smaller one
+// (twice its largest screen) uploads and converts faster. A progressive JPEG larger than
+// SLEEP_PASS_BYTES is one the reader refuses.
+var SLEEP_MAX_W=1056, SLEEP_MAX_H=1600, SLEEP_PASS_BYTES=512*1024;
+function loadSleep(){
+  var el=document.getElementById('sleep-card');
+  el.textContent='';
+  var lw=document.createElement('div');lw.className='loader-wrap';
+  var ld=document.createElement('div');ld.className='loader';
+  lw.appendChild(ld);el.appendChild(lw);
+  fetch('/api/sleep').then(function(r){return r.json()}).then(function(d){
+    el.textContent='';
+    if(d.exists){
+      var img=document.createElement('img');img.src='/api/sleep-image?'+Date.now();img.alt='Sleep image';
+      img.style.cssText='display:block;max-width:240px;max-height:400px;border:1px solid #374151;border-radius:6px;margin-bottom:12px;background:#fff';
+      var info=document.createElement('div');info.style.cssText='color:#9ca3af;font-size:.85em;margin-bottom:16px';info.textContent=d.format.toUpperCase()+' image ('+fmtSize(d.size)+')';
+      var del=document.createElement('button');del.className='btn btn-danger';del.textContent='Delete';del.onclick=doSleepDelete;
+      var hint=document.createElement('div');hint.style.cssText='color:#6b7280;font-size:.8em;margin-top:12px;font-style:italic';hint.textContent='The reader converts it for its screen at its next sleep. Without a usable picture it shows the cover of the last book.';
+      el.appendChild(img);el.appendChild(info);el.appendChild(del);el.appendChild(hint);
+    } else {
+      var w=document.createElement('div');w.style.cssText='color:#9ca3af;text-align:center;padding:20px';
+      var t1=document.createElement('div');t1.style.cssText='font-size:1.1em;margin-bottom:8px';t1.textContent='No sleep image';
+      var t2=document.createElement('div');t2.style.fontSize='.85em';t2.textContent='Upload a picture, then choose Settings > Sleep screen > Custom image on the reader.';
+      w.appendChild(t1);w.appendChild(t2);el.appendChild(w);
+    }
+  }).catch(function(){
+    el.textContent='';
+    var em=document.createElement('div');em.className='empty';em.textContent='Failed to load the sleep image';
+    el.appendChild(em);
+  });
+}
+
+function openSleepUpload(){
+  document.getElementById('sleepFileInput').value='';
+  document.getElementById('sleepUploadBtn').disabled=true;
+  document.getElementById('sleepProgress').style.display='none';
+  document.getElementById('sleepFill').style.width='0%';
+  document.getElementById('sleepFill').style.background='#7c3aed';
+  document.getElementById('sleepText').textContent='';
+  document.getElementById('sleepUploadModal').classList.add('open');
+}
+
+function onSleepFileSelected(){
+  var f=document.getElementById('sleepFileInput').files[0];
+  document.getElementById('sleepUploadBtn').disabled=!f;
+}
+
+// The picture to send: the file itself, or a JPEG scaled from it (see SLEEP_MAX_W).
+function prepareSleepImage(file){
+  return file.slice(0,29).arrayBuffer().then(function(buf){
+    var h=new Uint8Array(buf);
+    var png=h.length>=8&&h[0]===0x89&&h[1]===0x50&&h[2]===0x4E&&h[3]===0x47;
+    var known=(h[0]===0xFF&&h[1]===0xD8)||(png&&h[28]!==1)||(h[0]===0x42&&h[1]===0x4D);
+    return new Promise(function(ok,fail){
+      var url=URL.createObjectURL(file);
+      var img=new Image();
+      img.onload=function(){
+        URL.revokeObjectURL(url);
+        var scale=Math.min(1,SLEEP_MAX_W/img.naturalWidth,SLEEP_MAX_H/img.naturalHeight);
+        if(known&&scale===1&&file.size<=SLEEP_PASS_BYTES){ok(file);return}
+        var c=document.createElement('canvas');
+        c.width=Math.max(1,Math.round(img.naturalWidth*scale));c.height=Math.max(1,Math.round(img.naturalHeight*scale));
+        var g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);
+        c.toBlob(function(b){b?ok(b):fail('Cannot convert the picture')},'image/jpeg',0.92);
+      };
+      // A picture the browser cannot show goes as it is if the reader may read it.
+      img.onerror=function(){URL.revokeObjectURL(url);known?ok(file):fail('Not a picture')};
+      img.src=url;
+    });
+  });
+}
+
+function doSleepUpload(){
+  var file=document.getElementById('sleepFileInput').files[0];
+  if(!file)return;
+  var btn=document.getElementById('sleepUploadBtn');
+  var pw=document.getElementById('sleepProgress');
+  var pf=document.getElementById('sleepFill');
+  var pt=document.getElementById('sleepText');
+  btn.disabled=true;
+  pw.style.display='block';
+  pt.textContent='Preparing...';
+  prepareSleepImage(file).then(function(picture){
+    var fd=new FormData();
+    fd.append('file',picture,'sleep-image');
+    var xhr=new XMLHttpRequest();
+    xhr.open('POST','/api/sleep',true);
+    xhr.upload.onprogress=function(e){
+      if(e.lengthComputable){var pct=Math.round(e.loaded/e.total*100);pf.style.width=pct+'%';pt.textContent='Uploading: '+pct+'%'}
+    };
+    xhr.onload=function(){
+      if(xhr.status===200){pt.textContent='Done!';setTimeout(function(){closeModal('sleepUploadModal');loadSleep()},800)}
+      else{pt.textContent='Error: '+xhr.responseText;pf.style.background='#991b1b';btn.disabled=false}
+    };
+    xhr.onerror=function(){pt.textContent='Network error';pf.style.background='#991b1b';btn.disabled=false};
+    xhr.send(fd);
+  }).catch(function(err){pt.textContent='Error: '+err;pf.style.background='#991b1b';btn.disabled=false});
+}
+
+function doSleepDelete(){
+  if(!confirm('Delete the sleep image?'))return;
+  fetch('/api/sleep-delete',{method:'POST'}).then(function(r){if(r.ok){loadSleep()}else{r.text().then(function(t){alert('Error: '+t)})}}).catch(function(err){alert('Error: '+err)});
 }
 
 // --- Locale ---

@@ -340,7 +340,8 @@ It opens on the `Font size` row. The first row is `Back`; after any change it is
 | Text smoothing | Off, On (smoothed text: grey edges of the letters) | Off |
 | Reading orientation | Portrait, Landscape CW, Inverted, Landscape CCW (only the book page; lists, menus and messages are always portrait) | Portrait |
 | Language | English, Russian (the interface language; the Russian value is shown under its own name) | English |
-| Sleep screen | Cover (the cover of the last book over the whole screen; without a cover, the text), Text ("Sleeping") | Cover |
+| Sleep screen | Cover (the cover of the last book over the whole screen; without a cover, the text), Text ("Sleeping"), Custom image (the picture of the web file manager's Sleep tab over the whole screen; without a usable one, as Cover) | Cover |
+| Theme | Light, Dark (every screen but the sleep screen white on black; shown at once while the settings are open) | Light |
 | Font | Built-in, then the families from the card in alphabetical order (its own for each font size) | Built-in |
 | Books folder | the folders at the root of the card in alphabetical order, then `/` (the whole card); hidden ones are not offered | `/books` |
 | Wi-Fi networks | opens **Wi-Fi networks** (on the right, how many networks are saved) | — |
@@ -356,6 +357,7 @@ replaced by the built-in font.
 |---|---|---|
 | `Up` / `Down` | selection up / down, wrapping | fast |
 | `Power` on a setting | the next value | fast |
+| `Power` on `Theme` | the next value, the screen in the new colours | full |
 | `Power` on `Back` (nothing was changed) | → **Book menu**, `Settings` selected | half |
 | `Power` on `Apply…` (there are changes) | the settings are saved → **Applying** → **Book** | fast, then half |
 | `Power` on `Apply…` (only `Text smoothing`, `Language` or a 180° rotation changed) | the settings are saved → **Book**, the same page, without a new layout | half |
@@ -459,7 +461,7 @@ The message "Cannot read" and the reason (`cannot open: …`, `the book has no t
 
 | Event | What happens |
 |---|---|
-| `Power⏵` on any screen | the position of the open book is saved, the sleep screen (full refresh): with `Sleep screen: Cover`, the cover of the open book (or of the home screen's book) over the whole screen, fitted with its proportions kept; if there is no cover or `Text` is chosen, "Sleeping / Hold Power to wake". The cover is made from the book on the first sleep with it and kept as `cover.bmp` in the book's folder, the panel and the card are switched off, deep sleep |
+| `Power⏵` on any screen | the position of the open book is saved, the sleep screen (full refresh): with `Sleep screen: Custom image`, the picture of the web file manager's Sleep tab, converted for the screen on the first sleep after it came and kept as `/.config/paperust/sleep/frame.bmp`; with `Cover` (or without a usable picture), the cover of the open book (or of the home screen's book) over the whole screen, fitted with its proportions kept; if there is no cover or `Text` is chosen, "Sleeping / Hold Power to wake". The cover is made from the book on the first sleep with it and kept as `cover.bmp` in the book's folder. The sleep screen keeps its colours with the dark theme; the panel and the card are switched off, deep sleep |
 | `Power` in sleep, shorter than 0.4 s | the device stays asleep |
 | `Power` in sleep, 0.4 s and longer | start |
 | Start, there is a last book | **Book** on the saved page (full refresh) |
@@ -479,6 +481,7 @@ The folder the Library was on is not remembered between starts.
 | The place in the book | `/.config/paperust/cache/<book>/position.txt` (page, chapter, fraction of the chapter) | on every page turn, on entering the menu, before sleep |
 | Reading settings | `/.config/paperust/settings.txt` (and `reader_font_<size>=family`, `books_folder=/path`) | on applying; on the first start, when `/.config/paperust/` does not exist, from the PapyriX `/.papyrix/settings.bin`, once |
 | Fonts | `/.config/paperust/fonts/<family>/regular.epdfont`, `bold.epdfont` | put there by the owner of the card |
+| The custom sleep image | `/.config/paperust/sleep/image` (JPEG, PNG or BMP) and its frame `sleep/frame.bmp` | the picture by the web file manager's Sleep tab, which also removes the frame; the frame at the first sleep after a new picture |
 | Wi-Fi networks | `/.config/paperust/wifi.txt` (lines `network=<name in base64> <password in base64>`; base64 is masking, not encryption) | on every change of the list; on the first start, when `/.config/paperust/` does not exist, the networks of the PapyriX `/.papyrix/wifi.bin` not saved yet, once |
 | The PapyriX import question | `/.config/paperust/papyrix-import.txt` (lines `file=.papyrix/settings.bin`, `file=.papyrix/wifi.bin`, `file=.papyrix/wifi.bin.bak`: the PapyriX files the first start imported, and the backup of `wifi.bin`) | written by the import; removed when the question "Erase the imported PapyriX files from the card?" is answered (Yes erases those files, No or Back keeps them) |
 | The 2048 game | `/.config/paperust/apps/2048.txt` (lines `cells=` 16 powers of two, `score=`, `won=`) | on leaving the game and before sleep |

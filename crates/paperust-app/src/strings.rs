@@ -253,6 +253,10 @@ texts! {
     Minutes2 => "2 min", "2 мин";
     SleepCover => "Cover", "Обложка";
     SleepMessage => "Text", "Текст";
+    SleepCustomImage => "Custom image", "Своя картинка";
+    Theme => "Theme", "Тема";
+    ThemeLight => "Light", "Светлая";
+    ThemeDark => "Dark", "Тёмная";
     HoldPowerToWake => "Hold Power to wake", "Держите Power, чтобы проснуться";
     ApplyingSettings => "Applying settings", "Применение настроек";
     OpeningBook => "Opening the book", "Открытие книги";
@@ -477,6 +481,11 @@ mod tests {
             ".config/paperust",
             ".config/paperust/cache",
             ".config/paperust/settings.txt",
+            // The custom sleep image and its frame.
+            "sleep",
+            "image",
+            "frame.bmp",
+            "part",
             // Panics of helpers that only tests use.
             "no book is open",
             "the page is stored",

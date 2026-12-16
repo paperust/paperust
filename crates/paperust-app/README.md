@@ -22,7 +22,21 @@ of the paperust repository drive the same `Shell`.
   returns a progress frame now and then; `Shell::idle` lays out more of the open book while
   there is no input, and `Step::IdleSleep` handles the auto-sleep.
 - **Home and sleep**: the card of the last book with its cover, title and author; a sleep screen
-  with the cover or text; the clock while on external power (`Shell::set_clock`, `Step::Tick`).
+  with the cover, the text or a custom image; the clock while on external power
+  (`Shell::set_clock`, `Step::Tick`). The custom image is the picture the web file manager puts
+  in `/.config/paperust/sleep/image` (`SLEEP_DIR`, `SLEEP_IMAGE_FILE`): at the first sleep after
+  it came, the cover converter of paperust-image turns it into a black-and-white frame that fits
+  the portrait screen of the board, `sleep/frame.bmp` (`SLEEP_FRAME_FILE`), which every later
+  sleep draws as it draws a cover; a frame that does not fit the screen or is older than the
+  picture is made again. Without a picture, or with one that cannot be converted (not JPEG, PNG
+  or BMP, interlaced PNG, larger than 2048 × 3072, a progressive JPEG over 512 KiB, damaged),
+  the sleep screen is the cover of the last book or the text. The conversion holds one row (or
+  band of rows) of the picture at a time; measured with `just heap` at 2048 × 3072 on the X3:
+  57 KiB above the frame and the font table for a baseline JPEG, 77 KiB for an RGBA PNG, 103 KiB
+  for a progressive JPEG.
+- **Theme**: `Shell::inverted` tells the platform to show the frame inverted (the dark theme);
+  the application always draws black on white. Asleep, the sleep screen and the clock keep their
+  colours.
 - **Library**: a browser rooted at the books folder of the settings (or the whole card), the
   recent books first; a zip archive named after a book format (`novel.fb2.zip`, `book.fbz`) opens
   as a book when it holds exactly one file of that format, any other archive like a folder.
@@ -35,8 +49,9 @@ of the paperust repository drive the same `Shell`.
   `Action::RefreshGray`, and the platform asks for each grayscale `Plane` with
   `Shell::draw_plane`.
 - **Settings**: font size, alignment, line spacing, indent, hyphenation, margins, text
-  smoothing, orientation, language, sleep screen, clock and date format, time zone, auto-sleep,
-  clock on battery, books folder, reader fonts, front light (brightness, warmth, timer, fades;
+  smoothing, orientation, language, sleep screen (cover, text, custom image), clock and date
+  format, time zone, auto-sleep, clock on battery, theme (light or dark; a switch is a full
+  refresh), books folder, reader fonts, front light (brightness, warmth, timer, fades;
   `Shell::front_light` gives the level to set), Wi-Fi networks, the Calibre password, firmware
   update. Kept in `/.config/paperust/settings.txt`.
 - **Strings**: every text of the interface in English and Russian.

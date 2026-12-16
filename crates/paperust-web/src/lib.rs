@@ -37,6 +37,20 @@ pub const MAX_FONT_FAMILIES: usize = 64;
 /// The start of every font file the reader loads: the magic `EPDF` and version 1.
 const FONT_HEADER: [u8; 6] = *b"EPDF\x01\x00";
 
+/// The custom sleep image, in the reader's data folder ([`DATA_DIR`]): the picture as uploaded,
+/// a JPEG, PNG or BMP file recognised by its first bytes as `paperust-image` recognises it.
+/// The reader converts it into [`SLEEP_FRAME_PATH`] at its next sleep.
+pub const SLEEP_IMAGE_PATH: &str = "/.config/paperust/sleep/image";
+/// The picture converted for the reader's screen, which the reader makes again when it is gone:
+/// removed with every new picture.
+pub const SLEEP_FRAME_PATH: &str = "/.config/paperust/sleep/frame.bmp";
+/// Largest sleep image taken. The reader's memory does not depend on it (pictures are converted
+/// row by row, at most 2048 × 3072 pixels); it bounds the upload and the conversion time. The
+/// page scales larger pictures down before it sends them.
+pub const MAX_SLEEP_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
+/// Bytes of a picture's start that tell its format (the PNG signature is the longest).
+const IMAGE_HEAD_BYTES: usize = 8;
+
 /// Names the server neither lists nor touches (`HIDDEN_FS_ITEMS`), besides names starting
 /// with a dot.
 const HIDDEN_FS_ITEMS: [&str; 8] = [
@@ -91,11 +105,11 @@ fn is_supported_book_file(name: &str) -> bool {
         || paperust_formats::FileKind::of_name(name).is_some()
 }
 
-/// The files an upload may create: books, images, fonts, firmware and themes.
+/// The files an upload may create: books, images, fonts and firmware.
 fn is_uploadable(name: &str) -> bool {
     is_supported_book_file(name)
         || is_image_file(name)
-        || [".epdfont", ".bin", ".theme"].iter().any(|extension| has_extension(name, extension))
+        || [".epdfont", ".bin"].iter().any(|extension| has_extension(name, extension))
 }
 
 /// `isImageCacheName`: `.photo.jpg.bmp`, the converted copy the image viewer keeps.
@@ -120,6 +134,10 @@ struct Upload {
     file: Option<File>,
     /// A font: checked for [`FONT_HEADER`] and [`MAX_FONT_BYTES`] as it arrives.
     font: bool,
+    /// A sleep image: checked for a picture's start and [`MAX_SLEEP_IMAGE_BYTES`] as it
+    /// arrives; `head` keeps its first [`IMAGE_HEAD_BYTES`].
+    image: bool,
+    head: Vec<u8>,
     /// A family folder made for this upload, removed again if the upload fails and leaves it
     /// empty.
     made_folder: Option<PathBuf>,
@@ -171,7 +189,9 @@ impl Upload {
         if !self.error.is_empty() {
             return;
         }
-        let Some(file) = self.file.as_mut() else { return };
+        if self.file.is_none() {
+            return;
+        }
         if self.font {
             let seen = usize::try_from(self.size).unwrap_or(usize::MAX).min(FONT_HEADER.len());
             let header = &FONT_HEADER[seen..];
@@ -187,6 +207,21 @@ impl Upload {
                 return;
             }
         }
+        if self.image {
+            if self.head.len() < IMAGE_HEAD_BYTES {
+                let taken = (IMAGE_HEAD_BYTES - self.head.len()).min(data.len());
+                self.head.extend_from_slice(&data[..taken]);
+                if self.head.len() == IMAGE_HEAD_BYTES && !self.is_picture() {
+                    return;
+                }
+            }
+            if self.size + data.len() as u64 > MAX_SLEEP_IMAGE_BYTES {
+                self.error = format!("Image is larger than {} MB", MAX_SLEEP_IMAGE_BYTES / (1024 * 1024));
+                self.abort();
+                return;
+            }
+        }
+        let Some(file) = self.file.as_mut() else { return };
         if file.write_all(data).is_err() {
             self.error = "Write failed - disk full?".into();
             self.abort();
@@ -202,6 +237,9 @@ impl Upload {
         if self.font && self.size < FONT_HEADER.len() as u64 {
             self.error = "Not an .epdfont font".into();
             self.abort();
+            return;
+        }
+        if self.image && !self.is_picture() {
             return;
         }
         let Some(file) = self.file.take() else { return };
@@ -253,6 +291,17 @@ impl Upload {
         self.success = true;
     }
 
+    /// Whether the start of a sleep image is that of a picture the reader converts; ends the
+    /// upload with an error if not.
+    fn is_picture(&mut self) -> bool {
+        if paperust_image::detect_format(&self.head).is_some() {
+            return true;
+        }
+        self.error = "Not a JPEG, PNG or BMP image".into();
+        self.abort();
+        false
+    }
+
     /// Writes down where the backup goes back; the card's root is above the data folder.
     fn note_backup(&self) -> bool {
         let root = self.backup.parent().and_then(Path::parent).and_then(Path::parent);
@@ -287,6 +336,7 @@ impl Drop for Upload {
 enum UploadKind {
     File,
     Font,
+    SleepImage,
     Locale,
     Firmware,
 }
@@ -298,6 +348,7 @@ fn upload_kind(request: &Request) -> Option<UploadKind> {
     match request.path.as_str() {
         "/upload" => Some(UploadKind::File),
         "/api/fonts" => Some(UploadKind::Font),
+        "/api/sleep" => Some(UploadKind::SleepImage),
         "/api/locale" => Some(UploadKind::Locale),
         "/api/firmware" => Some(UploadKind::Firmware),
         _ => None,
@@ -572,6 +623,16 @@ impl<H: Host> Server<H> {
             (Method::Get, "/api/fonts") => self.font_list(),
             (Method::Post, "/api/fonts") => self.upload_result(|upload| format!("Font uploaded: {}", upload.file_name)),
             (Method::Post, "/api/font-delete") => self.delete_font(request),
+            (Method::Get, "/api/sleep") => self.sleep_status(),
+            (Method::Get, "/api/sleep-image") => self.sleep_image(),
+            (Method::Post, "/api/sleep") => {
+                // The reader makes the frame of the new picture at its next sleep.
+                if self.upload.success {
+                    let _ = fs::remove_file(self.local(SLEEP_FRAME_PATH));
+                }
+                self.upload_result(|_| "Sleep image uploaded".into())
+            }
+            (Method::Post, "/api/sleep-delete") => self.delete_sleep_image(),
             (Method::Get, "/api/locale") => self.locale_status(),
             (Method::Post, "/api/locale") => self.upload_result(|_| "Locale file uploaded".into()),
             (Method::Post, "/api/locale-delete") => self.delete_fixed(LOCALE_PATH, "locale"),
@@ -887,6 +948,62 @@ impl<H: Host> Server<H> {
         }
     }
 
+    /// `{"exists":true,"size":123456,"format":"jpeg"}`, or `{"exists":false}`.
+    fn sleep_status(&self) -> Response {
+        let json = match self.sleep_picture() {
+            Some((length, format)) => format!("{{\"exists\":true,\"size\":{length},\"format\":\"{format}\"}}"),
+            None => "{\"exists\":false}".to_string(),
+        };
+        Response::new(200, "application/json", json)
+    }
+
+    /// The sleep image for the page to show.
+    fn sleep_image(&self) -> Response {
+        let Some((length, format)) = self.sleep_picture() else {
+            return Response::text(404, "No sleep image");
+        };
+        let content_type = match format {
+            "png" => "image/png",
+            "bmp" => "image/bmp",
+            _ => "image/jpeg",
+        };
+        match File::open(self.local(SLEEP_IMAGE_PATH)) {
+            Ok(file) => Response {
+                status: 200,
+                content_type,
+                headers: vec![("Cache-Control", "no-cache".into())],
+                body: Body::Stream(Box::new(Download { file, length })),
+            },
+            Err(_) => Response::text(404, "No sleep image"),
+        }
+    }
+
+    /// The length and format of the sleep image on the card.
+    fn sleep_picture(&self) -> Option<(u64, &'static str)> {
+        let local = self.local(SLEEP_IMAGE_PATH);
+        let length = fs::metadata(&local).ok().filter(fs::Metadata::is_file)?.len();
+        let mut head = [0u8; IMAGE_HEAD_BYTES];
+        let read = File::open(&local).ok()?.read(&mut head).ok()?;
+        let format = match paperust_image::detect_format(&head[..read]) {
+            Some(paperust_image::ImageFormat::Png) => "png",
+            Some(paperust_image::ImageFormat::Bmp) => "bmp",
+            Some(paperust_image::ImageFormat::Jpeg) => "jpeg",
+            None => "unknown",
+        };
+        Some((length, format))
+    }
+
+    /// Removes the sleep image and its frame.
+    fn delete_sleep_image(&self) -> Response {
+        let response = match fs::remove_file(self.local(SLEEP_IMAGE_PATH)) {
+            Ok(()) => Response::text(200, "Sleep image deleted"),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Response::text(404, "No sleep image"),
+            Err(_) => return Response::text(500, "Failed to delete sleep image"),
+        };
+        let _ = fs::remove_file(self.local(SLEEP_FRAME_PATH));
+        response
+    }
+
     fn locale_status(&self) -> Response {
         let local = self.local(LOCALE_PATH);
         let mut json = b"{\"exists\":".to_vec();
@@ -987,6 +1104,18 @@ impl<H: Host> Server<H> {
                     self.upload.made_folder = made_folder;
                 } else if let Some(folder) = made_folder {
                     let _ = fs::remove_dir(folder);
+                }
+            }
+            UploadKind::SleepImage => {
+                self.upload.file_name = "sleep image".into();
+                let destination = self.local(SLEEP_IMAGE_PATH);
+                let folder_made = destination.parent().is_some_and(|folder| fs::create_dir_all(folder).is_ok());
+                if !folder_made {
+                    self.upload.error = "Failed to create sleep image folder".into();
+                    return;
+                }
+                if self.upload.begin(&data_dir, destination) {
+                    self.upload.image = true;
                 }
             }
             UploadKind::Locale | UploadKind::Firmware => {

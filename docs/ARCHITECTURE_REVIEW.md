@@ -400,10 +400,28 @@ both images.
    `migrate.rs` and `paperust-migrate`; the percent of a book carried over from PapyriX went
    with them. The Wi-Fi networks of PapyriX came back into the one-time import on 2026-12-16,
    with the question whether to erase the imported PapyriX files. The web file manager's Fonts
-   tab uploads to the reader's own `/.config/paperust/fonts` (2026-12-16). Its Themes tab still
-   writes `/config/themes` and its Locale tab `/.config/paperust/locale.txt`, which the reader
-   does not read: they wait for a decision on themes and on language files (G13). Nothing reads
-   `/config/calibre.ini` or `/.papyrix/locale.txt`.
+   tab uploads to the reader's own `/.config/paperust/fonts` (2026-12-16). Its Locale tab writes
+   `/.config/paperust/locale.txt`, which the reader does not read: it waits for language files
+   (G13, A3). Nothing reads `/config/calibre.ini` or `/.papyrix/locale.txt`.
+   Done 2026-12-16 (owner's decisions of the day): the Sleep tab uploads one picture (JPEG, PNG
+   or BMP by its first bytes, at most 4 MiB; the page scales larger pictures to 1056 × 1600 and
+   sends a JPEG) to `/.config/paperust/sleep/image`, shows and deletes it (`/api/sleep`,
+   `/api/sleep-image`, `/api/sleep-delete`); the reader's "Sleep screen" has a third value,
+   "Custom image". The picture is converted at the first sleep after it came, not on upload:
+   the reader knows its screen, the web crate stays without decoders, and the upload does not
+   decode while the radio holds its memory. The conversion is that of the covers (1 bit,
+   dithered, scaled to fit the portrait screen of the board) into `sleep/frame.bmp`, which the
+   web server removes with every new picture and later sleeps draw at once; a missing or
+   undecodable picture falls back to the cover, then the text. Peak heap of the conversion at
+   2048 × 3072 on the X3 (`just heap`, above the frame and the font table): baseline JPEG 57
+   KiB, RGBA PNG 77 KiB, progressive JPEG 103 KiB. The Themes tab is gone, and so is the
+   `.theme` upload: a "Theme" setting (Light, Dark) on the reader's settings screen, where the
+   other display settings are and which owns `settings.txt` (the web server never writes it).
+   Dark inverts the frame in the runtime on its way to the panel and back after it (two passes
+   over some 50 KB), so drawing, snapshots and partial refreshes are unchanged; anti-aliased
+   pages go black and white then, as the gray waveforms only lighten black; the sleep screen and
+   the clock asleep are not inverted (a cover is no negative, and the timer wake of the clock
+   draws on the sleep frame); a switch of the theme is a full refresh.
 3. `paperust-hal` and `paperust-drivers` (P3, P4): one `RefreshMode`, `Result` from the panel,
    `AnyPanel` in epd.
    Done in part, date 2026-12-16: epd's `Panel` has one `show(bus, FrameRef, mode, turn_off)`

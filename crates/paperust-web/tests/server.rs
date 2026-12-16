@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use paperust_net::http::{Connection, UploadSink, serve};
 use paperust_web::{
-    FONTS_PATH, Host, MAX_FONT_BYTES, MAX_FONT_FAMILIES, Server, Status, image_cache_path, matches_etag,
+    FONTS_PATH, Host, MAX_FONT_BYTES, MAX_FONT_FAMILIES, MAX_SLEEP_IMAGE_BYTES, SLEEP_FRAME_PATH, SLEEP_IMAGE_PATH,
+    Server, Status, image_cache_path, matches_etag,
 };
 
 /// A client that sends its pieces, then closes or stays silent, and records the answer.
@@ -267,6 +268,78 @@ fn uploads_replace_files_safely() {
     let firmware = request(&mut server, &multipart("/api/firmware", &[], Some(("fw.img", b"x"))));
     assert_eq!(firmware.body(), b"Only .bin files accepted");
     assert_eq!(get(&mut server, "/api/firmware").body(), br#"{"exists":false}"#);
+}
+
+#[test]
+fn the_sleep_image_goes_where_the_reader_reads_it() {
+    let root = card("sleep");
+    let image = root.join(SLEEP_IMAGE_PATH.trim_start_matches('/'));
+    let frame = root.join(SLEEP_FRAME_PATH.trim_start_matches('/'));
+    assert_eq!(SLEEP_IMAGE_PATH, format!("/{}/sleep/image", paperust_web::DATA_DIR));
+    let mut server = Server::new(&root, Device);
+    assert_eq!(get(&mut server, "/api/sleep").body(), br#"{"exists":false}"#);
+    assert_eq!(get(&mut server, "/api/sleep-image").status(), Some(404));
+    assert_eq!(post(&mut server, "/api/sleep-delete").status(), Some(404));
+
+    // Any name: the format is told by the first bytes, delivered in pieces.
+    let png = b"\x89PNG\r\n\x1a\n and the rest of a picture".to_vec();
+    let form = multipart("/api/sleep", &[], Some(("photo.unknown", &png)));
+    let mut script = Script::pieces(form.chunks(3).map(<[u8]>::to_vec).collect());
+    serve(&mut script, &mut server);
+    assert_eq!(script.body(), b"Sleep image uploaded");
+    assert_eq!(std::fs::read(&image).unwrap(), png);
+    assert_eq!(
+        String::from_utf8(get(&mut server, "/api/sleep").body()).unwrap(),
+        format!(r#"{{"exists":true,"size":{},"format":"png"}}"#, png.len())
+    );
+    let shown = get(&mut server, "/api/sleep-image");
+    assert_eq!(shown.body(), png);
+    assert!(head(&shown).contains("Content-Type: image/png"), "{}", head(&shown));
+    // The general routes keep away from it.
+    let path = format!("/download?path={}", SLEEP_IMAGE_PATH.replace('/', "%2F"));
+    assert!(refused(get(&mut server, &path).status()));
+
+    // A new picture replaces it and removes the frame the reader made of the old one.
+    std::fs::write(&frame, b"frame").unwrap();
+    let jpeg = b"\xFF\xD8\xFF\xE0 a JPEG".to_vec();
+    let upload = request(&mut server, &multipart("/api/sleep", &[], Some(("a.jpg", &jpeg))));
+    assert_eq!(upload.body(), b"Sleep image uploaded");
+    assert_eq!(std::fs::read(&image).unwrap(), jpeg);
+    assert!(!frame.exists());
+    assert!(head(&get(&mut server, "/api/sleep-image")).contains("Content-Type: image/jpeg"));
+
+    // Refused: not a picture by its start (whatever its name), empty, too large. The picture
+    // before stays, and nothing is left in the data folder.
+    for (name, data, error) in [
+        ("fake.png", b"GIF89a\x01\x00\x01\x00".to_vec(), "Not a JPEG, PNG or BMP image"),
+        ("short.bmp", b"B".to_vec(), "Not a JPEG, PNG or BMP image"),
+        ("empty.jpg", Vec::new(), "Not a JPEG, PNG or BMP image"),
+        ("huge.bmp", b"BM".repeat(MAX_SLEEP_IMAGE_BYTES as usize / 2 + 1), "Image is larger than 4 MB"),
+    ] {
+        std::fs::write(&frame, b"frame").unwrap();
+        let refused = request(&mut server, &multipart("/api/sleep", &[], Some((name, &data))));
+        assert_eq!((refused.status(), String::from_utf8(refused.body()).unwrap()), (Some(400), error.to_string()));
+        assert_eq!(std::fs::read(&image).unwrap(), jpeg, "{name}");
+        assert!(frame.exists(), "{name}: the frame of the picture kept stays");
+    }
+    let bmp = b"BM".repeat(MAX_SLEEP_IMAGE_BYTES as usize / 2);
+    assert_eq!(request(&mut server, &multipart("/api/sleep", &[], Some(("max.bmp", &bmp)))).status(), Some(200));
+    assert_eq!(data_names(&root), ["sleep"], "no temporary files stay");
+
+    assert_eq!(post(&mut server, "/api/sleep-delete").body(), b"Sleep image deleted");
+    assert!(!image.exists() && !frame.exists());
+    assert_eq!(get(&mut server, "/api/sleep").body(), br#"{"exists":false}"#);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn theme_files_are_not_taken() {
+    let root = card("themes");
+    let mut server = Server::new(&root, Device);
+    let theme = request(&mut server, &multipart("/upload?path=%2F", &[], Some(("dark.theme", b"[colors]"))));
+    assert_eq!(theme.body(), b"Unsupported file type");
+    assert!(!root.join("dark.theme").exists());
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 /// What the web server checks of a font: its header, then anything.

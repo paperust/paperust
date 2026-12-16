@@ -40,6 +40,8 @@ enum Call {
 
 struct Scripted {
     now_ms: u64,
+    /// The last black-and-white frame shown.
+    frame: Vec<u8>,
     grayscale: bool,
     /// The sleep screen fails to show.
     failing: bool,
@@ -54,6 +56,7 @@ impl Scripted {
     fn new() -> Self {
         Self {
             now_ms: 0,
+            frame: Vec::new(),
             grayscale: true,
             failing: false,
             events: VecDeque::new(),
@@ -83,7 +86,10 @@ impl Host for Scripted {
 
     fn show(&mut self, frame: FrameRef<'_>, mode: RefreshMode, _: Orientation) -> Result<(), PanelError> {
         let gray = match frame {
-            FrameRef::Mono(_) => None,
+            FrameRef::Mono(bytes) => {
+                self.frame = bytes.to_vec();
+                None
+            }
             FrameRef::Gray4 { planes, pictures } => {
                 // In the order of a panel with grayscale waveforms and without pictures.
                 let order = [Plane::Bw, Plane::GrayLsb, Plane::GrayMsb, Plane::Bw];
@@ -263,6 +269,26 @@ fn a_page_with_anti_aliased_text_goes_gray_only_to_a_panel_that_can_show_it() {
     runtime.host_mut().grayscale = false;
     pass(&mut runtime, &press(Button::Down));
     assert_eq!(runtime.host().shows(), [Call::Show { mode: RefreshMode::Fast, gray: None }]);
+}
+
+#[test]
+fn the_dark_theme_shows_every_frame_inverted_but_the_sleep_screen() {
+    let card = Card::new("dark", "theme=Dark\ntext_smoothing=On\n");
+    let mut runtime = card.runtime(Scripted::new(), false);
+    pass(&mut runtime, &press(Button::Down));
+    let drawn = runtime.renderer().framebuffer().as_bytes().to_vec();
+    let inverted: Vec<u8> = drawn.iter().map(|byte| !byte).collect();
+    assert_eq!(runtime.host().frame, inverted, "the panel gets the frame inverted");
+    // A page with anti-aliased text goes black and white, inverted too.
+    open_book(&mut runtime);
+    pass(&mut runtime, &press(Button::Down));
+    assert_eq!(runtime.host().shows(), [Call::Show { mode: RefreshMode::Fast, gray: None }]);
+    let page = runtime.renderer().framebuffer().as_bytes().to_vec();
+    assert!(page.iter().any(|byte| *byte != 0xFF), "the renderer keeps drawing black on white");
+    assert_eq!(runtime.host().frame, page.iter().map(|byte| !byte).collect::<Vec<u8>>());
+    // The sleep screen as drawn.
+    pass(&mut runtime, &[InputEvent::LongPress(Button::Power)]);
+    assert_eq!(runtime.host().frame, runtime.renderer().framebuffer().as_bytes());
 }
 
 #[test]

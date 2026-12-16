@@ -12,6 +12,7 @@ publish = false
 
 [dependencies]
 paperust-formats.workspace = true
+paperust-image.workspace = true
 paperust-net.workspace = true
 
 [build-dependencies]

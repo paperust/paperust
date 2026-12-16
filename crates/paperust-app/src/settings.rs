@@ -17,7 +17,7 @@ struct Choice {
     default: usize,
 }
 
-const CHOICES: [Choice; 14] = [
+const CHOICES: [Choice; 15] = [
     Choice {
         key: "font_size",
         label: Text::FontSize,
@@ -89,11 +89,11 @@ const CHOICES: [Choice; 14] = [
         values: &[("English", Text::English), ("Russian", Text::Russian)],
         default: 0,
     },
-    // The cover of the last book, or the "Sleeping" text without one (`SleepCover`).
+    // [`SleepScreen`], in its order.
     Choice {
         key: "sleep_screen",
         label: Text::SleepScreen,
-        values: &[("Cover", Text::SleepCover), ("Text", Text::SleepMessage)],
+        values: &[("Cover", Text::SleepCover), ("Text", Text::SleepMessage), ("Custom image", Text::SleepCustomImage)],
         default: 0,
     },
     // The clock shown asleep on external power, as `use24h` and `dateFmt` of the C++ clock.
@@ -136,6 +136,13 @@ const CHOICES: [Choice; 14] = [
         values: &[("Normal", Text::Off), ("Power saving", Text::PowerSaving)],
         default: 0,
     },
+    // Dark shows every screen but the sleep screen inverted: white on black.
+    Choice {
+        key: "theme",
+        label: Text::Theme,
+        values: &[("Light", Text::ThemeLight), ("Dark", Text::ThemeDark)],
+        default: 0,
+    },
 ];
 
 const FONT_SIZE: usize = 0;
@@ -152,11 +159,24 @@ const CLOCK: usize = 10;
 const DATE_FORMAT: usize = 11;
 const AUTO_SLEEP: usize = 12;
 const CLOCK_ON_BATTERY: usize = 13;
+const THEME: usize = 14;
 /// Minutes of each value of the auto-sleep setting; `None` for "Never".
 const AUTO_SLEEP_MINUTES: [Option<u64>; 5] = [Some(5), Some(10), Some(15), Some(30), None];
 
 /// Keys of the reader font family of each font size, as the `[fonts]` section of a C++ theme.
 const FAMILY_KEYS: [&str; 4] = ["reader_font_xsmall", "reader_font_small", "reader_font_medium", "reader_font_large"];
+
+/// What the sleep screen shows (`sleep_screen` in the file).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SleepScreen {
+    /// The cover of the last book, or the "Sleeping" text without one (`SleepCover`).
+    Cover,
+    /// The "Sleeping" text.
+    Text,
+    /// The picture uploaded through the web file manager ([`crate::sleep_image`]); without a
+    /// usable one, what [`SleepScreen::Cover`] shows.
+    CustomImage,
+}
 
 /// The chosen value of every setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -553,15 +573,30 @@ impl Settings {
         landscape(self) != landscape(other)
             || self.font_family() != other.font_family()
             || (0..CHOICES.len()).any(|index| {
-                ![TEXT_SMOOTHING, ORIENTATION, LANGUAGE, SLEEP_SCREEN, CLOCK, DATE_FORMAT, AUTO_SLEEP, CLOCK_ON_BATTERY]
-                    .contains(&index)
+                ![
+                    TEXT_SMOOTHING,
+                    ORIENTATION,
+                    LANGUAGE,
+                    SLEEP_SCREEN,
+                    CLOCK,
+                    DATE_FORMAT,
+                    AUTO_SLEEP,
+                    CLOCK_ON_BATTERY,
+                    THEME,
+                ]
+                .contains(&index)
                     && self.chosen[index] != other.chosen[index]
             })
     }
 
-    /// True when the sleep screen shows the cover of the last book.
-    pub fn sleep_cover(&self) -> bool {
-        self.chosen[SLEEP_SCREEN] == 0
+    /// What the sleep screen shows.
+    pub fn sleep_screen(&self) -> SleepScreen {
+        [SleepScreen::Cover, SleepScreen::Text, SleepScreen::CustomImage][self.chosen[SLEEP_SCREEN]]
+    }
+
+    /// The dark theme: the screens go to the panel inverted, white on black.
+    pub fn dark(&self) -> bool {
+        self.chosen[THEME] == 1
     }
 
     /// Left and right margin of the page in pixels; the top and bottom ones do not change.
@@ -846,6 +881,44 @@ mod tests {
         assert_eq!(loaded.font_id(), builtin::READER_MEDIUM);
         assert_eq!(loaded.alignment(), BlockStyle::Justified);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_sleep_screen_has_three_choices() {
+        let mut settings = Settings::default();
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            seen.push((settings.row(SLEEP_SCREEN, Language::English).1, settings.sleep_screen()));
+            settings.cycle(SLEEP_SCREEN);
+        }
+        assert_eq!(
+            seen,
+            [("Cover", SleepScreen::Cover), ("Text", SleepScreen::Text), ("Custom image", SleepScreen::CustomImage)]
+        );
+        assert_eq!(settings.sleep_screen(), SleepScreen::Cover, "back to the first");
+        let custom = Settings::parse("sleep_screen=Custom image\n");
+        assert_eq!(custom.sleep_screen(), SleepScreen::CustomImage);
+        assert!(custom.text().contains("sleep_screen=Custom image\n"));
+        assert_eq!(Settings::parse(&custom.text()), custom);
+        assert!(!custom.changes_layout(&Settings::default()));
+        assert_eq!(custom.row(SLEEP_SCREEN, Language::Russian).1, "Своя картинка");
+    }
+
+    #[test]
+    fn the_theme_is_light_or_dark_and_keeps_the_pages() {
+        let mut settings = Settings::default();
+        assert!(!settings.dark(), "light by default");
+        assert_eq!(settings.row(THEME, Language::English), ("Theme", "Light"));
+        settings.cycle(THEME);
+        assert!(settings.dark());
+        assert_eq!(settings.row(THEME, Language::Russian), ("Тема", "Тёмная"));
+        assert!(!settings.changes_layout(&Settings::default()), "the same pages, inverted");
+        assert!(settings.text().contains("theme=Dark\n"));
+        assert_eq!(Settings::parse(&settings.text()), settings);
+        assert!(Settings::parse("theme=dark\n").dark());
+        assert!(!Settings::parse("theme=Sepia\n").dark());
+        settings.cycle(THEME);
+        assert!(!settings.dark());
     }
 
     #[test]

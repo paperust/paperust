@@ -20,6 +20,7 @@ mod screens;
 pub mod secrets;
 mod settings;
 mod shell;
+mod sleep_image;
 mod stats;
 mod store;
 mod strings;
@@ -41,6 +42,8 @@ pub use fonts::{
     MAX_NAME_BYTES as MAX_FONT_NAME_BYTES, REGULAR as REGULAR_FONT_FILE,
 };
 pub use shell::Shell;
+/// Where the reader reads the custom sleep image, for the web server that takes it.
+pub use sleep_image::{FRAME_FILE as SLEEP_FRAME_FILE, IMAGE_FILE as SLEEP_IMAGE_FILE, SLEEP_DIR};
 pub use transfer::{
     CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,
     NetEvent, NetRequest, PRINTER_FOLDER, PRINTER_PORT, PrinterStatus, ScannedNetwork, Service, TimeStatus,
