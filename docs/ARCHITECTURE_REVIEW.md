@@ -75,7 +75,7 @@ What the current split costs:
 | --- | --- | --- |
 | app, ui, gfx | this repository | gfx depends on the product frame buffer; it can later implement the `embedded-graphics` `DrawTarget` |
 | platform: traits, boards, power policy, firmware image check | this repository, as `paperust-hal` | the chip drivers leave it (next row) |
-| platform: GT911, BQ27220, BM8563, DS3231 | the epd repository, which becomes a drivers repository, or existing crates (`ds323x`, …) where they are good enough | all on `embedded-hal` |
+| platform: GT911, BQ27220, BM8563, DS3231 | own repository, `paperust-drivers`; epd keeps its own (owner's decision, 2026-12-16) | all on `embedded-hal` |
 | epd | own repository | `AnyPanel` and `probe()` move in from the firmware |
 | image | own repository | |
 | text | own repository | |
@@ -419,8 +419,18 @@ both images.
    nor epd. The
    `Display` trait of platform had no implementation and no user and was removed: the panel
    output of the app becomes `Host::show` of step 4. No traits for the front light, input or
-   battery were added; the app has none today, and `Host` (D3) defines them. The drivers
-   (GT911, BQ27220, the RTCs) and their bus traits wait for a decision on their repository.
+   battery were added; the app has none today, and `Host` (D3) defines them.
+   Drivers done 2026-12-16: the GT911, BQ27220, BM8563 and DS3231 drivers moved from platform
+   to the new repository `paperust-drivers` (owner's decision: a repository of its own, epd
+   stays apart), one `no_std` crate with a module per chip over `embedded-hal` 1.0 `I2c` (and
+   `DelayNs` with a millisecond `Clock` for the BQ27220 load), with transaction tests on
+   `embedded-hal-mock`. `RegisterBus`, `RtcBus` and `Bq27220Bus` are gone; the firmware gives
+   every driver one `SharedI2c` over the shared `I2cDriver`, with the transfer timeouts of
+   before (the `embedded-hal` methods of `I2cDriver` would wait forever). Platform keeps what
+   the boards make of the chips: touch gestures, `GaugeMonitor` (the polled and filtered gauge
+   reading, P9), the ADC battery and the power policy of the C3 boards, and `rtc::DateTime`,
+   re-exported. The CW2017 gauge of the X4 Pro (`battery::Cw2017` over `GaugeBus`) is not on
+   the list yet.
 4. `paperust-runtime` with `Host` (D3): one loop for the S3, the C3 and the simulator, and
    `Effect`s instead of `take_*`.
    Done 2026-12-16: `Shell::step(Step) -> Vec<Effect>` (`Radio`, `Show`, `Update`) is the
