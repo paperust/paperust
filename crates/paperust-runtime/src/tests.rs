@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use paperust_app::{Action, FirmwareResult, NetEvent, NetRequest, Shell};
+use paperust_app::{Action, FirmwareResult, NetEvent, NetRequest, Shell, Step};
 use paperust_builtin_fonts as builtin;
 use paperust_epd::gray::Plane;
 use paperust_epd::{FrameRef, PanelError};
@@ -411,4 +411,88 @@ fn the_strongest_refresh_of_the_radio_news_is_shown_once() {
     assert_eq!(merged(Action::None, fast), fast);
     let gray = Action::RefreshGray { mode: RefreshMode::Fast, pictures: false };
     assert_eq!(merged(full, gray), gray, "the last frame decides how it is shown");
+}
+
+/// The frames and the update of `calls`, without the light and the radio.
+fn shown(calls: &[Call]) -> Vec<Call> {
+    calls.iter().filter(|call| matches!(call, Call::Show { .. } | Call::Ota | Call::Restart)).cloned().collect()
+}
+
+#[test]
+fn the_progress_of_long_work_comes_between_the_frame_of_its_event_and_an_update() {
+    let card = Card::new("settle", "");
+    std::fs::write(card.0.join("firmware.bin"), vec![0u8; 100_000]).unwrap();
+    std::fs::write(card.0.join("book.txt"), "Lorem ipsum dolor sit amet, consectetur.\n\n".repeat(3_000)).unwrap();
+    let mut runtime = card.runtime(Scripted::new(), false);
+    open_book(&mut runtime);
+    assert!(!runtime.app().book_is_complete());
+    // The book menu, "Go to" below "Continue", "Library" and "Settings".
+    for button in [Button::Power, Button::Down, Button::Down, Button::Down] {
+        pass(&mut runtime, &press(button));
+    }
+    pass(&mut runtime, &[InputEvent::Press(Button::Power)]);
+    // "Go to" lays the book out to its end as long work. An update waiting at the same time
+    // (set here by hand: the settings ask for it from a screen of their own) comes after it.
+    runtime.core.update = Some(card.0.join("firmware.bin"));
+    let calls = pass(&mut runtime, &[InputEvent::Release { button: Button::Power, long: false }]);
+    assert!(runtime.app().book_is_complete(), "laid out: {calls:?}");
+    let shown = shown(&calls);
+    let ota = shown.iter().position(|call| *call == Call::Ota).expect("updated");
+    assert!(ota >= 3, "the event's frame and the progress of the work come first: {calls:?}");
+    assert!(shown[..ota].iter().all(|call| matches!(call, Call::Show { .. })));
+    assert_eq!(shown.last(), Some(&Call::Restart));
+}
+
+#[test]
+fn the_notices_of_the_update_at_start_are_shown_with_the_light_before_them() {
+    let card = Card::new("notice", "light_brightness=40\n");
+    let mut runtime = card.runtime(Scripted::new(), true);
+    for step in [Step::FirmwareNotice, Step::FirmwareFileKept] {
+        runtime.host_mut().calls.clear();
+        runtime.show(step);
+        let calls = &runtime.host().calls;
+        assert_eq!(calls.len(), 2, "{calls:?}");
+        assert!(matches!(calls[0], Call::Light(_)));
+        assert!(matches!(calls[1], Call::Show { gray: None, .. }));
+    }
+}
+
+#[test]
+fn a_request_of_a_step_without_a_radio_pass_is_carried_out_first_in_the_next_pass() {
+    let card = Card::new("late-request", "");
+    let mut runtime = card.runtime(Scripted::new(), false);
+    // The applications, "File transfer", "Create Hotspot" selected.
+    pass(&mut runtime, &[InputEvent::LongPress(Button::Down)]);
+    pass(&mut runtime, &press(Button::Down));
+    pass(&mut runtime, &press(Button::Power));
+    pass(&mut runtime, &press(Button::Down));
+    pass(&mut runtime, &[InputEvent::Press(Button::Power)]);
+    // A step shown outside a pass of the radio, as the clock's tick and long work are: its
+    // request waits.
+    runtime.host_mut().calls.clear();
+    let now_ms = runtime.host().now_ms;
+    runtime.show(Step::Input { event: InputEvent::Release { button: Button::Power, long: false }, now_ms });
+    assert!(!runtime.host().calls.iter().any(|call| matches!(call, Call::Radio(_) | Call::Demand(_))));
+    let calls = pass(&mut runtime, &[]);
+    assert_eq!(calls[..2], [Call::Demand(true), Call::Radio(NetRequest::StartHotspot)], "{calls:?}");
+}
+
+#[test]
+fn an_update_asked_for_outside_an_input_event_waits_for_the_next_one() {
+    let card = Card::new("late-update", "");
+    std::fs::write(card.0.join("firmware.bin"), vec![0u8; 100_000]).unwrap();
+    let mut runtime = card.runtime(Scripted::new(), false);
+    for button in [Button::Up, Button::Up, Button::Up, Button::Power] {
+        pass(&mut runtime, &press(button));
+    }
+    pass(&mut runtime, &[InputEvent::Press(Button::Power)]);
+    let now_ms = runtime.host().now_ms;
+    runtime.show(Step::Input { event: InputEvent::Release { button: Button::Power, long: false }, now_ms });
+    assert!(runtime.core.update.is_some(), "asked for");
+    // A pass without input does not update.
+    let calls = pass(&mut runtime, &[]);
+    assert!(!calls.contains(&Call::Ota), "{calls:?}");
+    let calls = pass(&mut runtime, &[InputEvent::Press(Button::Down)]);
+    assert_eq!(shown(&calls).iter().filter(|call| **call == Call::Ota).count(), 1, "{calls:?}");
+    assert!(runtime.core.update.is_none());
 }
