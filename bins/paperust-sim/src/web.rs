@@ -57,3 +57,17 @@ pub fn run(card: &Path, port: u16, code: Option<&str>) -> Result<(), String> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    /// The web server and the reader are separate crates: what one writes, the other reads.
+    #[test]
+    fn the_web_server_puts_fonts_where_the_reader_reads_them() {
+        assert_eq!(paperust_web::DATA_DIR, paperust_app::DATA_DIR);
+        assert_eq!(paperust_web::FONTS_PATH, format!("/{}/{}", paperust_app::DATA_DIR, paperust_app::FONTS_DIR));
+        assert_eq!(paperust_web::FONT_FILES, [paperust_app::REGULAR_FONT_FILE, paperust_app::BOLD_FONT_FILE]);
+        assert_eq!(paperust_web::MAX_FONT_BYTES, paperust_app::MAX_FONT_BYTES);
+        assert_eq!(paperust_web::MAX_FONT_NAME_BYTES, paperust_app::MAX_FONT_NAME_BYTES);
+        assert_eq!(paperust_web::MAX_FONT_FAMILIES, paperust_app::MAX_FONT_FAMILIES);
+    }
+}

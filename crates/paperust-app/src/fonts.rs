@@ -12,13 +12,14 @@ use paperust_fonts::{EpdFont, FontFamily};
 /// Folder of the families, in the reader's folder on the card.
 pub const FONTS_DIR: &str = "fonts";
 /// Families listed; the rest are not offered.
-const MAX_FAMILIES: usize = 64;
+pub const MAX_FAMILIES: usize = 64;
 /// Longest family name, as the theme fields of the C++ firmware hold.
 pub const MAX_NAME_BYTES: usize = 31;
 /// Largest font file read.
-const MAX_FONT_BYTES: u64 = 4 * 1024 * 1024;
-const REGULAR: &str = "regular.epdfont";
-const BOLD: &str = "bold.epdfont";
+pub const MAX_FONT_BYTES: u64 = 4 * 1024 * 1024;
+/// The regular face of a family, which it needs, and the optional bold one.
+pub const REGULAR: &str = "regular.epdfont";
+pub const BOLD: &str = "bold.epdfont";
 
 /// True for a name that can be a family: a plain, visible folder name of bounded length.
 pub fn valid_name(name: &str) -> bool {

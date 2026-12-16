@@ -11,7 +11,7 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
-pub use paperust_net::card::{DATA_DIR, LOCALE_PATH, image_cache_path};
+pub use paperust_net::card::{DATA_DIR, image_cache_path};
 use paperust_net::card::{forget_place, note_place};
 use paperust_net::http::{Body, BodyStream, Handler, Method, Request, Response, UploadSink};
 use paperust_net::names::{append_path_component, is_safe_web_path, prepare_file_name, prepare_web_path};
@@ -20,6 +20,22 @@ mod page;
 
 /// Where an uploaded firmware image goes (`PAPYRIX_FIRMWARE_FILE`).
 pub const FIRMWARE_PATH: &str = "/firmware.bin";
+/// Where an uploaded translation goes, in the reader's data folder ([`DATA_DIR`]).
+pub const LOCALE_PATH: &str = "/.config/paperust/locale.txt";
+
+/// The reader's font families, in its data folder ([`DATA_DIR`]): a family is a folder with
+/// [`FONT_FILES`] in it, as `paperust-app` reads them.
+pub const FONTS_PATH: &str = "/.config/paperust/fonts";
+/// The faces of a family: the regular one, which the reader needs, and an optional bold one.
+pub const FONT_FILES: [&str; 2] = ["regular.epdfont", "bold.epdfont"];
+/// Longest family name, in bytes, that the reader takes.
+pub const MAX_FONT_NAME_BYTES: usize = 31;
+/// Largest font file that the reader loads.
+pub const MAX_FONT_BYTES: u64 = 4 * 1024 * 1024;
+/// Families listed, as many as the reader offers.
+pub const MAX_FONT_FAMILIES: usize = 64;
+/// The start of every font file the reader loads: the magic `EPDF` and version 1.
+const FONT_HEADER: [u8; 6] = *b"EPDF\x01\x00";
 
 /// Names the server neither lists nor touches (`HIDDEN_FS_ITEMS`), besides names starting
 /// with a dot.
@@ -102,6 +118,11 @@ struct Upload {
     temporary: Option<PathBuf>,
     backup: PathBuf,
     file: Option<File>,
+    /// A font: checked for [`FONT_HEADER`] and [`MAX_FONT_BYTES`] as it arrives.
+    font: bool,
+    /// A family folder made for this upload, removed again if the upload fails and leaves it
+    /// empty.
+    made_folder: Option<PathBuf>,
 }
 
 static NEXT_UPLOAD_ID: AtomicU32 = AtomicU32::new(0);
@@ -151,6 +172,21 @@ impl Upload {
             return;
         }
         let Some(file) = self.file.as_mut() else { return };
+        if self.font {
+            let seen = usize::try_from(self.size).unwrap_or(usize::MAX).min(FONT_HEADER.len());
+            let header = &FONT_HEADER[seen..];
+            let checked = header.len().min(data.len());
+            if data[..checked] != header[..checked] {
+                self.error = "Not an .epdfont font".into();
+                self.abort();
+                return;
+            }
+            if self.size + data.len() as u64 > MAX_FONT_BYTES {
+                self.error = format!("Font is larger than {} MB", MAX_FONT_BYTES / (1024 * 1024));
+                self.abort();
+                return;
+            }
+        }
         if file.write_all(data).is_err() {
             self.error = "Write failed - disk full?".into();
             self.abort();
@@ -161,6 +197,11 @@ impl Upload {
 
     fn finish(&mut self) {
         if !self.error.is_empty() {
+            return;
+        }
+        if self.font && self.size < FONT_HEADER.len() as u64 {
+            self.error = "Not an .epdfont font".into();
+            self.abort();
             return;
         }
         let Some(file) = self.file.take() else { return };
@@ -204,6 +245,7 @@ impl Upload {
             return;
         }
         self.temporary = None;
+        self.made_folder = None;
         if had_file {
             let _ = fs::remove_file(&self.backup);
             forget_place(&self.backup);
@@ -228,6 +270,10 @@ impl Upload {
         if let Some(temporary) = self.temporary.take() {
             let _ = fs::remove_file(temporary);
         }
+        if let Some(folder) = self.made_folder.take() {
+            // Only an empty folder goes.
+            let _ = fs::remove_dir(folder);
+        }
     }
 }
 
@@ -240,6 +286,7 @@ impl Drop for Upload {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UploadKind {
     File,
+    Font,
     Locale,
     Firmware,
 }
@@ -250,6 +297,7 @@ fn upload_kind(request: &Request) -> Option<UploadKind> {
     }
     match request.path.as_str() {
         "/upload" => Some(UploadKind::File),
+        "/api/fonts" => Some(UploadKind::Font),
         "/api/locale" => Some(UploadKind::Locale),
         "/api/firmware" => Some(UploadKind::Firmware),
         _ => None,
@@ -521,6 +569,9 @@ impl<H: Host> Server<H> {
             (Method::Post, "/mkdir") => self.create_folder(request),
             (Method::Post, "/delete") => self.delete(request),
             (Method::Post, "/rename") => self.rename(request),
+            (Method::Get, "/api/fonts") => self.font_list(),
+            (Method::Post, "/api/fonts") => self.upload_result(|upload| format!("Font uploaded: {}", upload.file_name)),
+            (Method::Post, "/api/font-delete") => self.delete_font(request),
             (Method::Get, "/api/locale") => self.locale_status(),
             (Method::Post, "/api/locale") => self.upload_result(|_| "Locale file uploaded".into()),
             (Method::Post, "/api/locale-delete") => self.delete_fixed(LOCALE_PATH, "locale"),
@@ -733,6 +784,69 @@ impl<H: Host> Server<H> {
         }
     }
 
+    /// `[{"name":"Serif","regular":123456,"bold":0}]`: the families the reader may offer,
+    /// with the size of each face, 0 where it is missing.
+    fn font_list(&self) -> Response {
+        let fonts = self.local(FONTS_PATH);
+        let mut names: Vec<String> = fs::read_dir(&fonts)
+            .into_iter()
+            .flat_map(|entries| entries.take(1024).flatten())
+            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| is_font_family(name))
+            .collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        names.truncate(MAX_FONT_FAMILIES);
+        let mut json = b"[".to_vec();
+        for (index, name) in names.iter().enumerate() {
+            if index > 0 {
+                json.push(b',');
+            }
+            json.extend_from_slice(b"{\"name\":");
+            json_string(&mut json, name);
+            for (face, file) in ["regular", "bold"].iter().zip(FONT_FILES) {
+                let size = fs::metadata(fonts.join(name).join(file))
+                    .ok()
+                    .filter(fs::Metadata::is_file)
+                    .map_or(0, |meta| meta.len());
+                json.extend_from_slice(format!(",\"{face}\":{size}").as_bytes());
+            }
+            json.push(b'}');
+        }
+        json.push(b']');
+        Response::new(200, "application/json", json)
+    }
+
+    /// Removes a face of a family (`face=bold`), or the whole family. A family folder that
+    /// holds anything but its faces is left alone.
+    fn delete_font(&self, request: &Request) -> Response {
+        let Some(family) = font_family_arg(request) else { return Response::text(400, "Invalid font name") };
+        let folder = self.local(FONTS_PATH).join(&family);
+        if !folder.is_dir() {
+            return Response::text(404, "Font not found");
+        }
+        if let Some(face) = request.arg("face") {
+            let Some(file) = font_file(face) else { return Response::text(400, "Invalid face") };
+            return match fs::remove_file(folder.join(file)) {
+                Ok(()) => Response::text(200, "Font face deleted"),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Response::text(404, "Font face not found"),
+                Err(_) => Response::text(500, "Failed to delete font face"),
+            };
+        }
+        let others = fs::read_dir(&folder)
+            .map(|entries| entries.flatten().any(|entry| !FONT_FILES.iter().any(|file| entry.file_name() == **file)));
+        if others.unwrap_or(true) {
+            return Response::text(400, "Font folder holds other files");
+        }
+        for file in FONT_FILES {
+            let _ = fs::remove_file(folder.join(file));
+        }
+        match fs::remove_dir(&folder) {
+            Ok(()) => Response::text(200, "Font deleted"),
+            Err(_) => Response::text(500, "Failed to delete font"),
+        }
+    }
+
     fn locale_status(&self) -> Response {
         let local = self.local(LOCALE_PATH);
         let mut json = b"{\"exists\":".to_vec();
@@ -804,6 +918,34 @@ impl<H: Host> Server<H> {
                 let destination = self.local(&path);
                 self.upload.begin(&data_dir, destination);
             }
+            UploadKind::Font => {
+                let Some(family) = font_family_arg(request) else {
+                    self.upload.error = "Invalid font name".into();
+                    return;
+                };
+                let Some(file) = font_file(request.arg("face").unwrap_or(b"regular")) else {
+                    self.upload.error = "Invalid face".into();
+                    return;
+                };
+                self.upload.file_name = format!("{family}/{file}");
+                if !has_extension(&String::from_utf8_lossy(file_name), ".epdfont") {
+                    self.upload.error = "Only .epdfont files accepted".into();
+                    return;
+                }
+                let folder = self.local(FONTS_PATH).join(&family);
+                let made = !folder.exists();
+                if fs::create_dir_all(&folder).is_err() || !folder.is_dir() {
+                    self.upload.error = "Failed to create font folder".into();
+                    return;
+                }
+                let made_folder = made.then(|| folder.clone());
+                if self.upload.begin(&data_dir, folder.join(file)) {
+                    self.upload.font = true;
+                    self.upload.made_folder = made_folder;
+                } else if let Some(folder) = made_folder {
+                    let _ = fs::remove_dir(folder);
+                }
+            }
             UploadKind::Locale | UploadKind::Firmware => {
                 let (extension, error, name, path) = match kind {
                     UploadKind::Locale => (".txt", "Only .txt files accepted", "locale.txt", LOCALE_PATH),
@@ -818,6 +960,30 @@ impl<H: Host> Server<H> {
                 self.upload.begin(&data_dir, destination);
             }
         }
+    }
+}
+
+/// True for a name the reader takes as a font family and the browser may give: a plain,
+/// visible folder name of at most [`MAX_FONT_NAME_BYTES`], as `paperust-app` checks it, that
+/// also passes the checks of a name from the browser.
+fn is_font_family(name: &str) -> bool {
+    name.len() <= MAX_FONT_NAME_BYTES
+        && name.trim() == name
+        && !is_hidden_name(name)
+        && prepare_file_name(name.as_bytes()).is_ok_and(|prepared| prepared == name)
+}
+
+/// The `family` argument, in NFC, if it names a family.
+fn font_family_arg(request: &Request) -> Option<String> {
+    prepare_file_name(request.arg("family")?).ok().filter(|name| is_font_family(name))
+}
+
+/// The file of a face: `regular` or `bold`.
+fn font_file(face: &[u8]) -> Option<&'static str> {
+    match face {
+        b"regular" => Some(FONT_FILES[0]),
+        b"bold" => Some(FONT_FILES[1]),
+        _ => None,
     }
 }
 

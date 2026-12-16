@@ -13,8 +13,15 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
 ## Features
 
 - `Server`, an `http::Handler` over the card mounted at a directory: the page itself,
-  `/api/status`, `/api/files`, `/download`, `/upload`, `/mkdir`, `/delete`, `/rename`, and the
-  upload and removal of a translation file and of `/firmware.bin`.
+  `/api/status`, `/api/files`, `/download`, `/upload`, `/mkdir`, `/delete`, `/rename`, the
+  reader fonts, and the upload and removal of a translation file (`LOCALE_PATH`) and of
+  `/firmware.bin`.
+- Reader fonts go where the reader reads them, `FONTS_PATH` (`/.config/paperust/fonts`), a
+  folder per family with `regular.epdfont` and an optional `bold.epdfont` (`FONT_FILES`):
+  `GET /api/fonts` lists the families (`[{"name":"Serif","regular":123456,"bold":0}]`, 0 for a
+  missing face, at most `MAX_FONT_FAMILIES`), `POST /api/fonts?family=<name>&face=regular|bold`
+  takes an `.epdfont` upload, `POST /api/font-delete?family=<name>[&face=bold]` removes a face
+  or a family. The general routes still refuse the hidden data folder.
 - The page (`assets/app.html`) is gzipped into the binary at build time (`build.rs`) and served
   with an `ETag`.
 - Uploads go to a temporary file in the data folder and are renamed into place when complete;
@@ -24,6 +31,9 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   code (the `paperust_code` cookie the page sets after `/?code=`, or the `X-Paperust-Code`
   header); the page itself loads without it and asks for the code.
 - `Host` is the device side: `/api/status` reports its `Status`.
+- Not used by the reader yet: the page's Themes tab uploads `.theme` files to `/config/themes`
+  and its Locale tab a translation to `LOCALE_PATH`; the reader has no themes to choose and
+  only its built-in English and Russian texts.
 
 ## Limits and security
 
@@ -35,6 +45,12 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   file are written only by their own routes.
 - Uploads take only books, images, fonts, firmware images and themes; the limits of the
   connection are those of `paperust_net::http`.
+- Fonts: a family name is a browser name (`paperust_net::names`, stored in NFC) of at most
+  `MAX_FONT_NAME_BYTES` (31) bytes, without leading or trailing spaces, and not a hidden name;
+  a font file has the `.epdfont` extension, starts with the magic `EPDF` and version 1, and is
+  at most `MAX_FONT_BYTES` (4 MiB): the limits of the reader. The rest of the file is checked
+  when the reader loads it (a broken font falls back to the built-in one). A family folder made
+  for a refused upload is removed; a family folder that holds other files is not deleted.
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`). The routes are fuzzed
   (see [Fuzzing](#fuzzing)).
 

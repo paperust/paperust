@@ -63,7 +63,8 @@ page.
   book. Images in EPUB and FB2 (BMP, baseline and progressive JPEG, PNG), dithered to the panel.
 - **Layout and text:** justified or left-aligned text, line spacing, first-line indent, page
   margins, four font sizes, four orientations; hyphenation for en, fr, de, ru, es, it and uk;
-  15 built-in faces and `.epdfont` families from the card; Thai clusters and Arabic shaping;
+  15 built-in faces and `.epdfont` families from the card (`/.config/paperust/fonts/<family>/`,
+  uploaded from the web file manager's Fonts tab); Thai clusters and Arabic shaping;
   optional grayscale text smoothing. Pages are cached on the card and laid out in the background.
 - **Reading:** table of contents, chapter jumps, bookmarks, "Go to" by percent, reading
   statistics.

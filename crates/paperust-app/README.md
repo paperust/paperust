@@ -77,8 +77,14 @@ leaves the previous version.
 - Wi-Fi: `MAX_NETWORKS` (8), names of `MAX_SSID_BYTES` (32), passwords of `MAX_PASSWORD_BYTES`
   (64), a file of at most 16 KiB; `MAX_SCANNED` (16) networks after a scan.
 - Calibre password: `MAX_PASSWORD_BYTES` (64), a file of at most 1 KiB.
-- Reader fonts: at most 64 families, names of `MAX_NAME_BYTES` (31), font files of at most
-  4 MiB; a file that is not a font falls back to the built-in font.
+- Reader fonts: a family is a folder `/.config/paperust/fonts/<family>/` with `regular.epdfont`
+  and an optional `bold.epdfont` (the web file manager uploads them there); at most 64 families
+  (`MAX_FONT_FAMILIES`), names of `MAX_FONT_NAME_BYTES` (31), font files of at most
+  `MAX_FONT_BYTES` (4 MiB); a file that is not a font falls back to the built-in font. The list
+  is read each time the settings screen opens, so a new family shows up there without a
+  restart; new files of the family in use are loaded at the next start or when the family is
+  chosen again. The crate exports these constants so that the simulator's tests check the web
+  server against them.
 - Books folder: at most 255 bytes. 2048 save: at most 1 KiB.
 - PapyriX settings: a `settings.bin` of at most 16 KiB.
 - Wi-Fi and Calibre passwords are kept in base64 (not encryption, as the files say) and never

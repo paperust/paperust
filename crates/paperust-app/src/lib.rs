@@ -30,6 +30,12 @@ use paperust_platform::RefreshMode;
 pub use calibre_password::CalibrePassword;
 pub use clock_sleep::{ClockFrame, FRAME_WORDS, draw_clock_frame, next_minute_delay};
 pub use firmware_update::{FORCED_FILE as FORCED_FIRMWARE_FILE, FirmwareResult, ForcedEnd, forced_end};
+/// Where and how the reader reads font families from the card, for the web server that takes
+/// them.
+pub use fonts::{
+    BOLD as BOLD_FONT_FILE, FONTS_DIR, MAX_FAMILIES as MAX_FONT_FAMILIES, MAX_FONT_BYTES,
+    MAX_NAME_BYTES as MAX_FONT_NAME_BYTES, REGULAR as REGULAR_FONT_FILE,
+};
 pub use shell::Shell;
 pub use transfer::{
     CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,

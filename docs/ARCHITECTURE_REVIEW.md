@@ -390,8 +390,11 @@ both images.
    one-time settings import, and use Paperust's own board descriptor and NVS namespace.
    Done in December 2026: the one-time settings import (`app/src/import.rs`) replaced
    `migrate.rs` and `paperust-migrate`; the Wi-Fi networks of PapyriX and the percent of a book
-   carried over from it went with them. The web file manager still writes `/config/themes`
-   (its Themes tab); nothing reads `/config/calibre.ini` or `/.papyrix/locale.txt`.
+   carried over from it went with them. The web file manager's Fonts tab uploads to the
+   reader's own `/.config/paperust/fonts` (2026-12-16). Its Themes tab still writes
+   `/config/themes` and its Locale tab `/.config/paperust/locale.txt`, which the reader does not
+   read: they wait for a decision on themes and on language files (G13). Nothing reads
+   `/config/calibre.ini` or `/.papyrix/locale.txt`.
 3. `paperust-hal` and `paperust-drivers` (P3, P4): one `RefreshMode`, `Result` from the panel,
    `AnyPanel` in epd.
 4. `paperust-runtime` with `Host` (D3): one loop for the S3, the C3 and the simulator, and

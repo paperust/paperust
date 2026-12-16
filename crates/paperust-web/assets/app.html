@@ -133,10 +133,9 @@
   <!-- Fonts Panel -->
   <div class="panel" id="panel-fonts">
     <div class="toolbar">
-      <div class="toolbar-left"><div class="breadcrumb" id="fonts-crumbs"></div></div>
+      <div class="toolbar-left"><span class="info-text">Reader fonts (.epdfont): a family is a regular face and an optional bold one. Choose it on the reader in Settings &gt; Font.</span></div>
       <div class="toolbar-right">
-        <button class="btn btn-accent" onclick="openUpload('fonts')">Upload</button>
-        <button class="btn btn-warn" onclick="openFolder('fonts')">New Folder</button>
+        <button class="btn btn-accent" onclick="openFontUpload('')">Upload</button>
       </div>
     </div>
     <div class="card"><div id="fonts-table"><div class="loader-wrap"><div class="loader"></div></div></div></div>
@@ -240,6 +239,29 @@
   </div>
 </div>
 
+<!-- Font Upload Modal -->
+<div class="overlay" id="fontUploadModal">
+  <div class="modal">
+    <button class="modal-x" onclick="closeModal('fontUploadModal')">&times;</button>
+    <h3>Upload Font</h3>
+    <label>Family name (at most 31 bytes)</label>
+    <input type="text" id="fontFamilyInput" list="fontFamilies" maxlength="31" placeholder="Literata">
+    <datalist id="fontFamilies"></datalist>
+    <label>Face</label>
+    <select id="fontFaceInput" style="width:100%;padding:9px 12px;background:#111827;border:1px solid #374151;border-radius:6px;color:#e5e7eb;font-size:.9em;margin-bottom:12px">
+      <option value="regular">Regular</option>
+      <option value="bold">Bold</option>
+    </select>
+    <label>Select an .epdfont file (at most 4 MB)</label>
+    <input type="file" id="fontFileInput" accept=".epdfont" onchange="onFontFileSelected()">
+    <button class="btn btn-accent" id="fontUploadBtn" onclick="doFontUpload()" disabled>Upload</button>
+    <div class="progress-wrap" id="fontProgress">
+      <div class="progress-bar"><div class="progress-fill" id="fontFill"></div></div>
+      <div class="progress-text" id="fontText"></div>
+    </div>
+  </div>
+</div>
+
 <!-- Locale Upload Modal -->
 <div class="overlay" id="localeUploadModal">
   <div class="modal">
@@ -275,19 +297,17 @@
 <script>
 var activeTab = 'books';
 var booksPath = '/';
-var fontsPath = '/config/fonts';
 
 var TAB_CFG = {
   books:  {base:'/',             accept:'.epub,.fb2,.xtc,.xtch,.xtg,.xth,.txt,.text,.md,.markdown,.html,.htm,.jpg,.jpeg,.png,.bmp', browsable:true},
   sleep:  {base:'/sleep',        accept:'.bmp', browsable:false},
-  fonts:  {base:'/config/fonts', accept:'.epdfont,.bin', browsable:true},
   themes: {base:'/config/themes',accept:'.theme', browsable:false}
 };
 
 // --- Utilities ---
 function fmtSize(b){if(!b)return'0 B';var k=1024,u=['B','KB','MB','GB'];var i=Math.floor(Math.log(b)/Math.log(k));return parseFloat((b/Math.pow(k,i)).toFixed(1))+' '+u[i]}
 function post(url,params){return new Promise(function(ok,fail){var fd=new FormData();for(var k in params)fd.append(k,params[k]);var x=new XMLHttpRequest();x.open('POST',url,true);x.onload=function(){x.status<300?ok(x.responseText):fail(x.responseText)};x.onerror=function(){fail('Network error')};x.send(fd)})}
-function getPath(tab){return tab==='books'?booksPath:tab==='fonts'?fontsPath:TAB_CFG[tab].base}
+function getPath(tab){return tab==='books'?booksPath:TAB_CFG[tab].base}
 
 function isUnsupportedCjk(cp){
   return(cp>=0x4E00&&cp<=0x9FFF)||(cp>=0x3400&&cp<=0x4DBF)||
@@ -321,10 +341,9 @@ document.getElementById('tabs').addEventListener('click',function(e){
 function switchTab(tab){
   activeTab=tab;
   booksPath='/';
-  fontsPath='/config/fonts';
   document.querySelectorAll('#tabs button').forEach(function(b){b.classList.toggle('active',b.dataset.tab===tab)});
   document.querySelectorAll('.panel').forEach(function(p){p.classList.toggle('active',p.id==='panel-'+tab)});
-  if(tab==='locale'){loadLocale()}else if(tab==='firmware'){loadFirmware()}else{loadTabData(tab)}
+  if(tab==='locale'){loadLocale()}else if(tab==='firmware'){loadFirmware()}else if(tab==='fonts'){loadFonts()}else{loadTabData(tab)}
 }
 
 // --- Data Loading ---
@@ -335,7 +354,7 @@ function loadTabData(tab){
   var lw=document.createElement('div');lw.className='loader-wrap';
   var ld=document.createElement('div');ld.className='loader';
   lw.appendChild(ld);el.appendChild(lw);
-  if(tab==='books'||tab==='fonts')updateBreadcrumbs(tab);
+  if(tab==='books')updateBreadcrumbs(tab);
   fetch('/api/files?path='+encodeURIComponent(path)).then(function(r){
     if(!r.ok)throw new Error(r.status);return r.json()
   }).then(function(files){renderTable(tab,files)}).catch(function(){
@@ -359,13 +378,9 @@ function updateBreadcrumbs(tab){
   function mkSep(){var s=document.createElement('span');s.className='sep';s.textContent='/';return s}
   function mkCur(text){var s=document.createElement('span');s.className='cur';s.textContent=text;return s}
 
-  var rootLabel=tab==='books'?'SD':'/fonts';
-  el.appendChild(mkLink(rootLabel,function(){navigateFolder(tab,base)}));
+  el.appendChild(mkLink('SD',function(){navigateFolder(tab,base)}));
 
-  var relPath=path;
-  if(tab==='fonts'){relPath=path.length>base.length?path.substring(base.length):''}
-  var segs=(tab==='books'?relPath:relPath).split('/').filter(Boolean);
-  if(tab==='books'&&relPath==='/')segs=[];
+  var segs=path.split('/').filter(Boolean);
 
   var built=base==='/'?'':base;
   segs.forEach(function(seg,i){
@@ -378,7 +393,6 @@ function updateBreadcrumbs(tab){
 
 function navigateFolder(tab,path){
   if(tab==='books')booksPath=path;
-  else if(tab==='fonts')fontsPath=path;
   loadTabData(tab);
 }
 
@@ -568,10 +582,7 @@ function doCreateFolder(){
   name=checked.name;
   var path=getPath(folderForTab);
 
-  var prep=(folderForTab==='fonts')?ensureDirectory(path):Promise.resolve();
-  prep.then(function(){
-    return post('/mkdir',{name:name,path:path});
-  }).then(function(){
+  post('/mkdir',{name:name,path:path}).then(function(){
     closeModal('folderModal');loadTabData(activeTab);
   }).catch(function(err){alert('Error: '+err)});
 }
@@ -611,6 +622,115 @@ function doDelete(){
   post('/delete',{path:path,type:type}).then(function(){
     closeModal('deleteModal');loadTabData(activeTab);
   }).catch(function(err){alert('Error: '+err)});
+}
+
+// --- Fonts ---
+function loadFonts(){
+  var el=document.getElementById('fonts-table');
+  el.textContent='';
+  var lw=document.createElement('div');lw.className='loader-wrap';
+  var ld=document.createElement('div');ld.className='loader';
+  lw.appendChild(ld);el.appendChild(lw);
+  fetch('/api/fonts').then(function(r){
+    if(!r.ok)throw new Error(r.status);return r.json()
+  }).then(renderFonts).catch(function(){
+    el.textContent='';
+    var em=document.createElement('div');em.className='empty';em.textContent='Failed to load fonts';
+    el.appendChild(em);
+  });
+}
+
+function renderFonts(families){
+  var el=document.getElementById('fonts-table');
+  el.textContent='';
+  var list=document.getElementById('fontFamilies');
+  list.textContent='';
+  families.forEach(function(f){var o=document.createElement('option');o.value=f.name;list.appendChild(o)});
+  if(!families.length){
+    var em=document.createElement('div');em.className='empty';em.textContent='No fonts: the reader uses its built-in font';
+    el.appendChild(em);return;
+  }
+  var tbl=document.createElement('table');
+  var hdr=document.createElement('tr');
+  ['Family','Regular','Bold',''].forEach(function(t){var th=document.createElement('th');th.textContent=t;hdr.appendChild(th)});
+  tbl.appendChild(hdr);
+  families.forEach(function(f){
+    var tr=document.createElement('tr');
+    var tdName=document.createElement('td');tdName.className='fname';tdName.textContent=f.name;
+    var tdRegular=document.createElement('td');tdRegular.className='fsize';
+    tdRegular.textContent=f.regular?fmtSize(f.regular):'missing: not offered';
+    var tdBold=document.createElement('td');tdBold.className='fsize';
+    tdBold.textContent=f.bold?fmtSize(f.bold):'-';
+    var tdAct=document.createElement('td');tdAct.className='actions-cell';
+    var up=document.createElement('button');up.textContent='\u2191';up.title='Upload a face';
+    up.addEventListener('click',function(){openFontUpload(f.name)});
+    tdAct.appendChild(up);
+    if(f.bold){
+      var delBold=document.createElement('button');delBold.className='del-btn';delBold.textContent='B\u2715';delBold.title='Delete the bold face';
+      delBold.addEventListener('click',function(){doFontDelete(f.name,'bold')});
+      tdAct.appendChild(delBold);
+    }
+    var del=document.createElement('button');del.className='del-btn';del.textContent='\u{1F5D1}';del.title='Delete the family';
+    del.addEventListener('click',function(){doFontDelete(f.name,'')});
+    tdAct.appendChild(del);
+    tr.appendChild(tdName);tr.appendChild(tdRegular);tr.appendChild(tdBold);tr.appendChild(tdAct);
+    tbl.appendChild(tr);
+  });
+  el.appendChild(tbl);
+}
+
+function openFontUpload(family){
+  document.getElementById('fontFamilyInput').value=family;
+  document.getElementById('fontFaceInput').value='regular';
+  document.getElementById('fontFileInput').value='';
+  document.getElementById('fontUploadBtn').disabled=true;
+  document.getElementById('fontProgress').style.display='none';
+  document.getElementById('fontFill').style.width='0%';
+  document.getElementById('fontFill').style.background='#7c3aed';
+  document.getElementById('fontText').textContent='';
+  document.getElementById('fontUploadModal').classList.add('open');
+}
+
+function onFontFileSelected(){
+  var f=document.getElementById('fontFileInput').files[0];
+  document.getElementById('fontUploadBtn').disabled=!f;
+}
+
+function doFontUpload(){
+  var file=document.getElementById('fontFileInput').files[0];
+  if(!file)return;
+  var checked=validateFileName(document.getElementById('fontFamilyInput').value.trim());
+  if(checked.error){alert(checked.error);return}
+  if(new TextEncoder().encode(checked.name).length>31){alert('Family name is too long');return}
+  if(file.size>4*1024*1024){alert('Font is larger than 4 MB');return}
+  var face=document.getElementById('fontFaceInput').value;
+  var btn=document.getElementById('fontUploadBtn');
+  var pw=document.getElementById('fontProgress');
+  var pf=document.getElementById('fontFill');
+  var pt=document.getElementById('fontText');
+  btn.disabled=true;
+  pw.style.display='block';
+  pt.textContent='Uploading...';
+  var fd=new FormData();
+  fd.append('file',file);
+  var xhr=new XMLHttpRequest();
+  xhr.open('POST','/api/fonts?family='+encodeURIComponent(checked.name)+'&face='+face,true);
+  xhr.upload.onprogress=function(e){
+    if(e.lengthComputable){var pct=Math.round(e.loaded/e.total*100);pf.style.width=pct+'%';pt.textContent='Uploading: '+pct+'%'}
+  };
+  xhr.onload=function(){
+    if(xhr.status===200){pt.textContent='Done!';setTimeout(function(){closeModal('fontUploadModal');loadFonts()},800)}
+    else{pt.textContent='Error: '+xhr.responseText;pf.style.background='#991b1b';btn.disabled=false}
+  };
+  xhr.onerror=function(){pt.textContent='Network error';pf.style.background='#991b1b';btn.disabled=false};
+  xhr.send(fd);
+}
+
+function doFontDelete(family,face){
+  if(!confirm(face?'Delete the bold face of '+family+'?':'Delete the font family '+family+'?'))return;
+  var params={family:family};
+  if(face)params.face=face;
+  post('/api/font-delete',params).then(loadFonts).catch(function(err){alert('Error: '+err)});
 }
 
 // --- Locale ---

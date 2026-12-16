@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use paperust_net::http::{Connection, UploadSink, serve};
-use paperust_web::{Host, Server, Status, image_cache_path, matches_etag};
+use paperust_web::{FONTS_PATH, Host, MAX_FONT_BYTES, Server, Status, image_cache_path, matches_etag};
 
 /// A client that sends its pieces, then closes or stays silent, and records the answer.
 struct Script {
@@ -265,6 +265,137 @@ fn uploads_replace_files_safely() {
     let firmware = request(&mut server, &multipart("/api/firmware", &[], Some(("fw.img", b"x"))));
     assert_eq!(firmware.body(), b"Only .bin files accepted");
     assert_eq!(get(&mut server, "/api/firmware").body(), br#"{"exists":false}"#);
+}
+
+/// What the web server checks of a font: its header, then anything.
+fn font(body: &[u8]) -> Vec<u8> {
+    let mut font = b"EPDF\x01\x00".to_vec();
+    font.extend_from_slice(body);
+    font
+}
+
+/// The names in the data folder, sorted.
+fn data_names(root: &Path) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(root.join(".config/paperust"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn fonts_go_where_the_reader_reads_them() {
+    let root = card("fonts");
+    let fonts = root.join(FONTS_PATH.trim_start_matches('/'));
+    assert_eq!(FONTS_PATH, format!("/{}/fonts", paperust_web::DATA_DIR));
+    let mut server = Server::new(&root, Device);
+    assert_eq!(get(&mut server, "/api/fonts").body(), b"[]", "no fonts folder yet");
+
+    let regular = font(b"regular face");
+    let upload = request(&mut server, &multipart("/api/fonts?family=Serif", &[], Some(("Any.EPDFONT", &regular))));
+    assert_eq!(String::from_utf8(upload.body()).unwrap(), "Font uploaded: Serif/regular.epdfont");
+    assert_eq!(std::fs::read(fonts.join("Serif/regular.epdfont")).unwrap(), regular);
+    let bold = font(b"bold");
+    // The family is stored in NFC, as macOS browsers send it decomposed.
+    let form = multipart("/api/fonts?family=Se%CC%81rif&face=bold", &[], Some(("b.epdfont", &bold)));
+    let upload = request(&mut server, &form);
+    assert_eq!(String::from_utf8(upload.body()).unwrap(), "Font uploaded: S\u{e9}rif/bold.epdfont");
+    assert_eq!(std::fs::read(fonts.join("S\u{e9}rif/bold.epdfont")).unwrap(), bold);
+    // Folders the reader does not offer are not listed.
+    for skipped in [".hidden", "config", " Spaced", "x".repeat(32).as_str()] {
+        std::fs::create_dir_all(fonts.join(skipped)).unwrap();
+    }
+    std::fs::write(fonts.join("loose.epdfont"), &regular).unwrap();
+    assert_eq!(
+        String::from_utf8(get(&mut server, "/api/fonts").body()).unwrap(),
+        format!(
+            r#"[{{"name":"Serif","regular":{},"bold":0}},{{"name":"Sérif","regular":0,"bold":{}}}]"#,
+            regular.len(),
+            bold.len()
+        )
+    );
+
+    // A replacement keeps the original until it is complete.
+    let mut broken = multipart("/api/fonts?family=Serif", &[], Some(("a.epdfont", &font(b"new face"))));
+    broken.truncate(broken.len() - 30);
+    assert!(request(&mut server, &broken).out.is_empty());
+    assert_eq!(std::fs::read(fonts.join("Serif/regular.epdfont")).unwrap(), regular);
+    let newer = font(b"newer face");
+    let upload =
+        request(&mut server, &multipart("/api/fonts?family=Serif&face=regular", &[], Some(("a.epdfont", &newer))));
+    assert_eq!(upload.status(), Some(200));
+    assert_eq!(std::fs::read(fonts.join("Serif/regular.epdfont")).unwrap(), newer);
+    assert_eq!(data_names(&root), ["fonts"], "no temporary file, backup or note stays");
+
+    // Refused: no family folder is made and nothing is left.
+    let too_large = font(&vec![0; usize::try_from(MAX_FONT_BYTES).unwrap() - 5]);
+    for (target, name, data, error) in [
+        ("/api/fonts?family=New", "a.epdfont", b"not a font".to_vec(), "Not an .epdfont font"),
+        ("/api/fonts?family=New", "a.epdfont", b"EPDF\x02\x00".to_vec(), "Not an .epdfont font"),
+        ("/api/fonts?family=New", "a.epdfont", b"EPD".to_vec(), "Not an .epdfont font"),
+        ("/api/fonts?family=New", "a.epdfont", Vec::new(), "Not an .epdfont font"),
+        ("/api/fonts?family=New", "a.epdfont", too_large, "Font is larger than 4 MB"),
+        ("/api/fonts?family=New", "a.bin", regular.clone(), "Only .epdfont files accepted"),
+        ("/api/fonts?family=New&face=italic", "a.epdfont", regular.clone(), "Invalid face"),
+        ("/api/fonts", "a.epdfont", regular.clone(), "Invalid font name"),
+    ] {
+        let script = request(&mut server, &multipart(target, &[], Some((name, &data))));
+        assert_eq!(String::from_utf8(script.body()).unwrap(), error, "{target} {name}");
+        assert!(!fonts.join("New").exists(), "{error}");
+    }
+    let mut size_limit = font(&vec![0; usize::try_from(MAX_FONT_BYTES).unwrap() - 6]);
+    let upload = request(&mut server, &multipart("/api/fonts?family=Large", &[], Some(("a.epdfont", &size_limit))));
+    assert_eq!(upload.status(), Some(200), "a font of the largest size is taken");
+    size_limit.clear();
+    for hostile in [
+        "..",
+        "../x",
+        "a%2Fb",
+        "a%5Cb",
+        ".hidden",
+        "config",
+        "Config.",
+        "%20Serif",
+        "Serif%20",
+        "a%00b",
+        "%E4%B8%AD",
+        "a:b",
+        "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    ] {
+        let target = format!("/api/fonts?family={hostile}");
+        let script = request(&mut server, &multipart(&target, &[], Some(("a.epdfont", &regular))));
+        assert_eq!(String::from_utf8(script.body()).unwrap(), "Invalid font name", "{hostile}");
+        assert_eq!(post(&mut server, &format!("/api/font-delete?family={hostile}")).status(), Some(400), "{hostile}");
+    }
+    assert!(!root.join("x").exists() && !root.join(".config/x").exists() && !root.join(".config/paperust/x").exists());
+    assert_eq!(data_names(&root), ["fonts"]);
+
+    // The general routes still keep out of the data folder.
+    let listed = get(&mut server, "/api/files?path=%2F.config%2Fpaperust%2Ffonts");
+    assert!(refused(listed.status()), "{:?}", listed.status());
+    let script = request(
+        &mut server,
+        &multipart("/upload?path=%2F.config%2Fpaperust%2Ffonts%2FSerif", &[], Some(("regular.epdfont", &regular))),
+    );
+    assert!(refused(script.status()), "{:?}", script.status());
+    assert!(refused(post(&mut server, "/delete?path=/.config/paperust/fonts/Serif/regular.epdfont").status()));
+    assert_eq!(std::fs::read(fonts.join("Serif/regular.epdfont")).unwrap(), newer);
+
+    // Deleting: a face, a family, but not a folder with files of its own.
+    std::fs::write(fonts.join("Serif/bold.epdfont"), &bold).unwrap();
+    assert_eq!(post(&mut server, "/api/font-delete?family=Serif&face=bold").body(), b"Font face deleted");
+    assert!(fonts.join("Serif/regular.epdfont").is_file() && !fonts.join("Serif/bold.epdfont").exists());
+    assert_eq!(post(&mut server, "/api/font-delete?family=Serif&face=bold").status(), Some(404));
+    assert_eq!(post(&mut server, "/api/font-delete?family=Serif&face=italic").status(), Some(400));
+    assert_eq!(post(&mut server, "/api/font-delete?family=Serif").body(), b"Font deleted");
+    assert!(!fonts.join("Serif").exists());
+    assert_eq!(post(&mut server, "/api/font-delete?family=Serif").status(), Some(404));
+    std::fs::write(fonts.join("Large/notes.txt"), b"mine").unwrap();
+    assert_eq!(post(&mut server, "/api/font-delete?family=Large").body(), b"Font folder holds other files");
+    assert!(fonts.join("Large/regular.epdfont").is_file());
+    assert_eq!(post(&mut server, "/api/font-delete?family=S%C3%A9rif").body(), b"Font deleted");
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
