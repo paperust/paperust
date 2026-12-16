@@ -8,11 +8,13 @@
 //! its notice ([`draw_notice`]).
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use paperust_builtin_fonts as builtin;
 
 use paperust_fonts::Style;
 use paperust_gfx::Renderer;
+use paperust_hal::storage::Storage;
 use paperust_platform::{Button, Color, InputEvent};
 use paperust_ui::Theme;
 
@@ -58,6 +60,7 @@ enum Phase {
 /// The screen.
 #[derive(Debug)]
 pub struct UpdateScreen {
+    storage: Rc<dyn Storage>,
     file: PathBuf,
     phase: Phase,
     /// The update asked of the platform, until it takes it.
@@ -65,10 +68,10 @@ pub struct UpdateScreen {
 }
 
 impl UpdateScreen {
-    pub fn new(sd_root: &Path) -> Self {
+    pub fn new(storage: Rc<dyn Storage>, sd_root: &Path) -> Self {
         let file = sd_root.join(FILE);
-        let found = file.is_file();
-        Self { file, phase: Phase::Ready { found }, request: None }
+        let found = storage.is_file(&file);
+        Self { storage, file, phase: Phase::Ready { found }, request: None }
     }
 
     /// The image to update from, once Power asked for it.
@@ -82,7 +85,7 @@ impl UpdateScreen {
     }
 
     fn ready(&mut self) {
-        self.phase = Phase::Ready { found: self.file.is_file() };
+        self.phase = Phase::Ready { found: self.storage.is_file(&self.file) };
     }
 
     pub fn back(&mut self) -> Outcome {
@@ -113,7 +116,7 @@ impl UpdateScreen {
 
     fn start(&mut self) {
         // The card may have changed since the screen opened.
-        let Ok(meta) = std::fs::metadata(&self.file) else {
+        let Ok(meta) = self.storage.metadata(&self.file) else {
             self.phase = Phase::NoFile;
             return;
         };
@@ -121,7 +124,7 @@ impl UpdateScreen {
             self.phase = Phase::NoFile;
             return;
         }
-        self.phase = Phase::Updating { done: 0, total: meta.len(), shown: 0 };
+        self.phase = Phase::Updating { done: 0, total: meta.len, shown: 0 };
         self.request = Some(self.file.clone());
     }
 
@@ -240,6 +243,9 @@ pub fn draw_file_kept(renderer: &mut Renderer, language: Language) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
+
+    use paperust_hal::storage::StdStorage;
 
     #[test]
     fn the_update_at_start_restarts_only_when_its_file_is_gone() {
@@ -264,11 +270,11 @@ mod tests {
     #[test]
     fn power_asks_for_the_update_and_the_screen_holds_until_it_ends() {
         let root = card("flow");
-        let mut screen = UpdateScreen::new(&root);
+        let mut screen = UpdateScreen::new(Rc::new(StdStorage), &root);
         assert_eq!(screen.phase, Phase::Ready { found: false });
         assert_eq!(short(&mut screen, Button::Power), Outcome::Leave, "nothing to update from");
         std::fs::write(root.join(FILE), vec![0u8; 3000]).unwrap();
-        let mut screen = UpdateScreen::new(&root);
+        let mut screen = UpdateScreen::new(Rc::new(StdStorage), &root);
         assert_eq!(screen.phase, Phase::Ready { found: true });
         // The image goes before Power: the screen says so, any button goes on.
         std::fs::remove_file(root.join(FILE)).unwrap();

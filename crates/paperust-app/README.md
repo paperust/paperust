@@ -107,6 +107,18 @@ Every file on the card is treated as hostile: it is read up to a fixed size, a d
 oversized file counts as absent, and every write goes through a temporary file, so a power loss
 leaves the previous version.
 
+The shell reaches the card only through the `Storage` of paperust-hal given to `Shell::new`:
+the reader's files (settings, the last and recent books, statistics, the place, bookmarks,
+chapters and cache state of each book, Wi-Fi networks, the Calibre and hotspot passwords, app
+saves, the list of imported PapyriX files, the sleep frame and its record) go through
+`Storage::write_durable` (a temporary file flushed with fsync, the old file moved to `.bak`, the
+new one renamed into place, the backup removed) and are read back with `Storage::open_durable`,
+which falls back to the backup. Listings, fonts, thumbnails, pictures and the firmware image are
+read through it too. What stays on `std::fs`: the page cache `pages.bin` (`page_store`, a file
+read and written in place, rebuilt when lost) and the removal of its `images/` folder, and
+everything paperust-formats reads and writes itself (the books, covers, thumbnails and
+pictures it converts).
+
 - `page_store` reads page records through a bounds-checked cursor: a truncated record, an
   unknown element kind, block style or font style, or a length that does not match the index is
   an `io::Error`, not a panic.
@@ -147,8 +159,10 @@ let mut renderer = Renderer::new(Framebuffer::new(800, 480));
 for (id, family) in builtin::families() {
     renderer.insert_font(*id, family.clone());
 }
-// The card is mounted at /sdcard; the second argument is the footer of the library.
-let mut shell = Shell::new("/sdcard", "Paperust");
+// The card is mounted at /sdcard and reached through `std::fs`; the last argument is the footer
+// of the library.
+let storage = std::rc::Rc::new(paperust_hal::storage::StdStorage);
+let mut shell = Shell::new(storage, "/sdcard", "Paperust");
 
 /// Carries out the effects of a step in their order: the request to the radio, the frame, the
 /// update. True if a frame was shown.
@@ -217,6 +231,9 @@ The import tests put the settings file and hand-built `wifi.bin` files on a card
 folder, run the import and check what it wrote; a scripted shell test answers the erase question
 with Yes, No and a tap. The other tests are unit tests in `src/`; they build their cards in temporary
 folders and read the data of the sibling repositories through the directories above.
+`src/storage_tests.rs` writes every file the reader keeps on a card in memory
+(`paperust_hal::storage::MemoryStorage`) that fails each operation in turn and loses its power
+before each one: what reads back is the old content or the new one, and the next write works.
 
 The goldens are frozen: they were made once by a C++ oracle on the code of
 [PapyriX](https://github.com/bigbag/papyrix-reader) (its program is in the history of the former
@@ -226,7 +243,7 @@ the tree (architecture review, D2). A change that alters the output updates them
 ## Paperust dependencies
 
 In this repository: [paperust-builtin-fonts](../paperust-builtin-fonts),
-[paperust-gfx](../paperust-gfx), [paperust-hal](../paperust-hal) (`RefreshMode`),
+[paperust-gfx](../paperust-gfx), [paperust-hal](../paperust-hal) (`RefreshMode`, `Storage`),
 [paperust-platform](../paperust-platform), [paperust-ui](../paperust-ui). Libraries of their own repositories:
 [paperust-fonts](https://github.com/paperust/paperust-fonts),
 [paperust-formats](https://github.com/paperust/paperust-formats),

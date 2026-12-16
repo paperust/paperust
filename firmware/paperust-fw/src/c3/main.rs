@@ -52,6 +52,7 @@ use paperust_epd::Panel;
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::x3_controller::Controller;
 use paperust_gfx::Renderer;
+use paperust_hal::storage::StdStorage;
 use paperust_platform::{Board, Framebuffer};
 use paperust_platform::{xteink_c3, xteink_c3_power};
 use paperust_runtime::Runtime;
@@ -274,7 +275,8 @@ fn main() -> Result<(), sys::EspError> {
         renderer.insert_font(*id, family.clone());
     }
     let footer = format!("Paperust {} {}", env!("CARGO_PKG_VERSION"), board.name());
-    let mut app = Shell::new(SD_ROOT, footer);
+    // The card through the FAT file system the VFS mounts at `SD_ROOT`.
+    let mut app = Shell::new(std::rc::Rc::new(StdStorage), SD_ROOT, footer);
     app.set_touch_screen(false);
     app.set_front_light(false);
     app.set_random(net::hardware_random);

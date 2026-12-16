@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use paperust_fonts::{EpdFont, FontFamily};
+use paperust_hal::storage::Storage;
 
 /// Folder of the families, in the reader's folder on the card.
 pub const FONTS_DIR: &str = "fonts";
@@ -39,14 +40,19 @@ fn family_dir(data_root: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// The families on the card, by name.
-pub fn list(data_root: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(data_root.join(FONTS_DIR)) else { return Vec::new() };
-    let mut names: Vec<String> = entries
-        .flatten()
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| valid_name(name))
-        .filter(|name| data_root.join(FONTS_DIR).join(name).join(REGULAR).is_file())
-        .collect();
+pub fn list(storage: &dyn Storage, data_root: &Path) -> Vec<String> {
+    let folder = data_root.join(FONTS_DIR);
+    let mut names: Vec<String> = Vec::new();
+    let listed = storage.list(&folder, &mut |name, _| {
+        if let Some(name) = name.to_str().filter(|name| valid_name(name)) {
+            names.push(name.to_string());
+        }
+        std::ops::ControlFlow::Continue(())
+    });
+    if listed.is_err() {
+        return Vec::new();
+    }
+    names.retain(|name| storage.is_file(&folder.join(name).join(REGULAR)));
     names.sort_by_key(|name| name.to_lowercase());
     names.truncate(MAX_FAMILIES);
     names
@@ -54,10 +60,10 @@ pub fn list(data_root: &Path) -> Vec<String> {
 
 /// Reads a font file into one buffer of its size, allocated once and checked, so that a file
 /// too large for the memory left is an error rather than an abort.
-fn read_font(path: &Path) -> Result<EpdFont<'static>, String> {
+fn read_font(storage: &dyn Storage, path: &Path) -> Result<EpdFont<'static>, String> {
     let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
-    let file = std::fs::File::open(path).map_err(|error| failed(&error))?;
-    let size = file.metadata().map_err(|error| failed(&error))?.len();
+    let file = storage.open(path).map_err(|error| failed(&error))?;
+    let size = storage.metadata(path).map_err(|error| failed(&error))?.len;
     if size > MAX_FONT_BYTES {
         return Err(failed(&"too large"));
     }
@@ -87,17 +93,17 @@ pub struct Loaded {
 
 /// Loads a family. Without a usable `regular.epdfont` it is an error; a bold face that does
 /// not load is left out, and bold text falls back to the regular face.
-pub fn load(data_root: &Path, name: &str) -> Result<Loaded, String> {
+pub fn load(storage: &dyn Storage, data_root: &Path, name: &str) -> Result<Loaded, String> {
     let dir = family_dir(data_root, name).ok_or_else(|| format!("not a font name: {name}"))?;
-    let regular = read_font(&dir.join(REGULAR))?;
+    let regular = read_font(storage, &dir.join(REGULAR))?;
     let mut family = FontFamily::new(regular);
-    family.bold = read_font(&dir.join(BOLD)).ok();
+    family.bold = read_font(storage, &dir.join(BOLD)).ok();
     let stamp = |file: &str| {
-        std::fs::metadata(dir.join(file)).map_or_else(
+        storage.metadata(&dir.join(file)).map_or_else(
             |_| "-".to_string(),
             |meta| {
-                let modified = meta.modified().ok().and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
-                format!("{}.{}", meta.len(), modified.map_or(0, |since| since.as_secs()))
+                let modified = meta.modified.and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+                format!("{}.{}", meta.len, modified.map_or(0, |since| since.as_secs()))
             },
         )
     };
@@ -108,6 +114,7 @@ pub fn load(data_root: &Path, name: &str) -> Result<Loaded, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paperust_hal::storage::StdStorage;
 
     fn builtin_bytes() -> &'static [u8] {
         include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../paperust-builtin-fonts/assets/reader_small.epdfont"))
@@ -130,20 +137,20 @@ mod tests {
         std::fs::write(fonts.join("loose.epdfont"), builtin_bytes()).unwrap();
         std::fs::create_dir_all(fonts.join("alpha")).unwrap();
         std::fs::write(fonts.join("alpha/regular.epdfont"), builtin_bytes()).unwrap();
-        assert_eq!(list(&root), ["alpha", "Bad", "Broken bold", "Serif"], "in the order of the alphabet");
+        assert_eq!(list(&StdStorage, &root), ["alpha", "Bad", "Broken bold", "Serif"], "in the order of the alphabet");
 
-        let serif = load(&root, "Serif").unwrap();
+        let serif = load(&StdStorage, &root, "Serif").unwrap();
         assert!(serif.family.bold.is_some());
         assert!(serif.family.regular.glyph(u32::from('Ж')).is_some());
         assert!(serif.key.starts_with("Serif:"));
-        assert!(load(&root, "Broken bold").unwrap().family.bold.is_none());
-        assert!(load(&root, "Bad").is_err(), "a broken regular face is an error, not a panic");
-        assert!(load(&root, "NoRegular").is_err());
-        assert!(load(&root, "../Serif").is_err());
-        assert!(load(&root, "Missing").is_err());
+        assert!(load(&StdStorage, &root, "Broken bold").unwrap().family.bold.is_none());
+        assert!(load(&StdStorage, &root, "Bad").is_err(), "a broken regular face is an error, not a panic");
+        assert!(load(&StdStorage, &root, "NoRegular").is_err());
+        assert!(load(&StdStorage, &root, "../Serif").is_err());
+        assert!(load(&StdStorage, &root, "Missing").is_err());
         // A file that changed changes the key, and with it the cached pages.
         std::fs::write(fonts.join("Serif/bold.epdfont"), &builtin_bytes()[..100]).unwrap();
-        assert_ne!(load(&root, "Serif").unwrap().key, serif.key);
+        assert_ne!(load(&StdStorage, &root, "Serif").unwrap().key, serif.key);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

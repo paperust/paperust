@@ -1,0 +1,290 @@
+//! Every file the reader keeps on the card, written on a card in memory that fails or loses
+//! its power at each operation in turn: what reads back afterwards is always the old content or
+//! the new one, and the next write works.
+
+use std::fmt::Debug;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use paperust_formats::BookSource;
+use paperust_hal::storage::{MemoryStorage, Storage};
+use paperust_layout::{BlockStyle, RenderConfig, Section};
+
+use crate::library::{BookFiles, Bookmark, LastBook, Position, RecentBook, RecentBooks};
+use crate::settings::Settings;
+
+const CARD: &str = "/card";
+
+fn data_root() -> PathBuf {
+    Path::new(CARD).join(crate::DATA_DIR)
+}
+
+/// A card in memory with its root folder, as mounted.
+fn new_card() -> Rc<MemoryStorage> {
+    let storage = Rc::new(MemoryStorage::new());
+    storage.create_dir_all(Path::new(CARD)).unwrap();
+    storage
+}
+
+fn as_storage(storage: &Rc<MemoryStorage>) -> Rc<dyn Storage> {
+    Rc::clone(storage) as Rc<dyn Storage>
+}
+
+/// Writes `old` (unless `None`: no file yet), then `new` with every operation of that write
+/// failing once, and with a power cut before every operation of it. A failed write leaves
+/// `old`; after a power cut the card reads `old` or `new`; the next write of `new` always
+/// works. `save` tells whether it saved.
+fn check_durable<T: PartialEq + Debug>(
+    old: Option<&T>,
+    new: &T,
+    save: impl Fn(&Rc<MemoryStorage>, &T) -> bool,
+    load: impl Fn(&Rc<MemoryStorage>) -> Option<T>,
+) {
+    let prepared = || {
+        let storage = new_card();
+        if let Some(old) = old {
+            assert!(save(&storage, old), "the old content is saved");
+            assert_eq!(load(&storage).as_ref(), Some(old));
+        }
+        storage
+    };
+    let operations = {
+        let storage = prepared();
+        let before = storage.operations();
+        assert!(save(&storage, new));
+        assert_eq!(load(&storage).as_ref(), Some(new));
+        storage.operations() - before
+    };
+    assert!(operations > 0);
+    for failed in 0..operations {
+        let storage = prepared();
+        storage.fail_after(failed);
+        let saved = save(&storage, new);
+        let read = load(&storage);
+        if saved {
+            assert_eq!(read.as_ref(), Some(new), "operation {failed} of {operations} failed");
+        } else {
+            assert_eq!(read.as_ref(), old, "operation {failed} of {operations} failed");
+        }
+    }
+    for cut in 0..=operations {
+        let storage = prepared();
+        storage.cut_power_after(cut);
+        save(&storage, new);
+        storage.restore_power();
+        let read = load(&storage);
+        assert!(read.as_ref() == old || read.as_ref() == Some(new), "cut at {cut} of {operations}: {read:?}");
+        assert!(save(&storage, new), "cut at {cut} of {operations}: the next write");
+        assert_eq!(load(&storage).as_ref(), Some(new), "cut at {cut} of {operations}");
+    }
+}
+
+fn book(name: &str) -> BookSource {
+    BookSource { path: Path::new(CARD).join(name), entry: None }
+}
+
+#[test]
+fn settings() {
+    let old = Settings::default();
+    let new = Settings::parse("language=Russian\n");
+    assert_ne!(old, new);
+    check_durable(
+        Some(&old),
+        &new,
+        |storage, settings| settings.save(&**storage, &data_root()).is_ok(),
+        // Defaults when nothing reads: a lost file would read as the old (default) settings.
+        |storage| Some(Settings::load(&**storage, &data_root())),
+    );
+}
+
+#[test]
+fn the_last_book() {
+    check_durable(
+        Some(&book("a.txt")),
+        &book("b.txt"),
+        |storage, source| LastBook::new(as_storage(storage), &data_root(), Path::new(CARD)).save(source).is_ok(),
+        |storage| {
+            let path = LastBook::new(as_storage(storage), &data_root(), Path::new(CARD)).stored()?;
+            Some(BookSource { path, entry: None })
+        },
+    );
+}
+
+#[test]
+fn the_recent_list() {
+    let recent = |name: &str, page| RecentBook { source: book(name), title: name.to_string(), page, total: 100 };
+    check_durable(
+        Some(&vec![recent("a.txt", 3)]),
+        &vec![recent("b.txt", 1), recent("a.txt", 4)],
+        |storage, books| RecentBooks::new(as_storage(storage), &data_root(), Path::new(CARD)).save(books).is_ok(),
+        |storage| Some(RecentBooks::new(as_storage(storage), &data_root(), Path::new(CARD)).load()),
+    );
+}
+
+#[test]
+fn the_reading_statistics() {
+    let record = |seconds| crate::stats::Record { seconds, sessions: 1, progress: Some(5), pages: 2 };
+    let store =
+        |storage: &Rc<MemoryStorage>| crate::stats::Store::new(as_storage(storage), &data_root(), Path::new(CARD));
+    check_durable(
+        Some(&vec![(book("a.txt"), record(60))]),
+        &vec![(book("a.txt"), record(120)), (book("b.txt"), record(5))],
+        |storage, records| store(storage).save(records).is_ok(),
+        |storage| Some(store(storage).load()),
+    );
+}
+
+fn book_files(storage: &Rc<MemoryStorage>) -> BookFiles {
+    let config = RenderConfig {
+        font_id: 1,
+        line_compression: 1.0,
+        indent_level: 0,
+        spacing_level: 1,
+        paragraph_alignment: BlockStyle::Justified,
+        hyphenation: true,
+        show_images: false,
+        viewport_width: 464,
+        viewport_height: 765,
+    };
+    BookFiles::new(as_storage(storage), &data_root(), &book("a.txt"), &config, "")
+}
+
+#[test]
+fn the_place_in_a_book() {
+    check_durable(
+        Some(&Position { page: 3, chapter: Some((1, 250)) }),
+        &Position { page: 7, chapter: None },
+        |storage, position| book_files(storage).write_position(position).is_ok(),
+        |storage| book_files(storage).position(),
+    );
+}
+
+#[test]
+fn bookmarks() {
+    let mark = |page, label: &str| Bookmark { page, exact: true, chapter: Some((0, 10)), label: label.to_string() };
+    check_durable(
+        Some(&vec![mark(2, "first")]),
+        &vec![mark(2, "first"), mark(9, "second")],
+        |storage, marks| book_files(storage).write_bookmarks(marks).is_ok(),
+        |storage| Some(book_files(storage).bookmarks()),
+    );
+}
+
+#[test]
+fn the_chapters_and_the_cache_state() {
+    let section = |page, title: &str| Section { page, title: title.to_string() };
+    check_durable(
+        Some(&vec![section(0, "One")]),
+        &vec![section(0, "One"), section(12, "Two")],
+        |storage, sections| book_files(storage).write_sections(sections).is_ok(),
+        |storage| Some(book_files(storage).sections()),
+    );
+    check_durable(
+        Some(&false),
+        &true,
+        |storage, complete| book_files(storage).write_cache_state(*complete).is_ok(),
+        |storage| book_files(storage).cache_state(),
+    );
+}
+
+#[test]
+fn the_calibre_password() {
+    check_durable(
+        Some(&b"first".to_vec()),
+        &b"second".to_vec(),
+        |storage, password| crate::CalibrePassword::save(&**storage, &data_root(), password).is_ok(),
+        |storage| Some(crate::CalibrePassword::load(&**storage, &data_root()).as_bytes().to_vec()),
+    );
+}
+
+#[test]
+fn the_wifi_networks() {
+    let ssids = |store: &crate::wifi::WifiStore| -> Vec<Vec<u8>> {
+        store.credentials().iter().map(|credential| credential.ssid.clone()).collect()
+    };
+    check_durable(
+        Some(&vec![b"home".to_vec()]),
+        &vec![b"home".to_vec(), b"work".to_vec()],
+        |storage, names| {
+            let mut store = crate::wifi::WifiStore::new(as_storage(storage), &data_root());
+            store.load();
+            let saved = ssids(&store);
+            names.iter().filter(|name| !saved.contains(name)).all(|name| store.add(name, b"password"))
+        },
+        |storage| {
+            let mut store = crate::wifi::WifiStore::new(as_storage(storage), &data_root());
+            store.load().then(|| ssids(&store))
+        },
+    );
+}
+
+#[test]
+fn the_hotspot_password() {
+    let new = crate::secrets::hotspot_password(&*new_card(), &data_root(), &mut |bytes| bytes.fill(7)).unwrap();
+    check_durable(
+        None,
+        &new,
+        |storage, _| crate::secrets::hotspot_password(&**storage, &data_root(), &mut |bytes| bytes.fill(7)).is_ok(),
+        |storage| crate::secrets::load_hotspot_password(&**storage, &data_root()),
+    );
+}
+
+#[test]
+fn the_saved_game() {
+    use crate::apps::game2048::{Game, Load, load, save};
+    let game = |score| {
+        let mut cells = [0; 16];
+        cells[0] = 1;
+        cells[5] = 2;
+        Game { cells, score, won_acknowledged: false }
+    };
+    check_durable(
+        Some(&game(4)),
+        &game(8),
+        |storage, game| save(&**storage, &data_root(), game),
+        |storage| match load(&**storage, &data_root()) {
+            Load::Loaded(game) => Some(game),
+            _ => None,
+        },
+    );
+}
+
+/// The list of imported PapyriX files: the answer removes it, and a power cut leaves the list
+/// whole or gone.
+#[test]
+fn the_list_of_imported_files() {
+    let list = "# PapyriX files imported by Paperust\nfile=.papyrix/settings.bin\n";
+    let pending = |storage: &Rc<MemoryStorage>| crate::import::pending(&**storage, &data_root());
+    let operations = {
+        let storage = new_card();
+        storage.write_durable(&data_root().join("papyrix-import.txt"), list.as_bytes()).unwrap();
+        assert_eq!(pending(&storage), [".papyrix/settings.bin"]);
+        let before = storage.operations();
+        crate::import::answer(&*storage, Path::new(CARD), &data_root(), false);
+        assert!(pending(&storage).is_empty());
+        storage.operations() - before
+    };
+    for cut in 0..=operations {
+        let storage = new_card();
+        storage.write_durable(&data_root().join("papyrix-import.txt"), list.as_bytes()).unwrap();
+        storage.cut_power_after(cut);
+        crate::import::answer(&*storage, Path::new(CARD), &data_root(), false);
+        storage.restore_power();
+        let left = pending(&storage);
+        assert!(left.is_empty() || left == [".papyrix/settings.bin"], "cut at {cut}: {left:?}");
+        crate::import::answer(&*storage, Path::new(CARD), &data_root(), false);
+        assert!(pending(&storage).is_empty());
+    }
+}
+
+/// The shell reaches the card only through the storage it is given: on a card in memory it
+/// moves the data folder of earlier versions there.
+#[test]
+fn the_shell_starts_on_a_card_in_memory() {
+    let storage = new_card();
+    let old = Path::new(CARD).join(crate::OLD_DATA_DIR);
+    storage.write_durable(&old.join("settings.txt"), b"language=Russian\n").unwrap();
+    let _shell = crate::Shell::new(as_storage(&storage), CARD, "test");
+    assert_eq!(storage.read(&data_root().join("settings.txt")).as_deref(), Some(&b"language=Russian\n"[..]));
+    assert!(!storage.is_dir(&old));
+}

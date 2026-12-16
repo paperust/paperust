@@ -8,6 +8,7 @@ use std::path::Path;
 
 use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
+use paperust_hal::storage::Storage;
 
 use crate::strings::Language;
 
@@ -58,6 +59,8 @@ pub enum AppAction {
 /// What an application knows of the device.
 #[derive(Debug, Clone, Copy)]
 pub struct Context<'a> {
+    /// The card, with the reader's data folder on it.
+    pub storage: &'a dyn Storage,
     pub data_root: &'a Path,
     pub language: Language,
     pub has_touch: bool,
@@ -107,21 +110,21 @@ impl Random {
 }
 
 /// Writes `data` to `path` so that a power loss leaves the old or the new save (see
-/// [`crate::store`]).
-pub(crate) fn publish(path: &Path, data: &[u8]) -> bool {
-    crate::store::write(path, data).is_ok()
+/// [`Storage::write_durable`]).
+pub(crate) fn publish(storage: &dyn Storage, path: &Path, data: &[u8]) -> bool {
+    storage.write_durable(path, data).is_ok()
 }
 
 /// Removes a save, its temporary file and its backup. False when one stays.
-pub(crate) fn remove_save(path: &Path) -> bool {
-    crate::store::remove(path).is_ok()
+pub(crate) fn remove_save(storage: &dyn Storage, path: &Path) -> bool {
+    storage.remove_durable(path).is_ok()
 }
 
 /// Reads a save of at most `limit` bytes: `None` when missing, `Some(Err)` when unreadable or
 /// too long.
-pub(crate) fn read_save(path: &Path, limit: u64) -> Option<Result<Vec<u8>, ()>> {
+pub(crate) fn read_save(storage: &dyn Storage, path: &Path, limit: u64) -> Option<Result<Vec<u8>, ()>> {
     use std::io::Read;
-    let file = match std::fs::File::open(path) {
+    let file = match storage.open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
         Err(_) => return Some(Err(())),

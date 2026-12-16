@@ -6,9 +6,11 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::UNIX_EPOCH;
 
 use paperust_formats::BookSource;
+use paperust_hal::storage::Storage;
 use paperust_layout::{RenderConfig, Section};
 
 /// Bumped when the layout or the cached files change in a way that makes old caches wrong or
@@ -24,12 +26,6 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-/// Writes a small file of the data folder so that a power loss leaves the old or the new content
-/// (see [`crate::store`]).
-pub(crate) fn write_atomically(path: &Path, content: &str) -> io::Result<()> {
-    crate::store::write(path, content.as_bytes())
-}
-
 /// A path read from a file of the card, relative to its root: only plain names, so that it
 /// cannot leave the card (`..`, an absolute path).
 pub(crate) fn on_card(sd_root: &Path, relative: &str) -> Option<PathBuf> {
@@ -38,8 +34,8 @@ pub(crate) fn on_card(sd_root: &Path, relative: &str) -> Option<PathBuf> {
     (plain && !relative.as_os_str().is_empty()).then(|| sd_root.join(relative))
 }
 
-fn read_value(path: &Path, key: &str) -> Option<String> {
-    let text = crate::store::read_to_string(path)?;
+fn read_value(storage: &dyn Storage, path: &Path, key: &str) -> Option<String> {
+    let text = storage.read_durable_to_string(path).ok()?;
     text.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('=').map(str::to_string))
 }
 
@@ -52,6 +48,7 @@ pub fn book_dir(data_root: &Path, source: &BookSource) -> PathBuf {
 
 /// The working folder of one book and what is stored in it.
 pub struct BookFiles {
+    storage: Rc<dyn Storage>,
     dir: PathBuf,
     /// Identifies the book file and the layout settings the cached pages were made for.
     fingerprint: String,
@@ -59,25 +56,37 @@ pub struct BookFiles {
 
 impl BookFiles {
     /// `font_key` identifies a reader font from the card; empty for a built-in font.
-    pub fn new(data_root: &Path, source: &BookSource, config: &RenderConfig, font_key: &str) -> Self {
+    pub fn new(
+        storage: Rc<dyn Storage>,
+        data_root: &Path,
+        source: &BookSource,
+        config: &RenderConfig,
+        font_key: &str,
+    ) -> Self {
         let dir = book_dir(data_root, source);
 
         // A changed file or changed layout settings make the cached pages useless.
-        let (size, modified) = std::fs::metadata(&source.path)
+        let (size, modified) = storage
+            .metadata(&source.path)
             .map(|meta| {
-                let modified = meta.modified().ok().and_then(|time| time.duration_since(UNIX_EPOCH).ok());
-                (meta.len(), modified.map_or(0, |since| since.as_secs()))
+                let modified = meta.modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+                (meta.len, modified.map_or(0, |since| since.as_secs()))
             })
             .unwrap_or((0, 0));
         let mut layout = config.cache_key().to_le_bytes().to_vec();
         layout.extend_from_slice(&paperust_formats::PARSER_VERSION.to_le_bytes());
         layout.extend_from_slice(font_key.as_bytes());
         let fingerprint = format!("{CACHE_VERSION}:{size}:{modified}:{:016x}", fnv1a64(&layout));
-        Self { dir, fingerprint }
+        Self { storage, dir, fingerprint }
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// The card the files are on.
+    pub fn storage(&self) -> &dyn Storage {
+        &*self.storage
     }
 
     pub fn pages_path(&self) -> PathBuf {
@@ -102,13 +111,14 @@ impl BookFiles {
     /// whole book is laid out.
     pub fn cache_state(&self) -> Option<bool> {
         let meta = self.meta_path();
-        (read_value(&meta, "fingerprint")? == self.fingerprint)
-            .then(|| read_value(&meta, "complete").as_deref() == Some("1"))
+        let storage = &*self.storage;
+        (read_value(storage, &meta, "fingerprint")? == self.fingerprint)
+            .then(|| read_value(storage, &meta, "complete").as_deref() == Some("1"))
     }
 
     pub fn write_cache_state(&self, complete: bool) -> io::Result<()> {
         let content = format!("fingerprint={}\ncomplete={}\n", self.fingerprint, u8::from(complete));
-        write_atomically(&self.meta_path(), &content)
+        self.storage.write_durable(&self.meta_path(), content.as_bytes())
     }
 
     fn sections_path(&self) -> PathBuf {
@@ -117,7 +127,7 @@ impl BookFiles {
 
     /// The chapters found so far: one `page<TAB>title` line each.
     pub fn sections(&self) -> Vec<Section> {
-        let text = crate::store::read_to_string(&self.sections_path()).unwrap_or_default();
+        let text = self.storage.read_durable_to_string(&self.sections_path()).unwrap_or_default();
         let mut sections: Vec<Section> = text
             .lines()
             .filter_map(|line| {
@@ -135,7 +145,7 @@ impl BookFiles {
             // A title is one line of the file.
             .map(|section| format!("{}\t{}\n", section.page, section.title.replace(['\t', '\n', '\r'], " ")))
             .collect();
-        write_atomically(&self.sections_path(), &content)
+        self.storage.write_durable(&self.sections_path(), content.as_bytes())
     }
 
     fn bookmarks_path(&self) -> PathBuf {
@@ -147,7 +157,7 @@ impl BookFiles {
     /// for no chapter and `~` before a page that is only a guess.
     pub fn bookmarks(&self) -> Vec<Bookmark> {
         let mut bytes = Vec::new();
-        if let Ok(file) = crate::store::open(&self.bookmarks_path()) {
+        if let Ok(file) = self.storage.open_durable(&self.bookmarks_path()) {
             // A failed read leaves what was read.
             let _ = io::Read::read_to_end(&mut io::Read::take(file, MAX_BOOKMARKS_FILE_BYTES), &mut bytes);
         }
@@ -192,15 +202,15 @@ impl BookFiles {
                 bookmark_label(&bookmark.label)
             ));
         }
-        write_atomically(&self.bookmarks_path(), &content)
+        self.storage.write_durable(&self.bookmarks_path(), content.as_bytes())
     }
 
     /// Where the reader was, if it was saved.
     pub fn position(&self) -> Option<Position> {
-        let path = self.position_path();
-        let page = read_value(&path, "page")?.parse().ok()?;
-        let chapter = read_value(&path, "chapter").and_then(|value| value.parse().ok());
-        let permille = read_value(&path, "permille").and_then(|value| value.parse().ok());
+        let (storage, path) = (&*self.storage, self.position_path());
+        let page = read_value(storage, &path, "page")?.parse().ok()?;
+        let chapter = read_value(storage, &path, "chapter").and_then(|value| value.parse().ok());
+        let permille = read_value(storage, &path, "permille").and_then(|value| value.parse().ok());
         Some(Position { page, chapter: chapter.zip(permille) })
     }
 
@@ -209,7 +219,7 @@ impl BookFiles {
         if let Some((chapter, permille)) = position.chapter {
             content.push_str(&format!("chapter={chapter}\npermille={permille}\n"));
         }
-        write_atomically(&self.position_path(), &content)
+        self.storage.write_durable(&self.position_path(), content.as_bytes())
     }
 }
 
@@ -265,36 +275,37 @@ pub struct Position {
 
 /// The book that was open when the device went to sleep or lost power.
 pub struct LastBook {
+    storage: Rc<dyn Storage>,
     path: PathBuf,
     sd_root: PathBuf,
 }
 
 impl LastBook {
-    pub fn new(data_root: &Path, sd_root: &Path) -> Self {
-        Self { path: data_root.join("last-book.txt"), sd_root: sd_root.to_path_buf() }
+    pub fn new(storage: Rc<dyn Storage>, data_root: &Path, sd_root: &Path) -> Self {
+        Self { storage, path: data_root.join("last-book.txt"), sd_root: sd_root.to_path_buf() }
     }
 
     /// The file of the stored book, whether or not it is still on the card.
     pub fn stored(&self) -> Option<PathBuf> {
         // The path is stored relative to the card, so it holds on any mount point.
-        on_card(&self.sd_root, &read_value(&self.path, "path")?)
+        on_card(&self.sd_root, &read_value(&*self.storage, &self.path, "path")?)
     }
 
     pub fn load(&self) -> Option<BookSource> {
         let path = self.stored()?;
-        let entry = read_value(&self.path, "entry").filter(|entry| !entry.is_empty());
-        path.is_file().then_some(BookSource { path, entry })
+        let entry = read_value(&*self.storage, &self.path, "entry").filter(|entry| !entry.is_empty());
+        self.storage.is_file(&path).then_some(BookSource { path, entry })
     }
 
     pub fn save(&self, source: &BookSource) -> io::Result<()> {
         let relative = source.path.strip_prefix(&self.sd_root).unwrap_or(&source.path);
         let content = format!("path={}\nentry={}\n", relative.to_string_lossy(), source.entry.as_deref().unwrap_or(""));
-        write_atomically(&self.path, &content)
+        self.storage.write_durable(&self.path, content.as_bytes())
     }
 
     pub fn clear(&self) {
         // With its backup, which would bring the book back.
-        let _ = crate::store::remove(&self.path);
+        let _ = self.storage.remove_durable(&self.path);
     }
 }
 
@@ -319,6 +330,7 @@ pub struct RecentBook {
 /// The books opened last, newest first, in `/.config/paperust/recent.txt`: one line per book,
 /// `path<TAB>entry in an archive<TAB>title<TAB>page<TAB>total`, the path relative to the card.
 pub struct RecentBooks {
+    storage: Rc<dyn Storage>,
     path: PathBuf,
     sd_root: PathBuf,
 }
@@ -334,15 +346,17 @@ pub(crate) fn breaks_line(text: &str) -> bool {
 }
 
 impl RecentBooks {
-    pub fn new(data_root: &Path, sd_root: &Path) -> Self {
-        Self { path: data_root.join("recent.txt"), sd_root: sd_root.to_path_buf() }
+    pub fn new(storage: Rc<dyn Storage>, data_root: &Path, sd_root: &Path) -> Self {
+        Self { storage, path: data_root.join("recent.txt"), sd_root: sd_root.to_path_buf() }
     }
 
     /// The stored list as it is, without checking the card. Damaged lines are skipped.
     pub fn load(&self) -> Vec<RecentBook> {
         use std::io::Read as _;
         let mut bytes = Vec::new();
-        let read = crate::store::open(&self.path)
+        let read = self
+            .storage
+            .open_durable(&self.path)
             .and_then(|file| file.take(MAX_RECENT_FILE_BYTES + 1).read_to_end(&mut bytes));
         if read.is_err() || bytes.len() as u64 > MAX_RECENT_FILE_BYTES {
             return Vec::new();
@@ -389,7 +403,7 @@ impl RecentBooks {
                 )
             })
             .collect();
-        write_atomically(&self.path, &content)
+        self.storage.write_durable(&self.path, content.as_bytes())
     }
 
     /// Puts a book first, or moves it there with its new page. A book whose path or archive
@@ -420,7 +434,7 @@ impl RecentBooks {
     /// The newest book still on the card, without checking the others or rewriting the file.
     pub fn first_present(&self) -> Option<RecentBook> {
         self.load().into_iter().find(|book| match &book.source.entry {
-            None => book.source.path.is_file(),
+            None => self.storage.is_file(&book.source.path),
             Some(entry) => paperust_formats::ZipArchive::open(&book.source.path)
                 .is_ok_and(|archive| archive.entries().iter().any(|candidate| candidate.name == *entry)),
         })
@@ -432,7 +446,7 @@ impl RecentBooks {
         let books = self.load();
         let mut archives: Vec<(PathBuf, Option<Vec<String>>)> = Vec::new();
         let mut exists = |source: &BookSource| match &source.entry {
-            None => source.path.is_file(),
+            None => self.storage.is_file(&source.path),
             Some(entry) => {
                 let index = match archives.iter().position(|(path, _)| *path == source.path) {
                     Some(index) => index,
@@ -458,6 +472,9 @@ impl RecentBooks {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
+
+    use paperust_hal::storage::StdStorage;
     use paperust_layout::BlockStyle;
 
     fn config(width: u16) -> RenderConfig {
@@ -487,22 +504,23 @@ mod tests {
         let root = card("cache");
         let data = root.join(crate::DATA_DIR);
         let source = BookSource::file(root.join("Книги/роман.txt"));
-        let files = BookFiles::new(&data, &source, &config(464), "");
+        let files = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "");
         assert_eq!(files.cache_state(), None, "nothing cached yet");
         files.write_cache_state(false).unwrap();
-        assert_eq!(BookFiles::new(&data, &source, &config(464), "").cache_state(), Some(false));
+        assert_eq!(BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "").cache_state(), Some(false));
         files.write_cache_state(true).unwrap();
-        assert_eq!(BookFiles::new(&data, &source, &config(464), "").cache_state(), Some(true));
+        assert_eq!(BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "").cache_state(), Some(true));
 
         // Other settings or a changed file invalidate the cache; the folder stays the same.
-        let other_settings = BookFiles::new(&data, &source, &config(500), "");
+        let other_settings = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(500), "");
         assert_eq!(other_settings.dir(), files.dir());
         assert_eq!(other_settings.cache_state(), None);
         std::fs::write(&source.path, "текст стал длиннее").unwrap();
-        assert_eq!(BookFiles::new(&data, &source, &config(464), "").cache_state(), None);
+        assert_eq!(BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "").cache_state(), None);
 
         // An entry of an archive has its own folder.
-        let entry = BookFiles::new(&data, &BookSource::zip_entry(&source.path, "a.txt"), &config(464), "");
+        let entry =
+            BookFiles::new(Rc::new(StdStorage), &data, &BookSource::zip_entry(&source.path, "a.txt"), &config(464), "");
         assert_ne!(entry.dir(), files.dir());
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -512,7 +530,7 @@ mod tests {
         let root = card("bookmarks");
         let data = root.join(crate::DATA_DIR);
         let source = BookSource::file(root.join("Книги/роман.txt"));
-        let files = BookFiles::new(&data, &source, &config(464), "");
+        let files = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "");
         assert!(files.bookmarks().is_empty());
         let late = Bookmark { page: 40, exact: true, chapter: Some((2, 500)), label: "Глава\tтри".to_string() };
         let early = Bookmark { page: 3, exact: true, chapter: Some((0, 120)), label: "Начало".to_string() };
@@ -523,7 +541,7 @@ mod tests {
         assert_eq!(read, [plain.clone(), early.clone(), Bookmark { label: "Глава три".to_string(), ..late.clone() }]);
 
         // Another layout: the pages are guesses now.
-        let other = BookFiles::new(&data, &source, &config(400), "");
+        let other = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(400), "");
         assert!(other.bookmarks().iter().all(|bookmark| !bookmark.exact));
         assert_eq!(other.bookmarks()[1].chapter, Some((0, 120)));
 
@@ -562,7 +580,7 @@ mod tests {
         let root = card("position");
         let data = root.join(crate::DATA_DIR);
         let source = BookSource::zip_entry(root.join("Книги/роман.txt"), "глава/один.md");
-        let files = BookFiles::new(&data, &source, &config(464), "");
+        let files = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "");
         assert_eq!(files.position(), None);
         files.write_position(&Position { page: 41, chapter: None }).unwrap();
         assert_eq!(files.position(), Some(Position { page: 41, chapter: None }));
@@ -580,12 +598,12 @@ mod tests {
         assert_eq!(read[..2], chapters[..2]);
         assert_eq!(read[2], Section { page: 40, title: "Tab and newline in a title".to_string() });
 
-        let last = LastBook::new(&data, &root);
+        let last = LastBook::new(Rc::new(StdStorage), &data, &root);
         assert_eq!(last.load(), None);
         last.save(&source).unwrap();
         assert_eq!(last.load(), Some(source.clone()));
         // The stored path is relative to the card.
-        assert_eq!(read_value(&data.join("last-book.txt"), "path").as_deref(), Some("Книги/роман.txt"));
+        assert_eq!(read_value(&StdStorage, &data.join("last-book.txt"), "path").as_deref(), Some("Книги/роман.txt"));
         // A book that is gone is not offered.
         std::fs::remove_file(&source.path).unwrap();
         assert_eq!(last.load(), None);
@@ -597,12 +615,12 @@ mod tests {
         std::fs::write(&source.path, "text").unwrap();
         last.save(&source).unwrap();
         let last_path = data.join("last-book.txt");
-        std::fs::rename(&last_path, crate::store::backup_path(&last_path)).unwrap();
+        std::fs::rename(&last_path, paperust_hal::storage::backup_path(&last_path)).unwrap();
         assert_eq!(last.load(), Some(source.clone()));
         last.clear();
         assert_eq!(last.load(), None);
         let position = files.dir().join("position.txt");
-        std::fs::rename(&position, crate::store::backup_path(&position)).unwrap();
+        std::fs::rename(&position, paperust_hal::storage::backup_path(&position)).unwrap();
         assert_eq!(files.position(), Some(in_chapter));
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -613,7 +631,8 @@ mod tests {
         let data = root.join(crate::DATA_DIR);
         let source = BookSource::file(root.join("a.txt"));
         std::fs::write(&source.path, "text").unwrap();
-        let key = |width, font: &str| BookFiles::new(&data, &source, &config(width), font).pages_key();
+        let key =
+            |width, font: &str| BookFiles::new(Rc::new(StdStorage), &data, &source, &config(width), font).pages_key();
         assert_eq!(key(464, ""), key(464, ""));
         assert_ne!(key(464, ""), key(465, ""));
         assert_ne!(key(464, ""), key(464, "Serif:12345"));
@@ -631,7 +650,7 @@ mod tests {
     fn recent_books_keep_order_and_limit() {
         let root = card("recent");
         let data = root.join(crate::DATA_DIR);
-        let store = RecentBooks::new(&data, &root);
+        let store = RecentBooks::new(Rc::new(StdStorage), &data, &root);
         assert!(store.load().is_empty());
         for index in 0..MAX_RECENT + 3 {
             store.record(recent(&root, &format!("{index}.txt"), index + 1)).unwrap();
@@ -677,7 +696,7 @@ mod tests {
              extra.txt\t\tExtra\t1\t0\tfield\n",
         )
         .unwrap();
-        let store = RecentBooks::new(&data, &root);
+        let store = RecentBooks::new(Rc::new(StdStorage), &data, &root);
         let titles: Vec<String> = store.load().into_iter().map(|book| book.title).collect();
         assert_eq!(titles, ["Here", "Gone"]);
         // Shown, the book that is gone is dropped, from the file too.

@@ -16,8 +16,10 @@
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use paperust_gfx::Renderer;
+use paperust_hal::storage::{Storage, backup_path};
 use paperust_platform::{Button, InputEvent};
 use paperust_ui::KeyboardView;
 
@@ -60,22 +62,22 @@ impl CalibrePassword {
 
     /// The password of the data folder `data_root`, from the file or, when it is missing or
     /// damaged, its backup; none when neither reads.
-    pub fn load(data_root: &Path) -> Self {
+    pub fn load(storage: &dyn Storage, data_root: &Path) -> Self {
         let path = data_root.join(FILE);
-        read(&path).or_else(|| read(&crate::store::backup_path(&path))).map(Self).unwrap_or_default()
+        read(storage, &path).or_else(|| read(storage, &backup_path(&path))).map(Self).unwrap_or_default()
     }
 
     /// Keeps `password` in the data folder, or removes the file for an empty one.
-    pub fn save(data_root: &Path, password: &[u8]) -> io::Result<Self> {
+    pub fn save(storage: &dyn Storage, data_root: &Path, password: &[u8]) -> io::Result<Self> {
         if !valid(password) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let path = data_root.join(FILE);
         if password.is_empty() {
-            crate::store::remove(&path)?;
+            storage.remove_durable(&path)?;
             return Ok(Self::default());
         }
-        crate::store::write(
+        storage.write_durable(
             &path,
             format!("{HEADER}version={VERSION}\npassword={}\n", base64_encode(password)).as_bytes(),
         )?;
@@ -99,9 +101,9 @@ fn parse(text: &str) -> Option<Vec<u8>> {
     password.filter(|password| version == Some(VERSION) && valid(password))
 }
 
-fn read(path: &Path) -> Option<Vec<u8>> {
+fn read(storage: &dyn Storage, path: &Path) -> Option<Vec<u8>> {
     let mut data = Vec::new();
-    std::fs::File::open(path).ok()?.take(MAX_FILE_BYTES + 1).read_to_end(&mut data).ok()?;
+    storage.open(path).ok()?.take(MAX_FILE_BYTES + 1).read_to_end(&mut data).ok()?;
     if data.len() as u64 > MAX_FILE_BYTES {
         return None;
     }
@@ -119,6 +121,7 @@ enum Screen {
 
 /// The Calibre password screen of the settings.
 pub struct PasswordScreen {
+    storage: Rc<dyn Storage>,
     data_root: PathBuf,
     password: CalibrePassword,
     screen: Screen,
@@ -134,9 +137,10 @@ impl std::fmt::Debug for PasswordScreen {
 }
 
 impl PasswordScreen {
-    pub fn new(data_root: &Path) -> Self {
-        let password = CalibrePassword::load(data_root);
+    pub fn new(storage: Rc<dyn Storage>, data_root: &Path) -> Self {
+        let password = CalibrePassword::load(&*storage, data_root);
         Self {
+            storage,
             data_root: data_root.to_path_buf(),
             password,
             screen: Screen::Menu(ListState::at(ROW_SET)),
@@ -224,7 +228,7 @@ impl PasswordScreen {
                 let title = Text::CalibrePassword;
                 self.screen = Screen::Keyboard(keyboard(title, language, self.password.as_bytes(), true));
             }
-            ROW_CLEAR if self.password.is_set() => match CalibrePassword::save(&self.data_root, b"") {
+            ROW_CLEAR if self.password.is_set() => match CalibrePassword::save(&*self.storage, &self.data_root, b"") {
                 Ok(password) => {
                     self.password = password;
                     self.screen = Screen::Menu(ListState::at(ROW_SET));
@@ -243,7 +247,7 @@ impl PasswordScreen {
             return Outcome::Redraw;
         }
         // The keyboard holds no more than MAX_PASSWORD_BYTES; saving refuses more all the same.
-        match CalibrePassword::save(&self.data_root, view.input()) {
+        match CalibrePassword::save(&*self.storage, &self.data_root, view.input()) {
             Ok(password) => {
                 self.password = password;
                 self.screen = Screen::Menu(ListState::at(0));
@@ -274,6 +278,9 @@ impl PasswordScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
+
+    use paperust_hal::storage::StdStorage;
 
     const EN: Language = Language::English;
 
@@ -291,49 +298,49 @@ mod tests {
     #[test]
     fn the_password_round_trips_and_clears() {
         let root = data("round");
-        assert!(!CalibrePassword::load(&root).is_set(), "no file, no password");
+        assert!(!CalibrePassword::load(&StdStorage, &root).is_set(), "no file, no password");
         let password = b"p\xc3\xa4ss word=#";
-        assert_eq!(CalibrePassword::save(&root, password).unwrap().as_bytes(), password);
-        assert_eq!(CalibrePassword::load(&root).as_bytes(), password);
+        assert_eq!(CalibrePassword::save(&StdStorage, &root, password).unwrap().as_bytes(), password);
+        assert_eq!(CalibrePassword::load(&StdStorage, &root).as_bytes(), password);
         let text = std::fs::read_to_string(root.join(FILE)).unwrap();
         assert!(text.starts_with(HEADER) && text.contains("version=1\n"), "{text}");
         assert!(!text.contains("ss word"), "masked: {text}");
         assert!(!root.join("calibre.txt.tmp").exists());
         // Replaced, then cleared: no file.
-        CalibrePassword::save(&root, b"other").unwrap();
-        assert_eq!(CalibrePassword::load(&root).as_bytes(), b"other");
-        assert!(!CalibrePassword::save(&root, b"").unwrap().is_set());
+        CalibrePassword::save(&StdStorage, &root, b"other").unwrap();
+        assert_eq!(CalibrePassword::load(&StdStorage, &root).as_bytes(), b"other");
+        assert!(!CalibrePassword::save(&StdStorage, &root, b"").unwrap().is_set());
         assert!(!root.join(FILE).exists());
-        assert!(CalibrePassword::save(&root, &[b'x'; MAX_PASSWORD_BYTES + 1]).is_err());
-        assert!(CalibrePassword::save(&root, b"a\0b").is_err());
-        assert!(CalibrePassword::save(&root, &[b'x'; MAX_PASSWORD_BYTES]).is_ok());
+        assert!(CalibrePassword::save(&StdStorage, &root, &[b'x'; MAX_PASSWORD_BYTES + 1]).is_err());
+        assert!(CalibrePassword::save(&StdStorage, &root, b"a\0b").is_err());
+        assert!(CalibrePassword::save(&StdStorage, &root, &[b'x'; MAX_PASSWORD_BYTES]).is_ok());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn a_failed_save_keeps_the_old_password() {
         let root = data("failed");
-        CalibrePassword::save(&root, b"old").unwrap();
+        CalibrePassword::save(&StdStorage, &root, b"old").unwrap();
         // The temporary file cannot be made: nothing changes.
         std::fs::create_dir_all(root.join("calibre.txt.tmp")).unwrap();
-        assert!(CalibrePassword::save(&root, b"new").is_err());
-        assert_eq!(CalibrePassword::load(&root).as_bytes(), b"old");
+        assert!(CalibrePassword::save(&StdStorage, &root, b"new").is_err());
+        assert_eq!(CalibrePassword::load(&StdStorage, &root).as_bytes(), b"old");
         // Nor does the screen say otherwise.
-        let mut screen = PasswordScreen::new(&root);
+        let mut screen = PasswordScreen::new(Rc::new(StdStorage), &root);
         short(&mut screen, Button::Power);
         screen.keyboard().unwrap().append_char(b'x');
         type_confirm(&mut screen);
         let Screen::Keyboard(view) = &screen.screen else { panic!("refused, still typing") };
         assert_eq!(view.title, Text::SaveFailed.get(EN).as_bytes());
         assert_eq!(screen.password().as_bytes(), b"old");
-        assert_eq!(CalibrePassword::load(&root).as_bytes(), b"old");
+        assert_eq!(CalibrePassword::load(&StdStorage, &root).as_bytes(), b"old");
         std::fs::remove_dir_all(root.join("calibre.txt.tmp")).unwrap();
         // Cut short after the old file went to the backup: the backup is read; clearing
         // removes both.
         std::fs::rename(root.join(FILE), root.join("calibre.txt.bak")).unwrap();
-        assert_eq!(CalibrePassword::load(&root).as_bytes(), b"old");
-        CalibrePassword::save(&root, b"").unwrap();
-        assert!(!CalibrePassword::load(&root).is_set());
+        assert_eq!(CalibrePassword::load(&StdStorage, &root).as_bytes(), b"old");
+        CalibrePassword::save(&StdStorage, &root, b"").unwrap();
+        assert!(!CalibrePassword::load(&StdStorage, &root).is_set());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -358,20 +365,20 @@ mod tests {
         let root = data("hostile");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join(FILE), [0xffu8, 0xfe, 0x00]).unwrap();
-        assert!(!CalibrePassword::load(&root).is_set());
+        assert!(!CalibrePassword::load(&StdStorage, &root).is_set());
         std::fs::write(root.join(FILE), format!("{good}{}", "#".repeat(MAX_FILE_BYTES as usize))).unwrap();
-        assert!(!CalibrePassword::load(&root).is_set(), "too long to read");
+        assert!(!CalibrePassword::load(&StdStorage, &root).is_set(), "too long to read");
         // A new password replaces the damaged file.
-        CalibrePassword::save(&root, b"new").unwrap();
-        assert_eq!(CalibrePassword::load(&root).as_bytes(), b"new");
+        CalibrePassword::save(&StdStorage, &root, b"new").unwrap();
+        assert_eq!(CalibrePassword::load(&StdStorage, &root).as_bytes(), b"new");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn the_password_stays_out_of_debug() {
         let root = data("debug");
-        let saved = CalibrePassword::save(&root, b"zebra42").unwrap();
-        let mut screen = PasswordScreen::new(&root);
+        let saved = CalibrePassword::save(&StdStorage, &root, b"zebra42").unwrap();
+        let mut screen = PasswordScreen::new(Rc::new(StdStorage), &root);
         short(&mut screen, Button::Power);
         let shown = format!("{saved:?} {saved:#?} {screen:?} {screen:#?}");
         assert!(!shown.contains("zebra42"), "{shown}");
@@ -383,7 +390,7 @@ mod tests {
     #[test]
     fn the_screen_sets_changes_and_clears() {
         let root = data("screen");
-        let mut screen = PasswordScreen::new(&root);
+        let mut screen = PasswordScreen::new(Rc::new(StdStorage), &root);
         assert_eq!(screen.rows(), 2, "Back and Set");
         // Set: the keyboard, masked; a letter, then Confirm.
         short(&mut screen, Button::Power);
@@ -392,7 +399,7 @@ mod tests {
         view.append_char(b'k');
         type_confirm(&mut screen);
         assert_eq!(screen.password().as_bytes(), b"k");
-        assert_eq!(CalibrePassword::load(&root).as_bytes(), b"k");
+        assert_eq!(CalibrePassword::load(&StdStorage, &root).as_bytes(), b"k");
         assert!(matches!(&screen.screen, Screen::Menu(list) if list.selected == 0));
         // Change: the password comes filled in; Back leaves it as it was.
         short(&mut screen, Button::Down);
@@ -401,7 +408,7 @@ mod tests {
         assert_eq!(view.input(), b"k");
         view.append_char(b'x');
         assert_eq!(screen.back(), Outcome::Redraw);
-        assert_eq!(CalibrePassword::load(&root).as_bytes(), b"k", "unchanged");
+        assert_eq!(CalibrePassword::load(&StdStorage, &root).as_bytes(), b"k", "unchanged");
         // The keyboard takes no more than the longest password.
         short(&mut screen, Button::Power);
         let Screen::Keyboard(view) = &mut screen.screen else { panic!("no keyboard") };
@@ -409,7 +416,7 @@ mod tests {
             view.append_char(b'x');
         }
         type_confirm(&mut screen);
-        assert_eq!(CalibrePassword::load(&root).as_bytes().len(), MAX_PASSWORD_BYTES);
+        assert_eq!(CalibrePassword::load(&StdStorage, &root).as_bytes().len(), MAX_PASSWORD_BYTES);
         // Clear.
         short(&mut screen, Button::Down);
         short(&mut screen, Button::Down);

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 
 use paperust_builtin_fonts as builtin;
 use paperust_gfx::Orientation;
+use paperust_hal::storage::Storage;
 use paperust_layout::BlockStyle;
 
 use crate::strings::{Language, Text};
@@ -278,8 +279,8 @@ impl Settings {
     }
 
     /// Reads the settings; anything missing or unknown keeps its default.
-    pub fn load(data_root: &Path) -> Self {
-        Self::parse(&crate::store::read_to_string(&Self::path(data_root)).unwrap_or_default())
+    pub fn load(storage: &dyn Storage, data_root: &Path) -> Self {
+        Self::parse(&storage.read_durable_to_string(&Self::path(data_root)).unwrap_or_default())
     }
 
     /// The settings of the text of `settings.txt`.
@@ -372,8 +373,8 @@ impl Settings {
         content
     }
 
-    pub fn save(&self, data_root: &Path) -> std::io::Result<()> {
-        crate::store::write(&Self::path(data_root), self.text().as_bytes())
+    pub fn save(&self, storage: &dyn Storage, data_root: &Path) -> std::io::Result<()> {
+        storage.write_durable(&Self::path(data_root), self.text().as_bytes())
     }
 
     /// Number of settings.
@@ -608,6 +609,7 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paperust_hal::storage::StdStorage;
 
     #[test]
     fn the_front_light_settings_are_kept() {
@@ -701,8 +703,8 @@ mod tests {
         settings.cycle_books_folder(&available);
         assert_eq!(settings.books_row().1, "/", "the whole card");
         assert!(!settings.changes_layout(&before));
-        settings.save(&root).unwrap();
-        assert_eq!(Settings::load(&root).books_folder(), "");
+        settings.save(&StdStorage, &root).unwrap();
+        assert_eq!(Settings::load(&StdStorage, &root).books_folder(), "");
         for (line, folder) in [
             ("books_folder=/a/b/\n", "a/b"),
             ("books_folder=../x\n", "books"),
@@ -711,7 +713,7 @@ mod tests {
             ("books_folder=/a//./b\n", "a/b"),
         ] {
             std::fs::write(root.join("settings.txt"), line).unwrap();
-            assert_eq!(Settings::load(&root).books_folder(), folder, "{line}");
+            assert_eq!(Settings::load(&StdStorage, &root).books_folder(), folder, "{line}");
         }
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -736,15 +738,15 @@ mod tests {
         assert_eq!(settings.font_family(), "");
         assert!(settings.changes_layout(&before));
         settings.cycle_font(&available[1..]);
-        settings.save(&root).unwrap();
-        let loaded = Settings::load(&root);
+        settings.save(&StdStorage, &root).unwrap();
+        let loaded = Settings::load(&StdStorage, &root);
         assert_eq!(loaded, settings);
         assert_eq!(loaded.font_family(), "Serif");
         // A family that is gone is offered no more; a bad name in the file is ignored.
         settings.cycle_font(&[]);
         assert_eq!(settings.font_family(), "");
         std::fs::write(root.join("settings.txt"), "reader_font_small=../x\nreader_font_medium=.h\n").unwrap();
-        assert_eq!(Settings::load(&root), Settings::default());
+        assert_eq!(Settings::load(&StdStorage, &root), Settings::default());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -794,10 +796,10 @@ mod tests {
         assert!(!settings.changes_layout(&Settings::default()));
         let dir = std::env::temp_dir().join(format!("paperust-settings-language-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        settings.save(&dir).unwrap();
+        settings.save(&StdStorage, &dir).unwrap();
         // Stored under the English name.
         assert!(std::fs::read_to_string(dir.join("settings.txt")).unwrap().contains("language=Russian\n"));
-        assert_eq!(Settings::load(&dir).language(), Language::Russian);
+        assert_eq!(Settings::load(&StdStorage, &dir).language(), Language::Russian);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -849,8 +851,8 @@ mod tests {
         assert_eq!((settings.row(MARGINS, Language::English).1, settings.side_margin()), ("Narrow", 4));
         let dir = std::env::temp_dir().join(format!("paperust-settings-margins-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        settings.save(&dir).unwrap();
-        assert_eq!(Settings::load(&dir).side_margin(), 4);
+        settings.save(&StdStorage, &dir).unwrap();
+        assert_eq!(Settings::load(&StdStorage, &dir).side_margin(), 4);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -858,7 +860,7 @@ mod tests {
     fn values_cycle_and_survive_a_round_trip() {
         let dir = std::env::temp_dir().join(format!("paperust-settings-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(Settings::load(&dir), Settings::default(), "no file gives the defaults");
+        assert_eq!(Settings::load(&StdStorage, &dir), Settings::default(), "no file gives the defaults");
 
         let mut settings = Settings::default();
         settings.cycle(FONT_SIZE);
@@ -867,8 +869,8 @@ mod tests {
         settings.cycle(HYPHENATION);
         assert_eq!(settings.row(FONT_SIZE, Language::English), ("Font size", "Large"));
         assert_eq!(settings.font_id(), builtin::READER_LARGE);
-        settings.save(&dir).unwrap();
-        assert_eq!(Settings::load(&dir), settings);
+        settings.save(&StdStorage, &dir).unwrap();
+        assert_eq!(Settings::load(&StdStorage, &dir), settings);
 
         // The last value wraps to the first.
         settings.cycle(FONT_SIZE);
@@ -877,7 +879,7 @@ mod tests {
         // Unknown keys and values are ignored, case does not matter.
         std::fs::write(dir.join("settings.txt"), "font_size=MEDIUM\nalignment=diagonal\ncolour=red\nnonsense\n")
             .unwrap();
-        let loaded = Settings::load(&dir);
+        let loaded = Settings::load(&StdStorage, &dir);
         assert_eq!(loaded.font_id(), builtin::READER_MEDIUM);
         assert_eq!(loaded.alignment(), BlockStyle::Justified);
         std::fs::remove_dir_all(&dir).unwrap();

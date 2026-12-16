@@ -2,6 +2,7 @@
 //! whose "panel" keeps the frame shown last.
 
 use std::path::Path;
+use std::rc::Rc;
 
 use paperust_app::{
     CalibreStatus, ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, ScannedNetwork, Service, Shell, TimeStatus,
@@ -10,6 +11,7 @@ use paperust_builtin_fonts as builtin;
 use paperust_epd::gray::Plane;
 use paperust_epd::{FrameRef, PanelError};
 use paperust_gfx::{Orientation, Renderer};
+use paperust_hal::storage::StdStorage;
 use paperust_hal::{Clock, RefreshMode};
 use paperust_platform::{Board, Button, Framebuffer, InputEvent};
 use paperust_runtime::{Host, Power, Runtime};
@@ -289,7 +291,7 @@ impl Device {
             ntp_servers: Vec::new(),
             sleep_clock: None,
         };
-        let mut app = Shell::new(sd_root, format!("simulator, {}", board.name()));
+        let mut app = Shell::new(Rc::new(StdStorage), sd_root, format!("simulator, {}", board.name()));
         app.set_touch_screen(board.has_touch());
         app.set_front_light(board.has_front_light());
         let mut device = Self { runtime: Runtime::new(host, app, new_renderer()) };

@@ -10,6 +10,9 @@
 //! PapyriX is read.
 
 use std::path::Path;
+use std::rc::Rc;
+
+use paperust_hal::storage::Storage;
 
 /// The PapyriX settings file, relative to the card.
 const SETTINGS_FILE: &str = ".papyrix/settings.bin";
@@ -171,12 +174,12 @@ fn settings_text(papyrix: &PapyrixSettings) -> String {
 }
 
 /// Imports the PapyriX settings. True when they were written.
-fn import_settings(sd_root: &Path, data_root: &Path) -> bool {
-    let Some(Ok(data)) = crate::apps::read_save(&sd_root.join(SETTINGS_FILE), MAX_SETTINGS_BYTES) else {
+fn import_settings(storage: &dyn Storage, sd_root: &Path, data_root: &Path) -> bool {
+    let Some(Ok(data)) = crate::apps::read_save(storage, &sd_root.join(SETTINGS_FILE), MAX_SETTINGS_BYTES) else {
         return false;
     };
     let Some(papyrix) = parse_settings(&data) else { return false };
-    crate::settings::Settings::parse(&settings_text(&papyrix)).save(data_root).is_ok()
+    crate::settings::Settings::parse(&settings_text(&papyrix)).save(storage, data_root).is_ok()
 }
 
 /// Larger files are not read: eight networks take well under a kilobyte.
@@ -224,18 +227,20 @@ fn parse_wifi(data: &[u8]) -> Option<Vec<crate::wifi::Credential>> {
 /// not read, its backup. When networks were added, the files to offer for erasing: the file
 /// read, and with `wifi.bin` its backup if there is one, which holds the same kind of passwords
 /// and which PapyriX would fall back to.
-fn import_wifi(sd_root: &Path, data_root: &Path) -> Vec<&'static str> {
+fn import_wifi(storage: &Rc<dyn Storage>, sd_root: &Path, data_root: &Path) -> Vec<&'static str> {
     let Some((file, credentials)) = [WIFI_FILE, WIFI_BACKUP].into_iter().find_map(|file| {
-        let Some(Ok(data)) = crate::apps::read_save(&sd_root.join(file), MAX_WIFI_BYTES) else { return None };
+        let Some(Ok(data)) = crate::apps::read_save(&**storage, &sd_root.join(file), MAX_WIFI_BYTES) else {
+            return None;
+        };
         Some((file, parse_wifi(&data)?))
     }) else {
         return Vec::new();
     };
-    if !crate::wifi::add_unsaved(data_root, &credentials) {
+    if !crate::wifi::add_unsaved(Rc::clone(storage), data_root, &credentials) {
         return Vec::new();
     }
     let mut files = vec![file];
-    if file == WIFI_FILE && sd_root.join(WIFI_BACKUP).is_file() {
+    if file == WIFI_FILE && storage.is_file(&sd_root.join(WIFI_BACKUP)) {
         files.push(WIFI_BACKUP);
     }
     files
@@ -243,24 +248,25 @@ fn import_wifi(sd_root: &Path, data_root: &Path) -> Vec<&'static str> {
 
 /// Imports the PapyriX settings and Wi-Fi networks when the card has no Paperust data folder
 /// yet, and lists the files read for [`pending`]. True when something was imported.
-pub(crate) fn import(sd_root: &Path) -> bool {
+pub(crate) fn import(storage: &Rc<dyn Storage>, sd_root: &Path) -> bool {
     let data_root = sd_root.join(crate::DATA_DIR);
     // A card that cannot say whether the folder is there counts as having it.
     // The folder of earlier Paperust versions still there means its move failed: its settings
     // come over at a later start and must not meet imported ones.
     let old_data = sd_root.join(crate::OLD_DATA_DIR);
-    if data_root.try_exists().unwrap_or(true) || old_data.try_exists().unwrap_or(true) {
+    let present = |path: &Path| storage.try_exists(path).unwrap_or(true);
+    if present(&data_root) || present(&old_data) {
         return false;
     }
     let mut imported = Vec::new();
-    if import_settings(sd_root, &data_root) {
+    if import_settings(&**storage, sd_root, &data_root) {
         imported.push(SETTINGS_FILE);
     }
-    imported.extend(import_wifi(sd_root, &data_root));
+    imported.extend(import_wifi(storage, sd_root, &data_root));
     if imported.is_empty() {
         // The folder is the mark: a failed write leaves none, so the import runs again at the
         // next start. Only an empty folder is removed.
-        let _ = std::fs::remove_dir(&data_root);
+        let _ = storage.remove_dir(&data_root);
         return false;
     }
     let mut text = PENDING_HEADER.to_string();
@@ -268,15 +274,15 @@ pub(crate) fn import(sd_root: &Path) -> bool {
         text.push_str(&format!("{PENDING_KEY}{file}\n"));
     }
     // Without the list the question is not asked, and `/.papyrix` stays as it is.
-    let _ = crate::store::write(&data_root.join(PENDING_FILE), text.as_bytes());
+    let _ = storage.write_durable(&data_root.join(PENDING_FILE), text.as_bytes());
     true
 }
 
 /// The PapyriX files imported and not yet asked about. Only the names of [`ERASABLE`] count,
 /// whatever else the list holds.
-pub(crate) fn pending(data_root: &Path) -> Vec<&'static str> {
+pub(crate) fn pending(storage: &dyn Storage, data_root: &Path) -> Vec<&'static str> {
     let path = data_root.join(PENDING_FILE);
-    let Some(Ok(data)) = crate::apps::read_save(&path, MAX_PENDING_BYTES) else { return Vec::new() };
+    let Some(Ok(data)) = crate::apps::read_save(storage, &path, MAX_PENDING_BYTES) else { return Vec::new() };
     let text = String::from_utf8_lossy(&data);
     let listed: Vec<&str> = text.lines().filter_map(|line| line.trim().strip_prefix(PENDING_KEY)).collect();
     ERASABLE.into_iter().filter(|file| listed.contains(file)).collect()
@@ -285,22 +291,29 @@ pub(crate) fn pending(data_root: &Path) -> Vec<&'static str> {
 /// The answer to the question: erases the imported PapyriX files if `erase`, then forgets
 /// them, so that the question is not asked again. A list that cannot be removed is emptied
 /// instead; if that fails too, it stays, and the shell asks only once per start.
-pub(crate) fn answer(sd_root: &Path, data_root: &Path, erase: bool) {
+pub(crate) fn answer(storage: &dyn Storage, sd_root: &Path, data_root: &Path, erase: bool) {
     if erase {
-        for file in pending(data_root) {
+        for file in pending(storage, data_root) {
             // A file that cannot be erased stays; the question is not asked again for it.
-            let _ = std::fs::remove_file(sd_root.join(file));
+            let _ = storage.remove_file(&sd_root.join(file));
         }
     }
     let path = data_root.join(PENDING_FILE);
-    if crate::store::remove(&path).is_err() {
-        let _ = crate::store::write(&path, PENDING_HEADER.as_bytes());
+    if storage.remove_durable(&path).is_err() {
+        let _ = storage.write_durable(&path, PENDING_HEADER.as_bytes());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
+
+    use paperust_hal::storage::{StdStorage, Storage};
+
+    fn storage() -> Rc<dyn Storage> {
+        Rc::new(StdStorage)
+    }
 
     fn golden(name: &str) -> Vec<u8> {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/papyrix").join(name);
@@ -319,33 +332,36 @@ mod tests {
         let root = card("once");
         let current = golden("settings.bin");
         std::fs::write(root.join(SETTINGS_FILE), &current).unwrap();
-        assert!(import(&root));
+        assert!(import(&storage(), &root));
         let data_root = root.join(crate::DATA_DIR);
         let expected = "font_size=Large\nalignment=Left\nline_spacing=Wide\nhyphenation=Off\ntext_smoothing=On\n\
                         orientation=Landscape CCW\nsleep_screen=Cover\nauto_sleep=30 min\nlight_timer=2 min\n\
                         smooth_light=On\n";
-        assert_eq!(crate::settings::Settings::load(&data_root), crate::settings::Settings::parse(expected));
+        assert_eq!(
+            crate::settings::Settings::load(&StdStorage, &data_root),
+            crate::settings::Settings::parse(expected)
+        );
         assert_eq!(std::fs::read(root.join(SETTINGS_FILE)).unwrap(), current, "PapyriX's file stays");
         assert_eq!(std::fs::read_dir(root.join(".papyrix")).unwrap().count(), 1, "nothing is written there");
-        assert_eq!(pending(&data_root), [SETTINGS_FILE]);
+        assert_eq!(pending(&StdStorage, &data_root), [SETTINGS_FILE]);
 
         // The data folder is the mark: settings changed since are kept.
-        crate::settings::Settings::default().save(&data_root).unwrap();
-        assert!(!import(&root));
-        assert_eq!(crate::settings::Settings::load(&data_root), crate::settings::Settings::default());
+        crate::settings::Settings::default().save(&StdStorage, &data_root).unwrap();
+        assert!(!import(&storage(), &root));
+        assert_eq!(crate::settings::Settings::load(&StdStorage, &data_root), crate::settings::Settings::default());
 
         // No PapyriX settings, or damaged ones: nothing is written.
         let empty = card("empty");
-        assert!(!import(&empty));
+        assert!(!import(&storage(), &empty));
         std::fs::write(empty.join(SETTINGS_FILE), &current[..100]).unwrap();
-        assert!(!import(&empty));
+        assert!(!import(&storage(), &empty));
         assert!(!empty.join(crate::DATA_DIR).exists());
 
         // A folder of earlier Paperust versions that did not move: no import.
         let old = card("old-data");
         std::fs::write(old.join(SETTINGS_FILE), &current).unwrap();
         std::fs::create_dir_all(old.join(crate::OLD_DATA_DIR)).unwrap();
-        assert!(!import(&old));
+        assert!(!import(&storage(), &old));
         assert!(!old.join(crate::DATA_DIR).exists());
         for root in [root, empty, old] {
             std::fs::remove_dir_all(root).unwrap();
@@ -406,18 +422,18 @@ mod tests {
         let wifi = [vec![1, 2], wifi_record(b"Home", b"secret"), wifi_record(b"Cafe", b"")].concat();
         std::fs::write(root.join(WIFI_FILE), &wifi).unwrap();
         std::fs::write(root.join(SETTINGS_FILE), golden("settings.bin")).unwrap();
-        assert!(import(&root));
-        let mut store = crate::wifi::WifiStore::new(&data_root);
+        assert!(import(&storage(), &root));
+        let mut store = crate::wifi::WifiStore::new(Rc::new(StdStorage), &data_root);
         assert!(store.load());
         assert_eq!(store.credentials().len(), 2);
         assert_eq!(store.find(b"Home").unwrap().password, b"secret");
         assert_eq!(std::fs::read(root.join(WIFI_FILE)).unwrap(), wifi, "PapyriX's file stays");
-        assert_eq!(pending(&data_root), [SETTINGS_FILE, WIFI_FILE]);
-        assert!(!import(&root), "once");
+        assert_eq!(pending(&StdStorage, &data_root), [SETTINGS_FILE, WIFI_FILE]);
+        assert!(!import(&storage(), &root), "once");
 
         // "No": the list goes, the files stay.
-        answer(&root, &data_root, false);
-        assert!(pending(&data_root).is_empty());
+        answer(&StdStorage, &root, &data_root, false);
+        assert!(pending(&StdStorage, &data_root).is_empty());
         assert!(root.join(WIFI_FILE).is_file() && root.join(SETTINGS_FILE).is_file());
 
         // Only the networks, from the backup when wifi.bin does not read; "Yes" erases the
@@ -427,19 +443,19 @@ mod tests {
         std::fs::write(backup.join(WIFI_FILE), [1, 1, 0]).unwrap();
         std::fs::write(backup.join(WIFI_BACKUP), &wifi).unwrap();
         std::fs::write(backup.join(".papyrix/other.bin"), b"kept").unwrap();
-        assert!(import(&backup));
-        assert_eq!(pending(&backup_data), [WIFI_BACKUP]);
-        answer(&backup, &backup_data, true);
+        assert!(import(&storage(), &backup));
+        assert_eq!(pending(&StdStorage, &backup_data), [WIFI_BACKUP]);
+        answer(&StdStorage, &backup, &backup_data, true);
         assert!(!backup.join(WIFI_BACKUP).exists());
         assert!(backup.join(WIFI_FILE).is_file() && backup.join(".papyrix/other.bin").is_file());
-        assert!(pending(&backup_data).is_empty());
+        assert!(pending(&StdStorage, &backup_data).is_empty());
 
         // A list edited on a computer erases nothing outside the PapyriX files.
         std::fs::write(backup.join("book.txt"), b"kept").unwrap();
         let list = format!("{PENDING_HEADER}{PENDING_KEY}book.txt\n{PENDING_KEY}.papyrix/other.bin\n");
-        crate::store::write(&backup_data.join(PENDING_FILE), list.as_bytes()).unwrap();
-        assert!(pending(&backup_data).is_empty());
-        answer(&backup, &backup_data, true);
+        StdStorage.write_durable(&backup_data.join(PENDING_FILE), list.as_bytes()).unwrap();
+        assert!(pending(&StdStorage, &backup_data).is_empty());
+        answer(&StdStorage, &backup, &backup_data, true);
         assert!(backup.join("book.txt").is_file() && backup.join(".papyrix/other.bin").is_file());
 
         // With wifi.bin, its backup is listed too, and "Yes" erases both.
@@ -447,9 +463,9 @@ mod tests {
         let both_data = both.join(crate::DATA_DIR);
         std::fs::write(both.join(WIFI_FILE), &wifi).unwrap();
         std::fs::write(both.join(WIFI_BACKUP), &wifi).unwrap();
-        assert!(import(&both));
-        assert_eq!(pending(&both_data), [WIFI_FILE, WIFI_BACKUP]);
-        answer(&both, &both_data, true);
+        assert!(import(&storage(), &both));
+        assert_eq!(pending(&StdStorage, &both_data), [WIFI_FILE, WIFI_BACKUP]);
+        answer(&StdStorage, &both, &both_data, true);
         assert_eq!(std::fs::read_dir(both.join(".papyrix")).unwrap().count(), 0);
 
         // A list that can be neither removed nor emptied (here a folder is in the way of its
@@ -457,19 +473,19 @@ mod tests {
         let stuck = card("wifi-stuck");
         let stuck_data = stuck.join(crate::DATA_DIR);
         std::fs::write(stuck.join(WIFI_FILE), &wifi).unwrap();
-        assert!(import(&stuck));
-        let in_the_way = crate::store::backup_path(&stuck_data.join(PENDING_FILE));
+        assert!(import(&storage(), &stuck));
+        let in_the_way = paperust_hal::storage::backup_path(&stuck_data.join(PENDING_FILE));
         std::fs::create_dir_all(in_the_way.join("x")).unwrap();
-        answer(&stuck, &stuck_data, false);
-        assert_eq!(pending(&stuck_data), [WIFI_FILE]);
+        answer(&StdStorage, &stuck, &stuck_data, false);
+        assert_eq!(pending(&StdStorage, &stuck_data), [WIFI_FILE]);
         std::fs::remove_dir_all(&in_the_way).unwrap();
-        answer(&stuck, &stuck_data, false);
-        assert!(pending(&stuck_data).is_empty());
+        answer(&StdStorage, &stuck, &stuck_data, false);
+        assert!(pending(&StdStorage, &stuck_data).is_empty());
 
         // An empty wifi.bin imports nothing and makes no folder.
         let empty = card("wifi-empty");
         std::fs::write(empty.join(WIFI_FILE), [1, 0]).unwrap();
-        assert!(!import(&empty));
+        assert!(!import(&storage(), &empty));
         assert!(!empty.join(crate::DATA_DIR).exists());
         for root in [root, backup, both, stuck, empty] {
             std::fs::remove_dir_all(root).unwrap();

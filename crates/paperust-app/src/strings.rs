@@ -550,9 +550,6 @@ mod tests {
             "Secret(..)",
             "HotspotPassword(..)",
             "PasswordEntry(..)",
-            // The suffixes of the temporary file and the backup of a data file (`store.rs`).
-            ".tmp",
-            ".bak",
             // The firmware images on the card, as C++ names them.
             "firmware.bin",
             "force_update.bin",
@@ -567,9 +564,10 @@ mod tests {
                     folders.push(path);
                     continue;
                 }
-                // The table itself, and the stored names of the settings' values.
+                // The table itself, and the stored names of the settings' values; the tests of
+                // the files on a card in memory, a module of tests only.
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                if name == "strings.rs" {
+                if name == "strings.rs" || name == "storage_tests.rs" {
                     continue;
                 }
                 let source = std::fs::read_to_string(&path).unwrap();

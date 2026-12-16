@@ -6,10 +6,13 @@
 //!
 //! The top of the library (the books folder, or the card) starts with `Recent`, the books opened last, when there are any.
 
+use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use paperust_formats::{BookSource, FileKind, Format, ZipArchive, single_book};
 use paperust_gfx::Renderer;
+use paperust_hal::storage::{Kind, Storage};
 
 use crate::library::{RecentBook, RecentBooks};
 use crate::list::{ListState, Row};
@@ -55,6 +58,7 @@ enum Location {
 }
 
 pub struct Browser {
+    storage: Rc<dyn Storage>,
     /// The card; the recent books are stored relative to it.
     sd_root: PathBuf,
     /// The top of the library: the books folder of the settings, or the card.
@@ -76,11 +80,11 @@ impl Browser {
     /// A browser of the whole card.
     #[cfg(test)]
     pub fn new(root: &Path, data_root: &Path) -> Self {
-        Self::with_library(root, root, data_root)
+        Self::with_library(Rc::new(paperust_hal::storage::StdStorage), root, root, data_root)
     }
 
     /// A browser whose top is `library`, a folder of the card at `sd_root`.
-    pub fn with_library(sd_root: &Path, library: &Path, data_root: &Path) -> Self {
+    pub fn with_library(storage: Rc<dyn Storage>, sd_root: &Path, library: &Path, data_root: &Path) -> Self {
         let root = library;
         let mut browser = Self {
             sd_root: sd_root.to_path_buf(),
@@ -88,34 +92,35 @@ impl Browser {
             location: Location::Folder(root.to_path_buf()),
             entries: Vec::new(),
             list: ListState::default(),
-            recent_books: RecentBooks::new(data_root, sd_root),
+            recent_books: RecentBooks::new(Rc::clone(&storage), data_root, sd_root),
+            storage,
             recent: Vec::new(),
         };
         browser.reload();
         browser
     }
 
-    fn folder_entries(dir: &Path) -> Vec<Entry> {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if is_hidden(&name) {
-                    return None;
-                }
-                let kind = if entry.metadata().ok()?.is_dir() {
-                    EntryKind::Folder
-                } else {
-                    match FileKind::of_name(&name)? {
-                        FileKind::Book(_) | FileKind::ZippedBook(_) => EntryKind::Book,
-                        FileKind::Archive => EntryKind::Archive,
-                    }
-                };
-                Some(Entry { kind, name })
-            })
-            .collect()
+    fn folder_entries(storage: &dyn Storage, dir: &Path) -> Vec<Entry> {
+        let mut entries = Vec::new();
+        let _ = storage.list(dir, &mut |name, kind| {
+            let name = name.to_string_lossy();
+            if is_hidden(&name) {
+                return ControlFlow::Continue(());
+            }
+            let kind = if kind == Kind::Dir {
+                Some(EntryKind::Folder)
+            } else {
+                FileKind::of_name(&name).map(|kind| match kind {
+                    FileKind::Book(_) | FileKind::ZippedBook(_) => EntryKind::Book,
+                    FileKind::Archive => EntryKind::Archive,
+                })
+            };
+            if let Some(kind) = kind {
+                entries.push(Entry { kind, name: name.into_owned() });
+            }
+            ControlFlow::Continue(())
+        });
+        entries
     }
 
     /// The folders and books directly under `prefix` in an archive.
@@ -145,7 +150,7 @@ impl Browser {
     fn reload(&mut self) {
         self.recent.clear();
         let (mut entries, at_root) = match &self.location {
-            Location::Folder(dir) => (Self::folder_entries(dir), *dir == self.root),
+            Location::Folder(dir) => (Self::folder_entries(&*self.storage, dir), *dir == self.root),
             Location::Archive { zip, prefix } => (Self::archive_entries(zip, prefix), false),
             Location::Recent => {
                 self.recent = self.recent_books.present();

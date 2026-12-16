@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
+use paperust_hal::storage::{Storage, backup_path};
 use paperust_ui::Theme;
 
 use super::{AppAction, AppDirection, AppInput, Context, MiniApp, Random};
@@ -146,8 +147,8 @@ fn parse(data: &[u8]) -> Option<Game> {
     (game.occupied() >= 2 && game.valid()).then_some(game)
 }
 
-fn read(path: &Path) -> Load {
-    match super::read_save(path, SAVE_LIMIT) {
+fn read(storage: &dyn Storage, path: &Path) -> Load {
+    match super::read_save(storage, path, SAVE_LIMIT) {
         None => Load::Missing,
         Some(Err(())) => Load::IoError,
         Some(Ok(data)) => parse(&data).map_or(Load::Invalid, Load::Loaded),
@@ -155,18 +156,18 @@ fn read(path: &Path) -> Load {
 }
 
 /// `game2048::load`: the save, else its backup; a finished game is cleared.
-pub fn load(data_root: &Path) -> Load {
+pub fn load(storage: &dyn Storage, data_root: &Path) -> Load {
     let path = save_path(data_root);
-    let mut result = read(&path);
+    let mut result = read(storage, &path);
     if !matches!(result, Load::Loaded(_)) {
-        let backup = read(&crate::store::backup_path(&path));
+        let backup = read(storage, &backup_path(&path));
         if matches!(backup, Load::Loaded(_)) || result == Load::Missing || backup == Load::IoError {
             result = backup;
         }
     }
     match result {
         Load::Loaded(game) if game.is_stuck() => {
-            if clear(data_root) {
+            if clear(storage, data_root) {
                 Load::Missing
             } else {
                 Load::IoError
@@ -177,17 +178,17 @@ pub fn load(data_root: &Path) -> Load {
 }
 
 /// `game2048::save`; a finished or broken game is not saved.
-pub fn save(data_root: &Path, game: &Game) -> bool {
+pub fn save(storage: &dyn Storage, data_root: &Path, game: &Game) -> bool {
     if game.occupied() < 2 || !game.valid() || game.is_stuck() {
         return false;
     }
     // A broken save with a good backup: the backup comes back first, so that a failed write
     // cannot lose it (`Game2048Store.cpp`).
     let path = save_path(data_root);
-    let backup = crate::store::backup_path(&path);
-    if !matches!(read(&path), Load::Loaded(_)) && matches!(read(&backup), Load::Loaded(_)) {
-        let _ = std::fs::remove_file(&path);
-        if std::fs::rename(&backup, &path).is_err() {
+    let backup = backup_path(&path);
+    if !matches!(read(storage, &path), Load::Loaded(_)) && matches!(read(storage, &backup), Load::Loaded(_)) {
+        let _ = storage.remove_file(&path);
+        if storage.rename(&backup, &path).is_err() {
             return false;
         }
     }
@@ -198,12 +199,12 @@ pub fn save(data_root: &Path, game: &Game) -> bool {
         game.score,
         u8::from(game.won_acknowledged)
     );
-    super::publish(&path, text.as_bytes())
+    super::publish(storage, &path, text.as_bytes())
 }
 
 /// `game2048::clear`.
-pub fn clear(data_root: &Path) -> bool {
-    super::remove_save(&save_path(data_root))
+pub fn clear(storage: &dyn Storage, data_root: &Path) -> bool {
+    super::remove_save(storage, &save_path(data_root))
 }
 
 /// Questions over the board (`Prompt`).
@@ -275,7 +276,7 @@ impl Game2048App {
     }
 
     fn load(&mut self, context: &Context) {
-        match load(context.data_root) {
+        match load(context.storage, context.data_root) {
             Load::Missing => self.new_game(),
             Load::Loaded(game) => {
                 self.game = game;
@@ -316,7 +317,7 @@ impl Game2048App {
     }
 
     fn restart(&mut self, context: &Context) -> Step {
-        if !clear(context.data_root) {
+        if !clear(context.storage, context.data_root) {
             self.ask(Prompt::RestartError, 0);
             return Step::Stay;
         }
@@ -366,7 +367,7 @@ impl Game2048App {
             Prompt::LoadError if selected == 2 => return Step::Exit,
             Prompt::ClearError => {
                 if selected == 0 {
-                    if !clear(context.data_root) {
+                    if !clear(context.storage, context.data_root) {
                         return Step::Stay;
                     }
                     self.clear_pending = false;
@@ -402,9 +403,9 @@ impl Game2048App {
     /// `prepareExit`: saves (or clears) what has to be kept; on failure asks what to do.
     fn prepare_exit(&mut self, context: &Context) -> bool {
         let saved = if self.clear_pending {
-            clear(context.data_root)
+            clear(context.storage, context.data_root)
         } else {
-            !self.has_game || !self.dirty || save(context.data_root, &self.game)
+            !self.has_game || !self.dirty || save(context.storage, context.data_root, &self.game)
         };
         if saved {
             self.dirty = false;
@@ -467,7 +468,7 @@ impl Game2048App {
         self.spawn();
         self.dirty = true;
         if self.game.is_stuck() {
-            self.clear_pending = !clear(context.data_root);
+            self.clear_pending = !clear(context.storage, context.data_root);
             self.dirty = false;
             self.ask(if self.clear_pending { Prompt::ClearError } else { Prompt::Over }, 0);
         } else if self.game.is_won() && !self.game.won_acknowledged {
@@ -661,6 +662,7 @@ impl MiniApp for Game2048App {
 mod tests {
     use super::*;
     use crate::strings::Language;
+    use paperust_hal::storage::StdStorage;
 
     fn data(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("paperust-2048-{}-{name}", std::process::id()));
@@ -736,24 +738,27 @@ mod tests {
     #[test]
     fn saves_load_back_and_bad_ones_are_refused() {
         let root = data("store");
-        assert_eq!(load(&root), Load::Missing);
+        assert_eq!(load(&StdStorage, &root), Load::Missing);
         let mut cells = [0; 16];
         cells[0] = 1;
         cells[5] = 11;
         let game = Game { cells, score: 2052, won_acknowledged: true };
-        assert!(save(&root, &game));
-        assert_eq!(load(&root), Load::Loaded(game));
-        assert!(save(&root, &Game { score: 7, ..game }), "a second save replaces the first");
-        assert_eq!(load(&root), Load::Loaded(Game { score: 7, ..game }));
+        assert!(save(&StdStorage, &root, &game));
+        assert_eq!(load(&StdStorage, &root), Load::Loaded(game));
+        assert!(save(&StdStorage, &root, &Game { score: 7, ..game }), "a second save replaces the first");
+        assert_eq!(load(&StdStorage, &root), Load::Loaded(Game { score: 7, ..game }));
         let path = save_path(&root);
-        assert!(!crate::store::backup_path(&path).exists() && !crate::store::temporary_path(&path).exists());
+        assert!(
+            !paperust_hal::storage::backup_path(&path).exists()
+                && !paperust_hal::storage::temporary_path(&path).exists()
+        );
 
         // A broken save falls back to the backup, or is reported.
         let path = save_path(&root);
-        std::fs::copy(&path, crate::store::backup_path(&path)).unwrap();
+        std::fs::copy(&path, paperust_hal::storage::backup_path(&path)).unwrap();
         std::fs::write(&path, "cells=1 1\nscore=0\nwon=0\n").unwrap();
-        assert_eq!(load(&root), Load::Loaded(Game { score: 7, ..game }));
-        std::fs::remove_file(crate::store::backup_path(&path)).unwrap();
+        assert_eq!(load(&StdStorage, &root), Load::Loaded(Game { score: 7, ..game }));
+        std::fs::remove_file(paperust_hal::storage::backup_path(&path)).unwrap();
         for broken in [
             "cells=1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0\nscore=0\n",
             "cells=1 18 0 0 0 0 0 0 0 0 0 0 0 0 0 0\nscore=0\nwon=0\n",
@@ -762,20 +767,24 @@ mod tests {
             "cells=1 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0\nscore=-1\nwon=0\n",
         ] {
             std::fs::write(&path, broken).unwrap();
-            assert_eq!(load(&root), Load::Invalid, "{broken:?}");
+            assert_eq!(load(&StdStorage, &root), Load::Invalid, "{broken:?}");
         }
         std::fs::write(&path, vec![b'#'; 2000]).unwrap();
-        assert_eq!(load(&root), Load::IoError, "too long");
+        assert_eq!(load(&StdStorage, &root), Load::IoError, "too long");
 
         // A finished game is not kept.
         std::fs::write(&path, "cells=1 2 1 2 2 1 2 1 1 2 1 2 2 1 2 1\nscore=0\nwon=0\n").unwrap();
-        assert_eq!(load(&root), Load::Missing);
+        assert_eq!(load(&StdStorage, &root), Load::Missing);
         assert!(!path.exists());
-        assert!(!save(&root, &Game { cells: [1, 2, 1, 2, 2, 1, 2, 1, 1, 2, 1, 2, 2, 1, 2, 1], ..Game::default() }));
+        assert!(!save(
+            &StdStorage,
+            &root,
+            &Game { cells: [1, 2, 1, 2, 2, 1, 2, 1, 1, 2, 1, 2, 2, 1, 2, 1], ..Game::default() }
+        ));
     }
 
     fn context(root: &Path) -> Context<'_> {
-        Context { data_root: root, language: Language::English, has_touch: true }
+        Context { storage: &StdStorage, data_root: root, language: Language::English, has_touch: true }
     }
 
     fn renderer() -> Renderer<'static> {
@@ -804,7 +813,7 @@ mod tests {
         assert!(!save_path(&root).exists(), "moves never write saves");
         let game = *app.game();
         assert_eq!(app.handle(AppInput::Back, &renderer, &context), AppAction::Exit);
-        assert_eq!(load(&root), Load::Loaded(game), "leaving saves");
+        assert_eq!(load(&StdStorage, &root), Load::Loaded(game), "leaving saves");
 
         // The menu: Resume closes it, New game asks, Yes clears the save.
         let mut app = Game2048App::enter(&context, 8);
@@ -825,7 +834,7 @@ mod tests {
         assert_eq!(app.prompt, Prompt::None);
         assert!(!app.menu_open);
         assert_ne!(*app.game(), game);
-        assert_eq!(load(&root), Load::Missing, "the old save is gone");
+        assert_eq!(load(&StdStorage, &root), Load::Missing, "the old save is gone");
 
         // A broken save asks; Back leaves without touching it.
         std::fs::create_dir_all(root.join("apps")).unwrap();
@@ -856,10 +865,11 @@ mod tests {
         assert_eq!(app.handle(AppInput::Center, &renderer, &context), AppAction::Exit, "Discard leaves");
 
         // Refused on the way to sleep: holding Power again waits for the answer, which sleeps.
-        let mut app = Game2048App::enter(&Context { data_root: &root.join("other"), ..context }, 2);
+        let mut app =
+            Game2048App::enter(&Context { storage: &StdStorage, data_root: &root.join("other"), ..context }, 2);
         std::fs::create_dir_all(root.join("other")).unwrap();
         std::fs::write(root.join("other/apps"), "").unwrap();
-        let other = Context { data_root: &root.join("other"), ..context };
+        let other = Context { storage: &StdStorage, data_root: &root.join("other"), ..context };
         assert!(!app.prepare_sleep(&other));
         assert!(!app.prepare_sleep(&other), "the question stays");
         std::fs::remove_file(root.join("other/apps")).unwrap();
@@ -886,9 +896,9 @@ mod tests {
         assert_eq!(app.prompt, Prompt::None);
         assert_eq!(*app.game(), game);
         // A good backup under a broken save survives a save.
-        std::fs::rename(save_path(&root), crate::store::backup_path(&save_path(&root))).unwrap();
+        std::fs::rename(save_path(&root), paperust_hal::storage::backup_path(&save_path(&root))).unwrap();
         std::fs::write(save_path(&root), "junk").unwrap();
-        assert!(save(&root, &Game { score: 8, ..game }));
-        assert_eq!(load(&root), Load::Loaded(Game { score: 8, ..game }));
+        assert!(save(&StdStorage, &root, &Game { score: 8, ..game }));
+        assert_eq!(load(&StdStorage, &root), Load::Loaded(Game { score: 8, ..game }));
     }
 }

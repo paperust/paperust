@@ -40,6 +40,7 @@ use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{AnyPanel, Panel, PanelError, SpiPanelBus};
 use paperust_gfx::Renderer;
 use paperust_hal::Clock;
+use paperust_hal::storage::StdStorage;
 use paperust_platform::touch::{RawTouch, TouchConfig, TouchTracker};
 use paperust_platform::{Board, Button, ButtonTracker, Framebuffer, InputEvent};
 use paperust_runtime::Runtime;
@@ -348,7 +349,8 @@ fn main() -> Result<(), sys::EspError> {
         renderer.insert_font(*id, family.clone());
     }
     let footer = format!("Paperust {} {}", env!("CARGO_PKG_VERSION"), BOARD.name());
-    let mut app = Shell::new(SD_ROOT, footer);
+    // The card through the FAT file system the VFS mounts at `SD_ROOT`.
+    let mut app = Shell::new(std::rc::Rc::new(StdStorage), SD_ROOT, footer);
     app.set_touch_screen(has_touch);
     app.set_front_light(BOARD.has_front_light());
     app.set_random(net::hardware_random);

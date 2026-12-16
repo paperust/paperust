@@ -1,12 +1,15 @@
 //! The hardware traits that the application, the firmware and the simulator share.
 //!
 //! The panel drivers live in paperust-epd; its [`RefreshMode`] is the one refresh mode of the
-//! application and of every panel. The board facts, input decoding and the firmware image rules
+//! application and of every panel. The card the application keeps its files on is a
+//! [`storage::Storage`]. The board facts, input decoding and the firmware image rules
 //! (with the `UpdateSlot` an update is written to) stay in paperust-platform.
 
 use std::time::Instant;
 
 pub use paperust_epd::RefreshMode;
+
+pub mod storage;
 
 /// Monotonic time source. Logic must not read time any other way.
 pub trait Clock {

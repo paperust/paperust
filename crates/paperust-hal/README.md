@@ -1,6 +1,6 @@
 # paperust-hal
 
-Hardware traits the application, the firmware and the simulator share: the clock and the panel refresh mode.
+Hardware traits the application, the firmware and the simulator share: the clock, the card storage and the panel refresh mode.
 
 The hardware abstraction layer of [Paperust](https://github.com/paperust/paperust), an
 independent firmware for Xteink e-paper readers: the traits the application and its hosts use for
@@ -15,10 +15,34 @@ slot an update is written to) stay in [paperust-platform](../paperust-platform);
   the application, the simulator and the panel drivers share one type.
 - `Clock`: monotonic milliseconds since boot. `std::time::Instant` implements it, counting from
   that instant; the firmware takes one at boot.
+- `storage::Storage`: the card the application keeps its files on, passed to `Shell::new`.
+  Paths are absolute, under the mount point. The operations of a file system (`open`, `create`
+  with `WriteFile::sync`, `metadata`, `list`, `create_dir_all`, `rename`, `remove_file`,
+  `remove_dir`), and on top of them, the same for every card:
+  - `write_durable`: the new content goes to `<name>.tmp`, flushed with fsync; the old file is
+    moved to `<name>.bak`, the new one renamed into place, the backup removed. FAT cannot rename
+    over a file, so for a moment there is no file under the name: a power loss then leaves the
+    complete backup. A failed write leaves the old file and no temporary file;
+  - `open_durable` and `read_durable_to_string`: the file or, when it is missing, its backup;
+  - `remove_durable`: the backup, the temporary file and the file, in that order.
+- `storage::StdStorage`: `std::fs`, the SD card under the VFS of ESP-IDF on the device, a folder
+  of the PC in the simulator.
+- `storage::MemoryStorage`: a card in memory for tests, with the rules of FAT that
+  `write_durable` meets (a rename does not replace a file, a file needs its folder). It counts
+  the operations that change the card and can fail one of them (`fail_after`), cut the power
+  before one (`cut_power_after`, `restore_power`: every later operation fails and the files lose
+  what was written since their last sync) or fill the card (`set_free_space`).
 
 ## Limits and security
 
-- No state and no allocation. `Clock::now_ms` of an `Instant` saturates at `u64::MAX`.
+- `Clock` has no state and allocates nothing. `Clock::now_ms` of an `Instant` saturates at
+  `u64::MAX`.
+- `Storage::open` and `Storage::create` return a boxed file: one small allocation per file
+  opened, none per read or write. `list` gives the entries to a callback, so a folder is not
+  collected into memory; `StdStorage` takes the kind of an entry from the folder itself, without
+  another look-up on FAT.
+- `MemoryStorage` lives in one thread (a `RefCell`) and keeps every file twice (as written and as
+  last synced); it is meant for tests.
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`). The crate builds on
   `std`.
 
@@ -48,7 +72,9 @@ nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of th
 cargo test -p paperust-hal  # this crate only
 ```
 
-The tests read no test data.
+The tests read no test data. The storage tests write in a temporary folder (`StdStorage`) and
+on a `MemoryStorage` that fails or loses its power at every operation of a durable write in
+turn: what reads back is always the old content or the new one, and the next write works.
 
 ## Paperust dependencies
 
@@ -60,7 +86,7 @@ firmware (`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).
 ## Documentation
 
 - [Architecture: repositories](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
-- [Architecture review](../../docs/ARCHITECTURE_REVIEW.md), P3 and P4
+- [Architecture review](../../docs/ARCHITECTURE_REVIEW.md), P3, P4 and D7
 
 ## License
 

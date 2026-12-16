@@ -8,6 +8,8 @@
 use std::io;
 use std::path::Path;
 
+use paperust_hal::storage::Storage;
+
 /// 32 symbols: one per five bits of a random byte, so every symbol is equally likely.
 const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -40,8 +42,8 @@ fn valid_password(text: &str) -> bool {
 }
 
 /// The hotspot password kept in the data folder `data_root`, if there is a valid one.
-pub fn load_hotspot_password(data_root: &Path) -> Option<String> {
-    let text = crate::store::read_to_string(&data_root.join(HOTSPOT_FILE))?;
+pub fn load_hotspot_password(storage: &dyn Storage, data_root: &Path) -> Option<String> {
+    let text = storage.read_durable_to_string(&data_root.join(HOTSPOT_FILE)).ok()?;
     let value = |key: &str| text.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('='));
     let password = value("password")?;
     (value("version") == Some(VERSION) && valid_password(password)).then(|| password.to_string())
@@ -49,15 +51,19 @@ pub fn load_hotspot_password(data_root: &Path) -> Option<String> {
 
 /// The hotspot password: the one kept in `data_root`, or a new one, kept there for the next
 /// time so that a phone that joined once joins again.
-pub fn hotspot_password(data_root: &Path, random: &mut dyn FnMut(&mut [u8])) -> io::Result<String> {
-    if let Some(password) = load_hotspot_password(data_root) {
+pub fn hotspot_password(
+    storage: &dyn Storage,
+    data_root: &Path,
+    random: &mut dyn FnMut(&mut [u8]),
+) -> io::Result<String> {
+    if let Some(password) = load_hotspot_password(storage, data_root) {
         return Ok(password);
     }
     let mut bytes = [0; PASSWORD_LEN];
     random(&mut bytes);
     let password = secret(&bytes);
     let text = format!("{HEADER}version={VERSION}\npassword={password}\n");
-    crate::store::write(&data_root.join(HOTSPOT_FILE), text.as_bytes())?;
+    storage.write_durable(&data_root.join(HOTSPOT_FILE), text.as_bytes())?;
     Ok(password)
 }
 
@@ -80,6 +86,7 @@ pub fn system_random(out: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use paperust_hal::storage::StdStorage;
 
     #[test]
     fn secrets_use_the_whole_alphabet_and_nothing_else() {
@@ -110,17 +117,17 @@ mod tests {
             calls += 1;
             out.fill(7);
         };
-        let first = hotspot_password(&root, &mut random).unwrap();
+        let first = hotspot_password(&StdStorage, &root, &mut random).unwrap();
         assert_eq!(first, "HHHHHHHHHH");
-        assert_eq!(hotspot_password(&root, &mut random).unwrap(), first);
+        assert_eq!(hotspot_password(&StdStorage, &root, &mut random).unwrap(), first);
         assert_eq!(calls, 1, "the kept password is used again");
-        assert_eq!(load_hotspot_password(&root).as_deref(), Some(first.as_str()));
+        assert_eq!(load_hotspot_password(&StdStorage, &root).as_deref(), Some(first.as_str()));
 
         // A damaged file gives a new password.
         std::fs::write(root.join(HOTSPOT_FILE), "version=1\npassword=SHORT\n").unwrap();
-        assert_eq!(load_hotspot_password(&root), None);
+        assert_eq!(load_hotspot_password(&StdStorage, &root), None);
         let mut other = |out: &mut [u8]| out.fill(0);
-        assert_eq!(hotspot_password(&root, &mut other).unwrap(), "AAAAAAAAAA");
+        assert_eq!(hotspot_password(&StdStorage, &root, &mut other).unwrap(), "AAAAAAAAAA");
         let _ = std::fs::remove_dir_all(&root);
     }
 }

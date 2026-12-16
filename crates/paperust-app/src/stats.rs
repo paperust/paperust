@@ -4,10 +4,12 @@
 
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use paperust_formats::BookSource;
+use paperust_hal::storage::Storage;
 
-use crate::library::{breaks_line, on_card, write_atomically};
+use crate::library::{breaks_line, on_card};
 
 /// A pause between two moves in a book counts as reading for at most this long.
 pub const MAX_IDLE_MS: u64 = 90 * 1000;
@@ -134,20 +136,23 @@ pub fn apply_session(records: &mut Vec<(BookSource, Record)>, book: &BookSource,
 /// The statistics file: `/.config/paperust/reading-stats.txt`, one book a line,
 /// `path⇥entry⇥seconds⇥sessions⇥progress or -⇥pages`, newest first.
 pub struct Store {
+    storage: Rc<dyn Storage>,
     path: PathBuf,
     sd_root: PathBuf,
 }
 
 impl Store {
-    pub fn new(data_root: &Path, sd_root: &Path) -> Self {
-        Self { path: data_root.join("reading-stats.txt"), sd_root: sd_root.to_path_buf() }
+    pub fn new(storage: Rc<dyn Storage>, data_root: &Path, sd_root: &Path) -> Self {
+        Self { storage, path: data_root.join("reading-stats.txt"), sd_root: sd_root.to_path_buf() }
     }
 
     /// The records; damaged lines are skipped, a damaged file reads as empty.
     pub fn load(&self) -> Vec<(BookSource, Record)> {
         let mut bytes = Vec::new();
-        let read =
-            crate::store::open(&self.path).and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes));
+        let read = self
+            .storage
+            .open_durable(&self.path)
+            .and_then(|file| file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes));
         if read.is_err() || bytes.len() as u64 > MAX_FILE_BYTES {
             return Vec::new();
         }
@@ -209,7 +214,7 @@ impl Store {
                 record.pages
             ));
         }
-        write_atomically(&self.path, &content)
+        self.storage.write_durable(&self.path, content.as_bytes())
     }
 
     /// The path of a book on the card, if a line can hold it.
@@ -240,6 +245,9 @@ pub fn format_duration(seconds: u32, units: [&str; 3], spaced: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
+
+    use paperust_hal::storage::StdStorage;
 
     fn book(name: &str) -> BookSource {
         BookSource::file(format!("/sd/{name}"))
@@ -321,7 +329,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let data = root.join(crate::DATA_DIR);
         std::fs::create_dir_all(&data).unwrap();
-        let store = Store::new(&data, &root);
+        let store = Store::new(Rc::new(StdStorage), &data, &root);
         let a = BookSource::file(root.join("a.txt"));
         let zipped = BookSource::zip_entry(root.join("b.zip"), "dir/b.fb2");
         assert_eq!(store.find(&a), None);

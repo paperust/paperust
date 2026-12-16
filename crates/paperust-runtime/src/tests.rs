@@ -3,12 +3,14 @@
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use paperust_app::{Action, FirmwareResult, NetEvent, NetRequest, Shell, Step};
 use paperust_builtin_fonts as builtin;
 use paperust_epd::gray::Plane;
 use paperust_epd::{FrameRef, PanelError};
 use paperust_gfx::{Orientation, Renderer};
+use paperust_hal::storage::StdStorage;
 use paperust_hal::{Clock, RefreshMode};
 use paperust_platform::{Button, Framebuffer, InputEvent};
 
@@ -181,7 +183,7 @@ impl Card {
         for (id, family) in builtin::families() {
             renderer.insert_font(*id, family.clone());
         }
-        let mut app = Shell::new(&self.0, "test");
+        let mut app = Shell::new(Rc::new(StdStorage), &self.0, "test");
         app.set_front_light(light);
         let mut runtime = Runtime::new(host, app, renderer);
         runtime.start();

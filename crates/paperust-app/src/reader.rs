@@ -5,15 +5,16 @@
 //! the page where the reader left it. A partly laid out book is continued by parsing it again
 //! from the start and dropping the pages that are already stored.
 
-use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
+use std::rc::Rc;
 
 use paperust_builtin_fonts as builtin;
 
 use paperust_fonts::{FontFamily, Style};
 use paperust_formats::BookSource;
 use paperust_gfx::{Orientation, RenderMode, Renderer};
+use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
 use paperust_layout::{ContentParser, FontMeasure, PageElement, RenderConfig, Section};
 use paperust_platform::Color;
@@ -106,8 +107,9 @@ struct Target {
 impl Reader {
     /// Starts opening a book on the page where it was left; [`Reader::open_step`] does the
     /// rest, a part at a time, so that the screen can show how far it got. `data_root` is the
-    /// folder for the reader's working files on the card.
+    /// folder for the reader's working files on the card `storage`.
     pub fn begin(
+        storage: Rc<dyn Storage>,
         source: &BookSource,
         data_root: &Path,
         renderer: &Renderer,
@@ -132,7 +134,7 @@ impl Reader {
             viewport_width: (screen_width - 2 * settings.side_margin()) as u16,
             viewport_height: (screen_height - MARGIN_TOP - MARGIN_BOTTOM) as u16,
         };
-        let files = BookFiles::new(data_root, source, &config, &font.key);
+        let files = BookFiles::new(storage, data_root, source, &config, &font.key);
         let cache_error = |error: std::io::Error| format!("cache: {error}");
 
         // Pages laid out before are used if they belong to this file and these settings.
@@ -679,7 +681,12 @@ impl Reader {
                     if !with_pictures {
                         continue;
                     }
-                    let bitmap = File::open(path).ok().and_then(|file| BmpReader::new(BufReader::new(file), true).ok());
+                    let bitmap = self
+                        .files
+                        .storage()
+                        .open(Path::new(path))
+                        .ok()
+                        .and_then(|file| BmpReader::new(BufReader::new(file), true).ok());
                     match bitmap {
                         Some(mut bitmap) => renderer.draw_bitmap(&mut bitmap, x, y, width, height),
                         None => {

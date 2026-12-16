@@ -16,12 +16,14 @@
 //! [`NetEvent::Printer`].
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use paperust_builtin_fonts as builtin;
 
 use paperust_fonts::Style;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_hal::RefreshMode;
+use paperust_hal::storage::Storage;
 use paperust_platform::{Button, Color, InputEvent};
 use paperust_ui::{KeyboardView, QR_PADDING, QR_SIZE, Theme};
 
@@ -612,7 +614,8 @@ pub struct Transfer {
     request: Option<NetRequest>,
     /// How the time sync screen shows the time it set.
     clock_format: ClockFormat,
-    /// The reader's data folder, where the hotspot password is kept.
+    /// The card and the reader's data folder on it, where the hotspot password is kept.
+    storage: Rc<dyn Storage>,
     data_root: std::path::PathBuf,
     /// The code the web server asks for, shown on its screen.
     access_code: String,
@@ -621,8 +624,13 @@ pub struct Transfer {
 impl Transfer {
     /// The mode list on its first choice, as `enter` from the launcher, to join a network
     /// for `service`; the card is mounted at `card`, the reader's data is in `data_root`.
-    pub fn new(card: &std::path::Path, data_root: &std::path::Path, service: Service) -> Self {
-        let mut store = WifiStore::new(data_root);
+    pub fn new(
+        storage: Rc<dyn Storage>,
+        card: &std::path::Path,
+        data_root: &std::path::Path,
+        service: Service,
+    ) -> Self {
+        let mut store = WifiStore::new(Rc::clone(&storage), data_root);
         store.load();
         Self {
             service,
@@ -630,6 +638,7 @@ impl Transfer {
             store,
             phase: Phase::Modes(ListState::at(1)),
             scan: Scan { networks: Vec::new(), status: ScanStatus::Done, retries: 0 },
+            storage,
             data_root: data_root.to_path_buf(),
             access_code: String::new(),
             request: None,
@@ -655,7 +664,7 @@ impl Transfer {
 
     /// The hotspot's password as the platform kept it ([`crate::Shell::hotspot_password`]).
     fn hotspot_password(&self) -> Option<HotspotPassword> {
-        crate::secrets::load_hotspot_password(&self.data_root).map(HotspotPassword)
+        crate::secrets::load_hotspot_password(&*self.storage, &self.data_root).map(HotspotPassword)
     }
 
     /// The request made by the last call, if any.
