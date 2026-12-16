@@ -114,7 +114,9 @@ saves, the list of imported PapyriX files, the sleep frame and its record) go th
 `Storage::write_durable` (a temporary file flushed with fsync, the old file moved to `.bak`, the
 new one renamed into place, the backup removed) and are read back with `Storage::open_durable`,
 which falls back to the backup. Listings, fonts, thumbnails, pictures and the firmware image are
-read through it too. What stays on `std::fs`: the page cache `pages.bin` (`page_store`, a file
+read through it too. The sleep picture is converted between the `File`s of `Storage::open_std`
+and `create_std`, for which the covers of paperust-formats build the converter already; a
+storage without them cannot convert it (the tests convert on a card in memory all the same). What stays on `std::fs`: the page cache `pages.bin` (`page_store`, a file
 read and written in place, rebuilt when lost) and the removal of its `images/` folder, and
 everything paperust-formats reads and writes itself (the books, covers, thumbnails and
 pictures it converts).

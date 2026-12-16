@@ -17,7 +17,9 @@
 use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
-use paperust_hal::storage::Storage;
+#[cfg(test)]
+use paperust_hal::storage::ReadFile;
+use paperust_hal::storage::{Storage, WriteFile};
 use paperust_image::{BmpReader, ConvertConfig, convert_image, is_packed_cover};
 
 /// The folder of the picture and its frame, in the reader's folder on the card.
@@ -89,8 +91,8 @@ fn convert(storage: &dyn Storage, image: &Path, frame: &Path, width: i32, height
     // Black and white with dithering, as the covers: the sleep screen is a black-and-white frame.
     let config = ConvertConfig { max_width: width, max_height: height, one_bit: true, progressive_jpeg: true };
     let converted = (|| -> Result<(), paperust_image::ConvertError> {
-        let input = BufReader::new(storage.open(image)?);
-        let mut output = BufWriter::new(storage.create(&part)?);
+        let (input, output) = streams(storage, image, &part)?;
+        let (input, mut output) = (BufReader::new(input), BufWriter::new(output));
         convert_image(input, &mut output, &config, &mut || false)?;
         output.into_inner().map_err(|error| error.into_error())?.sync()?;
         Ok(())
@@ -106,6 +108,27 @@ fn convert(storage: &dyn Storage, image: &Path, frame: &Path, width: i32, height
     let _ = storage.remove_file(&part);
     let _ = storage.remove_file(frame);
     false
+}
+
+/// The picture and the frame being written, as the converter reads and writes them: `File`s, for
+/// which paperust-formats builds the converter already (the covers), so that the image does not
+/// hold a second copy of it. A storage without `File`s cannot convert, outside the tests.
+#[cfg(not(test))]
+fn streams(storage: &dyn Storage, image: &Path, part: &Path) -> std::io::Result<(std::fs::File, std::fs::File)> {
+    let unsupported = || std::io::Error::from(std::io::ErrorKind::Unsupported);
+    let input = storage.open_std(image).ok_or_else(unsupported)??;
+    let output = storage.create_std(part).ok_or_else(unsupported)??;
+    Ok((input, output))
+}
+
+/// In the tests, any storage: the card in memory too, through its boxed files.
+#[cfg(test)]
+fn streams<'a>(
+    storage: &'a dyn Storage,
+    image: &Path,
+    part: &Path,
+) -> std::io::Result<(Box<dyn ReadFile + 'a>, Box<dyn WriteFile + 'a>)> {
+    Ok((storage.open(image)?, storage.create(part)?))
 }
 
 #[cfg(test)]

@@ -513,8 +513,10 @@ both images.
    the old frame is now removed first. They also show, kept as it was, that a power loss during
    the one-time import after the data folder is made skips the import at the next start (the
    folder is its mark). Not done: the `v=` line in every format, a change of the files. The
-   image grows by about 33 KB (x4pro 4,672,464 B, C3 4,700,368 B), 27.6 KB of it the
-   converter of paperust-image built a second time for the boxed reader of the sleep picture.
+   sleep picture is converted between `File`s (`Storage::open_std`, `create_std`), for which
+   paperust-formats builds the converter of paperust-image already: through the boxed files it
+   was built a second time, 27.6 KB; the tests convert on the card in memory through those.
+   The image grows by about 5.5 KB (x4pro 4,644,848 B, C3 4,674,048 B).
 6. `Profile` (`Lite`, `Full`) given by the board, and a device measurement of the free heap with
    the radio up on an X3 or an X4 (D8).
 

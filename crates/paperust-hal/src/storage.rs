@@ -98,6 +98,19 @@ pub trait Storage: std::fmt::Debug {
     /// Removes an empty folder.
     fn remove_dir(&self, path: &Path) -> io::Result<()>;
 
+    /// The file at `path` opened as a `std::fs::File` where the storage is the platform's file
+    /// system, `None` where it is not. It serves code that the image is built with for `File`
+    /// already, so that it is not built a second time for a boxed file: the image converter of
+    /// paperust-image, which paperust-formats instantiates for `BufReader<File>`.
+    fn open_std(&self, _path: &Path) -> Option<io::Result<File>> {
+        None
+    }
+
+    /// As [`Storage::open_std`], a file created for writing as [`Storage::create`] does.
+    fn create_std(&self, _path: &Path) -> Option<io::Result<File>> {
+        None
+    }
+
     /// Whether `path` is a file (a failure to tell counts as no).
     fn is_file(&self, path: &Path) -> bool {
         self.metadata(path).is_ok_and(|meta| meta.is_file())
@@ -215,6 +228,14 @@ impl Storage for StdStorage {
 
     fn create(&self, path: &Path) -> io::Result<Box<dyn WriteFile + '_>> {
         Ok(Box::new(File::create(path)?))
+    }
+
+    fn open_std(&self, path: &Path) -> Option<io::Result<File>> {
+        Some(File::open(path))
+    }
+
+    fn create_std(&self, path: &Path) -> Option<io::Result<File>> {
+        Some(File::create(path))
     }
 
     fn metadata(&self, path: &Path) -> io::Result<Metadata> {

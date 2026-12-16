@@ -25,6 +25,10 @@ slot an update is written to) stay in [paperust-platform](../paperust-platform);
     complete backup. A failed write leaves the old file and no temporary file;
   - `open_durable` and `read_durable_to_string`: the file or, when it is missing, its backup;
   - `remove_durable`: the backup, the temporary file and the file, in that order.
+
+  `open_std` and `create_std` give a `std::fs::File` where the storage has one (`StdStorage`),
+  `None` elsewhere: for code the image already holds for `File`, such as the image converter
+  of paperust-image, so that it is not built a second time for a boxed file.
 - `storage::StdStorage`: `std::fs`, the SD card under the VFS of ESP-IDF on the device, a folder
   of the PC in the simulator.
 - `storage::MemoryStorage`: a card in memory for tests, with the rules of FAT that
