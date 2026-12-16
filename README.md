@@ -76,11 +76,13 @@ page.
 - **Power and clock:** sleep screen with the cover or text, a clock while on external power, an
   optional deep-sleep clock on battery, auto-sleep, front light on the X4 Pro.
 - **System:** firmware update from `/firmware.bin` or `/force_update.bin` with image checks and
-  rollback, a one-time import of the PapyriX settings on the first start, the PC simulator.
+  rollback, a one-time import of the PapyriX settings and Wi-Fi networks on the first start, the PC
+  simulator.
 
-Paperust keeps its data in `/.config/paperust/` and never writes to `/.papyrix/`, so it can share
-an SD card with PapyriX. It keeps no compatibility with PapyriX data: on the first start it
-imports the PapyriX settings once, and nothing else. Where it behaves differently from the other firmwares on purpose is
+Paperust keeps its data in `/.config/paperust/`, so it can share an SD card with PapyriX. It keeps
+no compatibility with PapyriX data: on the first start it imports the PapyriX settings and saved
+Wi-Fi networks once, and nothing else, then asks once whether to erase the PapyriX files it read;
+that erase, if you agree, is the only write it ever makes to `/.papyrix/`. Where it behaves differently from the other firmwares on purpose is
 listed in [Compared with other firmwares](https://paperust-site.paperust.workers.dev/differences/)
 and recorded in [docs/PLAN.md](docs/PLAN.md).
 
@@ -268,8 +270,8 @@ this repository and installs the same configuration.
 - [CrossInk](https://github.com/uxjulia/CrossInk): a fork of CrossPoint.
 - [PapyriX](https://github.com/bigbag/papyrix-reader): C++ firmware for Xteink readers and other
   ESP32 e-paper boards. Paperust shares its partition layout and SD card, writes its board tag
-  so that its updater installs Paperust, imports its
-  settings once; the first snapshots of the tests were made from its sources.
+  so that its updater installs Paperust, imports its settings and Wi-Fi networks once; the first
+  snapshots of the tests were made from its sources.
 
 More on the [Related projects](https://paperust-site.paperust.workers.dev/related/) page.
 

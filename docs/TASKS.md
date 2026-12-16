@@ -845,7 +845,8 @@ the X4.
 
 Replaced (2026-12-16): D2 of [ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md) removes
 `paperust-migrate`; the reader imports the PapyriX settings once on the first start
-(`app/src/import.rs`). The task below is kept as history.
+(`app/src/import.rs`), and since 2026-12-16 the Wi-Fi networks too, with a question whether to
+erase the PapyriX files read. The task below is kept as history.
 
 **Read.** section 3.3 in `PLAN.md`, `src/core/SettingsSerialization.cpp`, `src/content/*Store*`,
 `ProgressManager.cpp`, `BookmarkManager.cpp`.

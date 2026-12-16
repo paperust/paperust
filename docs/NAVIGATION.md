@@ -479,7 +479,8 @@ The folder the Library was on is not remembered between starts.
 | The place in the book | `/.config/paperust/cache/<book>/position.txt` (page, chapter, fraction of the chapter) | on every page turn, on entering the menu, before sleep |
 | Reading settings | `/.config/paperust/settings.txt` (and `reader_font_<size>=family`, `books_folder=/path`) | on applying; on the first start, when `/.config/paperust/` does not exist, from the PapyriX `/.papyrix/settings.bin`, once |
 | Fonts | `/.config/paperust/fonts/<family>/regular.epdfont`, `bold.epdfont` | put there by the owner of the card |
-| Wi-Fi networks | `/.config/paperust/wifi.txt` (lines `network=<name in base64> <password in base64>`; base64 is masking, not encryption) | on every change of the list |
+| Wi-Fi networks | `/.config/paperust/wifi.txt` (lines `network=<name in base64> <password in base64>`; base64 is masking, not encryption) | on every change of the list; on the first start, when `/.config/paperust/` does not exist, the networks of the PapyriX `/.papyrix/wifi.bin` not saved yet, once |
+| The PapyriX import question | `/.config/paperust/papyrix-import.txt` (lines `file=.papyrix/settings.bin`, `file=.papyrix/wifi.bin`: the PapyriX files the first start imported) | written by the import; removed when the question "Erase the imported PapyriX files from the card?" is answered (Yes erases those files, No or Back keeps them) |
 | The 2048 game | `/.config/paperust/apps/2048.txt` (lines `cells=` 16 powers of two, `score=`, `won=`) | on leaving the game and before sleep |
 | Laid-out pages and the contents | `/.config/paperust/cache/<book>/pages.bin`, `sections.txt` | as layout proceeds |
 

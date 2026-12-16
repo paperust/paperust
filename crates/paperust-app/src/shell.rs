@@ -322,6 +322,11 @@ enum State {
     Message {
         home: bool,
     },
+    /// Whether to erase the PapyriX files imported at the first start, with "Yes" or "No"
+    /// selected; the answer goes on with the start.
+    ImportQuestion {
+        yes: bool,
+    },
 }
 
 pub struct Shell {
@@ -400,7 +405,7 @@ impl Shell {
     pub fn new(sd_root: impl Into<PathBuf>, footer: impl Into<String>) -> Self {
         let sd_root = sd_root.into();
         crate::migrate_old_data(&sd_root);
-        crate::import::import_settings(&sd_root);
+        crate::import::import(&sd_root);
         let data_root = sd_root.join(crate::DATA_DIR);
         let settings = Settings::load(&data_root);
         let calibre_password = crate::CalibrePassword::load(&data_root);
@@ -530,6 +535,11 @@ impl Shell {
         self.sleep_clock = None;
         let (width, height) = (renderer.framebuffer().width().into(), renderer.framebuffer().height().into());
         self.screen = (i32::min(width, height), i32::max(width, height));
+        // The question about the imported PapyriX files comes before anything else, until it is
+        // answered.
+        if matches!(self.state, State::Home) && !crate::import::pending(&self.data_root).is_empty() {
+            self.state = State::ImportQuestion { yes: false };
+        }
         if matches!(self.state, State::Home) {
             if let Some(source) = self.last_book.load() {
                 match self.begin_reader(&source, renderer) {
@@ -753,6 +763,19 @@ impl Shell {
             }
             State::Transfer(transfer, _, edited) => {
                 transfer.draw(renderer, edited.as_ref().unwrap_or(&self.settings).language());
+                Ok(())
+            }
+            State::ImportQuestion { yes } => {
+                renderer.clear_screen(paperust_platform::Color::White);
+                paperust_ui::draw_dialog(
+                    renderer,
+                    &paperust_ui::Theme::light(),
+                    t(Text::ImportedFromPapyrix),
+                    t(Text::ErasePapyrixFiles),
+                    if *yes { 0 } else { 1 },
+                    t(Text::Yes),
+                    t(Text::No),
+                );
                 Ok(())
             }
             State::Message { .. } | State::Working(_) => Ok(()),
@@ -1156,6 +1179,17 @@ impl Shell {
                 }
                 _ => Action::None,
             },
+            State::ImportQuestion { yes } => match event {
+                InputEvent::Press(button @ (Button::Up | Button::Left | Button::Down | Button::Right)) => {
+                    *yes = matches!(button, Button::Up | Button::Left);
+                    self.redraw(renderer, RefreshMode::Fast)
+                }
+                _ if short_power || event == (InputEvent::Release { button: Button::Confirm, long: false }) => {
+                    let erase = *yes;
+                    self.answer_import(renderer, erase)
+                }
+                _ => Action::None,
+            },
             State::Message { .. } => match event {
                 InputEvent::Press(Button::Up | Button::Down) => self.leave_message(renderer),
                 _ if short_power => self.leave_message(renderer),
@@ -1231,8 +1265,25 @@ impl Shell {
                 self.after_transfer(renderer, outcome)
             }
             State::Message { .. } => self.leave_message(renderer),
+            State::ImportQuestion { .. } => {
+                let theme = paperust_ui::Theme::light();
+                let message = Text::ErasePapyrixFiles.get(self.settings.language());
+                let layout = paperust_ui::confirmation_dialog_bounds(renderer, &theme, message);
+                match layout.choices.iter().position(|choice| choice.contains(x, y)) {
+                    Some(choice) => self.answer_import(renderer, choice == 0),
+                    None => Action::None,
+                }
+            }
             State::Working(_) => Action::None,
         }
+    }
+
+    /// The answer to the question about the imported PapyriX files; either answer is final.
+    /// The start the question held up goes on: the book left open, or home.
+    fn answer_import(&mut self, renderer: &mut Renderer, erase: bool) -> Action {
+        crate::import::answer(&self.sd_root, &self.data_root, erase);
+        self.state = State::Home;
+        self.start(renderer, self.now_ms)
     }
 
     /// A row of the list of applications: Back goes home, the others start.
@@ -1696,6 +1747,8 @@ impl Shell {
                 self.redraw(renderer, RefreshMode::Half)
             }
             State::Message { .. } => self.leave_message(renderer),
+            // Back keeps the files, as "No" does.
+            State::ImportQuestion { .. } => self.answer_import(renderer, false),
             State::Working(_) => Action::None,
         }
     }
@@ -2916,6 +2969,105 @@ mod tests {
         assert!(matches!(shell.state, State::Home));
         assert!(shell.home.is_none(), "forgotten among the recent books");
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A card that PapyriX used: its settings, its Wi-Fi networks ("Home" with "pw") and a file
+    /// of its own that the import does not read.
+    fn papyrix_card(name: &str) -> PathBuf {
+        let root = card(name);
+        let papyrix = root.join(".papyrix");
+        std::fs::create_dir_all(&papyrix).unwrap();
+        let golden = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/papyrix/settings.bin");
+        std::fs::copy(golden, papyrix.join("settings.bin")).unwrap();
+        // Version 1, one network; the password is masked with "Papyrix".
+        let wifi = [1, 1, 4, b'H', b'o', b'm', b'e', 2, b'p' ^ b'P', b'w' ^ b'a'];
+        std::fs::write(papyrix.join("wifi.bin"), wifi).unwrap();
+        std::fs::write(papyrix.join("state.bin"), b"other").unwrap();
+        root
+    }
+
+    fn papyrix_files(root: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(root.join(".papyrix"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
+        let mut renderer = renderer();
+
+        // The networks come over with the settings, and the question shows first.
+        let root = papyrix_card("papyrix-yes");
+        let mut shell = Shell::new(&root, "test");
+        assert_eq!(crate::wifi::saved_count(&shell.data_root), 1);
+        let mut store = crate::wifi::WifiStore::new(&shell.data_root);
+        assert!(store.load());
+        assert_eq!(store.find(b"Home").unwrap().password, b"pw");
+        assert_eq!(shell.settings.orientation(), Orientation::LandscapeCounterClockwise);
+        assert_eq!(shell.start(&mut renderer, clock()), Action::Refresh(RefreshMode::Full));
+        assert!(matches!(shell.state, State::ImportQuestion { yes: false }), "\"No\" comes selected");
+        assert_eq!(papyrix_files(&root), ["settings.bin", "state.bin", "wifi.bin"], "nothing erased unasked");
+
+        // Switched off before the answer: asked again at the next start.
+        drop(shell);
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        assert!(matches!(shell.state, State::ImportQuestion { .. }));
+
+        // "Yes" erases exactly the files read, then home.
+        press(&mut shell, &mut renderer, UP);
+        assert!(matches!(shell.state, State::ImportQuestion { yes: true }));
+        press(&mut shell, &mut renderer, POWER);
+        assert!(matches!(shell.state, State::Home));
+        assert_eq!(papyrix_files(&root), ["state.bin"]);
+        assert_eq!(crate::wifi::saved_count(&shell.data_root), 1, "the imported networks stay");
+
+        // Not asked twice.
+        let mut shell = Shell::new(&root, "test");
+        shell.start(&mut renderer, clock());
+        assert!(matches!(shell.state, State::Home));
+
+        // "No" keeps them, and is not asked again either.
+        let kept = papyrix_card("papyrix-no");
+        let mut shell = Shell::new(&kept, "test");
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, POWER);
+        assert!(matches!(shell.state, State::Home));
+        assert_eq!(papyrix_files(&kept), ["settings.bin", "state.bin", "wifi.bin"]);
+        let mut shell = Shell::new(&kept, "test");
+        shell.start(&mut renderer, clock());
+        assert!(matches!(shell.state, State::Home));
+
+        // A tap on "Yes" answers too.
+        let tapped = papyrix_card("papyrix-tap");
+        let mut shell = Shell::new(&tapped, "test");
+        shell.start(&mut renderer, clock());
+        let theme = paperust_ui::Theme::light();
+        let message = Text::ErasePapyrixFiles.get(shell.settings.language());
+        let yes = paperust_ui::confirmation_dialog_bounds(&renderer, &theme, message).choices[0];
+        tap(&mut shell, &mut renderer, yes.x + yes.width / 2, yes.y + yes.height / 2);
+        assert!(matches!(shell.state, State::Home));
+        assert_eq!(papyrix_files(&tapped), ["state.bin"]);
+
+        // Nothing imported, no question: a card without PapyriX data, and one that already has
+        // Paperust's.
+        let plain = card("papyrix-none");
+        let mut shell = Shell::new(&plain, "test");
+        shell.start(&mut renderer, clock());
+        assert!(matches!(shell.state, State::Home));
+        let used = papyrix_card("papyrix-used");
+        Settings::default().save(&used.join(crate::DATA_DIR)).unwrap();
+        let mut shell = Shell::new(&used, "test");
+        shell.start(&mut renderer, clock());
+        assert!(matches!(shell.state, State::Home));
+        assert_eq!(crate::wifi::saved_count(&shell.data_root), 0);
+        assert_eq!(papyrix_files(&used), ["settings.bin", "state.bin", "wifi.bin"]);
+        for root in [root, kept, tapped, plain, used] {
+            std::fs::remove_dir_all(root).unwrap();
+        }
     }
 
     #[test]

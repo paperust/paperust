@@ -182,6 +182,9 @@ texts! {
     HintPrintouts => "Up/Down: pages, Back: return", "Вверх/вниз: листать, Назад: вернуться";
     Yes => "Yes", "Да";
     No => "No", "Нет";
+    // The question after the one-time import of the PapyriX settings and Wi-Fi networks.
+    ImportedFromPapyrix => "Imported from PapyriX", "Импорт из PapyriX";
+    ErasePapyrixFiles => "Erase the imported PapyriX files from the card?", "Удалить импортированные файлы PapyriX с карты?";
     ApplyAndReturn => "Apply and return to the book", "Применить и вернуться к книге";
     HintChange => "Up/Down: move, Power: change, hold: sleep", "Вверх/вниз: выбор, Power: изменить, удерж.: сон";
     FontSize => "Font size", "Размер шрифта";
@@ -419,6 +422,26 @@ mod tests {
         }
         let library = format!("Paperust 0.1.0 X4 Pro    {}", Text::HintOpen.get(Language::Russian));
         assert!(width(&library) <= room, "{library}");
+    }
+
+    /// The question after the PapyriX import fits the two lines of its dialog in portrait.
+    #[test]
+    fn the_import_question_fits_its_dialog() {
+        use paperust_builtin_fonts as builtin;
+        use paperust_fonts::Style;
+        let mut renderer = paperust_gfx::Renderer::new(paperust_platform::Framebuffer::new(800, 480));
+        renderer.set_orientation(paperust_gfx::Orientation::Portrait);
+        for (id, family) in builtin::families() {
+            renderer.insert_font(*id, family.clone());
+        }
+        // `draw_dialog` wraps the message at the dialog's width less its margins.
+        let line = renderer.screen_width() - 60 - 40;
+        for language in [Language::English, Language::Russian] {
+            let message = Text::ErasePapyrixFiles.get(language);
+            let lines = renderer.wrap_text_with_hyphenation(builtin::UI, message, line, 2, Style::Regular);
+            // Whole: not cut with "...", no word split.
+            assert_eq!(lines.join(&b' '), message.as_bytes(), "{language:?}");
+        }
     }
 
     /// The interface writes no text of its own: every string literal with words in it outside

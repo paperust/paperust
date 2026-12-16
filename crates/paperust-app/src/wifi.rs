@@ -45,7 +45,8 @@ impl std::fmt::Debug for Credential {
     }
 }
 
-fn valid(ssid: &[u8], password: &[u8]) -> bool {
+/// A name and password the store can keep.
+pub(crate) fn valid(ssid: &[u8], password: &[u8]) -> bool {
     !ssid.is_empty()
         && ssid.len() <= MAX_SSID_BYTES
         && password.len() <= MAX_PASSWORD_BYTES
@@ -282,6 +283,27 @@ impl WifiStore {
     }
 }
 
+/// Adds `credentials` after the saved networks, up to [`MAX_NETWORKS`]; a name already saved
+/// keeps its password and place. A file that is there but does not read is left alone. True
+/// when networks were added.
+pub(crate) fn add_unsaved(data_root: &Path, credentials: &[Credential]) -> bool {
+    let mut store = WifiStore::new(data_root);
+    // A card that cannot say whether the file is there counts as having it.
+    let present = |path: &Path| path.try_exists().unwrap_or(true);
+    if !store.load() && (present(&store.path) || present(&store.backup())) {
+        return false;
+    }
+    let known = store.credentials.len();
+    store.change(|saved| {
+        for credential in credentials.iter().filter(|credential| valid(&credential.ssid, &credential.password)) {
+            if saved.len() < MAX_NETWORKS && !saved.iter().any(|known| known.ssid == credential.ssid) {
+                saved.push(credential.clone());
+            }
+        }
+        saved.len() > known
+    })
+}
+
 /// Networks saved in the data folder, for the settings screen.
 pub fn saved_count(data_root: &Path) -> usize {
     let mut store = WifiStore::new(data_root);
@@ -315,6 +337,29 @@ mod tests {
         assert_eq!(base64_decode("Zm8").unwrap(), b"fo", "padding is optional");
         assert!(base64_decode("Z").is_none());
         assert!(base64_decode("Zm9v!").is_none());
+    }
+
+    #[test]
+    fn unsaved_networks_are_added_after_the_saved_ones() {
+        let data = temp("add-unsaved");
+        let network = |ssid: &[u8], password: &[u8]| Credential { ssid: ssid.to_vec(), password: password.to_vec() };
+        let mut store = WifiStore::new(&data);
+        assert!(store.add(b"Home", b"mine"));
+        let imported = [network(b"Cafe", b""), network(b"Home", b"theirs"), network(b"Cafe", b"again")];
+        assert!(add_unsaved(&data, &imported));
+        assert!(store.load());
+        assert_eq!(ssids(&store), [b"Home".as_slice(), b"Cafe"]);
+        assert_eq!(store.find(b"Home").unwrap().password, b"mine", "the saved network wins");
+        assert!(!add_unsaved(&data, &imported), "nothing new");
+        let many: Vec<Credential> = (0..10).map(|index| network(format!("N{index}").as_bytes(), b"")).collect();
+        assert!(add_unsaved(&data, &many));
+        assert!(store.load());
+        assert_eq!(store.credentials().len(), MAX_NETWORKS);
+        // A file that does not read is not replaced.
+        let damaged = temp("add-unsaved-damaged");
+        std::fs::write(damaged.join(FILE), "network=!!\n").unwrap();
+        assert!(!add_unsaved(&damaged, &imported));
+        assert_eq!(std::fs::read_to_string(damaged.join(FILE)).unwrap(), "network=!!\n");
     }
 
     /// The order cases of `WifiCredentialOrderTest.cpp`.

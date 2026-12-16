@@ -145,10 +145,18 @@ The one-time import runs on the device:
   sleep screen. Startup behaviour is not read: Paperust has no such setting.
 - It writes Paperust's own settings. Writing them creates `/.config/paperust/`, and the existence
   of that folder is the mark that the import ran, so it never runs again.
-- It never writes to `/.papyrix/`.
+- It never writes to `/.papyrix/`, except the erase described below.
 - It does not import the last or pending book, recent books, statistics, progress, bookmarks or
   game saves.
 - It takes about 150 lines (`parse_settings` and the mapping) instead of 764.
+
+Extended by the owner on 2026-12-16: the same one-time import also reads the saved Wi-Fi
+networks of PapyriX (`/.papyrix/wifi.bin`) into Paperust's `wifi.txt`, networks Paperust already
+has winning. When anything was imported, the reader then asks once, on the device, whether to
+erase the PapyriX files that were read (the settings file and the Wi-Fi file actually imported,
+never the rest of `/.papyrix/`). A small list in `/.config/paperust/papyrix-import.txt` keeps the
+question pending until it is answered; "No" leaves `/.papyrix/` untouched. Erasing on "Yes" is
+the only write Paperust ever makes to `/.papyrix/`.
 
 What replaces the oracle tests:
 - Today's goldens are frozen as snapshots the project owns, regenerated from Rust with `--bless`,
@@ -389,11 +397,12 @@ both images.
    Docker oracles and the parity modes, replace `migrate.rs` and `paperust-migrate` with the
    one-time settings import, and use Paperust's own board descriptor and NVS namespace.
    Done in December 2026: the one-time settings import (`app/src/import.rs`) replaced
-   `migrate.rs` and `paperust-migrate`; the Wi-Fi networks of PapyriX and the percent of a book
-   carried over from it went with them. The web file manager's Fonts tab uploads to the
-   reader's own `/.config/paperust/fonts` (2026-12-16). Its Themes tab still writes
-   `/config/themes` and its Locale tab `/.config/paperust/locale.txt`, which the reader does not
-   read: they wait for a decision on themes and on language files (G13). Nothing reads
+   `migrate.rs` and `paperust-migrate`; the percent of a book carried over from PapyriX went
+   with them. The Wi-Fi networks of PapyriX came back into the one-time import on 2026-12-16,
+   with the question whether to erase the imported PapyriX files. The web file manager's Fonts
+   tab uploads to the reader's own `/.config/paperust/fonts` (2026-12-16). Its Themes tab still
+   writes `/config/themes` and its Locale tab `/.config/paperust/locale.txt`, which the reader
+   does not read: they wait for a decision on themes and on language files (G13). Nothing reads
    `/config/calibre.ini` or `/.papyrix/locale.txt`.
 3. `paperust-hal` and `paperust-drivers` (P3, P4): one `RefreshMode`, `Result` from the panel,
    `AnyPanel` in epd.
@@ -466,7 +475,9 @@ both images.
 
 Decided on 2026-12-15:
 1. Repositories: product crates in this repository, general-purpose crates in their own (D1).
-2. PapyriX: no compatibility, only a one-time import of the settings that do not conflict (D2).
+2. PapyriX: no compatibility, only a one-time import of the settings that do not conflict (D2);
+   on 2026-12-16 extended to the saved Wi-Fi networks, followed by a one-time question whether
+   to erase the PapyriX files read.
 3. Rewrite in place, layer by layer. New crates (`paperust-doc`, `paperust-runtime`) appear only
    where there is no current crate to grow from.
 

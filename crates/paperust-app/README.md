@@ -1,6 +1,6 @@
 # paperust-app
 
-The application: screens, reader, library, settings, apps, network screens and the one-time import of the PapyriX settings.
+The application: screens, reader, library, settings, apps, network screens and the one-time import of the PapyriX settings and Wi-Fi networks.
 
 The application of [Paperust](https://github.com/paperust/paperust), an independent firmware for
 Xteink e-paper readers, without any platform code. `Shell` is a state machine of screens: the
@@ -51,14 +51,24 @@ of the paperust repository drive the same `Shell`.
 - **Clock asleep on battery**: `ClockFrame` packs what a timer wake needs into `FRAME_WORDS`
   words with a magic, a version and a checksum; `draw_clock_frame` redraws the clock without the
   card or the settings, and `next_minute_delay` sets the next wake.
-- **PapyriX settings import** (`import`): on the first start, when the card has no
-  `/.config/paperust` yet, `Shell::new` reads `/.papyrix/settings.bin` (versions 3 to 19) and
-  writes the settings that have an equivalent (font size, line spacing, alignment, hyphenation,
-  text smoothing, orientation, auto-sleep, front light timer and fades, sleep screen) to
-  `settings.txt`. That write creates the data folder, which marks the import as done. Nothing
-  else of PapyriX is read, and `/.papyrix` is never written. Before it, the shell moves the data
-  folder of earlier Paperust versions (`.paperust`); while that folder remains, nothing is
-  imported. A failed write removes the empty data folder, so the import runs again.
+- **PapyriX import** (`import`): on the first start, when the card has no `/.config/paperust`
+  yet, `Shell::new` reads `/.papyrix/settings.bin` (versions 3 to 19) and writes the settings
+  that have an equivalent (font size, line spacing, alignment, hyphenation, text smoothing,
+  orientation, auto-sleep, front light timer and fades, sleep screen) to `settings.txt`. It also
+  reads the saved networks of `/.papyrix/wifi.bin` (or of `wifi.bin.bak` when that does not
+  read) and adds those Paperust does not have to `wifi.txt`; a network already saved keeps its
+  password. These writes create the data folder, which marks the import as done. Nothing else
+  of PapyriX is read. Before it, the shell moves the data folder of earlier Paperust versions
+  (`.paperust`); while that folder remains, nothing is imported. When nothing could be written,
+  the empty data folder is removed, so the import runs again.
+- **Erasing what was imported**: the import lists the PapyriX files it read in
+  `/.config/paperust/papyrix-import.txt`. While that list is there, `Shell::start` shows a
+  Yes/No dialog ("Erase the imported PapyriX files from the card?", "No" selected) before
+  anything else. "Yes" erases the listed files, "No" or Back keeps them; either answer removes
+  the list, so the question is asked once. Switched off before the answer, the reader asks again
+  at the next start. Only the PapyriX settings and Wi-Fi files can be named by the list, whatever
+  it holds; erasing them is the only write ever made to `/.papyrix`, whose other files and
+  folder stay.
 
 ## Limits and security
 
@@ -86,7 +96,9 @@ leaves the previous version.
   chosen again. The crate exports these constants so that the simulator's tests check the web
   server against them.
 - Books folder: at most 255 bytes. 2048 save: at most 1 KiB.
-- PapyriX settings: a `settings.bin` of at most 16 KiB.
+- PapyriX import: a `settings.bin` of at most 16 KiB; a `wifi.bin` of at most 16 KiB, version 1,
+  at most 8 networks, names of 1 to 32 bytes and passwords of at most 64 without NUL, anything
+  else refuses the file; a `papyrix-import.txt` of at most 1 KiB.
 - Wi-Fi and Calibre passwords are kept in base64 (not encryption, as the files say) and never
   go to the log: the `Debug` output of `NetRequest` and `CalibrePassword` leaves them out.
 - `unsafe_code = "forbid"` for the whole workspace; there is no `unwrap` or `expect` outside the
@@ -141,8 +153,9 @@ the test images of paperust-image (`PAPERUST_IMAGE_DIR`). They also load the fac
 | `testdata/papyrix/settings.bin` | the serialization code of the PapyriX settings, built against the mocks of its unit tests: a version 19 file | the tests of `src/import.rs` |
 | `testdata/papyrix/settings-v7.bin` | the same program: a version 7 settings file, written field by field | the tests of `src/import.rs` |
 
-The import tests put the settings file on a card in a temporary folder, run the import and check
-what it wrote. The other tests are unit tests in `src/`; they build their cards in temporary
+The import tests put the settings file and hand-built `wifi.bin` files on a card in a temporary
+folder, run the import and check what it wrote; a scripted shell test answers the erase question
+with Yes, No and a tap. The other tests are unit tests in `src/`; they build their cards in temporary
 folders and read the data of the sibling repositories through the directories above.
 
 The goldens are frozen: they were made once by a C++ oracle on the code of

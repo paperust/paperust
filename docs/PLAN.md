@@ -73,7 +73,8 @@ Decision (2026-12-11): byte-for-byte compatibility of user files with the C++ fi
 Replaced (D2 of [ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md), 2026-12-16): Paperust keeps no
 compatibility with PapyriX data. `paperust-migrate` is removed; on the first start, when
 `/.config/paperust/` does not exist, the reader imports once the PapyriX settings that have an
-equivalent (`app/src/import.rs`). The plan below is kept as history.
+equivalent and (since 2026-12-16) the saved Wi-Fi networks, then asks once whether to erase the
+PapyriX files it read (`app/src/import.rs`). The plan below is kept as history.
 
 A desirable but not blocking part: the reader works without it, just from a clean slate.
 
