@@ -90,7 +90,9 @@ of the paperust repository drive the same `Shell`.
   below are written, flushed to the card, to `/.config/paperust.import`, which is then renamed
   to `/.config/paperust`. A power loss or a failed write before the rename leaves no data
   folder, and the next start clears the staging folder and imports again; a card that has the
-  data folder never imports. Nothing else of PapyriX is read. Before it, the shell moves the
+  data folder never imports. On a card that fails writes, a later write to the data folder
+  (such as the settings saved from the settings screen) makes the folder, which then counts as
+  the mark, and the import is not tried again. Nothing else of PapyriX is read. Before it, the shell moves the
   data folder of earlier Paperust versions (`.paperust`); while that folder remains, nothing is
   imported. When there is nothing to import, no data folder is made.
 - **Erasing what was imported**: the import lists the PapyriX files it read in
@@ -110,19 +112,20 @@ Every file on the card is treated as hostile: it is read up to a fixed size, a d
 oversized file counts as absent, and every write goes through a temporary file, so a power loss
 leaves the previous version.
 
-The shell reaches the card only through the `Storage` of paperust-hal given to `Shell::new`:
-the reader's files (settings, the last and recent books, statistics, the place, bookmarks,
-chapters and cache state of each book, Wi-Fi networks, the Calibre and hotspot passwords, app
-saves, the list of imported PapyriX files, the sleep frame and its record) go through
+The shell reaches the card only through the `Storage` of paperust-hal given to `Shell::new`: the
+reader's files (settings, the last and recent books, statistics, the place, bookmarks, chapters
+and cache state of each book, Wi-Fi networks, the Calibre and hotspot passwords, app saves, the
+list of imported PapyriX files, the sleep frame and its record) go through
 `Storage::write_durable` (a temporary file flushed with fsync, the old file moved to `.bak`, the
 new one renamed into place, the backup removed) and are read back with `Storage::open_durable`,
 which falls back to the backup. Listings, fonts, thumbnails, pictures and the firmware image are
 read through it too. The sleep picture is converted between the `File`s of `Storage::open_std`
 and `create_std`, for which the covers of paperust-formats build the converter already; a
-storage without them cannot convert it (the tests convert on a card in memory all the same). What stays on `std::fs`: the page cache `pages.bin` (`page_store`, a file
-read and written in place, rebuilt when lost) and the removal of its `images/` folder, and
-everything paperust-formats reads and writes itself (the books, covers, thumbnails and
-pictures it converts).
+storage without them cannot convert it (the tests convert on a card in memory all the same).
+What stays on `std::fs`: the page cache `pages.bin` (`page_store`, a file read and written in
+place, rebuilt when lost) and the removal of its `images/` folder, and everything
+paperust-formats reads and writes itself (the books, covers, thumbnails and pictures it
+converts).
 
 - `page_store` reads page records through a bounds-checked cursor: a truncated record, an
   unknown element kind, block style or font style, or a length that does not match the index is
@@ -236,7 +239,7 @@ The import tests put the settings file and hand-built `wifi.bin` files on a card
 folder, run the import and check what it wrote; a scripted shell test answers the erase question
 with Yes, No and a tap. The other tests are unit tests in `src/`; they build their cards in temporary
 folders and read the data of the sibling repositories through the directories above.
-`src/storage_tests.rs` writes every file the reader keeps on a card in memory
+`src/storage_tests.rs` writes every durable file the reader keeps on a card in memory
 (`paperust_hal::storage::MemoryStorage`) that fails each operation in turn and loses its power
 before each one: what reads back is the old content or the new one, and the next write works.
 

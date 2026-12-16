@@ -291,6 +291,10 @@ fn kind(file_type: std::fs::FileType) -> Kind {
 /// and what was written to a file since its last sync is lost, until
 /// [`MemoryStorage::restore_power`]. [`MemoryStorage::set_free_space`] fills the card.
 ///
+/// Not modelled: names are case-sensitive (FAT's are not); reads never fail on their own; a new
+/// entry (a created file, a folder, a rename or a removal) is on the card at once, where FAT
+/// may lose an entry not yet synced; closing a file does not sync it (FatFs does, on close).
+///
 /// It lives in one thread: the application gives its storage to no other.
 #[derive(Debug, Default)]
 pub struct MemoryStorage {

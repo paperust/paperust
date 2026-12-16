@@ -115,20 +115,35 @@ fn convert(storage: &dyn Storage, image: &Path, frame: &Path, width: i32, height
 /// hold a second copy of it. A storage without `File`s cannot convert, outside the tests.
 #[cfg(not(test))]
 fn streams(storage: &dyn Storage, image: &Path, part: &Path) -> std::io::Result<(std::fs::File, std::fs::File)> {
-    let unsupported = || std::io::Error::from(std::io::ErrorKind::Unsupported);
-    let input = storage.open_std(image).ok_or_else(unsupported)??;
-    let output = storage.create_std(part).ok_or_else(unsupported)??;
-    Ok((input, output))
+    std_streams(storage, image, part).unwrap_or_else(|| Err(std::io::ErrorKind::Unsupported.into()))
 }
 
-/// In the tests, any storage: the card in memory too, through its boxed files.
+/// The `File`s of the picture and the frame being written; `None` for a storage without them.
+fn std_streams(
+    storage: &dyn Storage,
+    image: &Path,
+    part: &Path,
+) -> Option<std::io::Result<(std::fs::File, std::fs::File)>> {
+    let input = match storage.open_std(image)? {
+        Ok(input) => input,
+        Err(error) => return Some(Err(error)),
+    };
+    let output = storage.create_std(part)?;
+    Some(output.map(|output| (input, output)))
+}
+
+/// In the tests, the `File`s where the storage has them, as on the device, and the boxed files
+/// of any other storage: the card in memory too.
 #[cfg(test)]
 fn streams<'a>(
     storage: &'a dyn Storage,
     image: &Path,
     part: &Path,
 ) -> std::io::Result<(Box<dyn ReadFile + 'a>, Box<dyn WriteFile + 'a>)> {
-    Ok((storage.open(image)?, storage.create(part)?))
+    match std_streams(storage, image, part) {
+        Some(files) => files.map(|(input, output)| (Box::new(input) as Box<dyn ReadFile>, Box::new(output) as _)),
+        None => Ok((storage.open(image)?, storage.create(part)?)),
+    }
 }
 
 #[cfg(test)]

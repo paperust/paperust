@@ -515,8 +515,8 @@ both images.
    format, a change of the files. The sleep picture is converted between `File`s
    (`Storage::open_std`, `create_std`), for which paperust-formats builds the converter of
    paperust-image already: through the boxed files it was built a second time, 27.6 KB; the tests
-   convert on the card in memory through those. The image grows by about 6.5 KB (x4pro 4,646,048 B,
-   C3 4,675,536 B).
+   convert on the card in memory through those. The image grows by about 7 KB (x4pro 4,646,752 B,
+   C3 4,676,096 B).
 6. `Profile` (`Lite`, `Full`) given by the board, and a device measurement of the free heap with
    the radio up on an X3 or an X4 (D8).
 

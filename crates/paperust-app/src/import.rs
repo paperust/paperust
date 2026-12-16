@@ -271,6 +271,9 @@ pub(crate) fn import(storage: &Rc<dyn Storage>, sd_root: &Path) -> bool {
     // come over at a later start and must not meet imported ones.
     let old_data = sd_root.join(crate::OLD_DATA_DIR);
     let present = |path: &Path| storage.try_exists(path).unwrap_or(true);
+    // Never clear the staging folder when the data folder is there: a power loss in the rename
+    // can leave FatFs with both names on the same clusters, and clearing one would empty the
+    // other.
     if present(&data_root) || present(&old_data) {
         return false;
     }
@@ -278,7 +281,8 @@ pub(crate) fn import(storage: &Rc<dyn Storage>, sd_root: &Path) -> bool {
     staging.push(STAGING_SUFFIX);
     let staging = std::path::PathBuf::from(staging);
     // What an import cut short left; a folder that cannot be cleared is tried at the next start.
-    if clear(&**storage, &staging).is_err() {
+    if let Err(error) = clear(&**storage, &staging) {
+        log::warn!("PapyriX import: cannot clear {}: {error}", staging.display());
         return false;
     }
     let staged = (|| -> io::Result<bool> {
@@ -302,7 +306,9 @@ pub(crate) fn import(storage: &Rc<dyn Storage>, sd_root: &Path) -> bool {
     if !matches!(staged, Ok(true)) {
         // Nothing to import, or a write that failed: no data folder, so the import runs again at
         // the next start.
-        let _ = clear(&**storage, &staging);
+        if let Err(error) = clear(&**storage, &staging) {
+            log::warn!("PapyriX import: cannot clear {}: {error}", staging.display());
+        }
         return false;
     }
     true

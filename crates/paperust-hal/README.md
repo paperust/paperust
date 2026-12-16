@@ -22,7 +22,7 @@ slot an update is written to) stay in [paperust-platform](../paperust-platform);
   - `write_durable`: the new content goes to `<name>.tmp`, flushed with fsync; the old file is
     moved to `<name>.bak`, the new one renamed into place, the backup removed. FAT cannot rename
     over a file, so for a moment there is no file under the name: a power loss then leaves the
-    complete backup. A failed write leaves the old file and no temporary file;
+    complete backup. A failed write leaves the old file and tries to remove the temporary file;
   - `open_durable` and `read_durable_to_string`: the file or, when it is missing, its backup;
   - `remove_durable`: the backup, the temporary file and the file, in that order.
 
