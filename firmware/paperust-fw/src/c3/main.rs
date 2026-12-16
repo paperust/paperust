@@ -16,8 +16,6 @@ mod app_desc;
 mod kept_frame;
 #[path = "../net.rs"]
 mod net;
-#[path = "../planes.rs"]
-mod planes;
 #[path = "../probe_io.rs"]
 mod probe_io;
 #[path = "../update.rs"]
@@ -28,36 +26,33 @@ mod wall_clock;
 mod board;
 mod buttons;
 mod clock_wake;
+mod host;
 mod panel;
 mod power;
 mod spi;
 mod supply;
 
-use std::cell::{Cell, RefCell};
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::fs::fatfs::Fatfs;
 use esp_idf_svc::hal::gpio::{AnyIOPin, PinDriver, Pull};
-use esp_idf_svc::hal::modem::Modem;
 use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::hal::sd::spi::SdSpiHostDriver;
 use esp_idf_svc::hal::sd::{SdCardConfiguration, SdCardDriver};
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys;
-use paperust_app::{Action, Shell};
+use paperust_app::Shell;
 use paperust_builtin_fonts as builtin;
+use paperust_epd::Panel;
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::x3_controller::Controller;
-use paperust_epd::{FrameRef, Panel};
 use paperust_gfx::Renderer;
-use paperust_hal::{Clock, RefreshMode};
 use paperust_platform::rtc::{DS3231_ADDRESS, Ds3231};
-use paperust_platform::{Board, Framebuffer, InputEvent};
+use paperust_platform::{Board, Framebuffer};
 use paperust_platform::{xteink_c3, xteink_c3_power};
-use planes::AppPlanes;
+use paperust_runtime::Runtime;
 use probe_io::{GpioProbeIo, ProbePins};
 
 /// The Paperust descriptor (`app_desc`), the same for X3 and X4: the updater of Paperust
@@ -85,14 +80,6 @@ const DISPLAY_PINS: ProbePins = ProbePins { sclk: 8, sda: 10, cs: 21, dc: 4, res
 
 /// Mount point of the SD card; `std::fs` works below it.
 const SD_ROOT: &str = "/sd";
-/// Before the card is unmounted for sleep, a receiver thread gets this long to end.
-const WORKERS_WAIT: Duration = Duration::from_secs(5);
-/// "Update complete" stays this long before the restart, as in C++.
-const UPDATED_WAIT: Duration = Duration::from_secs(2);
-/// The message that `force_update.bin` stayed is read before the reader starts.
-const FILE_KEPT_WAIT: Duration = Duration::from_secs(5);
-/// How often the heap is logged: the measurements of RAM on the device.
-const REPORT_EVERY: Duration = Duration::from_secs(30);
 
 /// The wall clock of X3.
 type C3Clock = wall_clock::WallClock<Ds3231<wall_clock::RtcI2c<'static>>>;
@@ -112,30 +99,6 @@ fn heap() -> (usize, usize, usize) {
 fn log_heap(when: &str) {
     let (free, lowest, block) = heap();
     log::info!("heap {when}: free {free} B, lowest {lowest} B, largest block {block} B");
-}
-
-/// Starts the radio driver when the shell asks for the radio, and drops it, so its RAM comes
-/// back, once no screen uses the radio and it is off. Called after [`net::drive`] has passed
-/// the news of the radio to the shell.
-fn radio_on_demand(radio: &mut Option<net::Radio>, app: &Shell, page: (i32, i32), boot: Instant) {
-    match radio {
-        None if app.wants_radio() => {
-            log_heap("before the radio");
-            // SAFETY: `main` keeps the modem peripheral and never uses it; only one driver owns
-            // the modem at a time, and a dropped driver has released it.
-            let modem = unsafe { Modem::steal() };
-            match net::Radio::new(modem, SD_ROOT, page, boot) {
-                Ok(started) => *radio = Some(started),
-                Err(error) => log::error!("wifi: no driver: {error}"),
-            }
-            log_heap("with the radio");
-        }
-        Some(on) if !app.wants_radio() && app.service().is_none() && on.is_off() => {
-            *radio = None;
-            log_heap("without the radio");
-        }
-        _ => {}
-    }
 }
 
 fn main() -> Result<(), sys::EspError> {
@@ -197,7 +160,7 @@ fn main() -> Result<(), sys::EspError> {
 
     // The battery and the signs of power: on X3 the I2C bus of the gauge and the clock (GPIO20
     // and GPIO0), on X4 USB on GPIO20 and the battery on the ADC of GPIO0.
-    let (sensors, mut wall_clock, battery_pin) = match board {
+    let (mut sensors, wall_clock, battery_pin) = match board {
         Board::X3 => match board::i2c_bus(i2c0, sda, scl) {
             Ok(driver) => {
                 let i2c = Arc::new(Mutex::new(driver));
@@ -218,15 +181,13 @@ fn main() -> Result<(), sys::EspError> {
             }
         },
     };
-    // Shared with the sleep in `apply`, which closes the gauge's capacity load.
-    let sensors = RefCell::new(sensors);
-    let (_, signs) = sensors.borrow_mut().read(boot.elapsed().as_millis() as u32);
+    let (_, signs) = sensors.read(boot.elapsed().as_millis() as u32);
     // External power now, for the levels GPIO13 keeps through a sleep.
-    let external_now = Cell::new(xteink_c3_power::external_power(board, signs));
+    let external_now = xteink_c3_power::external_power(board, signs);
     log::info!("power signs at start: {signs:?}");
 
     // USB plugged into a switched-off device starts the chip: back to sleep, the X4 latch on.
-    if power::usb_cold_boot(external_now.get()) {
+    if power::usb_cold_boot(external_now) {
         log::info!("started by USB; sleeping again");
         // Not confirmed: the first start of a new image is the restart after its update, not a
         // wake. A pending image gets here only if the power went between the update and that
@@ -235,15 +196,15 @@ fn main() -> Result<(), sys::EspError> {
         power::deep_sleep(board, true);
     }
     // A short touch of the power button must not wake the device.
-    if power::woke_by_power_button(external_now.get()) && !power::wake_press_confirmed(boot, power::button_down) {
+    if power::woke_by_power_button(external_now) && !power::wake_press_confirmed(boot, power::button_down) {
         log::info!("power button released too early; sleeping again");
-        sensors.borrow_mut().finish_design_capacity();
+        sensors.finish_design_capacity();
         // Asleep with the clock: back to it, and the timer redraws it at once.
         if let Some(frame) = kept_clock {
             kept_frame::keep(&frame);
             power::deep_sleep_with_timer(board, Duration::from_secs(1));
         }
-        power::deep_sleep(board, external_now.get());
+        power::deep_sleep(board, external_now);
     }
 
     let events = buttons::start(
@@ -295,7 +256,7 @@ fn main() -> Result<(), sys::EspError> {
     .and_then(|host| SdCardDriver::new_spi(host, &SdCardConfiguration::new()))
     .and_then(|card| Fatfs::new_sdcard(0, card))
     .and_then(|fatfs| MountedFatfs::mount(fatfs, SD_ROOT, 8));
-    let mut sd = match sd {
+    let sd = match sd {
         Ok(mounted) => Some(mounted),
         Err(error) => {
             log::error!("sd: mount failed: {error}");
@@ -322,219 +283,45 @@ fn main() -> Result<(), sys::EspError> {
     log_heap("with the shell");
 
     let card_mounted = sd.is_some();
-    let confirmation = update::Confirmation::new();
-    let mut apply = |action: Action, app: &mut Shell, renderer: &mut Renderer<'static>| {
-        // The time of a clock drawn for the sleep was read just before this.
-        let started = Instant::now();
-        let mode = match action {
-            Action::None => return,
-            Action::Refresh(mode) => mode,
-            Action::Sleep => RefreshMode::Full,
-            Action::RefreshGray { mode, pictures } if panel.supports_grayscale() => {
-                let start = Instant::now();
-                let frame = FrameRef::Gray4 { planes: &mut AppPlanes { app, renderer }, pictures };
-                let shown = panel.show(&mut bus, frame, mode, true);
-                // Whatever failed on the way, the card gets the bus back.
-                panel_window.close();
-                log::info!("gray refresh {mode:?}, pictures {pictures}: {shown:?}, {} ms", start.elapsed().as_millis());
-                return;
-            }
-            Action::RefreshGray { mode, .. } => mode,
-        };
-        let start = Instant::now();
-        let shown = panel.show(&mut bus, FrameRef::Mono(renderer.framebuffer().as_bytes()), mode, true);
-        panel_window.close();
-        log::info!("refresh {mode:?}: {shown:?}, {} ms", start.elapsed().as_millis());
-        let ok = shown.is_ok();
-        if action == Action::Sleep {
-            // A deep sleep is a start: a new image past its first screen is confirmed first.
-            confirmation.before_restart();
-            let slept = panel.deep_sleep(&mut bus);
-            panel_window.close();
-            log::info!("panel deep sleep: {slept:?}, bus fault={}", bus.faulted());
-            let waited = Instant::now();
-            while paperust_net::workers_running() > 0 && waited.elapsed() < WORKERS_WAIT {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            if paperust_net::workers_running() > 0 {
-                log::warn!("net: a receiver still runs at sleep");
-            }
-            drop(sd.take());
-            // Wait for the release so the held button does not wake the device at once.
-            while buttons::POWER_HELD.load(Ordering::Relaxed) {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-            // The gauge sealed and out of CONFIG UPDATE before the sleep.
-            sensors.borrow_mut().finish_design_capacity();
-            match app.sleep_clock() {
-                // On battery in "Power saving" (X3): the timer wakes at the next minute. After a
-                // failed refresh the panel may not show the frame, so only Power wakes.
-                Some(frame) if ok => clock_wake::sleep(board, &frame, frame.utc_seconds, started.elapsed()),
-                _ => power::deep_sleep(board, external_now.get()),
-            }
-        }
-    };
-
     let update_rules =
         paperust_platform::firmware::ImageRules::for_board(board, &PAPYRIX_BOARD_TAG).expect("the tag names the board");
+    let host = host::XteinkC3 {
+        boot,
+        board,
+        panel,
+        bus,
+        window: panel_window,
+        card: sd,
+        confirmation: update::Confirmation::new(),
+        events,
+        radio: None,
+        page: (i32::from(width.min(height)), i32::from(width.max(height))),
+        wall_clock,
+        sensors,
+        external_power: supply::ExternalPower::new(board),
+        external_now,
+        read: Default::default(),
+        update_rules,
+        handling: None,
+        shown_at: Instant::now(),
+        last_report: Instant::now(),
+    };
+    let mut runtime = Runtime::new(host, app, renderer);
     // The update at start from `force_update.bin`, as on X4 Pro.
-    let forced = std::path::Path::new(SD_ROOT).join(paperust_app::FORCED_FIRMWARE_FILE);
-    // An image that waits for its confirmation cannot start an update: the file stays for the
-    // next start, which comes after this one is confirmed.
-    let forced_waits = card_mounted && forced.is_file() && update::pending_verify();
-    if forced_waits {
-        log::info!("update: {} waits for a confirmed start", forced.display());
+    if card_mounted {
+        update::forced_at_start(&mut runtime, std::path::Path::new(SD_ROOT), &update_rules);
     }
-    if card_mounted && forced.is_file() && !forced_waits {
-        log::info!("update: {} at start", forced.display());
-        let result = update::run(
-            &forced,
-            &update_rules,
-            || {
-                let action = app.draw_firmware_notice(&mut renderer);
-                apply(action, &mut app, &mut renderer);
-            },
-            |_, _| {},
-        );
-        let removed = match std::fs::remove_file(&forced) {
-            Ok(()) => true,
-            Err(error) => {
-                log::warn!("update: {} stays: {error}", forced.display());
-                false
-            }
-        };
-        match paperust_app::forced_end(result, removed) {
-            paperust_app::ForcedEnd::Restart => {
-                std::thread::sleep(UPDATED_WAIT);
-                esp_idf_svc::hal::reset::restart();
-            }
-            paperust_app::ForcedEnd::Boot => log::warn!("update at start: {result:?}; the reader starts as it was"),
-            paperust_app::ForcedEnd::FileKept => {
-                if result == paperust_app::FirmwareResult::Updated {
-                    update::boot_running();
-                }
-                let action = app.draw_firmware_file_kept(&mut renderer);
-                apply(action, &mut app, &mut renderer);
-                std::thread::sleep(FILE_KEPT_WAIT);
-            }
-        }
-    }
-
-    app.set_battery(sensors.borrow_mut().read(boot.elapsed().as_millis() as u32).0.percentage);
-    let action = app.start(&mut renderer, boot.now_ms());
-    apply(action, &mut app, &mut renderer);
-    loop {
-        match app.settle(&mut renderer) {
-            Action::None => break,
-            action => apply(action, &mut app, &mut renderer),
-        }
-    }
+    let host = runtime.host_mut();
+    host.read = host.sensors.read(boot.elapsed().as_millis() as u32);
+    let battery = host.read.0.percentage;
+    runtime.app_mut().set_battery(battery);
+    runtime.start();
     // A new image is confirmed a while after its first screen.
-    confirmation.first_screen();
+    runtime.host().confirmation.first_screen();
     log_heap("with the first screen");
 
-    let page = (i32::from(width.min(height)), i32::from(width.max(height)));
     // Reserved for the radio driver, which takes it through `Modem::steal` when it starts.
     let _modem = peripherals.modem;
-    let mut radio: Option<net::Radio> = None;
-    // A time sync sets the X3 clock before the shell hears of it; X4 has no clock to keep it,
-    // so the shell hears it once.
-    let drive_radio = |radio: &mut Option<net::Radio>,
-                       app: &mut Shell,
-                       renderer: &mut Renderer<'static>,
-                       wall_clock: &mut Option<C3Clock>| {
-        radio_on_demand(radio, app, page, boot);
-        let shown = net::drive(radio, app, renderer, |unix_ms| match wall_clock.as_mut() {
-            Some(clock) => clock.set(unix_ms),
-            None => unix_ms.div_euclid(1000),
-        });
-        radio_on_demand(radio, app, page, boot);
-        shown
-    };
-
-    let mut external_power = supply::ExternalPower::new(board);
-    let mut last_report = Instant::now();
-    loop {
-        let mut handled = false;
-        confirmation.poll();
-        let action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
-        apply(action, &mut app, &mut renderer);
-        let now_ms = boot.elapsed().as_millis() as u32;
-        let (battery, signs) = {
-            let mut sensors = sensors.borrow_mut();
-            // One short step of the gauge's capacity load per pass (X3).
-            sensors.service_design_capacity(now_ms);
-            sensors.read(now_ms)
-        };
-        external_now.set(xteink_c3_power::external_power(board, signs));
-        // Shown from the next drawing of a page.
-        app.set_battery(battery.percentage);
-        // Asleep on external power, the clock shows and keeps the time.
-        let powered = external_power.connected(signs);
-        app.set_clock(wall_clock.as_mut().and_then(|clock| clock.now()), powered);
-        if app.shows_clock() {
-            let action = app.tick(&mut renderer);
-            apply(action, &mut app, &mut renderer);
-        }
-        while let Ok(event) = events.try_recv() {
-            log::info!("{event:?}");
-            let action = app.handle(&mut renderer, event, boot.now_ms());
-            let radio_action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
-            apply(radio_action, &mut app, &mut renderer);
-            apply(action, &mut app, &mut renderer);
-            loop {
-                match app.settle(&mut renderer) {
-                    Action::None => break,
-                    action => apply(action, &mut app, &mut renderer),
-                }
-            }
-            if let Some(file) = app.take_firmware_update() {
-                log::info!("update: {}", file.display());
-                // ESP-IDF refuses an update from a pending image.
-                confirmation.before_restart();
-                let result = update::run(
-                    &file,
-                    &update_rules,
-                    || {},
-                    |done, total| {
-                        let action = app.firmware_progress(&mut renderer, done, total);
-                        apply(action, &mut app, &mut renderer);
-                    },
-                );
-                let action = app.firmware_finished(&mut renderer, result);
-                apply(action, &mut app, &mut renderer);
-                if result == paperust_app::FirmwareResult::Updated {
-                    std::thread::sleep(UPDATED_WAIT);
-                    esp_idf_svc::hal::reset::restart();
-                }
-            }
-            if matches!(event, InputEvent::Repeat(_)) {
-                buttons::REPEAT_WAITING.store(false, Ordering::Relaxed);
-            }
-            handled = true;
-        }
-
-        let action = app.idle_sleep(&mut renderer, boot.now_ms());
-        if action != Action::None {
-            log::info!("auto-sleep");
-            let radio_action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
-            apply(radio_action, &mut app, &mut renderer);
-            apply(action, &mut app, &mut renderer);
-        }
-
-        if last_report.elapsed() >= REPORT_EVERY {
-            last_report = Instant::now();
-            log_heap(&format!(
-                "alive {}s, battery {:?}% {:?} mV, utc {:?}, power {signs:?}",
-                boot.elapsed().as_secs(),
-                battery.percentage,
-                battery.millivolts,
-                wall_clock.as_mut().and_then(|clock| clock.now()),
-            ));
-        }
-        if !handled && !app.idle() {
-            std::thread::sleep(Duration::from_millis(buttons::SAMPLE_MS));
-        }
-    }
+    runtime.host_mut().last_report = Instant::now();
+    runtime.run()
 }

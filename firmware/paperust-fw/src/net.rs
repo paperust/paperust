@@ -29,63 +29,6 @@ use paperust_net::localsend;
 use paperust_web::{Host, Server, Status};
 use paperust_net::sntp;
 
-// The loop of the C3 image until it runs on paperust-runtime, which holds the rest.
-#[cfg(feature = "xteink-c3")]
-use paperust_app::Action;
-
-/// News from the radio handled in one pass of the main loop, at most.
-#[cfg(feature = "xteink-c3")]
-const MAX_NET_EVENTS: usize = 8;
-
-/// The refresh for two screens drawn one after the other and shown once: the last, with the
-/// stronger of two refreshes (a fast refresh after a half one would leave ghosts).
-#[cfg(feature = "xteink-c3")]
-fn merged(first: Action, then: Action) -> Action {
-    let rank = |mode: paperust_hal::RefreshMode| match mode {
-        paperust_hal::RefreshMode::Fast => 0,
-        paperust_hal::RefreshMode::Half => 1,
-        paperust_hal::RefreshMode::Full => 2,
-    };
-    match (first, then) {
-        (first, Action::None) => first,
-        (Action::Refresh(a), Action::Refresh(b)) => Action::Refresh(if rank(a) > rank(b) { a } else { b }),
-        (_, then) => then,
-    }
-}
-
-/// Carries out what the shell asks of the radio and gives it the answers: every request, and at
-/// most `MAX_NET_EVENTS` pieces of news a pass, so a flood of Calibre or LocalSend progress
-/// cannot hold the loop. The screens drawn on the way are shown once, with the strongest refresh
-/// any of them asked for. Without a radio, requests fail at once. `set_time` keeps the time of
-/// a sync (Unix milliseconds) and returns it in UTC seconds, before the shell hears of it.
-#[cfg(feature = "xteink-c3")]
-pub fn drive(
-    radio: &mut Option<Radio>,
-    app: &mut Shell,
-    renderer: &mut paperust_gfx::Renderer<'static>,
-    mut set_time: impl FnMut(i64) -> i64,
-) -> Action {
-    let mut shown = Action::None;
-    let mut news_taken = 0;
-    loop {
-        let event = match app.take_net_request() {
-            Some(asked) => request(radio.as_mut(), asked, app),
-            None if radio.is_none() => break,
-            None if news_taken >= MAX_NET_EVENTS => break,
-            None => match news(radio.as_mut(), app, &mut set_time) {
-                Some(event) => Some(event),
-                None => break,
-            },
-        };
-        if let Some(event) = event {
-            news_taken += 1;
-            shown = merged(shown, app.net_event(renderer, event));
-        }
-    }
-    serve(radio.as_mut(), app);
-    shown
-}
-
 /// Carries out a request of the shell; the answer if there already is one. Without a radio a
 /// request fails at once.
 pub fn request(radio: Option<&mut Radio>, request: NetRequest, app: &mut Shell) -> Option<NetEvent> {
