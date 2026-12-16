@@ -53,9 +53,9 @@ application. Its clock is hal's `Clock`.
 ```rust,ignore
 use paperust_runtime::Runtime;
 
-// The board: the panel, the light, the input thread, the radio, sleep.
-let host = X4Pro::new(/* ... */);
-let mut runtime = Runtime::new(host, shell, renderer);
+// The board: the panel, the light, the input thread's channel, the radio, sleep.
+let board = host::X4Pro { panel, bus, front_light, events /* ... */ };
+let mut runtime = Runtime::new(board, shell, renderer);
 runtime.start();
 runtime.run()
 ```

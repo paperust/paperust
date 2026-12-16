@@ -423,6 +423,21 @@ both images.
    (GT911, BQ27220, the RTCs) and their bus traits wait for a decision on their repository.
 4. `paperust-runtime` with `Host` (D3): one loop for the S3, the C3 and the simulator, and
    `Effect`s instead of `take_*`.
+   Done 2026-12-16: `Shell::step(Step) -> Vec<Effect>` (`Radio`, `Show`, `Update`) is the
+   app's only output to the platform; `take_net_request` and `take_firmware_update` are
+   internal. `crates/paperust-runtime` holds the loop in the firmware's order (`Runtime::run`,
+   one `Runtime::pass` after another) and `Host`, which lives there and not in hal because it
+   speaks the app's types: `show(FrameRef, mode, orientation)`, `grayscale`, `light`,
+   `sleep(clock)` (diverging on the device, returning in the simulator), `next_event`,
+   `rest`, `power`, `radio`, `radio_news`, `serve`, `radio_demand`, `ota`, `restart`, `pass`,
+   and hal's `Clock` for `now_ms`. The X4 Pro (`host::X4Pro`), the C3 (`host::XteinkC3`) and
+   the simulator are boards under it; the loop's tests run on a scripted host. Kept in the
+   adapters behind `Host` methods: the sleep sequence of each board, the C3 radio driver
+   started on demand (`radio_demand`, D8), the OTA write and the update at start from
+   `force_update.bin` (`update::forced_at_start`, outside the loop, before the first screen).
+   `next_event` does not wait yet: the loop polls as before, and a deadline comes with light
+   sleep (P1). The simulator now shows the frames of a radio that answers at once as the
+   device does: the answer's frame first, then the event's frame.
 5. `Storage` as a trait with an in-memory implementation (D7, all of it).
 6. `Profile` (`Lite`, `Full`) given by the board, and a device measurement of the free heap with
    the radio up on an X3 or an X4 (D8).
