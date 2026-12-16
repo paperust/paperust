@@ -49,7 +49,7 @@ pub struct XteinkC3<Card> {
     pub external_power: supply::ExternalPower,
     /// External power now, for the levels GPIO13 keeps through a sleep.
     pub external_now: bool,
-    /// The battery and the signs of power read last, for the log.
+    /// The battery and the signs of power read last.
     pub read: (Status, PowerSigns),
     pub update_rules: ImageRules<'static>,
     /// The event given out last: being handled until the next one is asked for.
@@ -140,11 +140,17 @@ impl<Card> Host for XteinkC3<Card> {
         self.read = self.sensors.read(now_ms);
         let (battery, signs) = self.read;
         self.external_now = xteink_c3_power::external_power(self.board, signs);
-        Power {
-            battery: Some(battery.percentage),
-            external: self.external_power.connected(signs),
-            utc_seconds: self.wall_clock.as_mut().and_then(|clock| clock.now()),
+        let utc_seconds = self.wall_clock.as_mut().and_then(|clock| clock.now());
+        if self.last_report.elapsed() >= REPORT_EVERY {
+            self.last_report = Instant::now();
+            log_heap(&format!(
+                "alive {}s, battery {:?}% {:?} mV, utc {utc_seconds:?}, power {signs:?}",
+                self.boot.elapsed().as_secs(),
+                battery.percentage,
+                battery.millivolts,
+            ));
         }
+        Power { battery: Some(battery.percentage), external: self.external_power.connected(signs), utc_seconds }
     }
 
     /// Starts the radio driver when the shell asks for the radio, and drops it, so its RAM
@@ -202,16 +208,5 @@ impl<Card> Host for XteinkC3<Card> {
 
     fn pass(&mut self) {
         self.confirmation.poll();
-        if self.last_report.elapsed() >= REPORT_EVERY {
-            self.last_report = Instant::now();
-            let (battery, signs) = self.read;
-            log_heap(&format!(
-                "alive {}s, battery {:?}% {:?} mV, utc {:?}, power {signs:?}",
-                self.boot.elapsed().as_secs(),
-                battery.percentage,
-                battery.millivolts,
-                self.wall_clock.as_mut().and_then(|clock| clock.now()),
-            ));
-        }
     }
 }
