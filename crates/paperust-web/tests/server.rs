@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use paperust_net::http::{Connection, UploadSink, serve};
-use paperust_web::{FONTS_PATH, Host, MAX_FONT_BYTES, Server, Status, image_cache_path, matches_etag};
+use paperust_web::{
+    FONTS_PATH, Host, MAX_FONT_BYTES, MAX_FONT_FAMILIES, Server, Status, image_cache_path, matches_etag,
+};
 
 /// A client that sends its pieces, then closes or stays silent, and records the answer.
 struct Script {
@@ -297,24 +299,40 @@ fn fonts_go_where_the_reader_reads_them() {
     assert_eq!(String::from_utf8(upload.body()).unwrap(), "Font uploaded: Serif/regular.epdfont");
     assert_eq!(std::fs::read(fonts.join("Serif/regular.epdfont")).unwrap(), regular);
     let bold = font(b"bold");
+    // A bold face needs its family's regular one first, so that every family made is listed.
+    let form = multipart("/api/fonts?family=Se%CC%81rif&face=bold", &[], Some(("b.epdfont", &bold)));
+    assert_eq!(request(&mut server, &form).body(), b"Upload the regular face first");
+    assert!(!fonts.join("S\u{e9}rif").exists());
     // The family is stored in NFC, as macOS browsers send it decomposed.
+    let form = multipart("/api/fonts?family=Se%CC%81rif", &[], Some(("r.epdfont", &regular)));
+    assert_eq!(request(&mut server, &form).status(), Some(200));
     let form = multipart("/api/fonts?family=Se%CC%81rif&face=bold", &[], Some(("b.epdfont", &bold)));
     let upload = request(&mut server, &form);
     assert_eq!(String::from_utf8(upload.body()).unwrap(), "Font uploaded: S\u{e9}rif/bold.epdfont");
     assert_eq!(std::fs::read(fonts.join("S\u{e9}rif/bold.epdfont")).unwrap(), bold);
-    // Folders the reader does not offer are not listed.
-    for skipped in [".hidden", "config", " Spaced", "x".repeat(32).as_str()] {
+    // Folders the reader does not offer are not listed: hidden, too long, with spaces around,
+    // or without a regular face.
+    for skipped in [".hidden", " Spaced", "x".repeat(32).as_str(), "Bold only"] {
         std::fs::create_dir_all(fonts.join(skipped)).unwrap();
+        if skipped != "Bold only" {
+            std::fs::write(fonts.join(skipped).join("regular.epdfont"), &regular).unwrap();
+        }
     }
+    std::fs::write(fonts.join("Bold only/bold.epdfont"), &bold).unwrap();
     std::fs::write(fonts.join("loose.epdfont"), &regular).unwrap();
     assert_eq!(
         String::from_utf8(get(&mut server, "/api/fonts").body()).unwrap(),
         format!(
-            r#"[{{"name":"Serif","regular":{},"bold":0}},{{"name":"Sérif","regular":0,"bold":{}}}]"#,
+            r#"[{{"name":"Serif","regular":{0},"bold":0}},{{"name":"Sérif","regular":{0},"bold":{1}}}]"#,
             regular.len(),
             bold.len()
         )
     );
+    std::fs::remove_dir_all(fonts.join("Bold only")).unwrap();
+    for skipped in [".hidden", " Spaced", "x".repeat(32).as_str()] {
+        std::fs::remove_dir_all(fonts.join(skipped)).unwrap();
+    }
+    std::fs::remove_file(fonts.join("loose.epdfont")).unwrap();
 
     // A replacement keeps the original until it is complete.
     let mut broken = multipart("/api/fonts?family=Serif", &[], Some(("a.epdfont", &font(b"new face"))));
@@ -338,6 +356,7 @@ fn fonts_go_where_the_reader_reads_them() {
         ("/api/fonts?family=New", "a.epdfont", too_large, "Font is larger than 4 MB"),
         ("/api/fonts?family=New", "a.bin", regular.clone(), "Only .epdfont files accepted"),
         ("/api/fonts?family=New&face=italic", "a.epdfont", regular.clone(), "Invalid face"),
+        ("/api/fonts?family=New&face=bold", "a.epdfont", regular.clone(), "Upload the regular face first"),
         ("/api/fonts", "a.epdfont", regular.clone(), "Invalid font name"),
     ] {
         let script = request(&mut server, &multipart(target, &[], Some((name, &data))));
@@ -358,6 +377,8 @@ fn fonts_go_where_the_reader_reads_them() {
         "Config.",
         "%20Serif",
         "Serif%20",
+        "Serif.",
+        "Serif.%20",
         "a%00b",
         "%E4%B8%AD",
         "a:b",
@@ -366,7 +387,7 @@ fn fonts_go_where_the_reader_reads_them() {
         let target = format!("/api/fonts?family={hostile}");
         let script = request(&mut server, &multipart(&target, &[], Some(("a.epdfont", &regular))));
         assert_eq!(String::from_utf8(script.body()).unwrap(), "Invalid font name", "{hostile}");
-        assert_eq!(post(&mut server, &format!("/api/font-delete?family={hostile}")).status(), Some(400), "{hostile}");
+        assert_eq!(post(&mut server, &format!("/api/font-delete?family={hostile}")).status(), Some(404), "{hostile}");
     }
     assert!(!root.join("x").exists() && !root.join(".config/x").exists() && !root.join(".config/paperust/x").exists());
     assert_eq!(data_names(&root), ["fonts"]);
@@ -388,6 +409,7 @@ fn fonts_go_where_the_reader_reads_them() {
     assert!(fonts.join("Serif/regular.epdfont").is_file() && !fonts.join("Serif/bold.epdfont").exists());
     assert_eq!(post(&mut server, "/api/font-delete?family=Serif&face=bold").status(), Some(404));
     assert_eq!(post(&mut server, "/api/font-delete?family=Serif&face=italic").status(), Some(400));
+    assert_eq!(post(&mut server, "/api/font-delete?family=Serif&face=regular").status(), Some(400));
     assert_eq!(post(&mut server, "/api/font-delete?family=Serif").body(), b"Font deleted");
     assert!(!fonts.join("Serif").exists());
     assert_eq!(post(&mut server, "/api/font-delete?family=Serif").status(), Some(404));
@@ -395,6 +417,54 @@ fn fonts_go_where_the_reader_reads_them() {
     assert_eq!(post(&mut server, "/api/font-delete?family=Large").body(), b"Font folder holds other files");
     assert!(fonts.join("Large/regular.epdfont").is_file());
     assert_eq!(post(&mut server, "/api/font-delete?family=S%C3%A9rif").body(), b"Font deleted");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn every_family_the_reader_offers_is_managed() {
+    let root = card("font-families");
+    let fonts = root.join(FONTS_PATH.trim_start_matches('/'));
+    let regular = font(b"regular");
+    // Copied to the card by hand: names the browser may not give, but the reader offers.
+    let decomposed = "Se\u{301}rif";
+    for name in ["config", decomposed, "Book.", "a:b"] {
+        std::fs::create_dir_all(fonts.join(name)).unwrap();
+        std::fs::write(fonts.join(name).join("regular.epdfont"), &regular).unwrap();
+    }
+    let mut server = Server::new(&root, Device);
+    let listed = String::from_utf8(get(&mut server, "/api/fonts").body()).unwrap();
+    for name in ["config", decomposed, "Book.", "a:b"] {
+        assert!(listed.contains(&format!("\"{name}\"")), "{name} in {listed}");
+    }
+    // A face of such a family goes to it under its own name.
+    let form = multipart("/api/fonts?family=Se%CC%81rif&face=bold", &[], Some(("b.epdfont", &regular)));
+    assert_eq!(request(&mut server, &form).status(), Some(200));
+    assert!(fonts.join(decomposed).join("bold.epdfont").is_file());
+    for name in ["config", "Se%CC%81rif", "Book.", "a%3Ab"] {
+        assert_eq!(post(&mut server, &format!("/api/font-delete?family={name}")).body(), b"Font deleted", "{name}");
+    }
+    assert_eq!(std::fs::read_dir(&fonts).unwrap().count(), 0);
+
+    // At most as many families as the reader offers; a new one beyond them is refused, the
+    // families there still take new faces.
+    for index in 0..MAX_FONT_FAMILIES {
+        let family = fonts.join(format!("Family {index:02}"));
+        std::fs::create_dir_all(&family).unwrap();
+        std::fs::write(family.join("regular.epdfont"), &regular).unwrap();
+    }
+    let listed = String::from_utf8(get(&mut server, "/api/fonts").body()).unwrap();
+    assert_eq!(listed.matches("\"name\"").count(), MAX_FONT_FAMILIES);
+    let form = multipart("/api/fonts?family=Another", &[], Some(("a.epdfont", &regular)));
+    assert_eq!(request(&mut server, &form).body(), b"Too many font families");
+    assert!(!fonts.join("Another").exists());
+    let form = multipart("/api/fonts?family=Family%2000&face=bold", &[], Some(("a.epdfont", &regular)));
+    assert_eq!(request(&mut server, &form).status(), Some(200));
+    // Beyond the cap, counted as the reader counts: by name ignoring case, the first ones.
+    std::fs::create_dir_all(fonts.join("zzz")).unwrap();
+    std::fs::write(fonts.join("zzz/regular.epdfont"), &regular).unwrap();
+    let listed = String::from_utf8(get(&mut server, "/api/fonts").body()).unwrap();
+    assert!(!listed.contains("zzz") && listed.matches("\"name\"").count() == MAX_FONT_FAMILIES);
+    assert_eq!(post(&mut server, "/api/font-delete?family=zzz").status(), Some(404), "not offered by the reader");
     let _ = std::fs::remove_dir_all(&root);
 }
 

@@ -788,15 +788,7 @@ impl<H: Host> Server<H> {
     /// with the size of each face, 0 where it is missing.
     fn font_list(&self) -> Response {
         let fonts = self.local(FONTS_PATH);
-        let mut names: Vec<String> = fs::read_dir(&fonts)
-            .into_iter()
-            .flat_map(|entries| entries.take(1024).flatten())
-            .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
-            .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|name| is_font_family(name))
-            .collect();
-        names.sort_by_key(|name| name.to_lowercase());
-        names.truncate(MAX_FONT_FAMILIES);
+        let names = self.font_families(MAX_FONT_FAMILIES);
         let mut json = b"[".to_vec();
         for (index, name) in names.iter().enumerate() {
             if index > 0 {
@@ -817,17 +809,65 @@ impl<H: Host> Server<H> {
         Response::new(200, "application/json", json)
     }
 
-    /// Removes a face of a family (`face=bold`), or the whole family. A family folder that
-    /// holds anything but its faces is left alone.
-    fn delete_font(&self, request: &Request) -> Response {
-        let Some(family) = font_family_arg(request) else { return Response::text(400, "Invalid font name") };
-        let folder = self.local(FONTS_PATH).join(&family);
-        if !folder.is_dir() {
-            return Response::text(404, "Font not found");
+    /// The families the reader offers, as `paperust-app` lists them: folders with a name it
+    /// takes ([`is_reader_family`]) and a regular face, by name ignoring case, the first
+    /// `limit`.
+    fn font_families(&self, limit: usize) -> Vec<String> {
+        let fonts = self.local(FONTS_PATH);
+        let Ok(entries) = fs::read_dir(&fonts) else { return Vec::new() };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|name| is_reader_family(name))
+            .filter(|name| fonts.join(name).join(FONT_FILES[0]).is_file())
+            .collect();
+        names.sort_by_key(|name| name.to_lowercase());
+        names.truncate(limit);
+        names
+    }
+
+    /// The family an upload goes to: one the reader offers, by its exact name, or a new name
+    /// that passes [`is_new_font_family`] (in NFC) while fewer than [`MAX_FONT_FAMILIES`]
+    /// exist. A bold face needs the regular one first, so that every family made here is
+    /// listed.
+    fn upload_family(&self, request: &Request, face: &str) -> Result<String, &'static str> {
+        let raw = request.arg("family").ok_or("Invalid font name")?;
+        let families = self.font_families(usize::MAX);
+        let offered =
+            |name: &str| families[..families.len().min(MAX_FONT_FAMILIES)].iter().any(|family| family == name);
+        if let Ok(raw) = std::str::from_utf8(raw)
+            && offered(raw)
+        {
+            return Ok(raw.to_string());
         }
+        let name = prepare_file_name(raw).ok().filter(|name| is_new_font_family(name)).ok_or("Invalid font name")?;
+        if offered(&name) {
+            return Ok(name);
+        }
+        if face != FONT_FILES[0] {
+            return Err("Upload the regular face first");
+        }
+        if families.len() >= MAX_FONT_FAMILIES {
+            return Err("Too many font families");
+        }
+        Ok(name)
+    }
+
+    /// Removes the bold face of a family (`face=bold`), or the whole family; only a family the
+    /// reader offers. A family folder that holds anything but its faces is left alone.
+    fn delete_font(&self, request: &Request) -> Response {
+        let family = request.arg("family").and_then(|family| std::str::from_utf8(family).ok());
+        let Some(family) =
+            family.filter(|family| self.font_families(MAX_FONT_FAMILIES).iter().any(|name| name == family))
+        else {
+            return Response::text(404, "Font not found");
+        };
+        let folder = self.local(FONTS_PATH).join(family);
         if let Some(face) = request.arg("face") {
-            let Some(file) = font_file(face) else { return Response::text(400, "Invalid face") };
-            return match fs::remove_file(folder.join(file)) {
+            if face != b"bold" {
+                return Response::text(400, "Invalid face");
+            }
+            return match fs::remove_file(folder.join(FONT_FILES[1])) {
                 Ok(()) => Response::text(200, "Font face deleted"),
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Response::text(404, "Font face not found"),
                 Err(_) => Response::text(500, "Failed to delete font face"),
@@ -919,13 +959,16 @@ impl<H: Host> Server<H> {
                 self.upload.begin(&data_dir, destination);
             }
             UploadKind::Font => {
-                let Some(family) = font_family_arg(request) else {
-                    self.upload.error = "Invalid font name".into();
-                    return;
-                };
                 let Some(file) = font_file(request.arg("face").unwrap_or(b"regular")) else {
                     self.upload.error = "Invalid face".into();
                     return;
+                };
+                let family = match self.upload_family(request, file) {
+                    Ok(family) => family,
+                    Err(error) => {
+                        self.upload.error = error.into();
+                        return;
+                    }
                 };
                 self.upload.file_name = format!("{family}/{file}");
                 if !has_extension(&String::from_utf8_lossy(file_name), ".epdfont") {
@@ -963,19 +1006,25 @@ impl<H: Host> Server<H> {
     }
 }
 
-/// True for a name the reader takes as a font family and the browser may give: a plain,
-/// visible folder name of at most [`MAX_FONT_NAME_BYTES`], as `paperust-app` checks it, that
-/// also passes the checks of a name from the browser.
-fn is_font_family(name: &str) -> bool {
+/// True for a name the reader takes as a font family (`fonts::valid_name` of `paperust-app`):
+/// a plain, visible folder name of at most [`MAX_FONT_NAME_BYTES`]. Families on the card are
+/// listed and deleted by this rule, so that every family the reader offers can be managed.
+fn is_reader_family(name: &str) -> bool {
     name.len() <= MAX_FONT_NAME_BYTES
+        && !name.is_empty()
         && name.trim() == name
-        && !is_hidden_name(name)
-        && prepare_file_name(name.as_bytes()).is_ok_and(|prepared| prepared == name)
+        && !name.starts_with('.')
+        && !name.chars().any(|c| c == '/' || c == '\\' || c.is_control())
 }
 
-/// The `family` argument, in NFC, if it names a family.
-fn font_family_arg(request: &Request) -> Option<String> {
-    prepare_file_name(request.arg("family")?).ok().filter(|name| is_font_family(name))
+/// True for the name of a new family from the browser: one the reader takes that also passes
+/// the checks of a name from the browser, is not a hidden name, and has no trailing dot or space,
+/// which FAT would drop.
+fn is_new_font_family(name: &str) -> bool {
+    is_reader_family(name)
+        && name.trim_end_matches(['.', ' ']) == name
+        && !is_hidden_name(name)
+        && prepare_file_name(name.as_bytes()).is_ok_and(|prepared| prepared == name)
 }
 
 /// The file of a face: `regular` or `bold`.

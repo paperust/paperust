@@ -18,10 +18,13 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   `/firmware.bin`.
 - Reader fonts go where the reader reads them, `FONTS_PATH` (`/.config/paperust/fonts`), a
   folder per family with `regular.epdfont` and an optional `bold.epdfont` (`FONT_FILES`):
-  `GET /api/fonts` lists the families (`[{"name":"Serif","regular":123456,"bold":0}]`, 0 for a
-  missing face, at most `MAX_FONT_FAMILIES`), `POST /api/fonts?family=<name>&face=regular|bold`
-  takes an `.epdfont` upload, `POST /api/font-delete?family=<name>[&face=bold]` removes a face
-  or a family. The general routes still refuse the hidden data folder.
+  `GET /api/fonts` lists the families the reader offers, counted as it counts them (a folder
+  with a name it takes and a `regular.epdfont`, by name ignoring case, the first
+  `MAX_FONT_FAMILIES`), as `[{"name":"Serif","regular":123456,"bold":0}]` with 0 for no bold
+  face; `POST /api/fonts?family=<name>&face=regular|bold` takes an `.epdfont` upload;
+  `POST /api/font-delete?family=<name>[&face=bold]` removes the bold face or the family. Every
+  listed family can take faces and be deleted. The general routes still refuse the hidden data
+  folder.
 - The page (`assets/app.html`) is gzipped into the binary at build time (`build.rs`) and served
   with an `ETag`.
 - Uploads go to a temporary file in the data folder and are renamed into place when complete;
@@ -45,9 +48,10 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   file are written only by their own routes.
 - Uploads take only books, images, fonts, firmware images and themes; the limits of the
   connection are those of `paperust_net::http`.
-- Fonts: a family name is a browser name (`paperust_net::names`, stored in NFC) of at most
-  `MAX_FONT_NAME_BYTES` (31) bytes, without leading or trailing spaces, and not a hidden name;
-  a font file has the `.epdfont` extension, starts with the magic `EPDF` and version 1, and is
+- Fonts: a new family needs a browser name (`paperust_net::names`, stored in NFC) of at most
+  `MAX_FONT_NAME_BYTES` (31) bytes, without leading or trailing spaces or a trailing dot, and
+  not a hidden name; it is refused when `MAX_FONT_FAMILIES` (64) families exist, and its regular
+  face comes first, so that every family made here is listed. A font file has the `.epdfont` extension, starts with the magic `EPDF` and version 1, and is
   at most `MAX_FONT_BYTES` (4 MiB): the limits of the reader. The rest of the file is checked
   when the reader loads it (a broken font falls back to the built-in one). A family folder made
   for a refused upload is removed; a family folder that holds other files is not deleted.

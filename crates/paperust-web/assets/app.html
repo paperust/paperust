@@ -640,7 +640,9 @@ function loadFonts(){
   });
 }
 
+var knownFamilies=[];
 function renderFonts(families){
+  knownFamilies=families.map(function(f){return f.name});
   var el=document.getElementById('fonts-table');
   el.textContent='';
   var list=document.getElementById('fontFamilies');
@@ -658,7 +660,7 @@ function renderFonts(families){
     var tr=document.createElement('tr');
     var tdName=document.createElement('td');tdName.className='fname';tdName.textContent=f.name;
     var tdRegular=document.createElement('td');tdRegular.className='fsize';
-    tdRegular.textContent=f.regular?fmtSize(f.regular):'missing: not offered';
+    tdRegular.textContent=fmtSize(f.regular);
     var tdBold=document.createElement('td');tdBold.className='fsize';
     tdBold.textContent=f.bold?fmtSize(f.bold):'-';
     var tdAct=document.createElement('td');tdAct.className='actions-cell';
@@ -699,9 +701,14 @@ function onFontFileSelected(){
 function doFontUpload(){
   var file=document.getElementById('fontFileInput').files[0];
   if(!file)return;
-  var checked=validateFileName(document.getElementById('fontFamilyInput').value.trim());
+  var typed=document.getElementById('fontFamilyInput').value;
+  // A family on the reader keeps its name; a new one is checked as the reader stores it.
+  var checked=knownFamilies.indexOf(typed)>=0?{name:typed,error:''}:validateFileName(typed.trim());
   if(checked.error){alert(checked.error);return}
-  if(new TextEncoder().encode(checked.name).length>31){alert('Family name is too long');return}
+  if(knownFamilies.indexOf(checked.name)<0){
+    if(/[. ]$/.test(checked.name)){alert('A family name cannot end with a dot or a space');return}
+    if(new TextEncoder().encode(checked.name).length>31){alert('Family name is too long');return}
+  }
   if(file.size>4*1024*1024){alert('Font is larger than 4 MB');return}
   var face=document.getElementById('fontFaceInput').value;
   var btn=document.getElementById('fontUploadBtn');
