@@ -128,14 +128,59 @@ impl Debouncer {
 pub const STORED_AUTO: u8 = 0;
 pub const STORED_X4: u8 = 1;
 pub const STORED_X3: u8 = 2;
-/// NVS namespace and keys of the C++ firmware, so both read and keep the same choice: the
-/// board override and cache, the X3 controller override, cache and cache version (u8 each).
-pub const NVS_NAMESPACE: &str = "papyrix_hw";
-pub const BOARD_OVERRIDE_KEY: &str = "dev_ovr";
-pub const BOARD_CACHE_KEY: &str = "dev_det";
-pub const CONTROLLER_OVERRIDE_KEY: &str = "epd_ovr";
-pub const CONTROLLER_CACHE_KEY: &str = "epd_det";
-pub const CONTROLLER_VERSION_KEY: &str = "epd_ver";
+/// Paperust's NVS namespace for the board choice.
+pub const NVS_NAMESPACE: &str = "paperust_hw";
+
+/// A byte kept in NVS: its key in [`NVS_NAMESPACE`] and the key of the same value in
+/// [`PAPYRIX_NVS_NAMESPACE`], read once (D2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredKey {
+    pub key: &'static str,
+    pub papyrix_key: &'static str,
+}
+
+/// The board override, set by hand.
+pub const BOARD_OVERRIDE: StoredKey = StoredKey { key: "board_choice", papyrix_key: "dev_ovr" };
+/// The board a clear probe found.
+pub const BOARD_CACHE: StoredKey = StoredKey { key: "board_found", papyrix_key: "dev_det" };
+/// The X3 controller override.
+pub const CONTROLLER_OVERRIDE: StoredKey = StoredKey { key: "epd_choice", papyrix_key: "epd_ovr" };
+/// The X3 controller a clear probe found.
+pub const CONTROLLER_CACHE: StoredKey = StoredKey { key: "epd_found", papyrix_key: "epd_det" };
+/// The version of the meaning of [`CONTROLLER_CACHE`].
+pub const CONTROLLER_VERSION: StoredKey = StoredKey { key: "epd_version", papyrix_key: "epd_ver" };
+
+/// D2 one-time read: the namespace in which PapyriX kept the board choice. Paperust only reads
+/// it, and only for keys missing from [`NVS_NAMESPACE`], so a device that already had its board
+/// or controller chosen keeps that choice after the update; it is never written or erased.
+pub const PAPYRIX_NVS_NAMESPACE: &str = "papyrix_hw";
+
+/// A stored byte and whether it came from PapyriX and must be stored under Paperust's key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredByte {
+    /// The value, or [`STORED_AUTO`] when neither namespace has one.
+    pub value: u8,
+    /// Store `value` under [`StoredKey::key`]: it was read from PapyriX's namespace (D2).
+    pub carry_over: bool,
+}
+
+/// Reads `key`: Paperust's value when there is one, else PapyriX's (D2 one-time read: once it
+/// is stored under Paperust's key, PapyriX's is not read again), else "auto". `own` looks up a
+/// key in [`NVS_NAMESPACE`], `papyrix` in [`PAPYRIX_NVS_NAMESPACE`]; `papyrix` is called only
+/// when `own` has nothing.
+pub fn read_stored(
+    key: StoredKey,
+    own: impl FnOnce(&str) -> Option<u8>,
+    papyrix: impl FnOnce(&str) -> Option<u8>,
+) -> StoredByte {
+    if let Some(value) = own(key.key) {
+        return StoredByte { value, carry_over: false };
+    }
+    match papyrix(key.papyrix_key) {
+        Some(value) => StoredByte { value, carry_over: true },
+        None => StoredByte { value: STORED_AUTO, carry_over: false },
+    }
+}
 
 fn stored_board(value: u8) -> Option<Board> {
     match value {
@@ -373,5 +418,38 @@ mod tests {
         assert_eq!(panel_looks(false, true, true), PanelLooks::Uc);
         assert_eq!(panel_looks(false, true, false), PanelLooks::Ssd1677);
         assert_eq!(panel_looks(false, false, true), PanelLooks::Unclear);
+    }
+
+    #[test]
+    fn keys_fit_nvs() {
+        // NVS namespaces and keys hold at most 15 bytes.
+        assert!(NVS_NAMESPACE.len() <= 15 && PAPYRIX_NVS_NAMESPACE.len() <= 15);
+        for key in [BOARD_OVERRIDE, BOARD_CACHE, CONTROLLER_OVERRIDE, CONTROLLER_CACHE, CONTROLLER_VERSION] {
+            assert!(key.key.len() <= 15 && key.papyrix_key.len() <= 15, "{key:?}");
+        }
+    }
+
+    #[test]
+    fn paperust_s_own_value_wins_and_papyrix_is_not_read() {
+        let read = read_stored(
+            BOARD_CACHE,
+            |key| (key == "board_found").then_some(STORED_X4),
+            |_| panic!("PapyriX's namespace is read only for missing keys"),
+        );
+        assert_eq!(read, StoredByte { value: STORED_X4, carry_over: false });
+    }
+
+    #[test]
+    fn a_missing_value_is_read_once_from_papyrix_and_carried_over() {
+        let read = read_stored(BOARD_OVERRIDE, |_| None, |key| (key == "dev_ovr").then_some(STORED_X3));
+        assert_eq!(read, StoredByte { value: STORED_X3, carry_over: true });
+        let auto = read_stored(CONTROLLER_CACHE, |_| None, |key| (key == "epd_det").then_some(STORED_AUTO));
+        assert_eq!(auto, StoredByte { value: STORED_AUTO, carry_over: true }, "an explicit auto is kept too");
+    }
+
+    #[test]
+    fn nothing_stored_anywhere_is_auto() {
+        let read = read_stored(CONTROLLER_VERSION, |_| None, |_| None);
+        assert_eq!(read, StoredByte { value: STORED_AUTO, carry_over: false });
     }
 }

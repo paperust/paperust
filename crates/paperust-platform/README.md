@@ -41,8 +41,9 @@ reads and the time; paperust-gfx, paperust-ui and paperust-app use its types.
   between levels over `FADE_MS` (500 ms).
 - The ESP32-C3 boards (`xteink_c3`): the buttons on two ADC resistor ladders and their debounce,
   and the choice between X3 and X4 at start from the stored override and cache, an I2C probe
-  (BQ27220, DS3231, QMI8658) and what the panel looks like. The NVS namespace and keys are those
-  of PapyriX (`papyrix_hw`), so both firmwares keep the same choice.
+  (BQ27220, DS3231, QMI8658) and what the panel looks like. The choice is kept in Paperust's NVS
+  namespace `paperust_hw`; `read_stored` reads a key missing there once from PapyriX's
+  `papyrix_hw` (read-only), so a device keeps the choice it had before the update.
 - Firmware updates (`firmware`): `verify_image` checks an ESP-IDF application image read from any
   `Read`: size, magic byte, chip ID, segment layout, checksum, appended SHA-256 and the board tag
   `PAPYRIX-BOARD-V1:<tag>;`, which PapyriX checks the same way. `write_update` verifies the image

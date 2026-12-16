@@ -1,10 +1,11 @@
 //! Which board the image runs on (`selectBoard` and `selectPanel` of C++ for the C3 image).
 //!
-//! The choice kept in NVS wins, under the namespace and keys of C++ (`papyrix_hw`: `dev_ovr`,
-//! `dev_det`, and for the X3 controller `epd_ovr`, `epd_det`, `epd_ver`), so both firmwares keep
-//! one choice. Without one, X3 has a BQ27220 gauge, a DS3231 clock and a QMI8658 motion sensor
-//! on I2C (SDA GPIO20, SCL GPIO0) and X4 has none of them (`runC3Probe`); a clear answer is
-//! stored. The panel probe checks the result: SSD1677 waveforms never go to a panel that looks
+//! The choice kept in NVS wins, in Paperust's namespace `paperust_hw` (`board_choice`,
+//! `board_found`, and for the X3 controller `epd_choice`, `epd_found`, `epd_version`). A key
+//! missing there is read once from PapyriX's namespace `papyrix_hw`, opened read-only, and stored
+//! in `paperust_hw` (D2), so a device keeps the choice it had before the update. Without one,
+//! X3 has a BQ27220 gauge, a DS3231 clock and a QMI8658 motion sensor on I2C (SDA GPIO20, SCL
+//! GPIO0) and X4 has none of them (`runC3Probe`); a clear answer is stored. The panel probe checks the result: SSD1677 waveforms never go to a panel that looks
 //! like a UC controller, and an unclear I2C probe is decided by the panel for this start only,
 //! or not at all ([`xteink_c3::choose_board`]).
 
@@ -19,7 +20,7 @@ use esp_idf_svc::sys::{self, EspError};
 use paperust_epd::probe::{Report, Verdict};
 use paperust_epd::x3_controller::{self, Controller};
 use paperust_platform::Board;
-use paperust_platform::xteink_c3::{self, PanelLooks, ProbePass, Selection};
+use paperust_platform::xteink_c3::{self, PanelLooks, ProbePass, Selection, StoredKey};
 
 /// `kI2cTimeoutMs` of C++: a missing part must not hold the start.
 const TIMEOUT_MS: u64 = 6;
@@ -112,34 +113,53 @@ pub fn panel_looks(report: &Report, busy_high: bool) -> PanelLooks {
 /// The board choice and the X3 controller choice kept in NVS.
 pub struct Stored {
     nvs: Option<EspNvs<NvsDefault>>,
+    /// D2 one-time read: PapyriX's namespace, read-only, for keys missing from `nvs`.
+    papyrix: Option<EspNvs<NvsDefault>>,
 }
 
 impl Stored {
     pub fn open(partition: Option<EspDefaultNvsPartition>) -> Self {
-        let nvs = partition.and_then(|partition| match EspNvs::new(partition, xteink_c3::NVS_NAMESPACE, true) {
+        let Some(partition) = partition else { return Self { nvs: None, papyrix: None } };
+        let nvs = match EspNvs::new(partition.clone(), xteink_c3::NVS_NAMESPACE, true) {
             Ok(nvs) => Some(nvs),
             Err(error) => {
                 log::warn!("board: NVS {} not open: {error}", xteink_c3::NVS_NAMESPACE);
                 None
             }
-        });
-        Self { nvs }
+        };
+        // Read-only: Paperust never writes or erases PapyriX's namespace. Missing on a device
+        // that never ran PapyriX, which is fine.
+        let papyrix = EspNvs::new(partition, xteink_c3::PAPYRIX_NVS_NAMESPACE, false).ok();
+        Self { nvs, papyrix }
     }
 
-    /// A byte, or "auto" when missing or unreadable.
-    fn byte(&self, key: &str) -> u8 {
-        self.nvs.as_ref().and_then(|nvs| nvs.get_u8(key).ok().flatten()).unwrap_or(xteink_c3::STORED_AUTO)
+    /// A byte, or "auto" when missing or unreadable. A key missing from Paperust's namespace is
+    /// taken from PapyriX's and stored in Paperust's (D2 one-time read).
+    fn byte(&self, key: StoredKey) -> u8 {
+        let get = |nvs: Option<&EspNvs<NvsDefault>>, name: &str| nvs.and_then(|nvs| nvs.get_u8(name).ok().flatten());
+        let read =
+            xteink_c3::read_stored(key, |name| get(self.nvs.as_ref(), name), |name| get(self.papyrix.as_ref(), name));
+        if read.carry_over {
+            let stored = self.nvs.as_ref().is_some_and(|nvs| nvs.set_u8(key.key, read.value).is_ok());
+            log::info!(
+                "board: {} = {} from PapyriX's {}{}",
+                key.key,
+                read.value,
+                key.papyrix_key,
+                if stored { "" } else { " (not stored)" }
+            );
+        }
+        read.value
     }
 
-    fn write(&self, key: &str, value: u8) -> bool {
+    fn write(&self, key: StoredKey, value: u8) -> bool {
         let Some(nvs) = self.nvs.as_ref() else { return false };
-        nvs.get_u8(key).ok().flatten() == Some(value) || nvs.set_u8(key, value).is_ok()
+        nvs.get_u8(key.key).ok().flatten() == Some(value) || nvs.set_u8(key.key, value).is_ok()
     }
 
     /// The stored board, if one decides.
     pub fn board(&self) -> Option<Selection> {
-        let (override_value, cache_value) =
-            (self.byte(xteink_c3::BOARD_OVERRIDE_KEY), self.byte(xteink_c3::BOARD_CACHE_KEY));
+        let (override_value, cache_value) = (self.byte(xteink_c3::BOARD_OVERRIDE), self.byte(xteink_c3::BOARD_CACHE));
         let (selection, invalid_override, invalid_cache) = xteink_c3::resolve_stored(override_value, cache_value);
         if invalid_override {
             log::warn!("board: invalid override {override_value}");
@@ -152,7 +172,7 @@ impl Stored {
 
     /// Keeps a clear probe's answer.
     pub fn keep_board(&self, selection: &Selection) {
-        if selection.write_cache && !self.write(xteink_c3::BOARD_CACHE_KEY, selection.stored_value) {
+        if selection.write_cache && !self.write(xteink_c3::BOARD_CACHE, selection.stored_value) {
             log::warn!("board: cache write failed");
         }
     }
@@ -160,9 +180,9 @@ impl Stored {
     /// The X3 controller: the stored one, else the probe's, which is kept when it is clear
     /// (`selectPanel`).
     pub fn x3_controller(&self, verdict: Verdict) -> Controller {
-        let override_value = self.byte(xteink_c3::CONTROLLER_OVERRIDE_KEY);
-        let cache_value = self.byte(xteink_c3::CONTROLLER_CACHE_KEY);
-        let version = self.byte(xteink_c3::CONTROLLER_VERSION_KEY);
+        let override_value = self.byte(xteink_c3::CONTROLLER_OVERRIDE);
+        let cache_value = self.byte(xteink_c3::CONTROLLER_CACHE);
+        let version = self.byte(xteink_c3::CONTROLLER_VERSION);
         let stored = x3_controller::resolve_stored(override_value, cache_value, version);
         if stored.invalid_override {
             log::warn!("panel: invalid override {override_value}");
@@ -172,8 +192,8 @@ impl Stored {
         }
         let decision = if stored.resolved { stored } else { x3_controller::resolve_probed(verdict) };
         let cached = decision.write_cache
-            && self.write(xteink_c3::CONTROLLER_CACHE_KEY, decision.stored_value)
-            && self.write(xteink_c3::CONTROLLER_VERSION_KEY, x3_controller::CACHE_VERSION);
+            && self.write(xteink_c3::CONTROLLER_CACHE, decision.stored_value)
+            && self.write(xteink_c3::CONTROLLER_VERSION, x3_controller::CACHE_VERSION);
         log::info!(
             "panel: {:?} ({}{})",
             decision.controller,
