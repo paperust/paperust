@@ -119,8 +119,9 @@ What stays, for installing without USB (owner's decision, 2026-12-15):
   `paperust-<board tag>` and the firmware version (`firmware/paperust-fw/src/app_desc.rs`);
   `paperust_platform::firmware` judges an image claiming `paperust` by it alone. There is no
   minimum bootloader field: Paperust never installs a bootloader and nothing reads its version.
-  PapyriX images that carry the tag for this board stay accepted, so the card can go back to
-  PapyriX (owner's decision, 2026-12-16); an image that names no board is refused.
+  Other images are checked as PapyriX checks them (a tag, if present, must name this board; an
+  untagged image passes, as PapyriX releases carry none), so the card can go back to PapyriX
+  (owner's decision, 2026-12-16).
 
 What goes away:
 - The NVS namespace `papyrix_hw` and the C++ keys (`dev_ovr`, `dev_det`, `epd_ovr`, …). They are

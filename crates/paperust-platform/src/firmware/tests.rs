@@ -177,16 +177,18 @@ fn duplicate_tag_in_another_segment_is_rejected() {
 
 #[test]
 fn valid_images_pass() {
-    let img = build(64 * 1024, true, CHIP_ID_ESP32_S3, MATCHING);
-    let info = verify(&img).unwrap();
-    let expected = ImageInfo {
-        len: img.len() as u64,
-        segments: 1,
-        sha256_appended: true,
-        board_tagged: true,
-        firmware: Firmware::Papyrix,
-    };
-    assert_eq!(info, expected);
+    for (tags, tagged) in [(MATCHING, true), ("", false)] {
+        let img = build(64 * 1024, true, CHIP_ID_ESP32_S3, tags);
+        let info = verify(&img).unwrap();
+        let expected = ImageInfo {
+            len: img.len() as u64,
+            segments: 1,
+            sha256_appended: true,
+            board_tagged: tagged,
+            firmware: Firmware::Papyrix,
+        };
+        assert_eq!(info, expected);
+    }
 }
 
 // --- The Paperust descriptor and the PapyriX tag ---
@@ -232,12 +234,15 @@ fn a_paperust_image_with_a_damaged_version_is_refused() {
 }
 
 #[test]
-fn a_papyrix_image_passes_by_its_tag_for_this_board_only() {
+fn a_papyrix_image_passes_by_its_tag_for_this_board_or_untagged() {
     for name in ["papyrix-reader", "arduino-lib-builder", "libespidf", "", "Paperust-x4pro"] {
         let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(name.as_bytes(), b"1.33.0")), MATCHING);
         assert_eq!(firmware(&img), Ok(Firmware::Papyrix), "{name}");
         let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(name.as_bytes(), b"1.33.0")), WRONG);
         assert_eq!(firmware(&img), Err(ImageError::BadBoard), "{name}");
+        let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(name.as_bytes(), b"1.33.0")), "");
+        let info = verify(&img).unwrap();
+        assert_eq!((info.firmware, info.board_tagged), (Firmware::Papyrix, false), "{name}");
     }
     assert_eq!(firmware(&build(64 * 1024, true, CHIP_ID_ESP32_S3, MATCHING)), Ok(Firmware::Papyrix));
 }
@@ -249,17 +254,13 @@ fn a_foreign_tag_refuses_even_a_paperust_image_for_this_board() {
 }
 
 #[test]
-fn an_image_that_names_no_board_is_refused() {
-    assert_eq!(firmware(&build(64 * 1024, true, CHIP_ID_ESP32_S3, "")), Err(ImageError::Unidentified));
-    let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(b"libespidf", b"1")), "");
-    assert_eq!(firmware(&img), Err(ImageError::Unidentified));
-    // A Paperust name without the descriptor's magic word is no descriptor.
-    let mut desc = app_desc(APP_NAME.as_bytes(), VERSION.as_bytes());
+fn a_paperust_name_without_the_magic_word_is_no_descriptor() {
+    let mut desc = app_desc(b"paperust-xteink_c3", VERSION.as_bytes());
     desc[0] ^= 1;
-    let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(desc), "");
-    assert_eq!(firmware(&img), Err(ImageError::Unidentified));
-    let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(desc), MATCHING);
-    assert_eq!(firmware(&img), Ok(Firmware::Papyrix));
+    for tags in ["", MATCHING] {
+        let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(desc), tags);
+        assert_eq!(firmware(&img), Ok(Firmware::Papyrix), "{tags:?}");
+    }
 }
 
 #[test]
@@ -270,9 +271,11 @@ fn the_descriptor_is_read_from_the_first_segment_only() {
         let mut data = vec![Vec::from(&desc[..first]), desc.to_vec()];
         data[1].resize(70_000, 7);
         let img = segments(&data);
-        assert_eq!(firmware(&img), Err(ImageError::Unidentified), "first {first}");
+        assert_eq!(firmware(&img), Ok(Firmware::Papyrix), "first {first}");
     }
-    // A segment of exactly the descriptor.
+    // A segment of exactly the descriptor; for another board it is refused.
+    let other = app_desc(b"paperust-xteink_c3", VERSION.as_bytes());
+    assert_eq!(firmware(&segments(&[other.to_vec(), vec![7; 70_000]])), Err(ImageError::BadBoard));
     let img = segments(&[desc.to_vec(), vec![7; 70_000]]);
     assert!(matches!(firmware(&img), Ok(Firmware::Paperust { .. })));
 }
@@ -384,7 +387,7 @@ fn segment_boundary_cannot_join_a_tag() {
 }
 
 #[test]
-fn unidentified_images_still_need_a_checksum() {
+fn untagged_images_still_need_a_checksum() {
     let mut img = build(64 * 1024, false, CHIP_ID_ESP32_S3, "");
     img[32] ^= 1;
     assert_eq!(verify(&img), Err(ImageError::BadChecksum));
@@ -527,7 +530,7 @@ fn tag_names_board_in_const_context() {
 
 /// Real images, when present: Paperust builds in `out/fw` of this repository (`just fw <board>`)
 /// must pass by their Paperust descriptor and carry the PapyriX tag as well; extra X4 Pro images
-/// (for example PapyriX releases, which must carry the tag) can be listed in
+/// (for example PapyriX releases, tagged or not) can be listed in
 /// `PAPERUST_FW_IMAGES`, separated by `:`.
 #[test]
 fn real_images_when_present() {

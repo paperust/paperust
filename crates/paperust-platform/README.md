@@ -49,8 +49,9 @@ reads and the time; paperust-gfx, paperust-ui and paperust-app use its types.
   The image must name its board in one of two ways. A Paperust image names it in its descriptor,
   the standard `esp_app_desc_t` at the start of the first segment: `project_name` is
   `paperust-<tag>` (`paperust-x4pro`, `paperust-xteink_c3`) and `version` is the firmware
-  version, which `ImageInfo::firmware` reports. A PapyriX image names it in the board tag
-  `PAPYRIX-BOARD-V1:<tag>;`; it is accepted so that the card can go back to PapyriX. Paperust
+  version, which `ImageInfo::firmware` reports. Any other image is checked as PapyriX checks it,
+  so that the card can go back to PapyriX: the board tag `PAPYRIX-BOARD-V1:<tag>;` is optional
+  (PapyriX releases carry none), but when present it must name this board. Paperust
   images carry the tag too, only so that the PapyriX updater installs them. `app_name_names_board`
   and `tag_names_board` check both names at build time. `write_update` verifies the image while
   writing the same bytes to an `UpdateSlot` and activates the slot only if all of it passed.
@@ -64,9 +65,8 @@ reads and the time; paperust-gfx, paperust-ui and paperust-app use its types.
   rejected. Rules are capped at 4 GB, so no offset sum can overflow.
 - A `project_name` that starts with `paperust` decides alone: it must name this board and carry
   a version of 1 to 31 printable ASCII bytes, whatever tag the image also carries. Only an image
-  without it falls back to the tag. An image with neither is refused (`Unidentified`), and so is
-  any image with a tag for another board, a malformed or unterminated tag, a tag split across
-  segments, or two tags. The descriptor is the first 256 bytes of the first segment, copied while
+  without it falls back to the tag rule. Any image with a tag for another board, a malformed or
+  unterminated tag, a tag split across segments, or two tags is refused. The descriptor is the first 256 bytes of the first segment, copied while
   that segment streams through. A test flips random bytes of an image 200 times and checks that
   each flip is rejected and that truncated copies do not panic.
 - There is no minimum bootloader rule: Paperust never installs a bootloader (the devices keep

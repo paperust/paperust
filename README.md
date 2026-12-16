@@ -108,9 +108,9 @@ screen (or before an earlier sleep or update, once that screen is shown), and if
 restarts before that, the next boot returns to the previous slot; images are checked (size, magic, chip ID,
 segments, checksum, SHA-256, board) before anything is written. The updater accepts a Paperust
 image whose descriptor (`project_name` `paperust-x4pro` or `paperust-xteink_c3` in the standard
-`esp_app_desc_t`) names this board, or a PapyriX image whose board tag names it, so going back to
-PapyriX from the card stays possible; a Paperust image for another board, or an image that names
-no board (such as PapyriX releases older than the tag), is refused. What is taken over from PapyriX:
+`esp_app_desc_t`) names this board, and checks any other image as PapyriX does (the board tag, if
+present, must name this board), so going back to PapyriX from the card stays possible; a Paperust
+image for another board is refused. What is taken over from PapyriX:
 [Switching from PapyriX](https://paperust-site.paperust.workers.dev/guides/migrating/). The update
 procedure of PapyriX itself: [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md).
 

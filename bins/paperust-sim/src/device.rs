@@ -48,7 +48,7 @@ fn firmware_result(board: Board, path: &Path) -> (FirmwareResult, u64) {
     let Ok((len, file)) = opened else { return (FirmwareResult::Failed, 0) };
     let result = match verify_image(std::io::BufReader::new(file), len, &rules) {
         Ok(_) => FirmwareResult::Updated,
-        Err(ImageError::BadChip | ImageError::BadBoard | ImageError::Unidentified) => FirmwareResult::WrongDevice,
+        Err(ImageError::BadChip | ImageError::BadBoard) => FirmwareResult::WrongDevice,
         Err(_) => FirmwareResult::Failed,
     };
     (result, len)
@@ -606,9 +606,9 @@ mod tests {
         assert_eq!(firmware_result(Board::X4Pro, &path).0, FirmwareResult::WrongDevice);
         std::fs::write(&path, image(CHIP_ID_ESP32_S3, &board_tag(Board::X4))).unwrap();
         assert_eq!(firmware_result(Board::X4Pro, &path).0, FirmwareResult::WrongDevice);
-        // An image that names no board.
+        // An untagged image, as PapyriX releases are.
         std::fs::write(&path, image(CHIP_ID_ESP32_S3, b"")).unwrap();
-        assert_eq!(firmware_result(Board::X4Pro, &path).0, FirmwareResult::WrongDevice);
+        assert_eq!(firmware_result(Board::X4Pro, &path).0, FirmwareResult::Updated);
         let mut damaged = good.clone();
         damaged[5000] ^= 1;
         std::fs::write(&path, damaged).unwrap();

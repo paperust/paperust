@@ -18,12 +18,12 @@
 //!   firmware version in `version`. A `project_name` that starts with `paperust` decides alone:
 //!   it must be `paperust-<name>` for this board and carry a well-formed version, or the image is
 //!   refused, whatever tag it also carries.
-//! - The PapyriX board tag `PAPYRIX-BOARD-V1:<name>;`, a static string in the image. It is how a
-//!   PapyriX image names its board, and it is accepted so that the card can go back to PapyriX
-//!   (owner's decision, 2026-12-16). Paperust images carry it too, only so that the PapyriX
-//!   updater installs them.
+//! - Any other image is judged as PapyriX judges it, so that the card can go back to PapyriX
+//!   (owner's decision, 2026-12-16): the board tag `PAPYRIX-BOARD-V1:<name>;`, a static string in
+//!   the image, is optional, and an image without it passes (PapyriX releases carry no tag).
+//!   Paperust images carry the tag too, only so that the PapyriX updater installs them.
 //!
-//! An image with neither is refused. In every case a tag for another board, a malformed or
+//! In every case a tag for another board, a malformed or
 //! unterminated tag, or two tags reject the image. Only segment data is scanned, and a tag may
 //! not span two segments. Any other occurrence of the `PAPYRIX-BOARD-V1:` prefix in the image
 //! breaks the check, so this module never spells the prefix out: the caller passes the whole
@@ -176,7 +176,7 @@ pub struct ImageInfo {
     pub segments: u8,
     /// The image ends with a SHA-256, and it matched.
     pub sha256_appended: bool,
-    /// The image carries the expected board tag; always `true` for [`Firmware::Papyrix`].
+    /// The image carries the expected board tag; `false` for an untagged image.
     pub board_tagged: bool,
     /// Which firmware the image is, by the marker that named the board.
     pub firmware: Firmware,
@@ -187,7 +187,8 @@ pub struct ImageInfo {
 pub enum Firmware {
     /// The Paperust descriptor names this board.
     Paperust { version: AppVersion },
-    /// No Paperust descriptor; the PapyriX board tag names this board.
+    /// No Paperust descriptor: checked as PapyriX checks it, by the board tag when there is one
+    /// ([`ImageInfo::board_tagged`]).
     Papyrix,
 }
 
@@ -253,9 +254,6 @@ pub enum ImageError {
     BadBoard,
     /// A Paperust descriptor whose version is not 1 to 31 printable ASCII bytes.
     BadDescriptor,
-    /// Neither a Paperust descriptor nor a PapyriX board tag: the image does not say which board
-    /// it is for.
-    Unidentified,
 }
 
 impl ImageError {
@@ -272,7 +270,6 @@ impl ImageError {
             ImageError::BadSha => "Firmware SHA-256 mismatch",
             ImageError::BadBoard => "Firmware is for another board",
             ImageError::BadDescriptor => "Firmware description is damaged",
-            ImageError::Unidentified => "Firmware does not name its board",
         }
     }
 }
@@ -287,7 +284,7 @@ impl std::error::Error for ImageError {}
 
 /// Checks the image of `len` bytes that `reader` yields, in the order of the C++ updater: size,
 /// magic, chip, segment layout, total size, checksum, SHA-256, then the board: the Paperust
-/// descriptor, or else the PapyriX board tag. Reads the whole image and then makes sure the
+/// descriptor, or else the PapyriX board tag if any. Reads the whole image and then makes sure the
 /// reader has nothing more.
 pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> Result<ImageInfo, ImageError> {
     if len < MIN_IMAGE_SIZE {
@@ -386,8 +383,7 @@ pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> 
             }
             Firmware::Paperust { version: AppVersion::parse(version).ok_or(ImageError::BadDescriptor)? }
         }
-        None if scanner.found() => Firmware::Papyrix,
-        None => return Err(ImageError::Unidentified),
+        None => Firmware::Papyrix,
     };
     Ok(ImageInfo { len, segments, sha256_appended: hash_appended, board_tagged: scanner.found(), firmware })
 }
