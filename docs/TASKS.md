@@ -695,7 +695,7 @@ by buttons (Up/Down move over the keys, Power presses). It returns a string of u
 `firmware/paperust-fw/src/touch.rs` (the shared I2C bus: SDA 39, SCL 38; the gauge address is 0x63),
 `crates/paperust-platform/src/touch.rs` (now paperust-drivers; the sample: the `RegisterBus` trait, a mock, tests).
 
-**Do.** `paperust-platform::battery` (the driver is now `cw2017` in paperust-drivers): a driver over a bus trait with 8-bit registers,
+**Do.** `paperust-platform::battery`: the CW2017 driver (now `paperust_drivers::cw2017`) over a bus trait with 8-bit registers,
 the policy from `Cw2017Policy.h`, the C++ tests ported. In the firmware the I2C bus is shared between the touch controller and
 the gauge (one input thread polls both: the gauge once every 30 s). The percentage goes to the book footer and
 to the log.
