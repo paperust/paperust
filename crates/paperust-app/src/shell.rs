@@ -398,6 +398,9 @@ pub struct Shell {
     firmware_request: Option<PathBuf>,
     /// The clock drawn for the sleep last asked for, on battery: see [`Shell::sleep_clock`].
     sleep_clock: Option<crate::ClockFrame>,
+    /// The question about the imported PapyriX files was answered since `new`: it is not asked
+    /// again, even when its list could not be removed from the card.
+    import_answered: bool,
 }
 
 impl Shell {
@@ -447,6 +450,7 @@ impl Shell {
             calibre_password,
             firmware_request: None,
             sleep_clock: None,
+            import_answered: false,
         }
     }
 
@@ -537,7 +541,10 @@ impl Shell {
         self.screen = (i32::min(width, height), i32::max(width, height));
         // The question about the imported PapyriX files comes before anything else, until it is
         // answered.
-        if matches!(self.state, State::Home) && !crate::import::pending(&self.data_root).is_empty() {
+        if matches!(self.state, State::Home)
+            && !self.import_answered
+            && !crate::import::pending(&self.data_root).is_empty()
+        {
             self.state = State::ImportQuestion { yes: false };
         }
         if matches!(self.state, State::Home) {
@@ -1282,6 +1289,7 @@ impl Shell {
     /// The start the question held up goes on: the book left open, or home.
     fn answer_import(&mut self, renderer: &mut Renderer, erase: bool) -> Action {
         crate::import::answer(&self.sd_root, &self.data_root, erase);
+        self.import_answered = true;
         self.state = State::Home;
         self.start(renderer, self.now_ms)
     }
@@ -3052,6 +3060,20 @@ mod tests {
         assert!(matches!(shell.state, State::Home));
         assert_eq!(papyrix_files(&tapped), ["state.bin"]);
 
+        // A list that stays on the card (a folder in the way of its backup keeps it from being
+        // removed or emptied) is not asked about again before the next start.
+        let stuck = papyrix_card("papyrix-stuck");
+        let mut shell = Shell::new(&stuck, "test");
+        let mark = shell.data_root.join("papyrix-import.txt");
+        std::fs::create_dir_all(crate::store::backup_path(&mark).join("x")).unwrap();
+        shell.start(&mut renderer, clock());
+        press(&mut shell, &mut renderer, POWER);
+        assert!(matches!(shell.state, State::Home));
+        assert!(mark.is_file(), "the list could not go");
+        shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock());
+        shell.start(&mut renderer, clock());
+        assert!(matches!(shell.state, State::Home), "woken from sleep: not asked again");
+
         // Nothing imported, no question: a card without PapyriX data, and one that already has
         // Paperust's.
         let plain = card("papyrix-none");
@@ -3065,7 +3087,7 @@ mod tests {
         assert!(matches!(shell.state, State::Home));
         assert_eq!(crate::wifi::saved_count(&shell.data_root), 0);
         assert_eq!(papyrix_files(&used), ["settings.bin", "state.bin", "wifi.bin"]);
-        for root in [root, kept, tapped, plain, used] {
+        for root in [root, kept, tapped, stuck, plain, used] {
             std::fs::remove_dir_all(root).unwrap();
         }
     }

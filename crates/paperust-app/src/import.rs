@@ -216,13 +216,24 @@ fn parse_wifi(data: &[u8]) -> Option<Vec<crate::wifi::Credential>> {
 }
 
 /// Imports the PapyriX networks Paperust does not have yet, from `wifi.bin` or, when that does
-/// not read, its backup. The file read, when networks were added.
-fn import_wifi(sd_root: &Path, data_root: &Path) -> Option<&'static str> {
-    let (file, credentials) = [WIFI_FILE, WIFI_BACKUP].into_iter().find_map(|file| {
+/// not read, its backup. When networks were added, the files to offer for erasing: the file
+/// read, and with `wifi.bin` its backup if there is one, which holds the same kind of passwords
+/// and which PapyriX would fall back to.
+fn import_wifi(sd_root: &Path, data_root: &Path) -> Vec<&'static str> {
+    let Some((file, credentials)) = [WIFI_FILE, WIFI_BACKUP].into_iter().find_map(|file| {
         let Some(Ok(data)) = crate::apps::read_save(&sd_root.join(file), MAX_WIFI_BYTES) else { return None };
         Some((file, parse_wifi(&data)?))
-    })?;
-    crate::wifi::add_unsaved(data_root, &credentials).then_some(file)
+    }) else {
+        return Vec::new();
+    };
+    if !crate::wifi::add_unsaved(data_root, &credentials) {
+        return Vec::new();
+    }
+    let mut files = vec![file];
+    if file == WIFI_FILE && sd_root.join(WIFI_BACKUP).is_file() {
+        files.push(WIFI_BACKUP);
+    }
+    files
 }
 
 /// Imports the PapyriX settings and Wi-Fi networks when the card has no Paperust data folder
@@ -267,7 +278,8 @@ pub(crate) fn pending(data_root: &Path) -> Vec<&'static str> {
 }
 
 /// The answer to the question: erases the imported PapyriX files if `erase`, then forgets
-/// them, so that the question is not asked again.
+/// them, so that the question is not asked again. A list that cannot be removed is emptied
+/// instead; if that fails too, it stays, and the shell asks only once per start.
 pub(crate) fn answer(sd_root: &Path, data_root: &Path, erase: bool) {
     if erase {
         for file in pending(data_root) {
@@ -275,7 +287,10 @@ pub(crate) fn answer(sd_root: &Path, data_root: &Path, erase: bool) {
             let _ = std::fs::remove_file(sd_root.join(file));
         }
     }
-    let _ = crate::store::remove(&data_root.join(PENDING_FILE));
+    let path = data_root.join(PENDING_FILE);
+    if crate::store::remove(&path).is_err() {
+        let _ = crate::store::write(&path, PENDING_HEADER.as_bytes());
+    }
 }
 
 #[cfg(test)]
@@ -422,12 +437,36 @@ mod tests {
         answer(&backup, &backup_data, true);
         assert!(backup.join("book.txt").is_file() && backup.join(".papyrix/other.bin").is_file());
 
+        // With wifi.bin, its backup is listed too, and "Yes" erases both.
+        let both = card("wifi-both");
+        let both_data = both.join(crate::DATA_DIR);
+        std::fs::write(both.join(WIFI_FILE), &wifi).unwrap();
+        std::fs::write(both.join(WIFI_BACKUP), &wifi).unwrap();
+        assert!(import(&both));
+        assert_eq!(pending(&both_data), [WIFI_FILE, WIFI_BACKUP]);
+        answer(&both, &both_data, true);
+        assert_eq!(std::fs::read_dir(both.join(".papyrix")).unwrap().count(), 0);
+
+        // A list that can be neither removed nor emptied (here a folder is in the way of its
+        // backup) stays: the shell asks only once per start.
+        let stuck = card("wifi-stuck");
+        let stuck_data = stuck.join(crate::DATA_DIR);
+        std::fs::write(stuck.join(WIFI_FILE), &wifi).unwrap();
+        assert!(import(&stuck));
+        let in_the_way = crate::store::backup_path(&stuck_data.join(PENDING_FILE));
+        std::fs::create_dir_all(in_the_way.join("x")).unwrap();
+        answer(&stuck, &stuck_data, false);
+        assert_eq!(pending(&stuck_data), [WIFI_FILE]);
+        std::fs::remove_dir_all(&in_the_way).unwrap();
+        answer(&stuck, &stuck_data, false);
+        assert!(pending(&stuck_data).is_empty());
+
         // An empty wifi.bin imports nothing and makes no folder.
         let empty = card("wifi-empty");
         std::fs::write(empty.join(WIFI_FILE), [1, 0]).unwrap();
         assert!(!import(&empty));
         assert!(!empty.join(crate::DATA_DIR).exists());
-        for root in [root, backup, empty] {
+        for root in [root, backup, both, stuck, empty] {
             std::fs::remove_dir_all(root).unwrap();
         }
     }

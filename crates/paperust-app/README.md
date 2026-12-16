@@ -62,10 +62,12 @@ of the paperust repository drive the same `Shell`.
   (`.paperust`); while that folder remains, nothing is imported. When nothing could be written,
   the empty data folder is removed, so the import runs again.
 - **Erasing what was imported**: the import lists the PapyriX files it read in
-  `/.config/paperust/papyrix-import.txt`. While that list is there, `Shell::start` shows a
+  `/.config/paperust/papyrix-import.txt`; with `wifi.bin` it also lists `wifi.bin.bak` when there
+  is one, since it holds the same masked passwords and PapyriX falls back to it. While that list is there, `Shell::start` shows a
   Yes/No dialog ("Erase the imported PapyriX files from the card?", "No" selected) before
   anything else. "Yes" erases the listed files, "No" or Back keeps them; either answer removes
-  the list, so the question is asked once. Switched off before the answer, the reader asks again
+  the list (or empties it, if it cannot be removed), so the question is asked once. A list that
+  can be neither removed nor emptied is not asked about again until the next start. Switched off before the answer, the reader asks again
   at the next start. Only the PapyriX settings and Wi-Fi files can be named by the list, whatever
   it holds; erasing them is the only write ever made to `/.papyrix`, whose other files and
   folder stay.
