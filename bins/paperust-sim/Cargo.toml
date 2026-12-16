@@ -16,6 +16,7 @@ paperust-app.workspace = true
 paperust-builtin-fonts.workspace = true
 paperust-fonts.workspace = true
 paperust-gfx.workspace = true
+paperust-hal.workspace = true
 paperust-net.workspace = true
 paperust-web.workspace = true
 paperust-platform.workspace = true

@@ -16,6 +16,7 @@ use esp_idf_svc::hal::adc::oneshot::config::{AdcChannelConfig, Calibration};
 use esp_idf_svc::hal::adc::oneshot::{AdcChannelDriver, AdcDriver};
 use esp_idf_svc::hal::gpio::{Gpio0, Gpio1, Gpio2, Gpio3, PinDriver, Pull};
 use esp_idf_svc::sys::EspError;
+use paperust_hal::Clock;
 use paperust_platform::xteink_c3::{self, ADC_NO_BUTTON, Debouncer};
 use paperust_platform::{Board, Button, ButtonTracker, InputEvent};
 
@@ -110,7 +111,7 @@ fn sample(
             Button::Up | Button::Down => pressed_2 == Some(button),
             _ => pressed_1 == Some(button),
         });
-        let now_ms = boot.elapsed().as_millis() as u64;
+        let now_ms = boot.now_ms();
         if let Some(channel) = battery.as_mut() {
             sampler.poll(now_ms as u32, || channel.read().ok());
         }

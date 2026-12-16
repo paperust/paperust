@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use paperust_gfx::Renderer;
-use paperust_platform::RefreshMode;
+use paperust_hal::RefreshMode;
 use paperust_ui::Theme;
 
 use super::{AppAction, AppDirection, AppInput, Context, MiniApp, Random};

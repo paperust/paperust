@@ -21,7 +21,8 @@ use paperust_builtin_fonts as builtin;
 
 use paperust_fonts::Style;
 use paperust_gfx::{Orientation, Renderer};
-use paperust_platform::{Button, Color, InputEvent, RefreshMode};
+use paperust_hal::RefreshMode;
+use paperust_platform::{Button, Color, InputEvent};
 use paperust_ui::{KeyboardView, QR_PADDING, QR_SIZE, Theme};
 
 use crate::list::{ListState, MARGIN, Row};

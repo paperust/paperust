@@ -48,12 +48,12 @@ use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys;
 use paperust_app::{Action, Shell};
-use paperust_epd::gray::{self, GrayStart};
+use paperust_builtin_fonts as builtin;
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::x3_controller::Controller;
-use paperust_epd::{Panel, RefreshMode};
-use paperust_builtin_fonts as builtin;
+use paperust_epd::{FrameRef, Panel};
 use paperust_gfx::Renderer;
+use paperust_hal::{Clock, RefreshMode};
 use paperust_platform::rtc::{DS3231_ADDRESS, Ds3231};
 use paperust_platform::{Board, Framebuffer, InputEvent};
 use paperust_platform::{xteink_c3, xteink_c3_power};
@@ -260,7 +260,7 @@ fn main() -> Result<(), sys::EspError> {
     );
 
     let x3 = if board == Board::X3 { stored.x3_controller(report.verdict) } else { Controller::Uc8253 };
-    let mut panel = panel::C3Panel::new(board, x3);
+    let mut panel = panel::driver(board, x3);
     let timing = panel.timing();
 
     let panel::Opened { spi, mut bus, window: panel_window } = panel::open(
@@ -278,8 +278,8 @@ fn main() -> Result<(), sys::EspError> {
     )?;
     let began = panel.begin(&mut bus);
     panel_window.close();
-    if !began {
-        log::error!("panel {} does not answer", panel.name());
+    if let Err(error) = began {
+        log::error!("panel {} does not answer: {error}", panel.name());
     }
     log::info!("panel driver: {}, grayscale {}", panel.name(), panel.supports_grayscale());
 
@@ -326,38 +326,32 @@ fn main() -> Result<(), sys::EspError> {
     let mut apply = |action: Action, app: &mut Shell, renderer: &mut Renderer<'static>| {
         // The time of a clock drawn for the sleep was read just before this.
         let started = Instant::now();
-        let refresh_mode = |mode| match mode {
-            paperust_platform::RefreshMode::Full => RefreshMode::Full,
-            paperust_platform::RefreshMode::Half => RefreshMode::Half,
-            paperust_platform::RefreshMode::Fast => RefreshMode::Fast,
-        };
         let mode = match action {
             Action::None => return,
-            Action::Refresh(mode) => refresh_mode(mode),
+            Action::Refresh(mode) => mode,
             Action::Sleep => RefreshMode::Full,
             Action::RefreshGray { mode, pictures } if panel.supports_grayscale() => {
                 let start = Instant::now();
-                let start_with =
-                    if pictures { GrayStart::PicturesInTwoSteps } else { GrayStart::Refresh(refresh_mode(mode)) };
-                let mut planes = AppPlanes { app, renderer };
-                let ok = gray::show_gray_frame(&mut panel, &mut bus, &mut planes, start_with, true);
+                let frame = FrameRef::Gray4 { planes: &mut AppPlanes { app, renderer }, pictures };
+                let shown = panel.show(&mut bus, frame, mode, true);
                 // Whatever failed on the way, the card gets the bus back.
                 panel_window.close();
-                log::info!("gray refresh {start_with:?}: ok={ok}, {} ms", start.elapsed().as_millis());
+                log::info!("gray refresh {mode:?}, pictures {pictures}: {shown:?}, {} ms", start.elapsed().as_millis());
                 return;
             }
-            Action::RefreshGray { mode, .. } => refresh_mode(mode),
+            Action::RefreshGray { mode, .. } => mode,
         };
         let start = Instant::now();
-        let ok = panel.display(&mut bus, renderer.framebuffer().as_bytes(), mode, true);
+        let shown = panel.show(&mut bus, FrameRef::Mono(renderer.framebuffer().as_bytes()), mode, true);
         panel_window.close();
-        log::info!("refresh {mode:?}: ok={ok}, {} ms", start.elapsed().as_millis());
+        log::info!("refresh {mode:?}: {shown:?}, {} ms", start.elapsed().as_millis());
+        let ok = shown.is_ok();
         if action == Action::Sleep {
             // A deep sleep is a start: a new image past its first screen is confirmed first.
             confirmation.before_restart();
             let slept = panel.deep_sleep(&mut bus);
             panel_window.close();
-            log::info!("panel deep sleep: {slept}, bus fault={}", bus.faulted());
+            log::info!("panel deep sleep: {slept:?}, bus fault={}", bus.faulted());
             let waited = Instant::now();
             while paperust_net::workers_running() > 0 && waited.elapsed() < WORKERS_WAIT {
                 std::thread::sleep(Duration::from_millis(10));
@@ -428,7 +422,7 @@ fn main() -> Result<(), sys::EspError> {
     }
 
     app.set_battery(sensors.borrow_mut().read(boot.elapsed().as_millis() as u32).0.percentage);
-    let action = app.start(&mut renderer, boot.elapsed().as_millis() as u64);
+    let action = app.start(&mut renderer, boot.now_ms());
     apply(action, &mut app, &mut renderer);
     loop {
         match app.settle(&mut renderer) {
@@ -485,7 +479,7 @@ fn main() -> Result<(), sys::EspError> {
         }
         while let Ok(event) = events.try_recv() {
             log::info!("{event:?}");
-            let action = app.handle(&mut renderer, event, boot.elapsed().as_millis() as u64);
+            let action = app.handle(&mut renderer, event, boot.now_ms());
             let radio_action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
             apply(radio_action, &mut app, &mut renderer);
             apply(action, &mut app, &mut renderer);
@@ -521,7 +515,7 @@ fn main() -> Result<(), sys::EspError> {
             handled = true;
         }
 
-        let action = app.idle_sleep(&mut renderer, boot.elapsed().as_millis() as u64);
+        let action = app.idle_sleep(&mut renderer, boot.now_ms());
         if action != Action::None {
             log::info!("auto-sleep");
             let radio_action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);

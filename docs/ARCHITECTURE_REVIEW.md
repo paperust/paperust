@@ -406,6 +406,19 @@ both images.
    `/config/calibre.ini` or `/.papyrix/locale.txt`.
 3. `paperust-hal` and `paperust-drivers` (P3, P4): one `RefreshMode`, `Result` from the panel,
    `AnyPanel` in epd.
+   Done in part, date 2026-12-16: epd's `Panel` has one `show(bus, FrameRef, mode, turn_off)`
+   (`FrameRef::Mono`, or `FrameRef::Gray4` with its planes drawn on demand by a `PlaneSource`)
+   and `deep_sleep`, both returning `Result<(), PanelError>`; the drivers keep the steps of
+   their C++ counterparts as methods for the snapshot tests, whose traces did not change.
+   `AnyPanel` in epd replaced `X4ProDriver` and the firmware's `C3Panel`, with the bus timing
+   of each controller; the firmware only decides the X3 controller (`x3_controller`) and sets
+   up the pins. The new `paperust-hal` re-exports epd's `RefreshMode` as the one refresh mode
+   of the app, the simulator and the panels, and holds `Clock` (implemented for the boot
+   `Instant`, used by the firmware) and `UpdateSlot` (moved from `platform::firmware`). The
+   `Display` trait of platform had no implementation and no user and was removed: the panel
+   output of the app becomes `Host::show` of step 4. No traits for the front light, input or
+   battery were added; the app has none today, and `Host` (D3) defines them. The drivers
+   (GT911, BQ27220, the RTCs) and their bus traits wait for a decision on their repository.
 4. `paperust-runtime` with `Host` (D3): one loop for the S3, the C3 and the simulator, and
    `Effect`s instead of `take_*`.
 5. `Storage` as a trait with an in-memory implementation (D7, all of it).

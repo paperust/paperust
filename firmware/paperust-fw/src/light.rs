@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::hal::ledc::LedcDriver;
 use esp_idf_svc::sys;
 use paperust_app::Light;
+use paperust_hal::Clock;
 use paperust_platform::frontlight::{Change, Duties, Output};
 
 const SPEED_MODE: sys::ledc_mode_t = sys::ledc_mode_t_LEDC_LOW_SPEED_MODE;
@@ -39,7 +40,7 @@ impl<'d> FrontLight<'d> {
     }
 
     fn now_ms(&self) -> u64 {
-        self.boot.elapsed().as_millis() as u64
+        self.boot.now_ms()
     }
 
     /// Makes the pending change on both channels; it stays pending if either fails.

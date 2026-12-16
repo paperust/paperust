@@ -23,7 +23,8 @@
 use std::path::PathBuf;
 
 use paperust_gfx::{Orientation, Renderer};
-use paperust_platform::{Button, InputEvent, RefreshMode};
+use paperust_hal::RefreshMode;
+use paperust_platform::{Button, InputEvent};
 
 use crate::browser::{Browser, Opened};
 use crate::fonts::{self, ReaderFont};

@@ -36,10 +36,10 @@ const MAX_NET_EVENTS: usize = 8;
 /// The refresh for two screens drawn one after the other and shown once: the last, with the
 /// stronger of two refreshes (a fast refresh after a half one would leave ghosts).
 fn merged(first: Action, then: Action) -> Action {
-    let rank = |mode: paperust_platform::RefreshMode| match mode {
-        paperust_platform::RefreshMode::Fast => 0,
-        paperust_platform::RefreshMode::Half => 1,
-        paperust_platform::RefreshMode::Full => 2,
+    let rank = |mode: paperust_hal::RefreshMode| match mode {
+        paperust_hal::RefreshMode::Fast => 0,
+        paperust_hal::RefreshMode::Half => 1,
+        paperust_hal::RefreshMode::Full => 2,
     };
     match (first, then) {
         (first, Action::None) => first,

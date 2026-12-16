@@ -1,6 +1,6 @@
 # Paperust
 
-The product: the application, UI, renderer, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the oracle, heap and web tools, and the design notes.
+The product: the application, UI, renderer, hardware traits, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the oracle, heap and web tools, and the design notes.
 
 Paperust is an independent, open-source e-reader firmware in Rust for [Xteink](https://www.xteink.com)
 e-paper readers: the X4 Pro (ESP32-S3) and the X3 / X4 (ESP32-C3). It was written with an eye on
@@ -125,7 +125,7 @@ Rust program could use have repositories of their own:
 
 | Repository | Contents |
 | --- | --- |
-| [paperust](https://github.com/paperust/paperust) | The product: the application, UI, renderer, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the oracle, heap and web tools, and the design notes |
+| [paperust](https://github.com/paperust/paperust) | The product: the application, UI, renderer, hardware traits, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the oracle, heap and web tools, and the design notes |
 | [paperust-formats](https://github.com/paperust/paperust-formats) | Book formats: EPUB 2/3 with CSS, FB2, HTML, Markdown, ZIP, pictures, covers and metadata |
 | [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination, plain text with its encodings, and the `ContentParser` trait |
 | [paperust-hyphen](https://github.com/paperust/paperust-hyphen) | Hyphenation at explicit hyphens and by Liang patterns for seven languages |
@@ -146,7 +146,8 @@ In this repository:
 crates/paperust-app            the application: screens, reader, library, settings, apps, network screens
 crates/paperust-ui             UI elements, themes, the keyboard, the home and clock views, QR codes
 crates/paperust-gfx            the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
-crates/paperust-platform       boards, display, input, touch, battery, RTC, front light, firmware image check
+crates/paperust-hal            hardware traits: Clock, UpdateSlot, and RefreshMode of paperust-epd
+crates/paperust-platform       boards, input, touch, battery, RTC, front light, firmware image check
 crates/paperust-builtin-fonts  the fonts built into the firmware
 crates/paperust-web            the web file manager: the routes of the web server and its page (fuzz/: fuzz target)
 firmware/paperust-fw           ESP-IDF firmware (separate Cargo workspace, built in Docker)

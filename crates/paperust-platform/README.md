@@ -1,13 +1,14 @@
 # paperust-platform
 
-Contracts shared by the simulator and the firmware: boards, display, input, touch, battery, RTC, front light and the firmware image check.
+Board facts and hardware logic shared by the simulator and the firmware: boards, input, touch, battery, RTC, front light and the firmware image check.
 
 The hardware-independent layer of [Paperust](https://github.com/paperust/paperust), the firmware
-for Xteink e-paper readers: the types and traits the application needs from a board, and the
-hardware logic that can run without ESP-IDF (register protocols of the I2C chips, button and
-touch recognition, board selection, firmware image checks), so that it is tested on a PC. The
-ESP-IDF firmware and the PC simulator implement its traits and feed it pin levels, register
-reads and the time; paperust-gfx, paperust-ui and paperust-app use its types.
+for Xteink e-paper readers: the types the application needs from a board, and the hardware
+logic that can run without ESP-IDF (register protocols of the I2C chips, button and touch
+recognition, board selection, firmware image checks), so that it is tested on a PC. The ESP-IDF
+firmware and the PC simulator feed it pin levels, register reads and the time; paperust-gfx,
+paperust-ui and paperust-app use its types. The hardware traits the application uses (`Clock`,
+`UpdateSlot`, the refresh mode) are in [paperust-hal](../paperust-hal).
 
 ## Features
 
@@ -15,8 +16,7 @@ reads and the time; paperust-gfx, paperust-ui and paperust-app use its types.
   and the firmware tag (`x4pro`, or `xteink_c3` for the one image of the X3 and X4).
 - `Framebuffer`: one bit per pixel in the panel's native layout, most significant bit first, rows
   padded to whole bytes, a cleared bit black; `set`, `get`, `clear`, `invert` and `to_pgm`.
-  The `Display` trait (a framebuffer and `refresh` with a `RefreshMode`), the `Clock` trait
-  (milliseconds since boot) and a bring-up test card (`testcard::draw`).
+  A bring-up test card (`testcard::draw`).
 - Input: `Button` (Up, Down, Power, Back, Confirm, Left, Right) and `ButtonTracker`, which turns
   sampled button states into `InputEvent`s: press, long press, release, and repeats of a held
   arrow button every `REPEAT_MS` (150 ms). `suppress_until_release` ignores a button held at
@@ -54,7 +54,8 @@ reads and the time; paperust-gfx, paperust-ui and paperust-app use its types.
   (PapyriX releases carry none), but when present it must name this board. Paperust
   images carry the tag too, only so that the PapyriX updater installs them. `app_name_names_board`
   and `tag_names_board` check both names at build time. `write_update` verifies the image while
-  writing the same bytes to an `UpdateSlot` and activates the slot only if all of it passed.
+  writing the same bytes to an `UpdateSlot` of paperust-hal and activates the slot only if all of
+  it passed.
 
 ## Limits and security
 
@@ -74,7 +75,7 @@ reads and the time; paperust-gfx, paperust-ui and paperust-app use its types.
   descriptor that needs one can use a `project_name` form that today's updater refuses.
 - On any failure `write_update` aborts the slot, and the boot slot stays unchanged.
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`). The crate builds on
-  `std` and has no dependencies.
+  `std` and depends only on paperust-hal.
 
 ## Usage
 
@@ -114,7 +115,7 @@ nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of th
 cargo test -p paperust-platform   # this crate only
 ```
 
-The crate depends on no other Paperust crate. The tests read none of the `PAPERUST_*_DIR`
+The crate depends only on [paperust-hal](../paperust-hal). The tests read none of the `PAPERUST_*_DIR`
 test-data directories.
 
 ## Test data
@@ -134,7 +135,7 @@ those in `out/fw` of this repository (`just fw`), and any listed in `PAPERUST_FW
 
 ## Paperust dependencies
 
-None.
+[paperust-hal](../paperust-hal), for the `UpdateSlot` trait.
 
 Used by [paperust-gfx](../paperust-gfx), [paperust-ui](../paperust-ui),
 [paperust-app](../paperust-app), the firmware (`firmware/paperust-fw`) and the simulator

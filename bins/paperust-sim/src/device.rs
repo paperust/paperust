@@ -7,7 +7,8 @@ use paperust_app::{
 };
 use paperust_builtin_fonts as builtin;
 use paperust_gfx::{Orientation, Renderer};
-use paperust_platform::{Board, Button, Framebuffer, InputEvent, RefreshMode};
+use paperust_hal::RefreshMode;
+use paperust_platform::{Board, Button, Framebuffer, InputEvent};
 
 pub struct Device {
     board: Board,

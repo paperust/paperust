@@ -16,14 +16,15 @@ use esp_idf_svc::hal::spi::{SpiBusDriver, SpiDriver};
 use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::sys::EspError;
 use paperust_app::{ClockFrame, draw_clock_frame};
-use paperust_epd::probe::{self, BitBang};
-use paperust_epd::{Panel, RefreshMode, SpiPanelBus, X4ProDriver};
 use paperust_builtin_fonts as builtin;
+use paperust_epd::probe::{self, BitBang};
+use paperust_epd::{AnyPanel, FrameRef, Panel, SpiPanelBus};
 use paperust_gfx::Renderer;
+use paperust_hal::RefreshMode;
 use paperust_platform::Framebuffer;
 
 use crate::probe_io::GpioProbeIo;
-use crate::{BOARD, DISPLAY_PINS, DISPLAY_SPI_HZ, battery, clock, kept_frame, power};
+use crate::{BOARD, DISPLAY_PINS, battery, clock, kept_frame, power};
 
 pub use crate::kept_frame::{keep, take};
 
@@ -105,8 +106,13 @@ fn draw_and_sleep(peripherals: Peripherals, previous: ClockFrame, boot: Instant)
     let frame = previous.at(utc, percent);
 
     let report = probe::run(&mut BitBang(GpioProbeIo::new(DISPLAY_PINS)));
+    let Ok(mut panel) = AnyPanel::for_x4pro(&report) else {
+        log::error!("clock wake: no panel driver");
+        return Ok(());
+    };
+    let timing = panel.timing();
     let spi = SpiDriver::new(peripherals.spi2, pins.gpio12, pins.gpio11, AnyIOPin::none(), &DriverConfig::new())?;
-    let spi = SpiBusDriver::new(spi, &SpiConfig::new().baudrate(Hertz(DISPLAY_SPI_HZ)))?;
+    let spi = SpiBusDriver::new(spi, &SpiConfig::new().baudrate(Hertz(timing.spi_hz)))?;
     let mut bus = SpiPanelBus::new(
         spi,
         PinDriver::output(pins.gpio13)?,
@@ -114,12 +120,12 @@ fn draw_and_sleep(peripherals: Peripherals, previous: ClockFrame, boot: Instant)
         PinDriver::output(pins.gpio14)?,
         PinDriver::input(pins.gpio6, Pull::Floating)?,
         Delay::new_default(),
-        10,
+        timing.reset_low_ms,
     );
-    let Some(mut panel) = X4ProDriver::begin(&mut bus, &report) else {
-        log::error!("clock wake: no panel driver");
+    if let Err(error) = panel.begin(&mut bus) {
+        log::error!("clock wake: panel {}: {error}", panel.name());
         return Ok(());
-    };
+    }
     let (width, height) = BOARD.panel_size();
     let mut renderer = Renderer::new(Framebuffer::new(width, height));
     for (id, family) in builtin::families() {
@@ -128,26 +134,18 @@ fn draw_and_sleep(peripherals: Peripherals, previous: ClockFrame, boot: Instant)
     // The reset lost the picture the panel shows; UC8279 gets it back without a refresh
     // (`restoreMonochromeBaseline`), and the new minute is a fast refresh. Other panels refresh
     // fully, as in C++.
-    let mut mode = RefreshMode::Full;
-    if matches!(panel, X4ProDriver::Uc8279(_)) {
-        draw_clock_frame(&mut renderer, &previous, false);
-        if panel.cleanup_grayscale(&mut bus, renderer.framebuffer().as_bytes()) {
-            mode = RefreshMode::Fast;
-        }
-    }
+    draw_clock_frame(&mut renderer, &previous, false);
+    let restored = panel.restore_baseline(&mut bus, renderer.framebuffer().as_bytes());
+    let mode = if restored { RefreshMode::Fast } else { RefreshMode::Full };
     // A minute that turns during the refresh is drawn once more, fast (`refreshAndSleep`).
     let mut shown = frame;
     for redraw in 0..2 {
         draw_clock_frame(&mut renderer, &shown, false);
-        if !panel.display(
-            &mut bus,
-            renderer.framebuffer().as_bytes(),
-            if redraw > 0 { RefreshMode::Fast } else { mode },
-            true,
-        ) {
-            log::error!("clock wake: refresh failed; sleeping without the clock");
-            if !panel.deep_sleep(&mut bus) {
-                log::warn!("clock wake: the panel did not sleep");
+        let frame = FrameRef::Mono(renderer.framebuffer().as_bytes());
+        if let Err(error) = panel.show(&mut bus, frame, if redraw > 0 { RefreshMode::Fast } else { mode }, true) {
+            log::error!("clock wake: refresh failed ({error}); sleeping without the clock");
+            if let Err(error) = panel.deep_sleep(&mut bus) {
+                log::warn!("clock wake: the panel did not sleep: {error}");
             }
             sleep_without_clock();
         }
@@ -156,8 +154,8 @@ fn draw_and_sleep(peripherals: Peripherals, previous: ClockFrame, boot: Instant)
             _ => break,
         }
     }
-    if !panel.deep_sleep(&mut bus) {
-        log::warn!("clock wake: the panel did not sleep");
+    if let Err(error) = panel.deep_sleep(&mut bus) {
+        log::warn!("clock wake: the panel did not sleep: {error}");
     }
     // A press during the refresh (`PowerWatch`): held, it starts the reader.
     if power_held(&power_button) {

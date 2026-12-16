@@ -34,11 +34,11 @@ use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::sys;
 use paperust_app::{Action, Shell};
-use paperust_epd::gray::{self, GrayStart};
-use paperust_epd::probe::{self, BitBang};
-use paperust_epd::{Panel, RefreshMode, SpiPanelBus, X4ProDriver};
 use paperust_builtin_fonts as builtin;
+use paperust_epd::probe::{self, BitBang};
+use paperust_epd::{AnyPanel, FrameRef, Panel, PanelError, SpiPanelBus};
 use paperust_gfx::Renderer;
+use paperust_hal::{Clock, RefreshMode};
 use paperust_platform::touch::{TouchConfig, TouchTracker};
 use paperust_platform::{Board, Button, ButtonTracker, Framebuffer, InputEvent};
 use planes::AppPlanes;
@@ -69,7 +69,15 @@ const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_BOAR
 
 /// Display pins of X4 Pro. `PinDriver` and `SpiDriver` below take the same pins after the probe.
 const DISPLAY_PINS: ProbePins = ProbePins { sclk: 12, sda: 11, cs: 13, dc: 18, reset: 14, busy: 6 };
-const DISPLAY_SPI_HZ: u32 = 20_000_000;
+
+/// No driver for the panel, or no memory for it: sending commands of another controller is
+/// unsafe, so the display stays off.
+fn display_off(report: &probe::Report, error: PanelError) -> ! {
+    loop {
+        log::error!("panel {:?}: {error}; the display stays off", report.x4pro_panel());
+        std::thread::sleep(Duration::from_secs(5));
+    }
+}
 
 /// True while the power button is down; kept current by the input thread.
 static POWER_HELD: AtomicBool = AtomicBool::new(false);
@@ -257,7 +265,7 @@ fn main() -> Result<(), sys::EspError> {
                 tracker.suppress_until_release(button);
             }
             loop {
-                let now_ms = boot.elapsed().as_millis() as u64;
+                let now_ms = boot.now_ms();
                 for button in buttons {
                     let Some(event) = tracker.update(button, sample(button), now_ms) else { continue };
                     if matches!(event, InputEvent::Repeat(_)) && REPEAT_WAITING.swap(true, Ordering::Relaxed) {
@@ -323,8 +331,10 @@ fn main() -> Result<(), sys::EspError> {
         report.x4pro_panel(),
         report.lut_version()
     );
+    let mut panel = AnyPanel::for_x4pro(&report).unwrap_or_else(|error| display_off(&report, error));
+    let timing = panel.timing();
     let spi = SpiDriver::new(peripherals.spi2, pins.gpio12, pins.gpio11, AnyIOPin::none(), &DriverConfig::new())?;
-    let spi_config = SpiConfig::new().baudrate(Hertz(DISPLAY_SPI_HZ));
+    let spi_config = SpiConfig::new().baudrate(Hertz(timing.spi_hz));
     let spi = SpiBusDriver::new(spi, &spi_config)?;
     let mut bus = SpiPanelBus::new(
         spi,
@@ -333,17 +343,12 @@ fn main() -> Result<(), sys::EspError> {
         PinDriver::output(pins.gpio14)?,
         PinDriver::input(pins.gpio6, Pull::Floating)?,
         Delay::new_default(),
-        10,
+        timing.reset_low_ms,
     );
 
-    let Some(mut panel) = X4ProDriver::begin(&mut bus, &report) else {
-        // No driver for this panel, or no memory for it. Sending commands of another controller
-        // is unsafe, so the display stays off.
-        loop {
-            log::error!("no driver for panel {:?}; the display stays off", report.x4pro_panel());
-            std::thread::sleep(Duration::from_secs(5));
-        }
-    };
+    if let Err(error) = panel.begin(&mut bus) {
+        display_off(&report, error);
+    }
     log::info!("panel driver: {}, grayscale {}", panel.name(), panel.supports_grayscale());
 
     let mut renderer = Renderer::new(Framebuffer::new(width, height));
@@ -371,11 +376,6 @@ fn main() -> Result<(), sys::EspError> {
     let mut apply = |action: Action, app: &mut Shell, renderer: &mut Renderer<'static>| {
         // The time of a clock drawn for the sleep was read just before this.
         let started = Instant::now();
-        let refresh_mode = |mode| match mode {
-            paperust_platform::RefreshMode::Full => RefreshMode::Full,
-            paperust_platform::RefreshMode::Half => RefreshMode::Half,
-            paperust_platform::RefreshMode::Fast => RefreshMode::Fast,
-        };
         // The light follows the shell before the frame; the sleep frame shows first, then the
         // light fades out (`SleepState`).
         if action != Action::Sleep {
@@ -383,28 +383,27 @@ fn main() -> Result<(), sys::EspError> {
         }
         let mode = match action {
             Action::None => return,
-            Action::Refresh(mode) => refresh_mode(mode),
+            Action::Refresh(mode) => mode,
             Action::Sleep => RefreshMode::Full,
             Action::RefreshGray { mode, pictures } if panel.supports_grayscale() => {
                 let start = Instant::now();
-                let start_with =
-                    if pictures { GrayStart::PicturesInTwoSteps } else { GrayStart::Refresh(refresh_mode(mode)) };
-                let mut planes = AppPlanes { app, renderer };
-                let ok = gray::show_gray_frame(&mut panel, &mut bus, &mut planes, start_with, true);
-                log::info!("gray refresh {start_with:?}: ok={ok}, {} ms", start.elapsed().as_millis());
+                let frame = FrameRef::Gray4 { planes: &mut AppPlanes { app, renderer }, pictures };
+                let shown = panel.show(&mut bus, frame, mode, true);
+                log::info!("gray refresh {mode:?}, pictures {pictures}: {shown:?}, {} ms", start.elapsed().as_millis());
                 return;
             }
-            Action::RefreshGray { mode, .. } => refresh_mode(mode),
+            Action::RefreshGray { mode, .. } => mode,
         };
         let start = Instant::now();
-        let ok = panel.display(&mut bus, renderer.framebuffer().as_bytes(), mode, true);
-        log::info!("refresh {mode:?}: ok={ok}, {} ms", start.elapsed().as_millis());
+        let shown = panel.show(&mut bus, FrameRef::Mono(renderer.framebuffer().as_bytes()), mode, true);
+        log::info!("refresh {mode:?}: {shown:?}, {} ms", start.elapsed().as_millis());
+        let ok = shown.is_ok();
         if action == Action::Sleep {
             // A deep sleep is a start: a new image past its first screen is confirmed first.
             confirmation.before_restart();
             front_light.off_for_sleep();
             let slept = panel.deep_sleep(&mut bus);
-            log::info!("panel deep sleep: {slept}, bus fault={}", bus.faulted());
+            log::info!("panel deep sleep: {slept:?}, bus fault={}", bus.faulted());
             // Unmount the card before its rail goes off, once no receiver writes to it.
             let waited = Instant::now();
             while paperust_net::workers_running() > 0 && waited.elapsed() < WORKERS_WAIT {
@@ -475,7 +474,7 @@ fn main() -> Result<(), sys::EspError> {
         }
     }
     app.set_battery(battery::last().percentage);
-    let action = app.start(&mut renderer, boot.elapsed().as_millis() as u64);
+    let action = app.start(&mut renderer, boot.now_ms());
     apply(action, &mut app, &mut renderer);
     // Long work at start, such as finding the place in the last book, with its progress.
     loop {
@@ -523,7 +522,7 @@ fn main() -> Result<(), sys::EspError> {
         while let Ok(event) = events.try_recv() {
             log::info!("{event:?}");
             TOUCH_IGNORED.store(true, Ordering::Relaxed);
-            let action = app.handle(&mut renderer, event, boot.elapsed().as_millis() as u64);
+            let action = app.handle(&mut renderer, event, boot.now_ms());
             // A request of the screen (such as turning the radio off before sleep) goes first.
             let radio_action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);
             apply(radio_action, &mut app, &mut renderer);
@@ -567,7 +566,7 @@ fn main() -> Result<(), sys::EspError> {
         // Sleep after the time of the settings without input, as holding Power does: the radio
         // goes off first. Looked at after the input of the pass, so a press at the deadline
         // keeps the device awake.
-        let action = app.idle_sleep(&mut renderer, boot.elapsed().as_millis() as u64);
+        let action = app.idle_sleep(&mut renderer, boot.now_ms());
         if action != Action::None {
             log::info!("auto-sleep");
             let radio_action = drive_radio(&mut radio, &mut app, &mut renderer, &mut wall_clock);

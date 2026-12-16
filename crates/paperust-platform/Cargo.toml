@@ -10,5 +10,8 @@ rust-version.workspace = true
 # A product crate of this repository: not published.
 publish = false
 
+[dependencies]
+paperust-hal.workspace = true
+
 [lints]
 workspace = true

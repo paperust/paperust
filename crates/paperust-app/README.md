@@ -168,8 +168,8 @@ the tree (architecture review, D2). A change that alters the output updates them
 ## Paperust dependencies
 
 In this repository: [paperust-builtin-fonts](../paperust-builtin-fonts),
-[paperust-gfx](../paperust-gfx), [paperust-platform](../paperust-platform),
-[paperust-ui](../paperust-ui). Libraries of their own repositories:
+[paperust-gfx](../paperust-gfx), [paperust-hal](../paperust-hal) (`RefreshMode`),
+[paperust-platform](../paperust-platform), [paperust-ui](../paperust-ui). Libraries of their own repositories:
 [paperust-fonts](https://github.com/paperust/paperust-fonts),
 [paperust-formats](https://github.com/paperust/paperust-formats),
 [paperust-image](https://github.com/paperust/paperust-image),

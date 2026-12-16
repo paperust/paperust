@@ -14,10 +14,11 @@ use esp_idf_svc::hal::peripherals::Peripherals;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys::EspError;
 use paperust_app::{ClockFrame, draw_clock_frame};
-use paperust_epd::probe::{self, BitBang};
-use paperust_epd::{Panel, RefreshMode};
 use paperust_builtin_fonts as builtin;
+use paperust_epd::probe::{self, BitBang};
+use paperust_epd::{AnyPanel, FrameRef, Panel};
 use paperust_gfx::Renderer;
+use paperust_hal::RefreshMode;
 use paperust_platform::rtc::{DS3231_ADDRESS, Ds3231};
 use paperust_platform::{Board, Framebuffer, xteink_c3_power};
 
@@ -106,7 +107,7 @@ fn draw_and_sleep(
     // The card's chip select stays high while the panel is probed, as at a start.
     power::deselect_card();
     let report = probe::run(&mut BitBang(GpioProbeIo::new(DISPLAY_PINS)));
-    let mut panel = panel::C3Panel::new(Board::X3, stored.x3_controller(report.verdict));
+    let mut panel = AnyPanel::for_x3(stored.x3_controller(report.verdict));
     let timing = panel.timing();
     let panel::Opened { mut bus, window, .. } = panel::open(
         panel::Pins {
@@ -123,8 +124,8 @@ fn draw_and_sleep(
     )?;
     let began = panel.begin(&mut bus);
     window.close();
-    if !began {
-        log::error!("clock wake: panel {} does not answer", panel.name());
+    if let Err(error) = began {
+        log::error!("clock wake: panel {} does not answer: {error}", panel.name());
         return Ok(());
     }
     let (width, height) = Board::X3.panel_size();
@@ -146,17 +147,13 @@ fn draw_and_sleep(
     let mut shown = frame;
     for redraw in 0..2 {
         draw_clock_frame(&mut renderer, &shown, false);
-        let ok = panel.display(
-            &mut bus,
-            renderer.framebuffer().as_bytes(),
-            if redraw > 0 { RefreshMode::Fast } else { mode },
-            true,
-        );
+        let frame = FrameRef::Mono(renderer.framebuffer().as_bytes());
+        let refreshed = panel.show(&mut bus, frame, if redraw > 0 { RefreshMode::Fast } else { mode }, true);
         window.close();
-        if !ok {
-            log::error!("clock wake: refresh failed; sleeping without the clock");
-            if !panel.deep_sleep(&mut bus) {
-                log::warn!("clock wake: the panel did not sleep");
+        if let Err(error) = refreshed {
+            log::error!("clock wake: refresh failed ({error}); sleeping without the clock");
+            if let Err(error) = panel.deep_sleep(&mut bus) {
+                log::warn!("clock wake: the panel did not sleep: {error}");
             }
             window.close();
             sleep_without_clock();
@@ -166,8 +163,8 @@ fn draw_and_sleep(
             _ => break,
         }
     }
-    if !panel.deep_sleep(&mut bus) {
-        log::warn!("clock wake: the panel did not sleep");
+    if let Err(error) = panel.deep_sleep(&mut bus) {
+        log::warn!("clock wake: the panel did not sleep: {error}");
     }
     window.close();
     // A press during the refresh (`PowerWatch`): held, it starts the reader.

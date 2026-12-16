@@ -7,7 +7,7 @@ pub mod game2048;
 use std::path::Path;
 
 use paperust_gfx::Renderer;
-use paperust_platform::RefreshMode;
+use paperust_hal::RefreshMode;
 
 use crate::strings::Language;
 

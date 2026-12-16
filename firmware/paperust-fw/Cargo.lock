@@ -1007,6 +1007,7 @@ dependencies = [
  "paperust-fonts",
  "paperust-formats",
  "paperust-gfx",
+ "paperust-hal",
  "paperust-image",
  "paperust-layout",
  "paperust-platform",
@@ -1061,6 +1062,7 @@ dependencies = [
  "paperust-epd",
  "paperust-fonts",
  "paperust-gfx",
+ "paperust-hal",
  "paperust-net",
  "paperust-platform",
  "paperust-web",
@@ -1074,6 +1076,13 @@ dependencies = [
  "paperust-image",
  "paperust-platform",
  "paperust-text",
+]
+
+[[package]]
+name = "paperust-hal"
+version = "0.0.0"
+dependencies = [
+ "paperust-epd",
 ]
 
 [[package]]
@@ -1106,6 +1115,9 @@ dependencies = [
 [[package]]
 name = "paperust-platform"
 version = "0.0.0"
+dependencies = [
+ "paperust-hal",
+]
 
 [[package]]
 name = "paperust-text"

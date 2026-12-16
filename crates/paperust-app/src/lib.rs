@@ -25,7 +25,7 @@ mod strings;
 mod transfer;
 pub mod wifi;
 
-use paperust_platform::RefreshMode;
+use paperust_hal::RefreshMode;
 
 pub use calibre_password::CalibrePassword;
 pub use clock_sleep::{ClockFrame, FRAME_WORDS, draw_clock_frame, next_minute_delay};

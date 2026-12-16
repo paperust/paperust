@@ -1,0 +1,17 @@
+[package]
+name = "paperust-hal"
+description = "Hardware traits the application, the firmware and the simulator share"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# A product crate of this repository: not published.
+publish = false
+
+[dependencies]
+paperust-epd.workspace = true
+
+[lints]
+workspace = true

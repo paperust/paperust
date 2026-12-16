@@ -27,6 +27,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "embedded-hal"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "361a90feb7004eca4019fb28352a9465666b24f840f5c3cddf0ff13920590b89"
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -70,6 +76,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "log"
+version = "0.4.35"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
+
+[[package]]
+name = "paperust-epd"
+version = "0.0.0"
+dependencies = [
+ "embedded-hal",
+ "log",
+]
+
+[[package]]
 name = "paperust-fonts"
 version = "0.0.0"
 dependencies = [
@@ -98,12 +118,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "paperust-hal"
+version = "0.0.0"
+dependencies = [
+ "paperust-epd",
+]
+
+[[package]]
 name = "paperust-image"
 version = "0.0.0"
 
 [[package]]
 name = "paperust-platform"
 version = "0.0.0"
+dependencies = [
+ "paperust-hal",
+]
 
 [[package]]
 name = "paperust-text"
@@ -122,10 +152,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[patch.unused]]
-name = "paperust-net"
-version = "0.0.0"
-
-[[patch.unused]]
 name = "paperust-hyphen"
 version = "0.0.0"
 
@@ -134,9 +160,9 @@ name = "paperust-layout"
 version = "0.0.0"
 
 [[patch.unused]]
-name = "paperust-formats"
+name = "paperust-net"
 version = "0.0.0"
 
 [[patch.unused]]
-name = "paperust-epd"
+name = "paperust-formats"
 version = "0.0.0"
