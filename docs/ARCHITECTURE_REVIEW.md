@@ -438,6 +438,13 @@ both images.
    `next_event` does not wait yet: the loop polls as before, and a deadline comes with light
    sleep (P1). The simulator now shows the frames of a radio that answers at once as the
    device does: the answer's frame first, then the event's frame.
+   Known issues, older than the runtime and kept as they were, for a follow-up:
+   - the front light goes off (or starts its fade) before the sleep screen is drawn, not after:
+     the shell is asleep when the radio's pass of the same step gives the light its level;
+   - when the radio answers in the same pass (the hotspot, or any request without a radio),
+     the answer's screen is drawn into the frame buffer before the event's frame is shown, so
+     the panel refreshes twice with the answer and the event's own screen ("Scanning...",
+     "Connecting...") never shows.
 5. `Storage` as a trait with an in-memory implementation (D7, all of it).
 6. `Profile` (`Lite`, `Full`) given by the board, and a device measurement of the free heap with
    the radio up on an X3 or an X4 (D8).

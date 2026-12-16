@@ -24,8 +24,10 @@ radio rules are written once, here, and tested on the PC.
 - Frames: the front light gets `Shell::front_light` before every frame but the sleep screen
   (`Host::light`); a page with anti-aliased text goes to a panel with grayscale waveforms as
   `FrameRef::Gray4` of paperust-epd, its planes drawn by the application when the panel asks
-  for them, to any other panel as `FrameRef::Mono` (`Host::grayscale`, `Host::show`). After the
-  sleep screen, `Host::sleep`, with the clock for a timer wake only when the screen was shown.
+  for them, to any other panel as `FrameRef::Mono` (`Host::grayscale`, `Host::show`). The light
+  goes off (or starts its fade to off) when the shell falls asleep, before the sleep screen is
+  drawn. After the sleep screen, `Host::sleep`, with the clock for a timer wake only when the
+  screen was shown.
 - The radio: every request of the application, then at most `MAX_NET_EVENTS` (8) pieces of news
   a pass (`Host::radio`, `Host::radio_news`), then the web server (`Host::serve`).
   `Host::radio_demand` before and after lets a host start its radio driver only when it is

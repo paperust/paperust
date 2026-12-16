@@ -85,7 +85,8 @@ impl<'d> FrontLight<'d> {
 
     /// After the sleep frame, before deep sleep (`shutdown(true)` of `SleepState`): fades out
     /// with smoothing, waits for the fade, and leaves the outputs low, the level
-    /// `power::deep_sleep` then holds.
+    /// `power::deep_sleep` then holds. The light is usually off already: the shell's level of
+    /// sleep was set before the sleep frame was drawn.
     pub fn off_for_sleep(&mut self) {
         let fade = self.output.off(true, self.now_ms());
         self.pending = Some(fade);

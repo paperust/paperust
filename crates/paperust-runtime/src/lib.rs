@@ -40,8 +40,8 @@ pub trait Host: Clock {
     /// every step of the loop that may change it. A board without a light ignores it.
     fn light(&mut self, light: Light);
 
-    /// Sleeps after the sleep screen was shown: the light fades out, the panel and the card go
-    /// down, and the device wakes as a new start when Power is held. With `clock` (the clock on
+    /// Sleeps after the sleep screen was shown: the light, already given the shell's level of
+    /// sleep (off) before the screen, is made sure to be off, the panel and the card go down, and the device wakes as a new start when Power is held. With `clock` (the clock on
     /// battery in "Power saving", and only when the sleep screen was shown), a timer also wakes
     /// it at the next minute to draw the clock anew. The firmware never returns; the simulator
     /// does, asleep.
@@ -133,8 +133,10 @@ impl Core {
     /// Carries out a frame of the application: the light, then the panel; after the sleep
     /// screen, sleep.
     fn apply<H: Host>(&mut self, host: &mut H, action: Action) {
-        // The light follows the application before the frame; the sleep screen shows first,
-        // then the light fades out in `Host::sleep`.
+        // The light follows the application before the frame. The sleep screen does not set it,
+        // but the shell is asleep by then and the radio's pass before the screen has already
+        // given the light its level of sleep (off, or a fade to off with smooth light); the
+        // light is not on while the sleep screen is drawn. `Host::sleep` makes sure it is off.
         if action != Action::Sleep {
             host.light(self.app.front_light());
         }
