@@ -278,6 +278,8 @@ fn main() -> Result<(), sys::EspError> {
     app.set_touch_screen(false);
     app.set_front_light(false);
     app.set_random(net::hardware_random);
+    // No PSRAM: the custom sleep image is converted only with a large enough block.
+    app.set_largest_free_block(|| heap().2);
     if sd.is_some() {
         let swept = paperust_net::card::sweep(std::path::Path::new(SD_ROOT));
         if swept != paperust_net::card::Swept::default() {

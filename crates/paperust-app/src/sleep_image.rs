@@ -2,12 +2,17 @@
 //! the reader's folder on the card ([`crate::DATA_DIR`]), shown on the sleep screen when the
 //! setting "Sleep screen" is "Custom image".
 //!
-//! The picture (JPEG, PNG or BMP, recognised by its first bytes) is converted once, at the first
-//! sleep after it came, into `sleep/frame.bmp`: a black-and-white frame that fits the screen of
-//! the board, made by the converter of the covers (`paperust_image::convert_image`, scaled and
-//! dithered row by row). Every later sleep draws the frame as the cover is drawn. The web server
-//! removes the frame with every new picture; a frame that does not fit the screen (a card moved
-//! to another board) or is older than the picture is made again.
+//! The picture (JPEG, PNG or BMP, recognised by its first bytes) is converted once into
+//! `sleep/frame.bmp`: a black-and-white frame that fits the screen of the board, made by the
+//! converter of the covers (`paperust_image::convert_image`, scaled and dithered row by row).
+//! Every later sleep draws the frame as the cover is drawn.
+//!
+//! `sleep/frame.src` records what the frame was made from: the length and the modification time
+//! of the picture as the card gives them (on the device not a real time, only a mark that
+//! changes with the file) and the screen size, followed by `ok`, or by `failed` for a picture
+//! that could not be converted, which is then not tried again. Any difference (a new picture,
+//! another board) makes the frame again. The web server removes the frame and the record with
+//! every new picture.
 
 use std::fs::{self, File};
 use std::io::{BufReader, BufWriter};
@@ -21,28 +26,55 @@ pub const SLEEP_DIR: &str = "sleep";
 pub const IMAGE_FILE: &str = "image";
 /// The picture converted for the screen.
 pub const FRAME_FILE: &str = "frame.bmp";
+/// What the frame was made from, or that the picture failed.
+pub const STAMP_FILE: &str = "frame.src";
 
-/// The frame of the custom sleep image for a screen of `width` × `height` (portrait), made from
-/// the picture if needed; `None` without a picture or when it cannot be converted.
+/// The frame of the custom sleep image for a screen of `width` × `height` (portrait); `None`
+/// without a picture, when it cannot be converted, or when there is no frame of the picture yet
+/// and `may_convert` is false (the caller lacks the memory now: a later sleep makes it).
 ///
 /// The conversion is the one of the covers: memory depends on the width of the picture only
 /// (at most 2048 pixels, one row or band of rows at a time), never on its height or file size.
-pub fn frame(data_root: &Path, width: i32, height: i32) -> Option<PathBuf> {
+pub fn frame(data_root: &Path, width: i32, height: i32, may_convert: bool) -> Option<PathBuf> {
     let folder = data_root.join(SLEEP_DIR);
     let image = folder.join(IMAGE_FILE);
     let frame = folder.join(FRAME_FILE);
-    let image_time = fs::metadata(&image).ok().filter(fs::Metadata::is_file)?.modified().ok();
-    let frame_time = fs::metadata(&frame).ok().and_then(|meta| meta.modified().ok());
-    let current = match (image_time, frame_time) {
-        (Some(image), Some(frame)) => frame >= image,
-        // A file system without times: the web server removes the frame with a new picture.
-        (None, Some(_)) => true,
-        _ => false,
-    };
-    if current && fits(&frame, width, height) {
+    let stamp_path = folder.join(STAMP_FILE);
+    let stamp = stamp(&image, width, height)?;
+    let recorded = crate::store::read_to_string(&stamp_path).unwrap_or_default();
+    if recorded == record(&stamp, MADE) && fits(&frame, width, height) {
         return Some(frame);
     }
-    convert(&image, &frame, width, height).then_some(frame)
+    if recorded == record(&stamp, FAILED) || !may_convert {
+        return None;
+    }
+    // A conversion cut short by a power loss leaves no record, so it is made again.
+    let _ = crate::store::remove(&stamp_path);
+    let converted = convert(&image, &frame, width, height);
+    let outcome = if converted { MADE } else { FAILED };
+    // Without a record the next sleep converts again: a card that cannot take it is not worse.
+    let _ = crate::store::write(&stamp_path, record(&stamp, outcome).as_bytes());
+    converted.then_some(frame)
+}
+
+/// The outcomes of a conversion in [`STAMP_FILE`].
+const MADE: &str = "ok";
+const FAILED: &str = "failed";
+
+/// The content of [`STAMP_FILE`] after a conversion.
+fn record(stamp: &str, outcome: &str) -> String {
+    format!("{stamp}\n{outcome}\n")
+}
+
+/// What identifies a picture and the screen it is converted for; `None` without a picture.
+fn stamp(image: &Path, width: i32, height: i32) -> Option<String> {
+    let meta = fs::metadata(image).ok().filter(fs::Metadata::is_file)?;
+    let time = meta
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or("-".to_string(), |since| format!("{}.{:09}", since.as_secs(), since.subsec_nanos()));
+    Some(format!("{} {time} {width}x{height}", meta.len()))
 }
 
 /// Whether `path` is a complete frame within `width` × `height`.
@@ -92,53 +124,87 @@ mod tests {
         (bitmap.width(), bitmap.height())
     }
 
+    fn written(path: &Path) -> std::time::SystemTime {
+        fs::metadata(path).unwrap().modified().unwrap()
+    }
+
     #[test]
     fn every_format_becomes_a_frame_that_fits_the_screen() {
         let root = data_root("formats");
         for name in ["jpeg420.jpg", "jpeg_progressive.jpg", "png_fixed.png", "photo24.bmp", "palette8.bmp"] {
             fs::copy(images().join(name), root.join(SLEEP_DIR).join(IMAGE_FILE)).unwrap();
-            let _ = fs::remove_file(root.join(SLEEP_DIR).join(FRAME_FILE));
-            let frame = frame(&root, 100, 100).unwrap_or_else(|| panic!("{name}"));
+            let _ = fs::remove_file(root.join(SLEEP_DIR).join(STAMP_FILE));
+            let frame = frame(&root, 100, 100, true).unwrap_or_else(|| panic!("{name}"));
             let (width, height) = size(&frame);
             assert!(width <= 100 && height <= 100 && (width == 100 || height == 100), "{name}: {width}x{height}");
-            assert!(fits(&frame, 100, 100));
             assert!(!root.join(SLEEP_DIR).join("frame.part").exists());
         }
         fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
-    fn the_frame_is_made_once_and_again_for_another_screen() {
+    fn the_same_stamp_reuses_the_frame_and_another_makes_it_again() {
         let root = data_root("again");
-        fs::copy(images().join("jpeg444.jpg"), root.join(SLEEP_DIR).join(IMAGE_FILE)).unwrap();
-        let made = frame(&root, 480, 800).unwrap();
+        let image = root.join(SLEEP_DIR).join(IMAGE_FILE);
+        fs::copy(images().join("jpeg444.jpg"), &image).unwrap();
+        let made = frame(&root, 480, 800, true).unwrap();
         assert_eq!(size(&made), (200, 150), "a small picture is not enlarged");
-        // Kept: a frame drawn over is not made again.
-        let written = fs::metadata(&made).unwrap().modified().unwrap();
-        assert_eq!(frame(&root, 480, 800), Some(made.clone()));
-        assert_eq!(fs::metadata(&made).unwrap().modified().unwrap(), written);
-        // A screen it does not fit: made again.
-        assert_eq!(size(&frame(&root, 100, 100).unwrap()), (100, 75));
+        let first = written(&made);
+        let record = fs::read_to_string(root.join(SLEEP_DIR).join(STAMP_FILE)).unwrap();
+        assert!(record.ends_with(" 480x800\nok\n"), "{record}");
+        // The same picture and screen: kept, also when it may not be converted now.
+        assert_eq!(frame(&root, 480, 800, false), Some(made.clone()));
+        assert_eq!(written(&made), first);
+        // Another screen (a card moved to another board): made again, even if it would fit.
+        assert_eq!(frame(&root, 528, 792, false), None, "not converted without leave");
+        assert_eq!(size(&frame(&root, 528, 792, true).unwrap()), (200, 150));
+        assert_eq!(size(&frame(&root, 100, 100, true).unwrap()), (100, 75));
+        // A new picture under the old frame, whatever the times say: made again.
+        fs::copy(images().join("png_fixed.png"), &image).unwrap();
+        assert_eq!(frame(&root, 100, 100, false), None, "the old frame is not shown for a new picture");
+        assert_eq!(size(&frame(&root, 100, 100, true).unwrap()), (100, 66));
+        // A frame without its record (a power loss after the conversion): made again.
+        fs::remove_file(root.join(SLEEP_DIR).join(STAMP_FILE)).unwrap();
+        assert!(frame(&root, 100, 100, true).is_some());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_picture_that_fails_is_not_tried_again() {
+        let root = data_root("failed");
+        let image = root.join(SLEEP_DIR).join(IMAGE_FILE);
+        fs::copy(images().join("png_interlaced.png"), &image).unwrap();
+        assert_eq!(frame(&root, 480, 800, true), None);
+        let record = root.join(SLEEP_DIR).join(STAMP_FILE);
+        assert!(fs::read_to_string(&record).unwrap().ends_with("\nfailed\n"));
+        let marked = written(&record);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert_eq!(frame(&root, 480, 800, true), None);
+        assert_eq!(written(&record), marked, "skipped while the stamp matches");
+        // A good picture in its place is converted.
+        fs::copy(images().join("jpeg444.jpg"), &image).unwrap();
+        assert!(frame(&root, 480, 800, true).is_some());
         fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn no_picture_or_a_bad_one_gives_no_frame() {
         let root = data_root("bad");
-        assert_eq!(frame(&root, 480, 800), None, "no picture");
+        assert_eq!(frame(&root, 480, 800, true), None, "no picture");
         let image = root.join(SLEEP_DIR).join(IMAGE_FILE);
         for name in ["png_crc.png", "png_interlaced.png", "jpeg_too_wide.jpg"] {
             fs::copy(images().join(name), &image).unwrap();
-            assert_eq!(frame(&root, 480, 800), None, "{name}");
+            let _ = fs::remove_file(root.join(SLEEP_DIR).join(STAMP_FILE));
+            assert_eq!(frame(&root, 480, 800, true), None, "{name}");
             assert!(!root.join(SLEEP_DIR).join(FRAME_FILE).exists(), "{name}");
         }
         fs::write(&image, b"GIF89a not a picture the reader reads").unwrap();
-        assert_eq!(frame(&root, 480, 800), None);
+        assert_eq!(frame(&root, 480, 800, true), None);
         // A picture removed after its frame was made: no frame either.
         fs::copy(images().join("jpeg444.jpg"), &image).unwrap();
-        assert!(frame(&root, 480, 800).is_some());
+        assert!(frame(&root, 480, 800, true).is_some());
         fs::remove_file(&image).unwrap();
-        assert_eq!(frame(&root, 480, 800), None);
+        assert_eq!(frame(&root, 480, 800, true), None);
         fs::remove_dir_all(&root).unwrap();
     }
 }

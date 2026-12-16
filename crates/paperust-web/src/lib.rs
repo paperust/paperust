@@ -38,12 +38,15 @@ pub const MAX_FONT_FAMILIES: usize = 64;
 const FONT_HEADER: [u8; 6] = *b"EPDF\x01\x00";
 
 /// The custom sleep image, in the reader's data folder ([`DATA_DIR`]): the picture as uploaded,
-/// a JPEG, PNG or BMP file recognised by its first bytes as `paperust-image` recognises it.
-/// The reader converts it into [`SLEEP_FRAME_PATH`] at its next sleep.
+/// a JPEG, PNG or BMP file recognised by its first bytes ([`picture_format`]). The reader
+/// converts it into [`SLEEP_FRAME_PATH`] at a later sleep.
 pub const SLEEP_IMAGE_PATH: &str = "/.config/paperust/sleep/image";
-/// The picture converted for the reader's screen, which the reader makes again when it is gone:
-/// removed with every new picture.
+/// The picture converted for the reader's screen: removed with every new picture, with
+/// [`SLEEP_STAMP_PATH`].
 pub const SLEEP_FRAME_PATH: &str = "/.config/paperust/sleep/frame.bmp";
+/// The reader's record of what the frame was made from, or that the picture failed; without it
+/// the reader converts the picture again.
+pub const SLEEP_STAMP_PATH: &str = "/.config/paperust/sleep/frame.src";
 /// Largest sleep image taken. The reader's memory does not depend on it (pictures are converted
 /// row by row, at most 2048 × 3072 pixels); it bounds the upload and the conversion time. The
 /// page scales larger pictures down before it sends them.
@@ -113,6 +116,20 @@ fn is_uploadable(name: &str) -> bool {
 }
 
 /// `isImageCacheName`: `.photo.jpg.bmp`, the converted copy the image viewer keeps.
+/// The format of a picture by its first bytes, as the reader's converter (`paperust-image`)
+/// recognises it; `None` for anything else.
+fn picture_format(head: &[u8]) -> Option<&'static str> {
+    if head.starts_with(&[0xFF, 0xD8]) {
+        Some("jpeg")
+    } else if head.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        Some("png")
+    } else if head.starts_with(b"BM") {
+        Some("bmp")
+    } else {
+        None
+    }
+}
+
 fn is_image_cache_name(name: &str) -> bool {
     name.len() >= 6
         && name.starts_with('.')
@@ -294,7 +311,7 @@ impl Upload {
     /// Whether the start of a sleep image is that of a picture the reader converts; ends the
     /// upload with an error if not.
     fn is_picture(&mut self) -> bool {
-        if paperust_image::detect_format(&self.head).is_some() {
+        if picture_format(&self.head).is_some() {
             return true;
         }
         self.error = "Not a JPEG, PNG or BMP image".into();
@@ -626,9 +643,9 @@ impl<H: Host> Server<H> {
             (Method::Get, "/api/sleep") => self.sleep_status(),
             (Method::Get, "/api/sleep-image") => self.sleep_image(),
             (Method::Post, "/api/sleep") => {
-                // The reader makes the frame of the new picture at its next sleep.
+                // The reader makes the frame of the new picture at a later sleep.
                 if self.upload.success {
-                    let _ = fs::remove_file(self.local(SLEEP_FRAME_PATH));
+                    self.forget_sleep_frame();
                 }
                 self.upload_result(|_| "Sleep image uploaded".into())
             }
@@ -984,13 +1001,13 @@ impl<H: Host> Server<H> {
         let length = fs::metadata(&local).ok().filter(fs::Metadata::is_file)?.len();
         let mut head = [0u8; IMAGE_HEAD_BYTES];
         let read = File::open(&local).ok()?.read(&mut head).ok()?;
-        let format = match paperust_image::detect_format(&head[..read]) {
-            Some(paperust_image::ImageFormat::Png) => "png",
-            Some(paperust_image::ImageFormat::Bmp) => "bmp",
-            Some(paperust_image::ImageFormat::Jpeg) => "jpeg",
-            None => "unknown",
-        };
-        Some((length, format))
+        Some((length, picture_format(&head[..read]).unwrap_or("unknown")))
+    }
+
+    /// Removes the frame of the old picture and the reader's record of it.
+    fn forget_sleep_frame(&self) {
+        let _ = fs::remove_file(self.local(SLEEP_FRAME_PATH));
+        let _ = fs::remove_file(self.local(SLEEP_STAMP_PATH));
     }
 
     /// Removes the sleep image and its frame.
@@ -1000,7 +1017,7 @@ impl<H: Host> Server<H> {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Response::text(404, "No sleep image"),
             Err(_) => return Response::text(500, "Failed to delete sleep image"),
         };
-        let _ = fs::remove_file(self.local(SLEEP_FRAME_PATH));
+        self.forget_sleep_frame();
         response
     }
 

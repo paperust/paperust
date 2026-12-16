@@ -714,11 +714,11 @@ function doFontDelete(family,face){
 }
 
 // --- Sleep image ---
-// Sent as it is: a JPEG, PNG (not interlaced) or BMP file of at most SLEEP_PASS_BYTES within
-// SLEEP_MAX_W x SLEEP_MAX_H. Anything else the browser can show is scaled to fit that size and
-// sent as a JPEG: the reader converts pictures of at most 2048 x 3072 pixels, and a smaller one
-// (twice its largest screen) uploads and converts faster. A progressive JPEG larger than
-// SLEEP_PASS_BYTES is one the reader refuses.
+// Sent as it is: a PNG (not interlaced) or BMP file of at most SLEEP_PASS_BYTES within
+// SLEEP_MAX_W x SLEEP_MAX_H. Anything else the browser can show, every JPEG included, is drawn
+// as the browser shows it (turned by its EXIF orientation, CMYK and arithmetic coding read),
+// scaled to fit that size and sent as a baseline JPEG: the reader converts pictures of at most
+// 2048 x 3072 pixels, and a smaller one (twice its largest screen) uploads and converts faster.
 var SLEEP_MAX_W=1056, SLEEP_MAX_H=1600, SLEEP_PASS_BYTES=512*1024;
 function loadSleep(){
   var el=document.getElementById('sleep-card');
@@ -768,14 +768,16 @@ function prepareSleepImage(file){
   return file.slice(0,29).arrayBuffer().then(function(buf){
     var h=new Uint8Array(buf);
     var png=h.length>=8&&h[0]===0x89&&h[1]===0x50&&h[2]===0x4E&&h[3]===0x47;
-    var known=(h[0]===0xFF&&h[1]===0xD8)||(png&&h[28]!==1)||(h[0]===0x42&&h[1]===0x4D);
+    var jpeg=h.length>=2&&h[0]===0xFF&&h[1]===0xD8;
+    var passable=(png&&h[28]!==1)||(h[0]===0x42&&h[1]===0x4D);
+    var known=jpeg||png||passable;
     return new Promise(function(ok,fail){
       var url=URL.createObjectURL(file);
       var img=new Image();
       img.onload=function(){
         URL.revokeObjectURL(url);
         var scale=Math.min(1,SLEEP_MAX_W/img.naturalWidth,SLEEP_MAX_H/img.naturalHeight);
-        if(known&&scale===1&&file.size<=SLEEP_PASS_BYTES){ok(file);return}
+        if(passable&&scale===1&&file.size<=SLEEP_PASS_BYTES){ok(file);return}
         var c=document.createElement('canvas');
         c.width=Math.max(1,Math.round(img.naturalWidth*scale));c.height=Math.max(1,Math.round(img.naturalHeight*scale));
         var g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(img,0,0,c.width,c.height);

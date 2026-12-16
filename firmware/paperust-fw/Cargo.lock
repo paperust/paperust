@@ -1163,7 +1163,6 @@ version = "0.0.0"
 dependencies = [
  "miniz_oxide",
  "paperust-formats",
- "paperust-image",
  "paperust-net",
 ]
 

@@ -407,12 +407,18 @@ both images.
    or BMP by its first bytes, at most 4 MiB; the page scales larger pictures to 1056 × 1600 and
    sends a JPEG) to `/.config/paperust/sleep/image`, shows and deletes it (`/api/sleep`,
    `/api/sleep-image`, `/api/sleep-delete`); the reader's "Sleep screen" has a third value,
-   "Custom image". The picture is converted at the first sleep after it came, not on upload:
-   the reader knows its screen, the web crate stays without decoders, and the upload does not
-   decode while the radio holds its memory. The conversion is that of the covers (1 bit,
-   dithered, scaled to fit the portrait screen of the board) into `sleep/frame.bmp`, which the
-   web server removes with every new picture and later sleeps draw at once; a missing or
-   undecodable picture falls back to the cover, then the text. Peak heap of the conversion at
+   "Custom image". The picture is converted at a sleep, not on upload: the reader knows its
+   screen, the web crate needs no decoder (it checks the three signatures paperust-image
+   reads, copied), and nothing decodes while the radio holds its memory: not the sleep that
+   leaves the file transfer screen, nor one where the C3's largest free block is under 112 KiB.
+   The conversion is that of the covers (1 bit, dithered, scaled to fit the portrait screen of
+   the board) into `sleep/frame.bmp`; `sleep/frame.src` records the picture's length and
+   modification time and the screen size it was made for, or that the picture failed, so that
+   a new picture or another board makes the frame again and a bad picture is not tried at every
+   sleep. The web server removes both with every new picture; a missing or undecodable picture
+   falls back to the cover, then the text. PapyriX's custom sleep screen imports as "Custom
+   image"; its `/sleep` BMP files are not used. The page re-encodes every JPEG through the
+   browser (EXIF orientation, CMYK). Peak heap of the conversion at
    2048 × 3072 on the X3 (`just heap`, above the frame and the font table): baseline JPEG 57
    KiB, RGBA PNG 77 KiB, progressive JPEG 103 KiB. The Themes tab is gone, and so is the
    `.theme` upload: a "Theme" setting (Light, Dark) on the reader's settings screen, where the

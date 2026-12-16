@@ -292,6 +292,23 @@ fn the_dark_theme_shows_every_frame_inverted_but_the_sleep_screen() {
 }
 
 #[test]
+fn a_failed_frame_in_the_dark_theme_leaves_the_drawing_as_it_was() {
+    let card = Card::new("dark-failing", "theme=Dark\n");
+    let mut runtime = card.runtime(Scripted::new(), false);
+    pass(&mut runtime, &press(Button::Down));
+    runtime.host_mut().failing = true;
+    pass(&mut runtime, &press(Button::Down));
+    let drawn = runtime.renderer().framebuffer().as_bytes().to_vec();
+    assert_eq!(runtime.host().frame, drawn.iter().map(|byte| !byte).collect::<Vec<u8>>(), "sent inverted");
+    // Black on white again for the next frame: the following frame is drawn on it as usual.
+    runtime.host_mut().failing = false;
+    pass(&mut runtime, &press(Button::Up));
+    let next = runtime.renderer().framebuffer().as_bytes().to_vec();
+    assert_eq!(runtime.host().frame, next.iter().map(|byte| !byte).collect::<Vec<u8>>());
+    assert!(next.iter().filter(|byte| **byte == 0xFF).count() > next.len() / 2, "mostly white as drawn");
+}
+
+#[test]
 fn the_auto_sleep_turns_the_radio_off_shows_the_sleep_screen_and_sleeps() {
     const FIVE_MINUTES: u64 = 300_000;
     let card = Card::new("auto-sleep", "auto_sleep=5 min\nlight_brightness=40\n");

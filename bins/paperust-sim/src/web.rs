@@ -76,5 +76,6 @@ mod tests {
         let folder = format!("/{}/{}", paperust_app::DATA_DIR, paperust_app::SLEEP_DIR);
         assert_eq!(paperust_web::SLEEP_IMAGE_PATH, format!("{folder}/{}", paperust_app::SLEEP_IMAGE_FILE));
         assert_eq!(paperust_web::SLEEP_FRAME_PATH, format!("{folder}/{}", paperust_app::SLEEP_FRAME_FILE));
+        assert_eq!(paperust_web::SLEEP_STAMP_PATH, format!("{folder}/{}", paperust_app::SLEEP_STAMP_FILE));
     }
 }

@@ -24,16 +24,23 @@ of the paperust repository drive the same `Shell`.
 - **Home and sleep**: the card of the last book with its cover, title and author; a sleep screen
   with the cover, the text or a custom image; the clock while on external power
   (`Shell::set_clock`, `Step::Tick`). The custom image is the picture the web file manager puts
-  in `/.config/paperust/sleep/image` (`SLEEP_DIR`, `SLEEP_IMAGE_FILE`): at the first sleep after
-  it came, the cover converter of paperust-image turns it into a black-and-white frame that fits
-  the portrait screen of the board, `sleep/frame.bmp` (`SLEEP_FRAME_FILE`), which every later
-  sleep draws as it draws a cover; a frame that does not fit the screen or is older than the
-  picture is made again. Without a picture, or with one that cannot be converted (not JPEG, PNG
-  or BMP, interlaced PNG, larger than 2048 × 3072, a progressive JPEG over 512 KiB, damaged),
-  the sleep screen is the cover of the last book or the text. The conversion holds one row (or
-  band of rows) of the picture at a time; measured with `just heap` at 2048 × 3072 on the X3:
-  57 KiB above the frame and the font table for a baseline JPEG, 77 KiB for an RGBA PNG, 103 KiB
-  for a progressive JPEG.
+  in `/.config/paperust/sleep/image` (`SLEEP_DIR`, `SLEEP_IMAGE_FILE`): the cover converter of
+  paperust-image turns it into a black-and-white frame that fits the portrait screen of the
+  board, `sleep/frame.bmp` (`SLEEP_FRAME_FILE`), which every later sleep draws as it draws a
+  cover. `sleep/frame.src` (`SLEEP_STAMP_FILE`) records what the frame was made from: the
+  picture's length and modification time as the card gives them and the screen size, then
+  `ok`, or `failed` for a picture that cannot be converted (not JPEG, PNG or BMP, interlaced
+  PNG, larger than 2048 × 3072, a progressive JPEG over 512 KiB, damaged), which is not tried
+  again until it changes. Any difference, such as a new picture or a card moved to another
+  board, makes the frame again. The conversion runs at a sleep with the radio off: not at the
+  sleep that leaves the file transfer screen (Wi-Fi and lwIP still hold their memory in that
+  step), and not when the platform's probe (`Shell::set_largest_free_block`, set on the C3)
+  finds no free block of 112 KiB; that sleep shows the frame made before, if it is the
+  picture's, or else the fallback, and a later one converts. Without a frame of the picture the
+  sleep screen is the cover of the last book or the text. The conversion holds one row (or band
+  of rows) of the picture at a time; measured with `just heap` at 2048 × 3072 on the X3: 57 KiB
+  above the frame and the font table for a baseline JPEG, 77 KiB for an RGBA PNG, 103 KiB for a
+  progressive JPEG.
 - **Theme**: `Shell::inverted` tells the platform to show the frame inverted (the dark theme);
   the application always draws black on white. Asleep, the sleep screen and the clock keep their
   colours.
@@ -74,7 +81,9 @@ of the paperust repository drive the same `Shell`.
 - **PapyriX import** (`import`): on the first start, when the card has no `/.config/paperust`
   yet, `Shell::new` reads `/.papyrix/settings.bin` (versions 3 to 19) and writes the settings
   that have an equivalent (font size, line spacing, alignment, hyphenation, text smoothing,
-  orientation, auto-sleep, front light timer and fades, sleep screen) to `settings.txt`. It also
+  orientation, auto-sleep, front light timer and fades, sleep screen; PapyriX's custom sleep
+  screen becomes "Custom image", which shows the cover until a picture is uploaded through the
+  Sleep tab: the BMP files of PapyriX's `/sleep` folder are not used) to `settings.txt`. It also
   reads the saved networks of `/.papyrix/wifi.bin` (or of `wifi.bin.bak` when that does not
   read) and adds those Paperust does not have to `wifi.txt`; a network already saved keeps its
   password. These writes create the data folder, which marks the import as done. Nothing else

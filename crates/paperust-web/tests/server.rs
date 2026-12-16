@@ -9,7 +9,7 @@ use std::time::Duration;
 use paperust_net::http::{Connection, UploadSink, serve};
 use paperust_web::{
     FONTS_PATH, Host, MAX_FONT_BYTES, MAX_FONT_FAMILIES, MAX_SLEEP_IMAGE_BYTES, SLEEP_FRAME_PATH, SLEEP_IMAGE_PATH,
-    Server, Status, image_cache_path, matches_etag,
+    SLEEP_STAMP_PATH, Server, Status, image_cache_path, matches_etag,
 };
 
 /// A client that sends its pieces, then closes or stays silent, and records the answer.
@@ -275,6 +275,7 @@ fn the_sleep_image_goes_where_the_reader_reads_it() {
     let root = card("sleep");
     let image = root.join(SLEEP_IMAGE_PATH.trim_start_matches('/'));
     let frame = root.join(SLEEP_FRAME_PATH.trim_start_matches('/'));
+    let stamp = root.join(SLEEP_STAMP_PATH.trim_start_matches('/'));
     assert_eq!(SLEEP_IMAGE_PATH, format!("/{}/sleep/image", paperust_web::DATA_DIR));
     let mut server = Server::new(&root, Device);
     assert_eq!(get(&mut server, "/api/sleep").body(), br#"{"exists":false}"#);
@@ -299,13 +300,15 @@ fn the_sleep_image_goes_where_the_reader_reads_it() {
     let path = format!("/download?path={}", SLEEP_IMAGE_PATH.replace('/', "%2F"));
     assert!(refused(get(&mut server, &path).status()));
 
-    // A new picture replaces it and removes the frame the reader made of the old one.
+    // A new picture replaces it and removes the frame the reader made of the old one, with its
+    // record.
     std::fs::write(&frame, b"frame").unwrap();
+    std::fs::write(&stamp, b"stamp").unwrap();
     let jpeg = b"\xFF\xD8\xFF\xE0 a JPEG".to_vec();
     let upload = request(&mut server, &multipart("/api/sleep", &[], Some(("a.jpg", &jpeg))));
     assert_eq!(upload.body(), b"Sleep image uploaded");
     assert_eq!(std::fs::read(&image).unwrap(), jpeg);
-    assert!(!frame.exists());
+    assert!(!frame.exists() && !stamp.exists());
     assert!(head(&get(&mut server, "/api/sleep-image")).contains("Content-Type: image/jpeg"));
 
     // Refused: not a picture by its start (whatever its name), empty, too large. The picture
@@ -317,17 +320,20 @@ fn the_sleep_image_goes_where_the_reader_reads_it() {
         ("huge.bmp", b"BM".repeat(MAX_SLEEP_IMAGE_BYTES as usize / 2 + 1), "Image is larger than 4 MB"),
     ] {
         std::fs::write(&frame, b"frame").unwrap();
+        std::fs::write(&stamp, b"stamp").unwrap();
         let refused = request(&mut server, &multipart("/api/sleep", &[], Some((name, &data))));
         assert_eq!((refused.status(), String::from_utf8(refused.body()).unwrap()), (Some(400), error.to_string()));
         assert_eq!(std::fs::read(&image).unwrap(), jpeg, "{name}");
-        assert!(frame.exists(), "{name}: the frame of the picture kept stays");
+        assert!(frame.exists() && stamp.exists(), "{name}: the frame of the picture kept stays");
     }
     let bmp = b"BM".repeat(MAX_SLEEP_IMAGE_BYTES as usize / 2);
     assert_eq!(request(&mut server, &multipart("/api/sleep", &[], Some(("max.bmp", &bmp)))).status(), Some(200));
     assert_eq!(data_names(&root), ["sleep"], "no temporary files stay");
 
+    std::fs::write(&frame, b"frame").unwrap();
+    std::fs::write(&stamp, b"stamp").unwrap();
     assert_eq!(post(&mut server, "/api/sleep-delete").body(), b"Sleep image deleted");
-    assert!(!image.exists() && !frame.exists());
+    assert!(!image.exists() && !frame.exists() && !stamp.exists());
     assert_eq!(get(&mut server, "/api/sleep").body(), br#"{"exists":false}"#);
     std::fs::remove_dir_all(&root).unwrap();
 }

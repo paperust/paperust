@@ -143,8 +143,9 @@ fn parse_settings(data: &[u8]) -> Option<PapyrixSettings> {
 }
 
 /// `settings.txt` for the PapyriX settings. Paperust has fewer choices: centred and
-/// right-aligned text becomes left-aligned, the widest line spacing wide, every sleep screen but
-/// the cover the text one.
+/// right-aligned text becomes left-aligned, the widest line spacing wide, the custom sleep
+/// screen the custom image (a picture uploaded anew: the BMP files of PapyriX's `/sleep` folder
+/// are not read) and every other sleep screen but the cover the text one.
 fn settings_text(papyrix: &PapyrixSettings) -> String {
     let font_size = ["Extra small", "Small", "Medium", "Large"][usize::from(papyrix.font_size.min(3))];
     let alignment = if papyrix.alignment == 0 { "Justified" } else { "Left" };
@@ -152,7 +153,11 @@ fn settings_text(papyrix: &PapyrixSettings) -> String {
     let on_off = |value: u8| if value == 0 { "Off" } else { "On" };
     let orientation =
         ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"][usize::from(papyrix.orientation.min(3))];
-    let sleep_screen = if papyrix.sleep_screen == 3 { "Cover" } else { "Text" };
+    let sleep_screen = match papyrix.sleep_screen {
+        2 => "Custom image",
+        3 => "Cover",
+        _ => "Text",
+    };
     let auto_sleep = ["5 min", "10 min", "15 min", "30 min", "Never"][usize::from(papyrix.auto_sleep.min(4))];
     let light_timer = ["Off", "30 s", "1 min", "2 min", "5 min"][usize::from(papyrix.light_timer.min(4))];
     format!(
@@ -479,6 +484,10 @@ mod tests {
         assert_eq!((old.alignment, old.line_spacing), (2, 0));
         assert_eq!((old.sleep_screen, old.auto_sleep), (0, 1));
         let text = settings_text(&old);
+        assert!(text.contains("\nsleep_screen=Text\n"), "{text}");
+        let custom = settings_text(&PapyrixSettings { sleep_screen: 2, ..PapyrixSettings::default() });
+        let custom = crate::settings::Settings::parse(&custom);
+        assert_eq!(custom.sleep_screen(), crate::settings::SleepScreen::CustomImage);
         assert!(text.starts_with("font_size=Medium\nalignment=Left\nline_spacing=Tight\n"), "{text}");
 
         let current = golden("settings.bin");

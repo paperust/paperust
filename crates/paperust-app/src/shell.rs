@@ -66,6 +66,11 @@ fn menu_light_rows(light: bool) -> usize {
 const GO_TO_STEP_PERCENT: usize = 5;
 const GO_TO_ROWS: usize = 100 / GO_TO_STEP_PERCENT + 1;
 
+/// The largest free block the conversion of the custom sleep image needs: its peak, measured
+/// with `just heap` at 2048 × 3072 (103 KiB for a progressive JPEG), with room to spare, so that
+/// its allocations cannot fail on a fragmented heap.
+const SLEEP_IMAGE_BLOCK: usize = 112 * 1024;
+
 /// A picture converted for the sleep screen (a cover or the custom image), centred on white
 /// over the whole portrait screen; false, drawing nothing, if it cannot be read.
 fn draw_sleep_picture(renderer: &mut Renderer, path: &std::path::Path) -> bool {
@@ -349,6 +354,9 @@ enum State {
 pub struct Shell {
     /// Random bytes of the platform, for the hotspot password and the access codes.
     random: crate::secrets::Random,
+    /// The largest block the platform's allocator can give now; `None` where a shortage is not
+    /// a concern (a PC, PSRAM).
+    largest_free_block: Option<Box<dyn Fn() -> usize>>,
     sd_root: PathBuf,
     data_root: PathBuf,
     last_book: LastBook,
@@ -459,6 +467,7 @@ impl Shell {
             has_touch: false,
             has_front_light: false,
             random: Box::new(crate::secrets::system_random),
+            largest_free_block: None,
             input_ms: 0,
             light_timed_out: false,
             sleeping: false,
@@ -477,6 +486,13 @@ impl Shell {
     /// hasher, keyed from the system's generator (`secrets::system_random`).
     pub fn set_random(&mut self, source: impl FnMut(&mut [u8]) + 'static) {
         self.random = Box::new(source);
+    }
+
+    /// Gives the size of the largest block the allocator can give now, which the custom sleep
+    /// image needs before it is converted ([`SLEEP_IMAGE_BLOCK`]). Without it the conversion is
+    /// never held back for memory.
+    pub fn set_largest_free_block(&mut self, probe: impl Fn() -> usize + 'static) {
+        self.largest_free_block = Some(Box::new(probe));
     }
 
     /// The hotspot password kept on the card, if there is one.
@@ -1433,6 +1449,9 @@ impl Shell {
 
     /// Saves the open book and shows the sleep screen.
     fn fall_asleep(&mut self, renderer: &mut Renderer) -> Action {
+        // The radio is still up in this step: it goes off only after it, so its memory (the
+        // Wi-Fi driver and lwIP on the C3) is not back while the sleep screen is drawn.
+        let radio_up = matches!(self.state, State::Transfer(..)) || self.net_request.is_some();
         // The radio goes off before the device sleeps; it wakes in the list of applications.
         if matches!(self.state, State::Transfer(..)) {
             self.leave_transfer();
@@ -1482,7 +1501,7 @@ impl Shell {
         self.sleep_clock = None;
         // The custom image, without one the cover, without one the text.
         let screen = self.settings.sleep_screen();
-        let drawn = (screen == SleepScreen::CustomImage && self.draw_sleep_image(renderer))
+        let drawn = (screen == SleepScreen::CustomImage && self.draw_sleep_image(renderer, !radio_up))
             || (screen != SleepScreen::Text
                 && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book)));
         if !drawn {
@@ -1856,12 +1875,14 @@ impl Shell {
     }
 
     /// The sleep screen of "Custom image": the picture from the web file manager on the whole
-    /// screen, converted for it at the first sleep ([`crate::sleep_image`]). False, drawing
-    /// nothing, without one or when it cannot be read.
-    fn draw_sleep_image(&self, renderer: &mut Renderer) -> bool {
+    /// screen, converted for it at a sleep with memory to spare ([`crate::sleep_image`]): not
+    /// while the radio is up (`radio_off` false), and not without a block of
+    /// [`SLEEP_IMAGE_BLOCK`]. False, drawing nothing, without a frame of the picture.
+    fn draw_sleep_image(&self, renderer: &mut Renderer, radio_off: bool) -> bool {
         renderer.set_orientation(Orientation::Portrait);
         let (width, height) = (renderer.screen_width(), renderer.screen_height());
-        crate::sleep_image::frame(&self.data_root, width, height)
+        let memory = self.largest_free_block.as_ref().is_none_or(|probe| probe() >= SLEEP_IMAGE_BLOCK);
+        crate::sleep_image::frame(&self.data_root, width, height, radio_off && memory)
             .is_some_and(|path| draw_sleep_picture(renderer, &path))
     }
 
@@ -3275,6 +3296,54 @@ mod tests {
         shell.go_home(&mut renderer);
         shell.home = None;
         assert!(sleep(&mut shell, &mut renderer) == text, "no book: the text");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_custom_image_is_converted_only_with_the_radio_off_and_memory_to_spare() {
+        let root = card("sleep-custom-later");
+        let images = std::path::Path::new(env!("PAPERUST_IMAGE_DIR")).join("testdata/images");
+        let folder = root.join(crate::DATA_DIR).join(crate::SLEEP_DIR);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut renderer = renderer();
+        let mut shell = Shell::new(&root, "test");
+        let sleep = |shell: &mut Shell, renderer: &mut Renderer| {
+            assert_eq!(shell.handle(renderer, InputEvent::LongPress(POWER), clock()), Action::Sleep);
+            renderer.framebuffer().clone()
+        };
+        let wake = |shell: &mut Shell, renderer: &mut Renderer| {
+            shell.start(renderer, clock());
+            assert_eq!(shell.take_net_request(), None);
+        };
+        start(&mut shell, &mut renderer);
+        let text = sleep(&mut shell, &mut renderer);
+        wake(&mut shell, &mut renderer);
+        shell.settings.cycle(SLEEP_SCREEN_ROW);
+        shell.settings.cycle(SLEEP_SCREEN_ROW);
+        std::fs::copy(images.join("png_fixed.png"), folder.join(crate::SLEEP_IMAGE_FILE)).unwrap();
+        let frame = folder.join(crate::SLEEP_FRAME_FILE);
+
+        // Asleep from the file transfer screen: the radio still holds its memory, so there is
+        // no conversion and, without a frame, the fallback.
+        open_transfer(&mut shell, &mut renderer);
+        assert!(sleep(&mut shell, &mut renderer) == text);
+        assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+        assert!(!frame.exists());
+        // Too little memory: not now either.
+        wake(&mut shell, &mut renderer);
+        shell.set_largest_free_block(|| SLEEP_IMAGE_BLOCK - 1);
+        assert!(sleep(&mut shell, &mut renderer) == text);
+        assert!(!frame.exists());
+        // A later sleep with the radio off and memory: converted.
+        wake(&mut shell, &mut renderer);
+        shell.set_largest_free_block(|| SLEEP_IMAGE_BLOCK);
+        let custom = sleep(&mut shell, &mut renderer);
+        assert!(custom != text && frame.exists());
+        // A frame made before is shown whatever the radio and the memory.
+        wake(&mut shell, &mut renderer);
+        shell.set_largest_free_block(|| 0);
+        open_transfer(&mut shell, &mut renderer);
+        assert!(sleep(&mut shell, &mut renderer) == custom);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

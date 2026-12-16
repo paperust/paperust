@@ -30,8 +30,10 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   `{"exists":true,"size":123456,"format":"jpeg"}` or `{"exists":false}`; `GET /api/sleep-image`
   sends the picture for the page to show; `POST /api/sleep` takes a picture of any name and
   replaces the one before; `POST /api/sleep-delete` removes it. A new picture or its removal also
-  removes `SLEEP_FRAME_PATH`, the frame the reader converted from the old one, which it makes
-  again at its next sleep with "Sleep screen" on "Custom image".
+  removes `SLEEP_FRAME_PATH`, the frame the reader converted from the old one, and
+  `SLEEP_STAMP_PATH`, its record of what the frame was made from; the reader makes the frame
+  again at a later sleep with "Sleep screen" on "Custom image" and the radio off. The BMP files
+  of PapyriX's `/sleep` folder are not used.
 - The page (`assets/app.html`) is gzipped into the binary at build time (`build.rs`) and served
   with an `ETag`.
 - Uploads go to a temporary file in the data folder and are renamed into place when complete;
@@ -43,9 +45,10 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
 - `Host` is the device side: `/api/status` reports its `Status`.
 - The page's Sleep tab shows the sleep image and uploads a new one. A JPEG, PNG (not
   interlaced) or BMP file of at most 512 KiB within 1056 × 1600 pixels goes as it is; any other
-  picture the browser can show is scaled to fit 1056 × 1600 and sent as a JPEG, so that a phone
-  photo (larger than the 2048 × 3072 the reader converts) works and the reader converts it
-  quickly. The light or dark theme is a setting on the reader, not a file: the page has no
+  picture the browser can show, every JPEG included, is drawn as the browser shows it (turned by
+  its EXIF orientation, CMYK and arithmetic coding read), scaled to fit 1056 × 1600 and sent as
+  a baseline JPEG, so that a phone photo (larger than the 2048 × 3072 the reader converts)
+  works and the reader converts it quickly. The light or dark theme is a setting on the reader, not a file: the page has no
   Themes tab.
 - Not used by the reader yet: the page's Locale tab uploads a translation to `LOCALE_PATH`; the
   reader has only its built-in English and Russian texts.
@@ -67,8 +70,8 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   at most `MAX_FONT_BYTES` (4 MiB): the limits of the reader. The rest of the file is checked
   when the reader loads it (a broken font falls back to the built-in one). A family folder made
   for a refused upload is removed; a family folder that holds other files is not deleted.
-- Sleep image: it starts as a JPEG, PNG or BMP file (`paperust_image::detect_format`, as the
-  reader tells them) and is at most `MAX_SLEEP_IMAGE_BYTES` (4 MiB); anything else is refused as
+- Sleep image: it starts as a JPEG, PNG or BMP file (the signatures by which the reader's
+  converter, paperust-image, tells them; copied, so that the web crate has no decoder) and is at most `MAX_SLEEP_IMAGE_BYTES` (4 MiB); anything else is refused as
   it arrives and the picture before stays. The reader's memory does not depend on the file size:
   it converts row by row and refuses pictures over 2048 × 3072 pixels or that it cannot decode,
   showing the default sleep screen instead.
@@ -128,8 +131,7 @@ read none of the test-data directories.
 
 Libraries of their own repositories:
 [paperust-net](https://github.com/paperust/paperust-net) (the HTTP core, names and the card),
-[paperust-formats](https://github.com/paperust/paperust-formats) (which files count as books),
-[paperust-image](https://github.com/paperust/paperust-image) (which files are pictures).
+[paperust-formats](https://github.com/paperust/paperust-formats) (which files count as books).
 
 Used by the firmware (`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).
 

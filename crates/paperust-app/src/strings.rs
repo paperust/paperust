@@ -485,6 +485,9 @@ mod tests {
             "sleep",
             "image",
             "frame.bmp",
+            "frame.src",
+            "ok",
+            "failed",
             "part",
             // Panics of helpers that only tests use.
             "no book is open",

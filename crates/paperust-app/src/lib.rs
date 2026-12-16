@@ -43,7 +43,9 @@ pub use fonts::{
 };
 pub use shell::Shell;
 /// Where the reader reads the custom sleep image, for the web server that takes it.
-pub use sleep_image::{FRAME_FILE as SLEEP_FRAME_FILE, IMAGE_FILE as SLEEP_IMAGE_FILE, SLEEP_DIR};
+pub use sleep_image::{
+    FRAME_FILE as SLEEP_FRAME_FILE, IMAGE_FILE as SLEEP_IMAGE_FILE, SLEEP_DIR, STAMP_FILE as SLEEP_STAMP_FILE,
+};
 pub use transfer::{
     CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,
     NetEvent, NetRequest, PRINTER_FOLDER, PRINTER_PORT, PrinterStatus, ScannedNetwork, Service, TimeStatus,
