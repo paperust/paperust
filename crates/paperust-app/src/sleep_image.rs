@@ -95,8 +95,13 @@ fn convert(storage: &dyn Storage, image: &Path, frame: &Path, width: i32, height
         output.into_inner().map_err(|error| error.into_error())?.sync()?;
         Ok(())
     })();
-    if converted.is_ok() && fits(storage, &part, width, height) && storage.rename(&part, frame).is_ok() {
-        return true;
+    if converted.is_ok() && fits(storage, &part, width, height) {
+        // FAT renames onto no existing file: the frame made for another screen, or one whose
+        // record a power loss cut off, goes first. Without a frame the next sleep converts again.
+        let _ = storage.remove_file(frame);
+        if storage.rename(&part, frame).is_ok() {
+            return true;
+        }
     }
     let _ = storage.remove_file(&part);
     let _ = storage.remove_file(frame);

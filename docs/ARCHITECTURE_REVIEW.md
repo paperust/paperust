@@ -508,7 +508,9 @@ both images.
    library of its own repository cannot depend on hal (D1), so the configuration of those paths
    waits for a trait in a crate below both. `src/storage_tests.rs` of the app writes every
    durable file on a `MemoryStorage` that fails or loses its power at each operation in turn.
-   They also show, kept as it was, that a power loss during
+   They found that the sleep frame of another screen, or one whose record a power loss cut off,
+   was never replaced on FAT (the rename onto it failed, and the picture was marked failed);
+   the old frame is now removed first. They also show, kept as it was, that a power loss during
    the one-time import after the data folder is made skips the import at the next start (the
    folder is its mark). Not done: the `v=` line in every format, a change of the files. The
    image grows by about 33 KB (x4pro 4,672,464 B, C3 4,700,368 B), 27.6 KB of it the

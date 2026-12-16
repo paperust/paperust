@@ -277,6 +277,59 @@ fn the_list_of_imported_files() {
     }
 }
 
+/// The custom sleep image on a card in memory: whatever operation the power is lost at, the
+/// next sleep shows a frame that fits, never a part of one.
+#[test]
+fn the_sleep_frame_and_its_record() {
+    let picture = std::fs::read(Path::new(env!("PAPERUST_IMAGE_DIR")).join("testdata/images/jpeg444.jpg")).unwrap();
+    let folder = data_root().join(crate::SLEEP_DIR);
+    let prepared = || {
+        let storage = new_card();
+        storage.create_dir_all(&folder).unwrap();
+        let mut file = storage.create(&folder.join(crate::SLEEP_IMAGE_FILE)).unwrap();
+        std::io::Write::write_all(&mut file, &picture).unwrap();
+        // As the web server leaves it: on the card for good.
+        file.sync().unwrap();
+        drop(file);
+        storage
+    };
+    let frame = |storage: &Rc<MemoryStorage>, may_convert| {
+        crate::sleep_image::frame(&**storage, &data_root(), 480, 800, may_convert)
+    };
+    let operations = {
+        let storage = prepared();
+        let before = storage.operations();
+        assert!(frame(&storage, true).is_some());
+        storage.operations() - before
+    };
+    let made = |storage: &Rc<MemoryStorage>| storage.read(&folder.join(crate::SLEEP_FRAME_FILE)).unwrap();
+    let complete = made(&{
+        let storage = prepared();
+        frame(&storage, true);
+        storage
+    });
+    for cut in 0..=operations {
+        let storage = prepared();
+        storage.cut_power_after(cut);
+        frame(&storage, true);
+        storage.restore_power();
+        // A frame shown without converting is a whole one.
+        if frame(&storage, false).is_some() {
+            assert_eq!(made(&storage), complete, "cut at {cut} of {operations}");
+        }
+        assert!(frame(&storage, true).is_some(), "cut at {cut} of {operations}");
+        assert_eq!(made(&storage), complete, "cut at {cut} of {operations}");
+        let record = storage.read_durable_to_string(&folder.join(crate::SLEEP_STAMP_FILE)).unwrap();
+        assert!(record.ends_with(" 480x800\nok\n"), "cut at {cut}: {record}");
+    }
+    // Another screen (the card in another board) makes the frame again, in place of the old one.
+    let storage = prepared();
+    assert!(frame(&storage, true).is_some());
+    assert!(crate::sleep_image::frame(&*storage, &data_root(), 100, 100, true).is_some());
+    let record = storage.read_durable_to_string(&folder.join(crate::SLEEP_STAMP_FILE)).unwrap();
+    assert!(record.ends_with(" 100x100\nok\n"), "{record}");
+}
+
 /// The shell reaches the card only through the storage it is given: on a card in memory it
 /// moves the data folder of earlier versions there.
 #[test]
