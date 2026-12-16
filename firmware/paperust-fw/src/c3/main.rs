@@ -10,6 +10,8 @@
 //! sync sets; with it the shell shows the clock on external power and, on battery, the clock
 //! asleep ([`clock_wake`]). X4 has no real-time clock: a synced time is not kept, as in C++.
 
+#[path = "../app_desc.rs"]
+mod app_desc;
 #[path = "../kept_frame.rs"]
 mod kept_frame;
 #[path = "../net.rs"]
@@ -58,8 +60,20 @@ use paperust_platform::{xteink_c3, xteink_c3_power};
 use planes::AppPlanes;
 use probe_io::{GpioProbeIo, ProbePins};
 
-/// Board tag scanned by the firmware updater (C++ and Rust) before it accepts an image; the
-/// same for X3 and X4. Keep exactly one occurrence in the image.
+/// The Paperust descriptor (`app_desc`), the same for X3 and X4: the updater of Paperust
+/// accepts an image for these boards by its `project_name`.
+const APP_NAME: &str = "paperust-xteink_c3";
+const _: () = assert!(paperust_platform::firmware::app_name_names_board(APP_NAME.as_bytes(), Board::X4));
+const _: () = assert!(paperust_platform::firmware::app_name_names_board(APP_NAME.as_bytes(), Board::X3));
+#[used]
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".rodata_desc")]
+#[allow(non_upper_case_globals)]
+static esp_app_desc: sys::esp_app_desc_t = app_desc::app_desc(APP_NAME);
+
+/// The PapyriX board tag, the same for X3 and X4: an install shim only, so that the PapyriX
+/// updater accepts this image (architecture review D2). Keep exactly one occurrence in the image;
+/// the updater of Paperust passes it as the rules' tag.
 #[used]
 #[unsafe(no_mangle)]
 static PAPYRIX_BOARD_TAG: [u8; 27] = *b"PAPYRIX-BOARD-V1:xteink_c3;";
@@ -146,7 +160,7 @@ fn main() -> Result<(), sys::EspError> {
     latch.set_high()?;
     power::release_sleep_holds();
 
-    log::info!("Paperust {} for X3 and X4 (ESP32-C3)", env!("CARGO_PKG_VERSION"));
+    log::info!("Paperust {} for X3 and X4 (ESP32-C3), image {APP_NAME}", env!("CARGO_PKG_VERSION"));
     // SAFETY: a plain query.
     let reset_reason = unsafe { sys::esp_reset_reason() };
     log::info!(

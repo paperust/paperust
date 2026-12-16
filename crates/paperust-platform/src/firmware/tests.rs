@@ -1,6 +1,7 @@
-//! Ports `test/unit/firmware/FirmwareBoardTagTest.cpp` (for the X4 Pro target) and the validation
-//! cases of `FirmwareUpdaterTest.cpp`; the flashing cases belong to the firmware. Images are built
-//! as in the C++ test, but with the real SHA-256 instead of its XOR-fold mock.
+//! Started from `test/unit/firmware/FirmwareBoardTagTest.cpp` (for the X4 Pro target) and the
+//! validation cases of `FirmwareUpdaterTest.cpp`; the flashing cases belong to the firmware.
+//! Images are built as in the C++ test, but with the real SHA-256 instead of its XOR-fold mock,
+//! and optionally with the Paperust descriptor.
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -11,6 +12,8 @@ const MATCHING: &str = "PAPYRIX-BOARD-V1:x4pro;";
 const WRONG: &str = "PAPYRIX-BOARD-V1:sticky;";
 const PREFIX: &str = "PAPYRIX-BOARD-V1:";
 const FOREIGN_CHIP: u16 = CHIP_ID_ESP32_C3;
+const APP_NAME: &str = "paperust-x4pro";
+const VERSION: &str = "1.2.3";
 
 fn rules() -> ImageRules<'static> {
     ImageRules::for_board(Board::X4Pro, MATCHING.as_bytes()).unwrap()
@@ -19,6 +22,21 @@ fn rules() -> ImageRules<'static> {
 /// `buildValidFirmware`: one segment of `size` pattern bytes with `tags` at 4090 (across the
 /// 4 KB read boundary) or at 0, checksum, padding, and the SHA-256 when `hash`.
 fn build(size: usize, hash: bool, chip: u16, tags: &str) -> Vec<u8> {
+    build_with(size, hash, chip, None, tags)
+}
+
+/// An `esp_app_desc_t` with `name` and `version`, the rest as ESP-IDF leaves it.
+fn app_desc(name: &[u8], version: &[u8]) -> [u8; APP_DESC_SIZE] {
+    let mut desc = [0u8; APP_DESC_SIZE];
+    desc[..4].copy_from_slice(&APP_DESC_MAGIC.to_le_bytes());
+    desc[APP_DESC_VERSION..APP_DESC_VERSION + version.len()].copy_from_slice(version);
+    desc[APP_DESC_PROJECT_NAME..APP_DESC_PROJECT_NAME + name.len()].copy_from_slice(name);
+    desc[112..118].copy_from_slice(b"v5.5.2");
+    desc
+}
+
+/// [`build`] with `desc` at the start of the segment.
+fn build_with(size: usize, hash: bool, chip: u16, desc: Option<[u8; APP_DESC_SIZE]>, tags: &str) -> Vec<u8> {
     let mut img = vec![0u8; HEADER_SIZE];
     img[0] = IMAGE_MAGIC;
     img[1] = 1;
@@ -28,6 +46,9 @@ fn build(size: usize, hash: bool, chip: u16, tags: &str) -> Vec<u8> {
     img.extend_from_slice(&(size as u32).to_le_bytes());
     let start = img.len();
     img.extend((0..size).map(|i| i as u8));
+    if let Some(desc) = desc {
+        img[start..start + APP_DESC_SIZE].copy_from_slice(&desc);
+    }
     let tag_offset = if size > 4096 { 4090 } else { 0 };
     img[start + tag_offset..start + tag_offset + tags.len()].copy_from_slice(tags.as_bytes());
     let checksum = img[start..].iter().fold(CHECKSUM_SEED, |acc, byte| acc ^ byte);
@@ -156,11 +177,145 @@ fn duplicate_tag_in_another_segment_is_rejected() {
 
 #[test]
 fn valid_images_pass() {
+    let img = build(64 * 1024, true, CHIP_ID_ESP32_S3, MATCHING);
+    let info = verify(&img).unwrap();
+    let expected = ImageInfo {
+        len: img.len() as u64,
+        segments: 1,
+        sha256_appended: true,
+        board_tagged: true,
+        firmware: Firmware::Papyrix,
+    };
+    assert_eq!(info, expected);
+}
+
+// --- The Paperust descriptor and the PapyriX tag ---
+
+fn paperust(name: &str, version: &str, tags: &str) -> Vec<u8> {
+    build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(name.as_bytes(), version.as_bytes())), tags)
+}
+
+fn firmware(img: &[u8]) -> Result<Firmware, ImageError> {
+    verify(img).map(|info| info.firmware)
+}
+
+#[test]
+fn a_paperust_image_for_this_board_passes_with_or_without_the_tag() {
     for (tags, tagged) in [(MATCHING, true), ("", false)] {
-        let img = build(64 * 1024, true, CHIP_ID_ESP32_S3, tags);
-        let info = verify(&img).unwrap();
-        assert_eq!(info, ImageInfo { len: img.len() as u64, segments: 1, sha256_appended: true, board_tagged: tagged });
+        let info = verify(&paperust(APP_NAME, VERSION, tags)).unwrap();
+        assert_eq!(info.board_tagged, tagged);
+        let Firmware::Paperust { version } = info.firmware else { panic!("{info:?}") };
+        assert_eq!(version.as_str(), VERSION);
+        assert_eq!(format!("{version} {version:?}"), "1.2.3 \"1.2.3\"");
     }
+}
+
+#[test]
+fn a_paperust_image_for_another_board_is_refused_even_with_this_boards_tag() {
+    for name in ["paperust-xteink_c3", "paperust-x4pro2", "paperust-", "paperust", "paperust-fw", "paperustx4pro"] {
+        for tags in [MATCHING, ""] {
+            assert_eq!(firmware(&paperust(name, VERSION, tags)), Err(ImageError::BadBoard), "{name} {tags:?}");
+        }
+    }
+    // The name fills all 32 bytes, without a NUL.
+    let name = format!("{APP_NAME}{}", "x".repeat(32 - APP_NAME.len()));
+    assert_eq!(firmware(&paperust(&name, VERSION, MATCHING)), Err(ImageError::BadBoard));
+}
+
+#[test]
+fn a_paperust_image_with_a_damaged_version_is_refused() {
+    let full = "9".repeat(32);
+    for version in ["", "1.0 beta", "1.0\u{7f}", "\u{e9}", full.as_str()] {
+        assert_eq!(firmware(&paperust(APP_NAME, version, MATCHING)), Err(ImageError::BadDescriptor), "{version:?}");
+    }
+    assert!(firmware(&paperust(APP_NAME, &"9".repeat(31), MATCHING)).is_ok());
+}
+
+#[test]
+fn a_papyrix_image_passes_by_its_tag_for_this_board_only() {
+    for name in ["papyrix-reader", "arduino-lib-builder", "libespidf", "", "Paperust-x4pro"] {
+        let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(name.as_bytes(), b"1.33.0")), MATCHING);
+        assert_eq!(firmware(&img), Ok(Firmware::Papyrix), "{name}");
+        let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(name.as_bytes(), b"1.33.0")), WRONG);
+        assert_eq!(firmware(&img), Err(ImageError::BadBoard), "{name}");
+    }
+    assert_eq!(firmware(&build(64 * 1024, true, CHIP_ID_ESP32_S3, MATCHING)), Ok(Firmware::Papyrix));
+}
+
+#[test]
+fn a_foreign_tag_refuses_even_a_paperust_image_for_this_board() {
+    assert_eq!(firmware(&paperust(APP_NAME, VERSION, WRONG)), Err(ImageError::BadBoard));
+    assert_eq!(firmware(&paperust(APP_NAME, VERSION, &format!("{MATCHING}{MATCHING}"))), Err(ImageError::BadBoard));
+}
+
+#[test]
+fn an_image_that_names_no_board_is_refused() {
+    assert_eq!(firmware(&build(64 * 1024, true, CHIP_ID_ESP32_S3, "")), Err(ImageError::Unidentified));
+    let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(b"libespidf", b"1")), "");
+    assert_eq!(firmware(&img), Err(ImageError::Unidentified));
+    // A Paperust name without the descriptor's magic word is no descriptor.
+    let mut desc = app_desc(APP_NAME.as_bytes(), VERSION.as_bytes());
+    desc[0] ^= 1;
+    let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(desc), "");
+    assert_eq!(firmware(&img), Err(ImageError::Unidentified));
+    let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(desc), MATCHING);
+    assert_eq!(firmware(&img), Ok(Firmware::Papyrix));
+}
+
+#[test]
+fn the_descriptor_is_read_from_the_first_segment_only() {
+    // A first segment shorter than the descriptor, the descriptor at the start of the second.
+    let desc = app_desc(APP_NAME.as_bytes(), VERSION.as_bytes());
+    for first in [0usize, 4, 100, 255] {
+        let mut data = vec![Vec::from(&desc[..first]), desc.to_vec()];
+        data[1].resize(70_000, 7);
+        let img = segments(&data);
+        assert_eq!(firmware(&img), Err(ImageError::Unidentified), "first {first}");
+    }
+    // A segment of exactly the descriptor.
+    let img = segments(&[desc.to_vec(), vec![7; 70_000]]);
+    assert!(matches!(firmware(&img), Ok(Firmware::Paperust { .. })));
+}
+
+#[test]
+fn the_descriptor_survives_any_read_split() {
+    let img = paperust(APP_NAME, VERSION, MATCHING);
+    for step in 0..7 {
+        let info = verify_image(Trickle { data: &img, step }, img.len() as u64, &rules()).unwrap();
+        assert!(matches!(info.firmware, Firmware::Paperust { .. }));
+    }
+}
+
+/// An S3 image of the segments `data`, with the SHA-256.
+fn segments(data: &[Vec<u8>]) -> Vec<u8> {
+    let mut img = vec![0u8; HEADER_SIZE];
+    img[0] = IMAGE_MAGIC;
+    img[1] = data.len() as u8;
+    img[12..14].copy_from_slice(&CHIP_ID_ESP32_S3.to_le_bytes());
+    img[23] = 1;
+    let mut checksum = CHECKSUM_SEED;
+    for segment in data {
+        img.extend_from_slice(&[0; 4]);
+        img.extend_from_slice(&(segment.len() as u32).to_le_bytes());
+        img.extend_from_slice(segment);
+        checksum = segment.iter().fold(checksum, |acc, byte| acc ^ byte);
+    }
+    let pad_end = (img.len() + 16) & !15;
+    img.resize(pad_end - 1, 0);
+    img.push(checksum);
+    append_sha(&mut img);
+    img
+}
+
+#[test]
+fn app_name_names_board_in_const_context() {
+    const { assert!(app_name_names_board(b"paperust-x4pro", Board::X4Pro)) };
+    assert!(app_name_names_board(b"paperust-xteink_c3", Board::X4));
+    assert!(app_name_names_board(b"paperust-xteink_c3", Board::X3));
+    for name in ["paperust-x4pro", "paperust-x4pr", "paperust_x4pro", "Paperust-x4pro", "paperust-x4pro\0", ""] {
+        assert!(!app_name_names_board(name.as_bytes(), Board::X3), "{name:?}");
+    }
+    assert!(!app_name_names_board(b"paperust-xteink_c3", Board::X4Pro));
 }
 
 #[test]
@@ -229,7 +384,7 @@ fn segment_boundary_cannot_join_a_tag() {
 }
 
 #[test]
-fn untagged_images_still_need_a_checksum() {
+fn unidentified_images_still_need_a_checksum() {
     let mut img = build(64 * 1024, false, CHIP_ID_ESP32_S3, "");
     img[32] ^= 1;
     assert_eq!(verify(&img), Err(ImageError::BadChecksum));
@@ -325,7 +480,8 @@ fn several_segments_and_padding_lengths() {
 
 #[test]
 fn mutations_never_panic_and_are_caught_by_the_sha() {
-    let img = build(64 * 1024 + 7, true, CHIP_ID_ESP32_S3, MATCHING);
+    let desc = app_desc(APP_NAME.as_bytes(), VERSION.as_bytes());
+    let img = build_with(64 * 1024 + 7, true, CHIP_ID_ESP32_S3, Some(desc), MATCHING);
     let mut seed = 0x9E37_79B9_7F4A_7C15u64;
     let mut next = move || {
         seed ^= seed << 13;
@@ -370,21 +526,22 @@ fn tag_names_board_in_const_context() {
 }
 
 /// Real images, when present: Paperust builds in `out/fw` of this repository (`just fw <board>`)
-/// must be tagged;
-/// extra X4 Pro images (for example C++ releases) can be listed in `PAPERUST_FW_IMAGES`,
-/// separated by `:`.
+/// must pass by their Paperust descriptor and carry the PapyriX tag as well; extra X4 Pro images
+/// (for example PapyriX releases, which must carry the tag) can be listed in
+/// `PAPERUST_FW_IMAGES`, separated by `:`.
 #[test]
 fn real_images_when_present() {
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/fw");
-    let mut images: Vec<(PathBuf, Board, bool)> = Board::ALL
+    let builds = [("x4pro", Board::X4Pro), ("xteink-c3", Board::X4), ("xteink-c3", Board::X3)];
+    let mut images: Vec<(PathBuf, Board, bool)> = builds
         .into_iter()
-        .map(|board| (out.join(format!("paperust-{}.bin", board.name())), board, true))
+        .map(|(build, board)| (out.join(format!("paperust-{build}.bin")), board, true))
         .filter(|(path, _, _)| path.is_file())
         .collect();
     if let Ok(list) = std::env::var("PAPERUST_FW_IMAGES") {
         images.extend(list.split(':').filter(|p| !p.is_empty()).map(|p| (PathBuf::from(p), Board::X4Pro, false)));
     }
-    for (path, board, must_be_tagged) in images {
+    for (path, board, paperust) in images {
         let tag = format!("{PREFIX}{};", board.firmware_tag());
         let rules = ImageRules::for_board(board, tag.as_bytes()).unwrap();
         let file = std::fs::File::open(&path).unwrap();
@@ -392,7 +549,10 @@ fn real_images_when_present() {
         let info = verify_image(io::BufReader::new(file), len, &rules)
             .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
         eprintln!("{}: {info:?}", path.display());
-        assert!(info.board_tagged || !must_be_tagged, "{} has no board tag", path.display());
+        if paperust {
+            assert!(info.board_tagged, "{} has no board tag", path.display());
+            assert!(matches!(info.firmware, Firmware::Paperust { .. }), "{} has no descriptor", path.display());
+        }
     }
 }
 

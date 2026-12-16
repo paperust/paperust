@@ -85,7 +85,8 @@ and recorded in [docs/PLAN.md](docs/PLAN.md).
 
 ## Installing and flashing
 
-Paperust keeps the PapyriX partition table and board tag. During development it goes into the
+Paperust keeps the PapyriX partition table, and its images carry the PapyriX board tag
+`PAPYRIX-BOARD-V1:<board>;` only so that the PapyriX updater installs them. During development it goes into the
 spare slot `app1` (`0x650000`) and the firmware in `app0` stays intact. Use a USB cable with data
 and a device whose USB flashing is not locked.
 
@@ -105,7 +106,11 @@ a firmware update always writes the other slot, so an update started from Paperu
 overwrites `app0`; a new image boots as pending and confirms itself 30 seconds after its first
 screen (or before an earlier sleep or update, once that screen is shown), and if it crashes or
 restarts before that, the next boot returns to the previous slot; images are checked (size, magic, chip ID,
-segments, checksum, SHA-256, board tag) before anything is written. What is taken over from PapyriX:
+segments, checksum, SHA-256, board) before anything is written. The updater accepts a Paperust
+image whose descriptor (`project_name` `paperust-x4pro` or `paperust-xteink_c3` in the standard
+`esp_app_desc_t`) names this board, or a PapyriX image whose board tag names it, so going back to
+PapyriX from the card stays possible; a Paperust image for another board, or an image that names
+no board (such as PapyriX releases older than the tag), is refused. What is taken over from PapyriX:
 [Switching from PapyriX](https://paperust-site.paperust.workers.dev/guides/migrating/). The update
 procedure of PapyriX itself: [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md).
 
@@ -261,7 +266,8 @@ this repository and installs the same configuration.
   for Xteink readers.
 - [CrossInk](https://github.com/uxjulia/CrossInk): a fork of CrossPoint.
 - [PapyriX](https://github.com/bigbag/papyrix-reader): C++ firmware for Xteink readers and other
-  ESP32 e-paper boards. Paperust shares its partition layout, board tag and SD card, imports its
+  ESP32 e-paper boards. Paperust shares its partition layout and SD card, writes its board tag
+  so that its updater installs Paperust, imports its
   settings once; the first snapshots of the tests were made from its sources.
 
 More on the [Related projects](https://paperust-site.paperust.workers.dev/related/) page.

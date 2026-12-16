@@ -45,8 +45,9 @@ impl Board {
         }
     }
 
-    /// Compatibility class embedded in the application image as `PAPYRIX-BOARD-V1:<tag>;`.
-    /// The C++ firmware updater checks the same tag, so both firmwares accept each other's images.
+    /// Compatibility class of the application image: Paperust names it in its descriptor as
+    /// `paperust-<tag>`, and PapyriX in the tag `PAPYRIX-BOARD-V1:<tag>;`, which Paperust images
+    /// carry too so that the PapyriX updater installs them.
     pub const fn firmware_tag(self) -> &'static str {
         match self {
             Board::X4Pro => "x4pro",

@@ -1,21 +1,33 @@
 //! Checks an application image before a firmware update writes it to the spare slot.
 //!
-//! Ported from `FirmwareUpdater::validate` and `FirmwareBoardTag.cpp` of the C++ firmware, with
-//! their tests. Only the check lives here; writing the slot and switching `otadata` belong to the
-//! firmware. The image comes from a sequential reader in 4 KB chunks, so memory stays bounded for
-//! any image size, and every length in the image is checked against the declared file size.
+//! First written after `FirmwareUpdater::validate` and `FirmwareBoardTag.cpp` of the C++
+//! firmware, with their tests. Only the check lives here; writing the slot and switching
+//! `otadata` belong to the firmware. The image comes from a sequential reader in 4 KB chunks, so
+//! memory stays bounded for any image size, and every length in the image is checked against the
+//! declared file size.
 //!
 //! The ESP-IDF image layout: a 24-byte header (magic `0xE9`, segment count, chip ID at 12, the
 //! "SHA-256 appended" flag at 23), then segments of an 8-byte header (load address, length) and
 //! data, zero padding to a 16-byte boundary whose last byte is the XOR of all segment data seeded
 //! with `0xEF`, and optionally the SHA-256 of everything before it.
 //!
-//! The board tag `PAPYRIX-BOARD-V1:<name>;` is a static string in the image. As in C++, it is
-//! optional: an untagged image passes, but a tag for another board, a malformed or unterminated
-//! tag, or two tags reject the image. Only segment data is scanned, and a tag may not span two
-//! segments. Any other occurrence of the `PAPYRIX-BOARD-V1:` prefix in the image breaks the check,
-//! so this module never spells the prefix out: the caller passes the whole tag, which on the
-//! device is the tag static of the firmware itself (as C++ uses `kTag`).
+//! An image must name the board it is for, in one of two ways:
+//!
+//! - The Paperust descriptor: the standard `esp_app_desc_t` that ESP-IDF places at the start of
+//!   the first segment (magic `0xABCD5432`), with `project_name` `paperust-<name>` and the
+//!   firmware version in `version`. A `project_name` that starts with `paperust` decides alone:
+//!   it must be `paperust-<name>` for this board and carry a well-formed version, or the image is
+//!   refused, whatever tag it also carries.
+//! - The PapyriX board tag `PAPYRIX-BOARD-V1:<name>;`, a static string in the image. It is how a
+//!   PapyriX image names its board, and it is accepted so that the card can go back to PapyriX
+//!   (owner's decision, 2026-12-16). Paperust images carry it too, only so that the PapyriX
+//!   updater installs them.
+//!
+//! An image with neither is refused. In every case a tag for another board, a malformed or
+//! unterminated tag, or two tags reject the image. Only segment data is scanned, and a tag may
+//! not span two segments. Any other occurrence of the `PAPYRIX-BOARD-V1:` prefix in the image
+//! breaks the check, so this module never spells the prefix out: the caller passes the whole
+//! tag, which on the device is the tag static of the firmware itself.
 
 mod sha256;
 
@@ -44,6 +56,16 @@ const CHUNK: usize = 4096;
 /// Longest tag prefix (`PAPYRIX-BOARD-V1:` is 17 bytes) and board name the rules accept.
 const MAX_PREFIX: usize = 32;
 const MAX_NAME: usize = 64;
+/// `esp_app_desc_t`: 256 bytes at the start of the first segment's data, with the magic word at
+/// 0, `version[32]` at 16 and `project_name[32]` at 48.
+const APP_DESC_SIZE: usize = 256;
+const APP_DESC_MAGIC: u32 = 0xABCD_5432;
+const APP_DESC_VERSION: usize = 16;
+const APP_DESC_PROJECT_NAME: usize = 48;
+const APP_DESC_FIELD: usize = 32;
+/// A `project_name` that starts with this claims to be Paperust; a Paperust image for a board is
+/// named `paperust-<board.firmware_tag()>`.
+const APP_NAME_PREFIX: &[u8] = b"paperust";
 
 /// Chip ID an image for `board` must carry.
 pub const fn esp_chip_id(board: Board) -> u16 {
@@ -81,6 +103,32 @@ pub const fn tag_names_board(tag: &[u8], board: Board) -> bool {
     true
 }
 
+/// True when `name` is the `project_name` of the Paperust descriptor for `board`,
+/// `paperust-<board.firmware_tag()>`. Usable in a `const` assertion next to the descriptor of the
+/// firmware.
+pub const fn app_name_names_board(name: &[u8], board: Board) -> bool {
+    let tag = board.firmware_tag().as_bytes();
+    let prefix = APP_NAME_PREFIX;
+    if name.len() != prefix.len() + 1 + tag.len() || name.len() >= APP_DESC_FIELD || name[prefix.len()] != b'-' {
+        return false;
+    }
+    let mut i = 0;
+    while i < prefix.len() {
+        if name[i] != prefix[i] {
+            return false;
+        }
+        i += 1;
+    }
+    let mut i = 0;
+    while i < tag.len() {
+        if name[prefix.len() + 1 + i] != tag[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// What an image must match.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageRules<'a> {
@@ -88,16 +136,19 @@ pub struct ImageRules<'a> {
     max_len: u64,
     /// The whole tag, `<prefix>:<name>;`.
     tag: &'a [u8],
+    /// The board name of the tag; the Paperust descriptor must say `paperust-<name>`.
+    name: &'a [u8],
 }
 
 impl<'a> ImageRules<'a> {
     /// Rules for an image of `max_len` bytes at most (capped at 4 GB). `None` unless `tag` is `<prefix>:<name>;`
-    /// with a prefix of at most 32 bytes and a name of 1 to 64 bytes without `:` or `;`.
+    /// with a prefix of at most 32 bytes and a name of 1 to 64 bytes without `:` or `;`. A Paperust
+    /// image must name the same board in its descriptor, as `paperust-<name>`.
     pub fn new(chip_id: u16, max_len: u64, tag: &'a [u8]) -> Option<Self> {
         let (_, name) = split_tag(tag)?;
         let valid = !name.is_empty() && name.len() <= MAX_NAME && !name.contains(&b';') && !name.contains(&b':');
         // No ESP32 flash reaches 4 GB; the cap keeps every offset sum far from overflow.
-        valid.then_some(ImageRules { chip_id, max_len: max_len.min(u64::from(u32::MAX)), tag })
+        valid.then_some(ImageRules { chip_id, max_len: max_len.min(u64::from(u32::MAX)), tag, name })
     }
 
     /// Rules for `board` and an application slot. `None` unless `tag` names this board.
@@ -125,8 +176,58 @@ pub struct ImageInfo {
     pub segments: u8,
     /// The image ends with a SHA-256, and it matched.
     pub sha256_appended: bool,
-    /// The image carries the expected board tag; `false` for an untagged image.
+    /// The image carries the expected board tag; always `true` for [`Firmware::Papyrix`].
     pub board_tagged: bool,
+    /// Which firmware the image is, by the marker that named the board.
+    pub firmware: Firmware,
+}
+
+/// The firmware of an accepted image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Firmware {
+    /// The Paperust descriptor names this board.
+    Paperust { version: AppVersion },
+    /// No Paperust descriptor; the PapyriX board tag names this board.
+    Papyrix,
+}
+
+/// The `version` of a Paperust descriptor: 1 to 31 printable ASCII bytes without spaces.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AppVersion {
+    bytes: [u8; APP_DESC_FIELD],
+    len: u8,
+}
+
+impl AppVersion {
+    /// The version of a NUL-terminated `version[32]` field, if well-formed.
+    fn parse(field: &[u8]) -> Option<Self> {
+        let len = field.iter().position(|&byte| byte == 0)?;
+        let text = field.get(..len)?;
+        if text.is_empty() || !text.iter().all(u8::is_ascii_graphic) {
+            return None;
+        }
+        let mut bytes = [0u8; APP_DESC_FIELD];
+        bytes.get_mut(..len)?.copy_from_slice(text);
+        Some(AppVersion { bytes, len: u8::try_from(len).ok()? })
+    }
+
+    pub fn as_str(&self) -> &str {
+        let text = self.bytes.get(..usize::from(self.len)).unwrap_or_default();
+        // `parse` admits printable ASCII only.
+        std::str::from_utf8(text).unwrap_or_default()
+    }
+}
+
+impl fmt::Debug for AppVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl fmt::Display for AppVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
 }
 
 /// Why an image was rejected. The names follow `FirmwareUpdateError`.
@@ -147,8 +248,14 @@ pub enum ImageError {
     BadSize,
     BadChecksum,
     BadSha,
-    /// A board tag for another board, malformed, split across segments, or repeated.
+    /// A Paperust descriptor or a board tag for another board; a tag malformed, split across
+    /// segments, or repeated.
     BadBoard,
+    /// A Paperust descriptor whose version is not 1 to 31 printable ASCII bytes.
+    BadDescriptor,
+    /// Neither a Paperust descriptor nor a PapyriX board tag: the image does not say which board
+    /// it is for.
+    Unidentified,
 }
 
 impl ImageError {
@@ -164,6 +271,8 @@ impl ImageError {
             ImageError::BadChecksum => "Firmware checksum mismatch",
             ImageError::BadSha => "Firmware SHA-256 mismatch",
             ImageError::BadBoard => "Firmware is for another board",
+            ImageError::BadDescriptor => "Firmware description is damaged",
+            ImageError::Unidentified => "Firmware does not name its board",
         }
     }
 }
@@ -177,8 +286,9 @@ impl fmt::Display for ImageError {
 impl std::error::Error for ImageError {}
 
 /// Checks the image of `len` bytes that `reader` yields, in the order of the C++ updater: size,
-/// magic, chip, segment layout, total size, checksum, SHA-256, board tag. Reads the whole image
-/// and then makes sure the reader has nothing more.
+/// magic, chip, segment layout, total size, checksum, SHA-256, then the board: the Paperust
+/// descriptor, or else the PapyriX board tag. Reads the whole image and then makes sure the
+/// reader has nothing more.
 pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> Result<ImageInfo, ImageError> {
     if len < MIN_IMAGE_SIZE {
         return Err(ImageError::TooSmall);
@@ -203,10 +313,12 @@ pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> 
     sha.update(&header);
     let mut checksum = CHECKSUM_SEED;
     let mut scanner = BoardTagScanner::new(rules.tag);
+    let mut app_desc = [0u8; APP_DESC_SIZE];
+    let mut app_desc_len = 0usize;
     let mut buf = [0u8; CHUNK];
     let mut pos = HEADER_SIZE as u64;
 
-    for _ in 0..segments {
+    for segment in 0..segments {
         if pos + SEGMENT_HEADER_SIZE as u64 > len {
             return Err(ImageError::BadSegments);
         }
@@ -227,6 +339,12 @@ pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> 
             read_exact(&mut reader, chunk)?;
             sha.update(chunk);
             scanner.feed(chunk);
+            if segment == 0 {
+                let room = app_desc.get_mut(app_desc_len..).unwrap_or_default();
+                let take = room.len().min(chunk.len());
+                room.get_mut(..take).unwrap_or_default().copy_from_slice(chunk.get(..take).unwrap_or_default());
+                app_desc_len += take;
+            }
             checksum = chunk.iter().fold(checksum, |acc, byte| acc ^ byte);
             remaining -= want as u64;
         }
@@ -261,7 +379,30 @@ pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> 
     if !scanner.compatible() {
         return Err(ImageError::BadBoard);
     }
-    Ok(ImageInfo { len, segments, sha256_appended: hash_appended, board_tagged: scanner.found() })
+    let firmware = match app_desc.get(..app_desc_len).and_then(paperust_descriptor) {
+        Some((name, version)) => {
+            if name.strip_prefix(b"paperust-") != Some(rules.name) {
+                return Err(ImageError::BadBoard);
+            }
+            Firmware::Paperust { version: AppVersion::parse(version).ok_or(ImageError::BadDescriptor)? }
+        }
+        None if scanner.found() => Firmware::Papyrix,
+        None => return Err(ImageError::Unidentified),
+    };
+    Ok(ImageInfo { len, segments, sha256_appended: hash_appended, board_tagged: scanner.found(), firmware })
+}
+
+/// The `project_name` (up to its NUL) and the raw `version` field of `desc`, the start of the
+/// first segment, when it is an `esp_app_desc_t` whose `project_name` claims Paperust.
+fn paperust_descriptor(desc: &[u8]) -> Option<(&[u8], &[u8])> {
+    let magic = desc.first_chunk::<4>().map(|word| u32::from_le_bytes(*word))?;
+    if desc.len() < APP_DESC_SIZE || magic != APP_DESC_MAGIC {
+        return None;
+    }
+    let field = |at: usize| desc.get(at..at + APP_DESC_FIELD);
+    let name = field(APP_DESC_PROJECT_NAME)?;
+    let name = name.split(|&byte| byte == 0).next().unwrap_or_default();
+    name.starts_with(APP_NAME_PREFIX).then_some((name, field(APP_DESC_VERSION)?))
 }
 
 fn read_exact(reader: &mut impl Read, buf: &mut [u8]) -> Result<(), ImageError> {

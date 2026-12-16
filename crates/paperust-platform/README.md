@@ -45,9 +45,15 @@ reads and the time; paperust-gfx, paperust-ui and paperust-app use its types.
   namespace `paperust_hw`; `read_stored` reads a key missing there once from PapyriX's
   `papyrix_hw` (read-only), so a device keeps the choice it had before the update.
 - Firmware updates (`firmware`): `verify_image` checks an ESP-IDF application image read from any
-  `Read`: size, magic byte, chip ID, segment layout, checksum, appended SHA-256 and the board tag
-  `PAPYRIX-BOARD-V1:<tag>;`, which PapyriX checks the same way. `write_update` verifies the image
-  while writing the same bytes to an `UpdateSlot` and activates the slot only if all of it passed.
+  `Read`: size, magic byte, chip ID, segment layout, checksum, appended SHA-256, and the board.
+  The image must name its board in one of two ways. A Paperust image names it in its descriptor,
+  the standard `esp_app_desc_t` at the start of the first segment: `project_name` is
+  `paperust-<tag>` (`paperust-x4pro`, `paperust-xteink_c3`) and `version` is the firmware
+  version, which `ImageInfo::firmware` reports. A PapyriX image names it in the board tag
+  `PAPYRIX-BOARD-V1:<tag>;`; it is accepted so that the card can go back to PapyriX. Paperust
+  images carry the tag too, only so that the PapyriX updater installs them. `app_name_names_board`
+  and `tag_names_board` check both names at build time. `write_update` verifies the image while
+  writing the same bytes to an `UpdateSlot` and activates the slot only if all of it passed.
 
 ## Limits and security
 
@@ -56,10 +62,16 @@ reads and the time; paperust-gfx, paperust-ui and paperust-app use its types.
   `MIN_IMAGE_SIZE` (64 KiB) to the slot size `APP_SLOT_SIZE` (`0x640000`); every segment length is
   checked against the declared file size, and a reader that yields more or less than that size is
   rejected. Rules are capped at 4 GB, so no offset sum can overflow.
-- The board tag is optional, as in PapyriX, but a tag for another board, a malformed or
-  unterminated tag, a tag split across segments, or two tags reject the image. A test flips
-  random bytes of an image 200 times and checks that each flip is rejected and that truncated
-  copies do not panic.
+- A `project_name` that starts with `paperust` decides alone: it must name this board and carry
+  a version of 1 to 31 printable ASCII bytes, whatever tag the image also carries. Only an image
+  without it falls back to the tag. An image with neither is refused (`Unidentified`), and so is
+  any image with a tag for another board, a malformed or unterminated tag, a tag split across
+  segments, or two tags. The descriptor is the first 256 bytes of the first segment, copied while
+  that segment streams through. A test flips random bytes of an image 200 times and checks that
+  each flip is rejected and that truncated copies do not panic.
+- There is no minimum bootloader rule: Paperust never installs a bootloader (the devices keep
+  the PapyriX one, which a card update cannot replace), and nothing reads its version. A later
+  descriptor that needs one can use a `project_name` form that today's updater refuses.
 - On any failure `write_update` aborts the slot, and the boot slot stays unchanged.
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`). The crate builds on
   `std` and has no dependencies.
@@ -88,7 +100,7 @@ let rules = ImageRules::for_board(board, &tag).expect("the tag names the board")
 let image = File::open("firmware.bin")?;
 let len = image.metadata()?.len();
 let info = verify_image(image, len, &rules)?;
-println!("{} segments, SHA-256 appended: {}", info.segments, info.sha256_appended);
+println!("{:?}, {} segments, SHA-256 appended: {}", info.firmware, info.segments, info.sha256_appended);
 ```
 
 ## Building and testing

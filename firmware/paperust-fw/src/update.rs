@@ -54,7 +54,9 @@ pub fn boot_running() {
 
 fn result(error: UpdateError) -> FirmwareResult {
     match error {
-        UpdateError::Image(ImageError::BadChip | ImageError::BadBoard) => FirmwareResult::WrongDevice,
+        UpdateError::Image(ImageError::BadChip | ImageError::BadBoard | ImageError::Unidentified) => {
+            FirmwareResult::WrongDevice
+        }
         _ => FirmwareResult::Failed,
     }
 }
