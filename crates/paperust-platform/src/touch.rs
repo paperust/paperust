@@ -1,7 +1,10 @@
-//! Touch screen: the GT911 controller, the mapping of its coordinates to the panel, and the
+//! Touch screen: the readings of the GT911 controller (its driver is
+//! [`paperust_drivers::gt911`]), the mapping of its coordinates to the panel, and the
 //! recognition of taps and swipes.
 //!
 //! Ported from `TouchBackend.cpp` and `TouchTransform.cpp` of the C++ firmware.
+
+use paperust_drivers::gt911;
 
 use crate::input::{Button, InputEvent};
 
@@ -66,73 +69,21 @@ pub struct RawTouch {
     pub home: bool,
 }
 
-const GT911_STATUS: u16 = 0x814E;
-/// Coordinates of the first point: X low, X high, Y low, Y high.
-const GT911_POINT: u16 = 0x8150;
-
-/// Decodes a GT911 status byte and the first point record. `None` if the record is too short.
-pub fn decode_gt911_frame(status: u8, point: &[u8]) -> Option<RawTouch> {
-    let mut sample = RawTouch { controller_ok: true, ..RawTouch::default() };
-    if status & 0x80 == 0 {
-        return Some(sample);
-    }
-    sample.fresh = true;
-    sample.home = status & 0x10 != 0;
-    sample.contacts = status & 0x0F;
-    if sample.contacts != 1 {
-        return Some(sample);
-    }
-    let [x_low, x_high, y_low, y_high] = *point.first_chunk::<4>()?;
-    sample.raw_x = u16::from_le_bytes([x_low, x_high]);
-    sample.raw_y = u16::from_le_bytes([y_low, y_high]);
-    Some(sample)
-}
-
-/// Register access to a touch controller with 16-bit register numbers.
-pub trait RegisterBus {
-    /// Reads `data.len()` bytes starting at a register. Returns false on a bus error.
-    fn read(&mut self, register: u16, data: &mut [u8]) -> bool;
-    /// Writes bytes starting at a register. Returns false on a bus error.
-    fn write(&mut self, register: u16, data: &[u8]) -> bool;
-}
-
-/// GT911 capacitive touch controller.
-pub struct Gt911<B> {
-    bus: B,
-    contacts: u8,
-    home: bool,
-}
-
-impl<B: RegisterBus> Gt911<B> {
-    pub fn new(bus: B) -> Self {
-        Self { bus, contacts: 0, home: false }
-    }
-
-    /// Reads the controller once. A frame is acknowledged only after it was read completely,
-    /// so a failed poll leaves it for the next one.
-    pub fn poll(&mut self) -> RawTouch {
-        let failed = RawTouch::default();
-        let mut status = [0u8];
-        if !self.bus.read(GT911_STATUS, &mut status) {
-            return failed;
+impl RawTouch {
+    /// One poll of the GT911 ([`gt911::Gt911::poll`]); a failed poll is a controller that did
+    /// not answer.
+    pub fn from_gt911<E>(poll: Result<gt911::Touch, E>) -> Self {
+        match poll {
+            Ok(touch) => Self {
+                fresh: touch.fresh,
+                controller_ok: true,
+                contacts: touch.contacts,
+                raw_x: touch.x,
+                raw_y: touch.y,
+                home: touch.home,
+            },
+            Err(_) => Self::default(),
         }
-        let status = status[0];
-        let mut point = [0u8; 8];
-        if status & 0x80 != 0 && status & 0x0F == 1 && !self.bus.read(GT911_POINT, &mut point) {
-            return failed;
-        }
-        let Some(mut sample) = decode_gt911_frame(status, &point) else { return failed };
-        if sample.fresh {
-            if !self.bus.write(GT911_STATUS, &[0]) {
-                return failed;
-            }
-            self.contacts = sample.contacts;
-            self.home = sample.home;
-        } else {
-            sample.contacts = self.contacts;
-            sample.home = self.home;
-        }
-        sample
     }
 }
 
@@ -353,8 +304,6 @@ impl TouchTracker {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
-
     use super::*;
 
     fn contact(x: i16, y: i16) -> TouchSample {
@@ -383,85 +332,11 @@ mod tests {
     }
 
     #[test]
-    fn gt911_frames_decode() {
-        let point = [0xE0, 0x01, 0x20, 0x03, 0, 0, 0, 0];
-        let touch = decode_gt911_frame(0x81, &point).unwrap();
-        assert!(touch.fresh && touch.controller_ok && touch.contacts == 1 && !touch.home);
-        assert_eq!((touch.raw_x, touch.raw_y), (480, 800));
-        // No ready bit: nothing new.
-        let stale = decode_gt911_frame(0x01, &[]).unwrap();
-        assert!(!stale.fresh && stale.controller_ok);
-        // Ready with no contact, with the key, with two fingers.
-        assert_eq!(decode_gt911_frame(0x80, &[]).unwrap().contacts, 0);
-        assert!(decode_gt911_frame(0x90, &[]).unwrap().home);
-        assert_eq!(decode_gt911_frame(0x82, &[]).unwrap().contacts, 2);
-        // One contact needs its coordinates.
-        assert_eq!(decode_gt911_frame(0x81, &point[..3]), None);
-    }
-
-    /// A register map with switchable failures, like the fake `Wire` of the C++ tests.
-    #[derive(Default)]
-    struct FakeBus {
-        registers: HashMap<u16, u8>,
-        absent: bool,
-        read_limit: Option<usize>,
-        write_fails: bool,
-    }
-
-    impl RegisterBus for FakeBus {
-        fn read(&mut self, register: u16, data: &mut [u8]) -> bool {
-            if self.absent || self.read_limit.is_some_and(|limit| data.len() > limit) {
-                return false;
-            }
-            for (offset, byte) in data.iter_mut().enumerate() {
-                *byte = self.registers.get(&(register + offset as u16)).copied().unwrap_or(0);
-            }
-            true
-        }
-
-        fn write(&mut self, register: u16, data: &[u8]) -> bool {
-            if self.absent || self.write_fails {
-                return false;
-            }
-            for (offset, byte) in data.iter().enumerate() {
-                self.registers.insert(register + offset as u16, *byte);
-            }
-            true
-        }
-    }
-
-    #[test]
-    fn gt911_polls_and_acknowledges_frames() {
-        let frame = |bus: &mut FakeBus| {
-            for (register, value) in [(0x814E, 0x81), (0x8150, 0xE0), (0x8151, 0x01), (0x8152, 0x20), (0x8153, 0x03)] {
-                bus.registers.insert(register, value);
-            }
-        };
-        let mut driver = Gt911::new(FakeBus::default());
-        assert!(driver.poll().controller_ok);
-        frame(&mut driver.bus);
-        let polled = driver.poll();
-        assert!(polled.fresh && polled.controller_ok && polled.contacts == 1);
-        assert_eq!((polled.raw_x, polled.raw_y), (480, 800));
-        assert_eq!(driver.bus.registers[&0x814E], 0, "the frame is acknowledged");
-        let again = driver.poll();
-        assert!(!again.fresh, "an acknowledged frame is not delivered twice");
-        assert_eq!(again.contacts, 1, "no new frame keeps the held contact");
-
-        // A short read of the point leaves the frame for a retry.
-        frame(&mut driver.bus);
-        driver.bus.read_limit = Some(1);
-        assert!(!driver.poll().controller_ok);
-        assert_eq!(driver.bus.registers[&0x814E], 0x81);
-        driver.bus.read_limit = None;
-        // So does a failed acknowledgement.
-        driver.bus.write_fails = true;
-        assert!(!driver.poll().controller_ok);
-        driver.bus.write_fails = false;
-        assert!(driver.poll().fresh);
-        // A controller that does not answer.
-        driver.bus.absent = true;
-        assert!(!driver.poll().controller_ok);
+    fn gt911_polls_become_readings() {
+        let touch = gt911::Touch { fresh: true, contacts: 1, x: 480, y: 800, home: true };
+        let raw = RawTouch::from_gt911::<()>(Ok(touch));
+        assert_eq!(raw, RawTouch { fresh: true, controller_ok: true, contacts: 1, raw_x: 480, raw_y: 800, home: true });
+        assert_eq!(RawTouch::from_gt911(Err(())), RawTouch::default(), "no answer: the controller failed");
     }
 
     #[test]

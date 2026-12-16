@@ -380,6 +380,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "paperust-drivers"
+version = "0.0.0"
+dependencies = [
+ "embedded-hal",
+]
+
+[[package]]
 name = "paperust-epd"
 version = "0.0.0"
 dependencies = [
@@ -455,6 +462,10 @@ dependencies = [
 [[package]]
 name = "paperust-platform"
 version = "0.0.0"
+dependencies = [
+ "embedded-hal",
+ "paperust-drivers",
+]
 
 [[package]]
 name = "paperust-runtime"

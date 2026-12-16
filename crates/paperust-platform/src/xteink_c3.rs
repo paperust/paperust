@@ -56,14 +56,14 @@ impl ProbePass {
 }
 
 /// BQ27220 address on the X3 bus.
-pub const BQ27220_ADDRESS: u8 = 0x55;
+pub use paperust_drivers::bq27220::ADDRESS as BQ27220_ADDRESS;
 /// BQ27220 state-of-charge, voltage and current registers, all 16-bit little-endian; the
 /// current is signed, in mA, positive while charging.
-pub const BQ27220_SOC_REGISTER: u8 = 0x2C;
-pub const BQ27220_VOLTAGE_REGISTER: u8 = 0x08;
-pub const BQ27220_CURRENT_REGISTER: u8 = 0x0C;
+pub use paperust_drivers::bq27220::{
+    CURRENT as BQ27220_CURRENT_REGISTER, STATE_OF_CHARGE as BQ27220_SOC_REGISTER, VOLTAGE as BQ27220_VOLTAGE_REGISTER,
+};
 /// DS3231 address and its seconds register.
-pub use crate::rtc::DS3231_ADDRESS;
+pub use paperust_drivers::rtc::DS3231_ADDRESS;
 pub const DS3231_SECONDS_REGISTER: u8 = 0x00;
 /// QMI8658 addresses, identity register and the identity it reads.
 pub const QMI8658_ADDRESSES: [u8; 2] = [0x6B, 0x6A];

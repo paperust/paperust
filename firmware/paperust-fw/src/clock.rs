@@ -9,9 +9,10 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::hal::gpio::{Input, PinDriver};
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::sys;
-use paperust_platform::rtc::{BM8563_ADDRESS, Bm8563};
+use paperust_drivers::rtc::Bm8563;
 
-use crate::wall_clock::{RtcI2c, WallClock};
+use crate::i2c::SharedI2c;
+use crate::wall_clock::{RTC_TIMEOUT_MS, WallClock};
 
 /// External power counts as gone only after this long without a sign of it, so that a glitch
 /// of the charge status does not send the device to sleep.
@@ -22,11 +23,11 @@ pub const FULL_PERCENT: u16 = 99;
 pub const KEEP_PERCENT: u16 = 95;
 
 /// The wall clock of X4 Pro.
-pub type Clock<'d> = WallClock<Bm8563<RtcI2c<'d>>>;
+pub type Clock<'d> = WallClock<Bm8563<SharedI2c<'d>>>;
 
 /// The BM8563 on `i2c`, read once.
 pub fn wall_clock(i2c: Arc<Mutex<I2cDriver<'_>>>) -> Clock<'_> {
-    WallClock::new(Bm8563::new(RtcI2c::new(i2c, BM8563_ADDRESS)))
+    WallClock::new(Bm8563::new(SharedI2c::new(i2c, RTC_TIMEOUT_MS)))
 }
 
 /// External power: the charger reports charging (high on GPIO21), or a computer is connected

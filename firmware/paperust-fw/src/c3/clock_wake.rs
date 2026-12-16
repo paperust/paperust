@@ -15,15 +15,16 @@ use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys::EspError;
 use paperust_app::{ClockFrame, draw_clock_frame};
 use paperust_builtin_fonts as builtin;
+use paperust_drivers::rtc::Ds3231;
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{AnyPanel, FrameRef, Panel};
 use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
-use paperust_platform::rtc::{DS3231_ADDRESS, Ds3231};
 use paperust_platform::{Board, Framebuffer, xteink_c3_power};
 
+use crate::i2c::SharedI2c;
 use crate::probe_io::GpioProbeIo;
-use crate::wall_clock::{RtcI2c, WallClock};
+use crate::wall_clock::{RTC_TIMEOUT_MS, WallClock};
 use crate::{DISPLAY_PINS, board, kept_frame, panel, power, supply};
 
 /// Sleeps with `frame` on the panel: until Power, and until the timer at the start of the
@@ -90,7 +91,7 @@ fn draw_and_sleep(
         log::info!("clock wake: external power ({signs:?})");
         return Ok(());
     }
-    let mut wall_clock = WallClock::new(Ds3231::new(RtcI2c::new(i2c, DS3231_ADDRESS)));
+    let mut wall_clock = WallClock::new(Ds3231::new(SharedI2c::new(i2c, RTC_TIMEOUT_MS)));
     let read_at = Instant::now();
     let Some(utc) = wall_clock.now() else {
         log::warn!("clock wake: the clock lost its time");

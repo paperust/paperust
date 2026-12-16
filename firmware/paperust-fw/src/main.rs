@@ -6,6 +6,7 @@ mod clock;
 mod clock_wake;
 mod heap;
 mod host;
+mod i2c;
 mod kept_frame;
 mod light;
 mod net;
@@ -39,7 +40,7 @@ use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{AnyPanel, Panel, PanelError, SpiPanelBus};
 use paperust_gfx::Renderer;
 use paperust_hal::Clock;
-use paperust_platform::touch::{TouchConfig, TouchTracker};
+use paperust_platform::touch::{RawTouch, TouchConfig, TouchTracker};
 use paperust_platform::{Board, Button, ButtonTracker, Framebuffer, InputEvent};
 use paperust_runtime::Runtime;
 use probe_io::{GpioProbeIo, ProbePins};
@@ -269,7 +270,7 @@ fn main() -> Result<(), sys::EspError> {
                 POWER_HELD.store(sample(Button::Power), Ordering::Relaxed);
                 if let Some(touch) = touch.as_mut() {
                     let enabled = !TOUCH_IGNORED.load(Ordering::Relaxed);
-                    if let Some(event) = taps.update(touch.poll(), now_ms, enabled)
+                    if let Some(event) = taps.update(RawTouch::from_gt911(touch.poll()), now_ms, enabled)
                         && events_out.send(event).is_err()
                     {
                         return;

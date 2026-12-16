@@ -28,6 +28,12 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v7
         with:
+          repository: paperust/paperust-drivers
+          path: paperust-drivers
+          token: ${{ secrets.SIBLINGS_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
           repository: paperust/paperust-image
           path: paperust-image
           token: ${{ secrets.SIBLINGS_TOKEN }}
@@ -89,6 +95,12 @@ jobs:
         with:
           repository: paperust/paperust-epd
           path: paperust-epd
+          token: ${{ secrets.SIBLINGS_TOKEN }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: paperust/paperust-drivers
+          path: paperust-drivers
           token: ${{ secrets.SIBLINGS_TOKEN }}
           persist-credentials: false
       - uses: actions/checkout@v7

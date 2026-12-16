@@ -132,6 +132,7 @@ Rust program could use have repositories of their own:
 | [paperust-fonts](https://github.com/paperust/paperust-fonts) | The `.epdfont` font format and font families |
 | [paperust-text](https://github.com/paperust/paperust-text) | UTF-8 decoding of untrusted text, NFC composition, Thai and Arabic shaping, and language detection for hyphenation |
 | [paperust-epd](https://github.com/paperust/paperust-epd) | E-paper panel bus, panel probe and drivers: UC8279 and UC8179 (X4 Pro), UC8279 and UC8253 (X3), SSD1677 (X4) |
+| [paperust-drivers](https://github.com/paperust/paperust-drivers) | Drivers for the I2C chips of Xteink readers: GT911 touch, BQ27220 fuel gauge, BM8563 and DS3231 real-time clocks |
 | [paperust-image](https://github.com/paperust/paperust-image) | BMP, baseline and progressive JPEG and PNG decoding, with dithering and scaling row by row |
 | [paperust-net](https://github.com/paperust/paperust-net) | Network services: HTTP server core, Calibre wireless device, LocalSend receiver, IPP printer, mDNS and SNTP |
 | [paperust-site](https://github.com/paperust/paperust-site) | The documentation site, built with Astro and Starlight |
@@ -148,7 +149,7 @@ crates/paperust-runtime        the loop of the reader over the Host trait, for b
 crates/paperust-ui             UI elements, themes, the keyboard, the home and clock views, QR codes
 crates/paperust-gfx            the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
 crates/paperust-hal            hardware traits: Clock, and RefreshMode of paperust-epd
-crates/paperust-platform       boards, input, touch, battery, RTC, front light, firmware image check
+crates/paperust-platform       boards, input, touch, battery, clock time, front light, firmware image check
 crates/paperust-builtin-fonts  the fonts built into the firmware
 crates/paperust-web            the web file manager: the routes of the web server and its page (fuzz/: fuzz target)
 firmware/paperust-fw           ESP-IDF firmware: the boards under the runtime (separate Cargo workspace, built in Docker)
@@ -178,7 +179,7 @@ repository side by side (Cargo loads every patch, so all library repositories mu
 mkdir paperust-src && cd paperust-src
 for r in paperust paperust-formats \
          paperust-layout paperust-hyphen paperust-fonts paperust-text paperust-epd \
-         paperust-image paperust-net paperust-site; do
+         paperust-drivers paperust-image paperust-net paperust-site; do
   git clone git@github.com:paperust/$r.git
 done
 cd paperust && nix develop -c just siblings

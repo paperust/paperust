@@ -1,8 +1,9 @@
 //! Board facts and hardware logic shared by the simulator and the firmware.
 //!
-//! Boards, the frame buffer, input decoding, the register protocols of the I2C chips and the
-//! firmware image rules, all without ESP-IDF so that they are tested on a PC. The hardware
-//! traits the application uses are in paperust-hal.
+//! Boards, the frame buffer, input decoding, the reading of the battery and the clock, and the
+//! firmware image rules, all without ESP-IDF so that they are tested on a PC. The drivers of the
+//! I2C chips are in paperust-drivers; the hardware traits the application uses are in
+//! paperust-hal.
 
 pub mod battery;
 pub mod board;

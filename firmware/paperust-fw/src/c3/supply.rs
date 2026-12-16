@@ -1,5 +1,6 @@
 //! Battery and external power of X3 and X4 (`Battery` and `Usb` of the C++ firmware for the
-//! C3 profiles); the logic is in [`paperust_platform::xteink_c3_power`].
+//! C3 profiles); the logic is in [`paperust_platform::xteink_c3_power`], the gauge's driver in
+//! [`paperust_drivers::bq27220`].
 //!
 //! X4: the battery voltage on the ADC of GPIO0, read by the input thread, which owns ADC1
 //! ([`AdcSampler`]), and USB on GPIO20. X3: the BQ27220 gauge on the I2C bus (SDA GPIO20, SCL
@@ -10,16 +11,18 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use esp_idf_svc::hal::delay::TickType;
+use embedded_hal::delay::DelayNs;
 use esp_idf_svc::hal::gpio::{Input, PinDriver};
 use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::sys;
+use paperust_drivers::bq27220::{self, Bq27220};
 use paperust_platform::Board;
 use paperust_platform::battery::Status;
-use paperust_platform::xteink_c3::BQ27220_ADDRESS;
 use paperust_platform::xteink_c3_power::{
-    self, AdcBattery, Bq27220, Bq27220Bus, PowerSigns, RetainedEstimate, X3_DESIGN_CAPACITY_MAH,
+    self, AdcBattery, GaugeMonitor, PowerSigns, RetainedEstimate, X3_DESIGN_CAPACITY_MAH,
 };
+
+use crate::i2c::SharedI2c;
 
 /// The BQ27220 transfer timeout (`kBqTimeoutMs`).
 const GAUGE_TIMEOUT_MS: u64 = 6;
@@ -77,36 +80,33 @@ impl AdcSampler {
     }
 }
 
-/// The BQ27220 on the shared I2C bus.
-pub struct GaugeI2c {
-    i2c: Arc<Mutex<I2cDriver<'static>>>,
+/// The waits of the gauge and the clock of its design-capacity load.
+pub struct GaugeTimer {
     /// The start, the zero of `millis()`.
     boot: Instant,
 }
 
-impl Bq27220Bus for GaugeI2c {
-    fn read_word(&mut self, register: u8) -> Option<u16> {
-        let mut i2c = self.i2c.lock().ok()?;
-        let mut word = [0u8; 2];
-        let timeout = TickType::new_millis(GAUGE_TIMEOUT_MS).ticks();
-        i2c.write_read(BQ27220_ADDRESS, &[register], &mut word, timeout).ok()?;
-        Some(u16::from_le_bytes(word))
-    }
-
-    fn write_word(&mut self, register: u8, value: u16) -> bool {
-        let Ok(mut i2c) = self.i2c.lock() else { return false };
-        let [low, high] = value.to_le_bytes();
-        let timeout = TickType::new_millis(GAUGE_TIMEOUT_MS).ticks();
-        i2c.write(BQ27220_ADDRESS, &[register, low, high], timeout).is_ok()
+impl DelayNs for GaugeTimer {
+    fn delay_ns(&mut self, nanoseconds: u32) {
+        std::thread::sleep(Duration::from_nanos(nanoseconds.into()));
     }
 
     fn delay_ms(&mut self, milliseconds: u32) {
         std::thread::sleep(Duration::from_millis(milliseconds.into()));
     }
+}
 
+impl bq27220::Clock for GaugeTimer {
     fn now_ms(&mut self) -> u32 {
         self.boot.elapsed().as_millis() as u32
     }
+}
+
+/// The BQ27220 on the I2C bus it shares with the DS3231.
+type X3Gauge = GaugeMonitor<SharedI2c<'static>, GaugeTimer>;
+
+fn gauge_bus(i2c: Arc<Mutex<I2cDriver<'static>>>) -> SharedI2c<'static> {
+    SharedI2c::new(i2c, GAUGE_TIMEOUT_MS)
 }
 
 /// A computer on the USB Serial/JTAG port.
@@ -118,7 +118,7 @@ pub fn usb_host() -> bool {
 /// Where the battery and the signs of power come from.
 pub enum Sensors {
     /// X3: the gauge.
-    Gauge(Bq27220<GaugeI2c>),
+    Gauge(X3Gauge),
     /// X4: the USB detect pin; the battery comes from the input thread.
     Detect(PinDriver<'static, Input>),
     /// The bus or the pin did not start: no battery, only the USB host.
@@ -128,19 +128,20 @@ pub enum Sensors {
 impl Sensors {
     /// The gauge, read only (`allowConfiguration` false), as on a timer wake.
     pub fn gauge(i2c: Arc<Mutex<I2cDriver<'static>>>, boot: Instant) -> Self {
-        Self::Gauge(Bq27220::new(GaugeI2c { i2c, boot }))
+        Self::Gauge(GaugeMonitor::new(Bq27220::new(gauge_bus(i2c), GaugeTimer { boot })))
     }
 
     /// The gauge with the load of the X3 design capacity, 650 mAh (`allowConfiguration`).
     pub fn configured_gauge(i2c: Arc<Mutex<I2cDriver<'static>>>, boot: Instant) -> Self {
-        Self::Gauge(Bq27220::with_design_capacity(GaugeI2c { i2c, boot }, X3_DESIGN_CAPACITY_MAH))
+        let gauge = Bq27220::with_design_capacity(gauge_bus(i2c), GaugeTimer { boot }, X3_DESIGN_CAPACITY_MAH);
+        Self::Gauge(GaugeMonitor::new(gauge))
     }
 
     /// One short step of the design-capacity load, from the main loop
     /// (`serviceDesignCapacity`).
     pub fn service_design_capacity(&mut self, now_ms: u32) {
         if let Self::Gauge(gauge) = self {
-            gauge.service_design_capacity(now_ms);
+            gauge.gauge_mut().service_design_capacity(now_ms);
         }
     }
 
@@ -149,7 +150,7 @@ impl Sensors {
     /// gauge and closes it.
     pub fn finish_design_capacity(&mut self) {
         if let Self::Gauge(gauge) = self
-            && !gauge.finish_design_capacity()
+            && !gauge.gauge_mut().finish_design_capacity()
         {
             log::error!("gauge: close-out of the capacity load failed; sleeping anyway");
         }

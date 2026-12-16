@@ -4,7 +4,7 @@
 #                               firmware, the simulator and the tools (this repository; worktrees may sit deeper inside it)
 #   <root>/paperust-epd/        <root>/paperust-image/      <root>/paperust-net/
 #   <root>/paperust-text/       <root>/paperust-fonts/      <root>/paperust-hyphen/
-#   <root>/paperust-layout/     <root>/paperust-formats/
+#   <root>/paperust-layout/     <root>/paperust-formats/    <root>/paperust-drivers/
 #   <root>/.cargo/config.toml   this file (`just siblings` in the firmware repository installs it)
 #
 # Cargo reads .cargo/config.toml from every parent of the working directory, and the paths of
@@ -26,6 +26,9 @@
 
 [patch."https://github.com/paperust/paperust-epd"]
 paperust-epd = { path = "paperust-epd" }
+
+[patch."https://github.com/paperust/paperust-drivers"]
+paperust-drivers = { path = "paperust-drivers" }
 
 [patch."https://github.com/paperust/paperust-image"]
 paperust-image = { path = "paperust-image" }

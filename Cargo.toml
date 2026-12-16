@@ -31,6 +31,7 @@ paperust-web = { path = "crates/paperust-web" }
 # The general-purpose libraries live in their own repositories. A tag or rev is pinned here when
 # they are published; until then `[patch]` in the shared `.cargo/config.toml` above the checkouts
 # builds the sibling checkouts (tools/siblings/config.toml, `just siblings`, docs/PLAN.md 4.8).
+paperust-drivers = { git = "https://github.com/paperust/paperust-drivers" }
 paperust-epd = { git = "https://github.com/paperust/paperust-epd" }
 paperust-fonts = { git = "https://github.com/paperust/paperust-fonts" }
 paperust-formats = { git = "https://github.com/paperust/paperust-formats" }

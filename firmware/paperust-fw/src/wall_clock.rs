@@ -1,49 +1,17 @@
 //! Wall-clock time from a real-time clock on I2C (BM8563 on X4 Pro, DS3231 on X3), carried
 //! forward by the system timer between reads, as `Clock` of the C++ firmware keeps it.
 
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use esp_idf_svc::hal::delay::TickType;
-use esp_idf_svc::hal::i2c::I2cDriver;
-use paperust_platform::rtc::{DateTime, Rtc, RtcBus};
+use paperust_drivers::rtc::{DateTime, Rtc};
 
-const TIMEOUT_MS: u64 = 10;
+/// The transfer timeout of the clock on its I2C bus.
+pub const RTC_TIMEOUT_MS: u64 = 10;
 /// How often the clock is read again, against drift of the system timer (`RTC_POLL_MS` caches
 /// reads in C++ too).
 const RESYNC: Duration = Duration::from_secs(3600);
 /// How often a clock without a valid time is tried again (`RTC_POLL_MS` of C++).
 const RETRY: Duration = Duration::from_secs(10);
-
-/// The clock's registers on a shared I2C bus.
-pub struct RtcI2c<'d> {
-    i2c: Arc<Mutex<I2cDriver<'d>>>,
-    address: u8,
-}
-
-impl<'d> RtcI2c<'d> {
-    pub fn new(i2c: Arc<Mutex<I2cDriver<'d>>>, address: u8) -> Self {
-        Self { i2c, address }
-    }
-}
-
-impl RtcBus for RtcI2c<'_> {
-    fn read(&mut self, register: u8, out: &mut [u8]) -> bool {
-        let Ok(mut i2c) = self.i2c.lock() else { return false };
-        let timeout = TickType::new_millis(TIMEOUT_MS).ticks();
-        i2c.write_read(self.address, &[register], out, timeout).is_ok()
-    }
-
-    fn write(&mut self, register: u8, data: &[u8]) -> bool {
-        let Ok(mut i2c) = self.i2c.lock() else { return false };
-        let mut frame = [0u8; 8];
-        let Some(body) = frame.get_mut(1..1 + data.len()) else { return false };
-        body.copy_from_slice(data);
-        frame[0] = register;
-        let timeout = TickType::new_millis(TIMEOUT_MS).ticks();
-        i2c.write(self.address, &frame[..1 + data.len()], timeout).is_ok()
-    }
-}
 
 /// UTC from the real-time clock, carried forward by the system timer between reads.
 pub struct WallClock<R> {
@@ -60,7 +28,7 @@ pub struct WallClock<R> {
 impl<R: Rtc> WallClock<R> {
     /// Reads the clock once, as `Clock::init`; a clock that lost its time gives none.
     pub fn new(mut rtc: R) -> Self {
-        let available = rtc.begin();
+        let available = rtc.begin().is_ok();
         let mut clock = Self { rtc, read: None, tried: Instant::now(), unwritten: false };
         clock.resync();
         log::info!("rtc: available {available}, utc {:?}", clock.read.map(|(utc, _)| utc));
@@ -77,7 +45,7 @@ impl<R: Rtc> WallClock<R> {
     /// Writes `utc` to the real-time clock; whether it took.
     fn write(&mut self, utc: i64) -> bool {
         self.tried = Instant::now();
-        let written = DateTime::from_unix_seconds(utc).is_some_and(|time| self.rtc.write(&time));
+        let written = DateTime::from_unix_seconds(utc).is_some_and(|time| self.rtc.write(&time).is_ok());
         self.unwritten = !written;
         if written {
             log::info!("rtc: set to utc {utc}");

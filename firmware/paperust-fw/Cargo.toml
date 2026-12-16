@@ -44,6 +44,7 @@ paperust-runtime = { path = "../../crates/paperust-runtime" }
 paperust-web = { path = "../../crates/paperust-web" }
 # Libraries of the sibling repositories: a tag or rev is pinned when they are published. The
 # Docker build mounts them read-only with the `[patch]` of tools/siblings/config.toml (`just fw`).
+paperust-drivers = { git = "https://github.com/paperust/paperust-drivers" }
 paperust-epd = { git = "https://github.com/paperust/paperust-epd" }
 paperust-fonts = { git = "https://github.com/paperust/paperust-fonts" }
 paperust-net = { git = "https://github.com/paperust/paperust-net" }

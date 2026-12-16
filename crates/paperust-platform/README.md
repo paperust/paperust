@@ -1,14 +1,15 @@
 # paperust-platform
 
-Board facts and hardware logic shared by the simulator and the firmware: boards, input, touch, battery, RTC, front light and the firmware image check.
+Board facts and hardware logic shared by the simulator and the firmware: boards, input, touch, battery, clock time, front light and the firmware image check.
 
 The hardware-independent layer of [Paperust](https://github.com/paperust/paperust), the firmware
 for Xteink e-paper readers: the types the application needs from a board, and the hardware
-logic that can run without ESP-IDF (register protocols of the I2C chips, button and touch
+logic that can run without ESP-IDF (what the boards make of their chips, button and touch
 recognition, board selection, firmware image checks), so that it is tested on a PC. The ESP-IDF
-firmware and the PC simulator feed it pin levels, register reads and the time; paperust-gfx,
-paperust-ui and paperust-app use its types. The hardware traits the application uses (`Clock`,
-the refresh mode) are in [paperust-hal](../paperust-hal).
+firmware and the PC simulator feed it pin levels, chip readings and the time; paperust-gfx,
+paperust-ui and paperust-app use its types. The drivers of the GT911, BQ27220, BM8563 and DS3231
+are in [paperust-drivers](https://github.com/paperust/paperust-drivers); the hardware traits the
+application uses (`Clock`, the refresh mode) are in [paperust-hal](../paperust-hal).
 
 ## Features
 
@@ -21,21 +22,23 @@ the refresh mode) are in [paperust-hal](../paperust-hal).
   sampled button states into `InputEvent`s: press, long press, release, and repeats of a held
   arrow button every `REPEAT_MS` (150 ms). `suppress_until_release` ignores a button held at
   start until it is released.
-- Touch (X4 Pro): the GT911 controller (`Gt911` over a `RegisterBus`, `decode_gt911_frame`), the
-  mapping of its coordinates to the panel (`TouchConfig::X4PRO`), and `TouchTracker`, which turns
-  readings into `InputEvent::Tap` and `InputEvent::Swipe` and the touch key below the screen into
-  a press of Back.
+- Touch (X4 Pro): `RawTouch::from_gt911` takes a poll of the GT911 driver of paperust-drivers (a
+  failed poll is a controller that did not answer), `TouchConfig::X4PRO` maps its coordinates to
+  the panel, and `TouchTracker` turns readings into `InputEvent::Tap` and `InputEvent::Swipe` and
+  the touch key below the screen into a press of Back.
 - Battery:
   - `battery::Cw2017`: the CW2017 gauge of the X4 Pro over a `GaugeBus`; its battery profile is
     written only with `allow_configuration`.
-  - `xteink_c3_power::Bq27220`: the BQ27220 gauge of the X3, with the design-capacity load
-    (`DesignCapacityLoad`, `X3_DESIGN_CAPACITY_MAH` = 650).
+  - `xteink_c3_power::GaugeMonitor`: the BQ27220 gauge of the X3 (the driver of
+    paperust-drivers, which also loads the design capacity, `X3_DESIGN_CAPACITY_MAH` = 650), read
+    as the board shows it: each value polled at most once a second (`BQ27220_POLL_MS`), a failed
+    or implausible one replaced by the last good one, charging from a positive current.
   - `xteink_c3_power::AdcBattery`: the X4 battery voltage on the ADC, smoothed by a
     `RetainedEstimate` kept across deep sleep.
   - `external_power` and `gpio13_high_in_sleep`: the power signs and the sleep pin level of the C3
     boards.
-- Real-time clocks: `rtc::DateTime` with Unix-time conversions, the `Rtc` trait, `Bm8563`
-  (X4 Pro) and `Ds3231` (X3) over an `RtcBus`.
+- Clock time: `rtc::DateTime` with Unix-time conversions (re-exported from the real-time clock
+  drivers of paperust-drivers) and `EARLIEST_VALID_UTC`.
 - Front light (X4 Pro): `frontlight::duties` maps brightness and warmth (percent) to the duties of
   the cool and warm LED strings (`PWM_HZ` = 10 kHz, `RESOLUTION_BITS` = 10); `Output` fades
   between levels over `FADE_MS` (500 ms).
@@ -74,7 +77,7 @@ the refresh mode) are in [paperust-hal](../paperust-hal).
   descriptor that needs one can use a `project_name` form that today's updater refuses.
 - On any failure `write_update` aborts the slot, and the boot slot stays unchanged.
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`). The crate builds on
-  `std` and has no dependencies.
+  `std`; it depends on `embedded-hal` and paperust-drivers.
 
 ## Usage
 
@@ -114,27 +117,23 @@ nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of th
 cargo test -p paperust-platform   # this crate only
 ```
 
-The crate depends on no other Paperust crate. The tests read none of the `PAPERUST_*_DIR`
-test-data directories.
+The crate depends on paperust-drivers, a sibling repository (see
+[Library repositories](https://paperust-site.paperust.workers.dev/developers/building/#library-repositories)).
+The tests read none of the `PAPERUST_*_DIR` test-data directories.
 
 ## Test data
 
 The tests are unit tests in `src/`; many follow the C++ unit tests of
 [PapyriX](https://github.com/bigbag/papyrix-reader) for the same code (touch transform, CW2017,
-RTC, battery, board selection, firmware updater).
-
-The `ORACLE_*` constants of the `xteink_c3_power` tests are the BQ27220 register writes of the
-C++ design-capacity load of PapyriX, recorded once on the gauge model of its unit test; the tests
-compare them with the writes of `DesignCapacityLoad` on the same model. They are frozen: the
-recording program is in the history of the former `paperust-platform` repository, and no
-generator stays in the tree (architecture review, D2).
+battery, board selection, firmware updater). The tests of the chip drivers, with the frozen
+BQ27220 design-capacity writes, moved with them to paperust-drivers.
 
 `firmware::tests::real_images_when_present` also checks real firmware images when they exist:
 those in `out/fw` of this repository (`just fw`), and any listed in `PAPERUST_FW_IMAGES`.
 
 ## Paperust dependencies
 
-None.
+[paperust-drivers](https://github.com/paperust/paperust-drivers).
 
 Used by [paperust-gfx](../paperust-gfx), [paperust-ui](../paperust-ui),
 [paperust-app](../paperust-app), [paperust-runtime](../paperust-runtime), the firmware (`firmware/paperust-fw`) and the simulator

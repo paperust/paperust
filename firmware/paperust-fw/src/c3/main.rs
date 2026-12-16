@@ -12,6 +12,8 @@
 
 #[path = "../app_desc.rs"]
 mod app_desc;
+#[path = "../i2c.rs"]
+mod i2c;
 #[path = "../kept_frame.rs"]
 mod kept_frame;
 #[path = "../net.rs"]
@@ -45,11 +47,11 @@ use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys;
 use paperust_app::Shell;
 use paperust_builtin_fonts as builtin;
+use paperust_drivers::rtc::Ds3231;
 use paperust_epd::Panel;
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::x3_controller::Controller;
 use paperust_gfx::Renderer;
-use paperust_platform::rtc::{DS3231_ADDRESS, Ds3231};
 use paperust_platform::{Board, Framebuffer};
 use paperust_platform::{xteink_c3, xteink_c3_power};
 use paperust_runtime::Runtime;
@@ -82,7 +84,7 @@ const DISPLAY_PINS: ProbePins = ProbePins { sclk: 8, sda: 10, cs: 21, dc: 4, res
 const SD_ROOT: &str = "/sd";
 
 /// The wall clock of X3.
-type C3Clock = wall_clock::WallClock<Ds3231<wall_clock::RtcI2c<'static>>>;
+type C3Clock = wall_clock::WallClock<Ds3231<i2c::SharedI2c<'static>>>;
 
 /// Free heap, the lowest it has been since start, and the largest free block, in bytes.
 fn heap() -> (usize, usize, usize) {
@@ -164,8 +166,10 @@ fn main() -> Result<(), sys::EspError> {
         Board::X3 => match board::i2c_bus(i2c0, sda, scl) {
             Ok(driver) => {
                 let i2c = Arc::new(Mutex::new(driver));
-                let clock: C3Clock =
-                    wall_clock::WallClock::new(Ds3231::new(wall_clock::RtcI2c::new(i2c.clone(), DS3231_ADDRESS)));
+                let clock: C3Clock = wall_clock::WallClock::new(Ds3231::new(i2c::SharedI2c::new(
+                    i2c.clone(),
+                    wall_clock::RTC_TIMEOUT_MS,
+                )));
                 (supply::Sensors::configured_gauge(i2c, boot), Some(clock), None)
             }
             Err(error) => {
