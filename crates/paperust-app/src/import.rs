@@ -154,14 +154,23 @@ fn settings_text(papyrix: &PapyrixSettings) -> String {
 pub(crate) fn import_settings(sd_root: &Path) -> bool {
     let data_root = sd_root.join(crate::DATA_DIR);
     // A card that cannot say whether the folder is there counts as having it.
-    if data_root.try_exists().unwrap_or(true) {
+    // The folder of earlier Paperust versions still there means its move failed: its settings
+    // come over at a later start and must not meet imported ones.
+    let old_data = sd_root.join(crate::OLD_DATA_DIR);
+    if data_root.try_exists().unwrap_or(true) || old_data.try_exists().unwrap_or(true) {
         return false;
     }
     let Some(Ok(data)) = crate::apps::read_save(&sd_root.join(SETTINGS_FILE), MAX_SETTINGS_BYTES) else {
         return false;
     };
     let Some(papyrix) = parse_settings(&data) else { return false };
-    crate::settings::Settings::parse(&settings_text(&papyrix)).save(&data_root).is_ok()
+    if crate::settings::Settings::parse(&settings_text(&papyrix)).save(&data_root).is_ok() {
+        return true;
+    }
+    // The folder is the mark: a failed write leaves none, so the import runs again at the next
+    // start. Only an empty folder is removed.
+    let _ = std::fs::remove_dir(&data_root);
+    false
 }
 
 #[cfg(test)]
@@ -205,7 +214,14 @@ mod tests {
         std::fs::write(empty.join(SETTINGS_FILE), &current[..100]).unwrap();
         assert!(!import_settings(&empty));
         assert!(!empty.join(crate::DATA_DIR).exists());
-        for root in [root, empty] {
+
+        // A folder of earlier Paperust versions that did not move: no import.
+        let old = card("old-data");
+        std::fs::write(old.join(SETTINGS_FILE), &current).unwrap();
+        std::fs::create_dir_all(old.join(crate::OLD_DATA_DIR)).unwrap();
+        assert!(!import_settings(&old));
+        assert!(!old.join(crate::DATA_DIR).exists());
+        for root in [root, empty, old] {
             std::fs::remove_dir_all(root).unwrap();
         }
     }

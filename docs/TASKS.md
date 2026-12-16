@@ -727,7 +727,7 @@ panel and an exFAT card.
 **Read.** `src/network/WifiCredentialStore.cpp` and its tests.
 
 **Do.** `/.config/paperust/wifi.txt`: up to 8 networks, name and password in base64 (the owner's decision of 2026-12-13:
-masking, not encryption); atomic write; migration from the C++ `wifi.bin`, if it exists. Do not print passwords to the log. The network list screen and password
+masking, not encryption); atomic write; migration from the C++ `wifi.bin`, if it exists (dropped by D2). Do not print passwords to the log. The network list screen and password
 entry with the U4 keyboard: logic and simulator only; the radio is N3.
 
 ---

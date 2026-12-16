@@ -57,7 +57,8 @@ of the paperust repository drive the same `Shell`.
   text smoothing, orientation, auto-sleep, front light timer and fades, sleep screen) to
   `settings.txt`. That write creates the data folder, which marks the import as done. Nothing
   else of PapyriX is read, and `/.papyrix` is never written. Before it, the shell moves the data
-  folder of earlier Paperust versions (`.paperust`).
+  folder of earlier Paperust versions (`.paperust`); while that folder remains, nothing is
+  imported. A failed write removes the empty data folder, so the import runs again.
 
 ## Limits and security
 

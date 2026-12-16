@@ -216,7 +216,7 @@ product crates `paperust-app`, `paperust-ui`, `paperust-gfx` and `paperust-platf
 repository under `crates/`, with their history; the rows of the table below for them describe the
 state before the move. The rest of this section still holds for the general-purpose libraries.
 
-Owner's decisions (2026-12-14 and 2026-12-15): every library is a repository of its own next to this one, one crate per repository at the repository root, with the history of its paths (`git filter-repo`, then squashed into large blocks) and the `MIT OR Apache-2.0` license (each has `LICENSE-MIT`, `LICENSE-APACHE` and a `NOTICE` with the PapyriX license). What stays here: the firmware, the simulator, `paperust-migrate`, the tools about the whole reader (`tools/oracle` for `screens`, `pages`, `cpp-tests`; `tools/heap`, `tools/otadata.py`, `tools/web`, `tools/siblings`) and the docs. The interim `paperust-book` repository (text, fonts, hyphenation, layout and formats in one workspace) is no longer used.
+Owner's decisions (2026-12-14 and 2026-12-15): every library is a repository of its own next to this one, one crate per repository at the repository root, with the history of its paths (`git filter-repo`, then squashed into large blocks) and the `MIT OR Apache-2.0` license (each has `LICENSE-MIT`, `LICENSE-APACHE` and a `NOTICE` with the PapyriX license). What stays here: the firmware, the simulator, the tools about the whole reader (`tools/heap`, `tools/otadata.py`, `tools/web`, `tools/siblings`) and the docs. The interim `paperust-book` repository (text, fonts, hyphenation, layout and formats in one workspace) is no longer used.
 
 | Repository | Depends on | References, oracles, fuzzing |
 |---|---|---|
@@ -262,7 +262,7 @@ Each phase ends with a checkable result. The estimates are my rough guesses for 
 | 7 | Mini apps and the rest of the X4 Pro hardware | 9 apps (Clock with sleep mode last), front light, GT911 touch, RTC, battery gauge, the second Pro panel driver | 3–4 weeks |
 | 8 | ESP32-C3 (X3 / X4) | the `xteink-c3` image: shared SPI bus of the display and the SD card, ADC buttons, board selection, UC8253/UC8279/SSD1677; RAM measurements; a decision on the Wi-Fi event patches | 4–6 weeks |
 | 9 | Parity and release | a feature checklist by `docs/user_guide.md`, release packaging and `manifest.json`, a beta on the device | 2 weeks |
-| M | The `paperust-migrate` converter | migration of settings, progress, bookmarks, recent books, statistics, Wi-Fi and game saves from a snapshot of a real card; `--dry-run` | 1–2 weeks, at any time after phase 4 |
+| M | The `paperust-migrate` converter (replaced by the one-time settings import, D2) | migration of settings, progress, bookmarks, recent books, statistics, Wi-Fi and game saves from a snapshot of a real card; `--dry-run` | 1–2 weeks, at any time after phase 4 |
 
 In total about 7–9 months to parity on the X4 Pro and the C3. Dropping byte-for-byte compatibility saves about a week in phase 4 and removes the `std::hash` risk; that week goes to the converter.
 

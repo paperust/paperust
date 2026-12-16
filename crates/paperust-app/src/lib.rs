@@ -42,7 +42,7 @@ mod tests {
 
     #[test]
     fn the_old_data_folder_moves() {
-        let root = std::env::temp_dir().join(format!("paperust-migrate-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("paperust-old-data-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(".paperust/cache/book")).unwrap();
         std::fs::write(root.join(".paperust/last-book.txt"), "a.txt").unwrap();
@@ -69,7 +69,7 @@ mod tests {
 pub const DATA_DIR: &str = ".config/paperust";
 
 /// The data folder of earlier versions, moved to [`DATA_DIR`] at start.
-const OLD_DATA_DIR: &str = ".paperust";
+pub(crate) const OLD_DATA_DIR: &str = ".paperust";
 
 /// Moves the reader's files from the folder of earlier versions to [`DATA_DIR`]: the whole
 /// folder when the new one does not exist yet, otherwise each entry the new one lacks. Entries

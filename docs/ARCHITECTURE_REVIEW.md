@@ -135,9 +135,10 @@ What goes away:
 The one-time import runs on the device:
 - On the first start, if `/.config/paperust/` does not exist and `/.papyrix/settings.bin` does, it
   reads the fields that have a direct equivalent: font size, line spacing, alignment,
-  hyphenation, text smoothing, orientation, auto-sleep, front light timer and smoothing, sleep
-  screen, and startup behaviour.
-- It writes Paperust's own settings and an `imported` mark, so it never runs again.
+  hyphenation, text smoothing, orientation, auto-sleep, front light timer and smoothing, and
+  sleep screen. Startup behaviour is not read: Paperust has no such setting.
+- It writes Paperust's own settings. Writing them creates `/.config/paperust/`, and the existence
+  of that folder is the mark that the import ran, so it never runs again.
 - It never writes to `/.papyrix/`.
 - It does not import the last or pending book, recent books, statistics, progress, bookmarks or
   game saves.
