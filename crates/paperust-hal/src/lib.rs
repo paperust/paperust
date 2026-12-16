@@ -2,9 +2,8 @@
 //!
 //! The panel drivers live in paperust-epd; its [`RefreshMode`] is the one refresh mode of the
 //! application and of every panel. The board facts, input decoding and the firmware image rules
-//! stay in paperust-platform.
+//! (with the `UpdateSlot` an update is written to) stay in paperust-platform.
 
-use std::io;
 use std::time::Instant;
 
 pub use paperust_epd::RefreshMode;
@@ -22,16 +21,6 @@ impl Clock for Instant {
     }
 }
 
-/// The spare application slot an update is written to (`EspOtaUpdate` on the device).
-pub trait UpdateSlot {
-    /// The next bytes of the image, in order.
-    fn write(&mut self, data: &[u8]) -> io::Result<()>;
-    /// The whole image is written and verified: the slot becomes the boot slot.
-    fn activate(self) -> io::Result<()>;
-    /// The update failed: the slot is left unfinished and the boot slot stays.
-    fn abort(self);
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, Instant};
@@ -40,7 +29,8 @@ mod tests {
 
     #[test]
     fn the_instant_clock_counts_from_its_instant() {
-        let boot = Instant::now() - Duration::from_millis(1500);
+        // An instant before the start of the system clock cannot be made: nothing to check.
+        let Some(boot) = Instant::now().checked_sub(Duration::from_millis(1500)) else { return };
         assert!((1500..60_000).contains(&boot.now_ms()));
     }
 }

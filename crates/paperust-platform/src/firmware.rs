@@ -34,8 +34,6 @@ mod sha256;
 use std::fmt;
 use std::io::{self, Read};
 
-use paperust_hal::UpdateSlot;
-
 use crate::Board;
 use sha256::Sha256;
 
@@ -521,6 +519,16 @@ pub fn board_tag(board: Board) -> Vec<u8> {
     tag.extend_from_slice(board.firmware_tag().as_bytes());
     tag.push(b';');
     tag
+}
+
+/// The spare application slot an update is written to (`EspOtaUpdate` on the device).
+pub trait UpdateSlot {
+    /// The next bytes of the image, in order.
+    fn write(&mut self, data: &[u8]) -> io::Result<()>;
+    /// The whole image is written and verified: the slot becomes the boot slot.
+    fn activate(self) -> io::Result<()>;
+    /// The update failed: the slot is left unfinished and the boot slot stays.
+    fn abort(self);
 }
 
 /// Why an update did not happen; the boot slot is unchanged in every case.

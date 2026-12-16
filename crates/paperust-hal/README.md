@@ -1,12 +1,12 @@
 # paperust-hal
 
-Hardware traits the application, the firmware and the simulator share: the clock, the update slot and the panel refresh mode.
+Hardware traits the application, the firmware and the simulator share: the clock and the panel refresh mode.
 
 The hardware abstraction layer of [Paperust](https://github.com/paperust/paperust), an
 independent firmware for Xteink e-paper readers: the traits the application and its hosts use for
 hardware, so that the same code runs on the ESP-IDF firmware and in the PC simulator. The board
-facts, input decoding, the chip protocols and the firmware image rules stay in
-[paperust-platform](../paperust-platform); the panel drivers are in
+facts, input decoding, the chip protocols and the firmware image rules (with `UpdateSlot`, the
+slot an update is written to) stay in [paperust-platform](../paperust-platform); the panel drivers are in
 [paperust-epd](https://github.com/paperust/paperust-epd).
 
 ## Features
@@ -15,9 +15,6 @@ facts, input decoding, the chip protocols and the firmware image rules stay in
   the application, the simulator and the panel drivers share one type.
 - `Clock`: monotonic milliseconds since boot. `std::time::Instant` implements it, counting from
   that instant; the firmware takes one at boot.
-- `UpdateSlot`: the spare application slot an update is written to (`write`, `activate`,
-  `abort`). The firmware implements it on the ESP-IDF OTA update; `write_update` of
-  paperust-platform writes a verified image into it.
 
 ## Limits and security
 
@@ -56,7 +53,7 @@ The tests read no test data.
 
 [paperust-epd](https://github.com/paperust/paperust-epd), for `RefreshMode`.
 
-Used by [paperust-platform](../paperust-platform), [paperust-app](../paperust-app), the firmware
+Used by [paperust-app](../paperust-app), the firmware
 (`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).
 
 ## Documentation

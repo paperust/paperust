@@ -134,9 +134,13 @@ fn draw_and_sleep(peripherals: Peripherals, previous: ClockFrame, boot: Instant)
     // The reset lost the picture the panel shows; UC8279 gets it back without a refresh
     // (`restoreMonochromeBaseline`), and the new minute is a fast refresh. Other panels refresh
     // fully, as in C++.
-    draw_clock_frame(&mut renderer, &previous, false);
-    let restored = panel.restore_baseline(&mut bus, renderer.framebuffer().as_bytes());
-    let mode = if restored { RefreshMode::Fast } else { RefreshMode::Full };
+    let mut mode = RefreshMode::Full;
+    if panel.can_restore_baseline() {
+        draw_clock_frame(&mut renderer, &previous, false);
+        if panel.restore_baseline(&mut bus, renderer.framebuffer().as_bytes()) {
+            mode = RefreshMode::Fast;
+        }
+    }
     // A minute that turns during the refresh is drawn once more, fast (`refreshAndSleep`).
     let mut shown = frame;
     for redraw in 0..2 {

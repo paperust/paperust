@@ -139,9 +139,9 @@ pub enum Action {
     /// Send the framebuffer to the panel.
     Refresh(RefreshMode),
     /// The framebuffer holds a page with anti-aliased text. A panel with grayscale waveforms
-    /// shows it in the order of `paperust_epd::gray::show_gray_frame` (with `pictures`, in two
-    /// fast steps instead of `mode`), drawing every [`Plane`] with [`Shell::draw_plane`]; any
-    /// other panel treats this as [`Action::Refresh`].
+    /// shows it as `paperust_epd::FrameRef::Gray4` (with `pictures`, in two fast steps instead
+    /// of `mode`), drawing every [`Plane`] with [`Shell::draw_plane`]; any other panel treats
+    /// this as [`Action::Refresh`].
     RefreshGray {
         mode: RefreshMode,
         pictures: bool,

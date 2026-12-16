@@ -8,7 +8,7 @@ logic that can run without ESP-IDF (register protocols of the I2C chips, button 
 recognition, board selection, firmware image checks), so that it is tested on a PC. The ESP-IDF
 firmware and the PC simulator feed it pin levels, register reads and the time; paperust-gfx,
 paperust-ui and paperust-app use its types. The hardware traits the application uses (`Clock`,
-`UpdateSlot`, the refresh mode) are in [paperust-hal](../paperust-hal).
+the refresh mode) are in [paperust-hal](../paperust-hal).
 
 ## Features
 
@@ -54,8 +54,7 @@ paperust-ui and paperust-app use its types. The hardware traits the application 
   (PapyriX releases carry none), but when present it must name this board. Paperust
   images carry the tag too, only so that the PapyriX updater installs them. `app_name_names_board`
   and `tag_names_board` check both names at build time. `write_update` verifies the image while
-  writing the same bytes to an `UpdateSlot` of paperust-hal and activates the slot only if all of
-  it passed.
+  writing the same bytes to an `UpdateSlot` and activates the slot only if all of it passed.
 
 ## Limits and security
 
@@ -75,7 +74,7 @@ paperust-ui and paperust-app use its types. The hardware traits the application 
   descriptor that needs one can use a `project_name` form that today's updater refuses.
 - On any failure `write_update` aborts the slot, and the boot slot stays unchanged.
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`). The crate builds on
-  `std` and depends only on paperust-hal.
+  `std` and has no dependencies.
 
 ## Usage
 
@@ -115,7 +114,7 @@ nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of th
 cargo test -p paperust-platform   # this crate only
 ```
 
-The crate depends only on [paperust-hal](../paperust-hal). The tests read none of the `PAPERUST_*_DIR`
+The crate depends on no other Paperust crate. The tests read none of the `PAPERUST_*_DIR`
 test-data directories.
 
 ## Test data
@@ -135,7 +134,7 @@ those in `out/fw` of this repository (`just fw`), and any listed in `PAPERUST_FW
 
 ## Paperust dependencies
 
-[paperust-hal](../paperust-hal), for the `UpdateSlot` trait.
+None.
 
 Used by [paperust-gfx](../paperust-gfx), [paperust-ui](../paperust-ui),
 [paperust-app](../paperust-app), the firmware (`firmware/paperust-fw`) and the simulator

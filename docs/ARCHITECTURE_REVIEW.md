@@ -414,7 +414,9 @@ both images.
    of each controller; the firmware only decides the X3 controller (`x3_controller`) and sets
    up the pins. The new `paperust-hal` re-exports epd's `RefreshMode` as the one refresh mode
    of the app, the simulator and the panels, and holds `Clock` (implemented for the boot
-   `Instant`, used by the firmware) and `UpdateSlot` (moved from `platform::firmware`). The
+   `Instant`, used by the firmware). `UpdateSlot` stays in `platform::firmware` next to
+   `write_update`: it belongs to the firmware image rules, and platform depends on neither hal
+   nor epd. The
    `Display` trait of platform had no implementation and no user and was removed: the panel
    output of the app becomes `Host::show` of step 4. No traits for the front light, input or
    battery were added; the app has none today, and `Host` (D3) defines them. The drivers

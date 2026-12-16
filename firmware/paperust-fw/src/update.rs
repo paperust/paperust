@@ -17,9 +17,8 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::ota::{EspOta, EspOtaUpdate};
 use esp_idf_svc::sys;
 use paperust_app::FirmwareResult;
-use paperust_hal::UpdateSlot;
 use paperust_platform::firmware::{
-    APP_SLOT_SIZE, ImageError, ImageRules, MIN_IMAGE_SIZE, UpdateError, verify_image, write_update,
+    APP_SLOT_SIZE, ImageError, ImageRules, MIN_IMAGE_SIZE, UpdateError, UpdateSlot, verify_image, write_update,
 };
 
 /// The spare slot, being written.

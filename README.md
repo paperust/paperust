@@ -146,7 +146,7 @@ In this repository:
 crates/paperust-app            the application: screens, reader, library, settings, apps, network screens
 crates/paperust-ui             UI elements, themes, the keyboard, the home and clock views, QR codes
 crates/paperust-gfx            the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
-crates/paperust-hal            hardware traits: Clock, UpdateSlot, and RefreshMode of paperust-epd
+crates/paperust-hal            hardware traits: Clock, and RefreshMode of paperust-epd
 crates/paperust-platform       boards, input, touch, battery, RTC, front light, firmware image check
 crates/paperust-builtin-fonts  the fonts built into the firmware
 crates/paperust-web            the web file manager: the routes of the web server and its page (fuzz/: fuzz target)
