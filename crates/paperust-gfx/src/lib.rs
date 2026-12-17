@@ -41,6 +41,43 @@ pub enum RenderMode {
 /// holds this many visible letters, so only text of invisible marks is cut sooner.
 const MAX_SCANNED_CODEPOINTS: usize = 512;
 
+/// A rectangle of the panel, in its native coordinates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Sets the pixels `start..end` of a row of the panel to `color`: the whole bytes at once, and
+/// the bits of the bytes at the ends through a mask. The most significant bit is the leftmost
+/// pixel, and a set bit is white.
+fn fill_bits(row: &mut [u8], start: usize, end: usize, color: Color) {
+    if start >= end {
+        return;
+    }
+    let (first, last) = (start / 8, (end - 1) / 8);
+    // The bits from `start` to the end of its byte, and from the start of the last byte to
+    // `end - 1`.
+    let head = 0xFF_u8 >> (start % 8);
+    let tail = 0xFF_u8 << (7 - (end - 1) % 8);
+    let apply = |byte: &mut u8, mask: u8| match color {
+        Color::Black => *byte &= !mask,
+        Color::White => *byte |= mask,
+    };
+    let Some(span) = row.get_mut(first..=last) else { return };
+    match span {
+        [only] => apply(only, head & tail),
+        [head_byte, middle @ .., tail_byte] => {
+            apply(head_byte, head);
+            middle.fill(if color == Color::Black { 0x00 } else { 0xFF });
+            apply(tail_byte, tail);
+        }
+        [] => {}
+    }
+}
+
 pub struct Renderer<'f> {
     framebuffer: Framebuffer,
     orientation: Orientation,
@@ -441,13 +478,41 @@ impl<'f> Renderer<'f> {
         }
     }
 
-    /// Fills a rectangle; the part outside the screen is ignored.
+    /// Fills a rectangle; the part outside the screen is ignored. Each row of the panel is
+    /// written a byte at a time, with masks for the bytes at its ends.
     pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
-        for row in y.max(0)..(y + height).min(self.screen_height()) {
-            for column in x.max(0)..(x + width).min(self.screen_width()) {
-                self.draw_pixel(column, row, color);
+        let Some(area) = self.panel_rect(x, y, width, height) else { return };
+        let stride = self.framebuffer.stride();
+        let bytes = self.framebuffer.as_bytes_mut();
+        for row in area.y..area.y + area.height {
+            let start = row as usize * stride;
+            if let Some(row) = bytes.get_mut(start..start + stride) {
+                fill_bits(row, area.x as usize, (area.x + area.width) as usize, color);
             }
         }
+    }
+
+    /// The part of a logical rectangle on the screen, in panel coordinates; `None` when none
+    /// of it is.
+    fn panel_rect(&self, x: i32, y: i32, width: i32, height: i32) -> Option<Rect> {
+        let (left, top) = (x.max(0), y.max(0));
+        let right = x.saturating_add(width).min(self.screen_width());
+        let bottom = y.saturating_add(height).min(self.screen_height());
+        if left >= right || top >= bottom {
+            return None;
+        }
+        let (panel_width, panel_height) = (i32::from(self.framebuffer.width()), i32::from(self.framebuffer.height()));
+        // The logical corners are mapped as `to_panel` maps pixels: a half-open range turns
+        // into the half-open range of the mirrored pixels.
+        let (panel_x, panel_y, panel_right, panel_bottom) = match self.orientation {
+            Orientation::LandscapeCounterClockwise => (left, top, right, bottom),
+            Orientation::Portrait => (top, panel_height - right, bottom, panel_height - left),
+            Orientation::LandscapeClockwise => {
+                (panel_width - right, panel_height - bottom, panel_width - left, panel_height - top)
+            }
+            Orientation::PortraitInverted => (panel_width - bottom, left, panel_width - top, right),
+        };
+        Some(Rect { x: panel_x, y: panel_y, width: panel_right - panel_x, height: panel_bottom - panel_y })
     }
 
     /// Reads a pixel at logical coordinates; `None` outside the screen.
@@ -760,6 +825,70 @@ impl<'f> Renderer<'f> {
                 };
                 self.draw_pixel(left + column, top + row, color);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ORIENTATIONS: [Orientation; 4] = [
+        Orientation::Portrait,
+        Orientation::LandscapeClockwise,
+        Orientation::PortraitInverted,
+        Orientation::LandscapeCounterClockwise,
+    ];
+
+    /// The pixels of a rectangle one at a time, as `fill_rect` drew them before it wrote spans.
+    fn fill_by_pixels(renderer: &mut Renderer, x: i32, y: i32, width: i32, height: i32, color: Color) {
+        for row in y.max(0)..y.saturating_add(height).min(renderer.screen_height()) {
+            for column in x.max(0)..x.saturating_add(width).min(renderer.screen_width()) {
+                renderer.draw_pixel(column, row, color);
+            }
+        }
+    }
+
+    #[test]
+    fn spans_fill_the_pixels_one_at_a_time_would() {
+        // A panel whose rows end inside a byte, and rectangles across every edge and byte end.
+        let mut seed = 0x2545_f491_u32;
+        let mut next = |limit: i32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % (limit as u32)) as i32
+        };
+        for orientation in ORIENTATIONS {
+            let mut spans = Renderer::new(Framebuffer::new(37, 21));
+            let mut pixels = Renderer::new(Framebuffer::new(37, 21));
+            spans.set_orientation(orientation);
+            pixels.set_orientation(orientation);
+            for step in 0..2000 {
+                let (x, y) = (next(50) - 8, next(50) - 8);
+                let (width, height) = (next(45) - 2, next(45) - 2);
+                let color = if step % 3 == 0 { Color::White } else { Color::Black };
+                spans.fill_rect(x, y, width, height, color);
+                fill_by_pixels(&mut pixels, x, y, width, height, color);
+                assert_eq!(
+                    spans.framebuffer(),
+                    pixels.framebuffer(),
+                    "{orientation:?}: fill_rect({x}, {y}, {width}, {height}, {color:?})"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn huge_rectangles_are_clipped_without_overflow() {
+        for orientation in ORIENTATIONS {
+            let mut renderer = Renderer::new(Framebuffer::new(16, 8));
+            renderer.set_orientation(orientation);
+            renderer.fill_rect(i32::MIN, i32::MIN, i32::MAX, i32::MAX, Color::Black);
+            renderer.fill_rect(-5, -5, i32::MAX, i32::MAX, Color::Black);
+            assert!(renderer.framebuffer().as_bytes().iter().all(|byte| *byte == 0), "{orientation:?}");
+            renderer.fill_rect(i32::MAX, i32::MAX, i32::MAX, i32::MAX, Color::White);
+            assert!(renderer.framebuffer().as_bytes().iter().all(|byte| *byte == 0), "{orientation:?}");
         }
     }
 }
