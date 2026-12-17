@@ -23,7 +23,7 @@ use paperust_app::{
 use paperust_net::calibre;
 use paperust_net::calibre::net::{End, Options, Update};
 use paperust_net::card::FreeSpace;
-use paperust_net::http::Connection;
+use paperust_net::http::Budgeted;
 use paperust_net::ipp;
 use paperust_net::localsend;
 use paperust_web::{Host, Server, Status};
@@ -104,42 +104,6 @@ const HTTP_PORT: u16 = 80;
 const CONNECTION_BUDGET: Duration = Duration::from_secs(30);
 const BYTES_PER_SECOND: u64 = 4 * 1024;
 
-/// A client socket with an overall deadline that grows with the data moved.
-struct Budgeted {
-    stream: std::net::TcpStream,
-    started: Instant,
-    transferred: u64,
-}
-
-impl Budgeted {
-    fn left(&self) -> Option<Duration> {
-        let allowed = CONNECTION_BUDGET + Duration::from_secs(self.transferred / BYTES_PER_SECOND);
-        allowed.checked_sub(self.started.elapsed()).filter(|left| !left.is_zero())
-    }
-}
-
-impl Connection for Budgeted {
-    fn read_within(&mut self, buf: &mut [u8], wait: Duration) -> std::io::Result<usize> {
-        let Some(left) = self.left() else {
-            return Err(std::io::ErrorKind::TimedOut.into());
-        };
-        let read = self.stream.read_within(buf, wait.min(left))?;
-        self.transferred += read as u64;
-        Ok(read)
-    }
-
-    fn write_all(&mut self, data: &[u8]) -> std::io::Result<()> {
-        // In pieces, so a client reading slowly cannot stretch one large write past the budget.
-        for piece in data.chunks(4096) {
-            if self.left().is_none() {
-                return Err(std::io::ErrorKind::TimedOut.into());
-            }
-            Connection::write_all(&mut self.stream, piece)?;
-            self.transferred += piece.len() as u64;
-        }
-        Ok(())
-    }
-}
 /// A scan asked for right after another one waits this long (the retry delay of C++).
 const SCAN_PAUSE: Duration = Duration::from_millis(500);
 /// A scan that never reports done is given up, answered with no networks.
@@ -532,9 +496,9 @@ impl Radio {
         if configured.is_ok() {
             let _ = stream.set_nodelay(true);
             let start = Instant::now();
-            let mut client = Budgeted { stream, started: start, transferred: 0 };
+            let mut client = Budgeted::new(stream, CONNECTION_BUDGET, BYTES_PER_SECOND);
             paperust_net::http::serve(&mut client, server);
-            stream = client.stream;
+            stream = client.into_inner();
             log::info!("web: {peer} served in {} ms", start.elapsed().as_millis());
         }
         let _ = stream.shutdown(std::net::Shutdown::Both);
