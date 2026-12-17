@@ -621,6 +621,32 @@ both images.
    C3 4,681,760 B (1,136 B more), remote 4,726,640 B and 4,761,920 B (496 B less, 608 B more).
    The heap peaks of `just heap` are the same as before within its noise.
 3. ui: list, dialog and status bar widgets; dead code removed (A5, A8).
+   Done 2026-12-17. The list is a widget of paperust-ui (`list.rs`, from the app): `ListState`
+   keeps the selection, the scroll and one `Row` buffer (label and note), and draws from a
+   `&dyn RowSource` (`len`, `row(index, &mut Row)`), asking only for the rows on the screen.
+   Each list of the app is a small row source (the apps, the library with its recent book, the
+   book menu, the settings, "Go to", the statistics, the saved and the scanned networks); a
+   slice of `&str` is one too. The settings page counts the saved networks when it opens or
+   comes back on top, not at each row it draws, so a key press no longer reads `wifi.txt`. A
+   key press in a list now allocates about once instead of tens of times (allocations and bytes
+   per Down press, measured over `Shell::step` with a counting allocator in the simulator: the
+   settings 61 and 4,424 B before, 1 and 212 B after; the apps 10 and 881 B, 1 and 208 B; a
+   library of 61 books 67 and 3,942 B, 5 and 286 B; the book menu 12 and 909 B, 3 and 264 B).
+   A dialog is a `Dialog` (title, question, the two answers) that draws itself with one answer
+   marked and gives the answer under a tap, for the four questions of the app; the status line
+   under a page is `StatusBar`, which keeps the book's name and the line's text (two
+   allocations less per page turn; the rest, about 119, is the page read from the cache, A6).
+   The keyboard stays the `KeyboardView` the app keeps; its keys are an enum (`Key::Char`,
+   `Backspace`, `Confirm`) in place of control bytes. `Theme` is `{ ink, paper, metrics }`,
+   in the screens' context; the app draws in the light one, as the platform inverts the frame
+   for the dark theme. Text is `&str` in every element (the keyboard's input stays bytes, as a
+   password may be). Removed: 15 elements no screen drew (`draw_menu_item`, `draw_toggle`,
+   `draw_file_entry`, the status bars, popups, overlays and the others) with their 23 golden
+   scenes, and the board quirk of the front buttons, which no board of Paperust has; the UI
+   crate is 2,046 lines of Rust, 226 less, with the list moved in. No frame changed: the UI
+   goldens and every test pass as they were, and the 465 simulator sessions give the same
+   frames, refreshes and radio requests. The images: x4pro 4,647,584 B (320 B less), C3
+   4,680,960 B (800 B less), remote 4,725,952 B and 4,761,072 B (688 B and 848 B less).
 4. gfx: `Canvas` with dirty rectangles (A9). Partial refresh of a region in the panel
    (growth G2).
 

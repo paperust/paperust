@@ -152,7 +152,7 @@ In this repository:
 ```text
 crates/paperust-app            the application: screens, reader, library, settings, apps, network screens
 crates/paperust-runtime        the loop of the reader over the Host trait, for both chips and the simulator
-crates/paperust-ui             UI elements, themes, the keyboard, the home and clock views, QR codes
+crates/paperust-ui             UI elements and widgets (the list, the dialog, the status line), the theme, the keyboard, the home and clock views, QR codes
 crates/paperust-gfx            the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
 crates/paperust-hal            hardware traits: Clock, Storage (the card), and RefreshMode of paperust-epd
 crates/paperust-platform       boards and their memory profile, input, touch, battery, clock time, front light, firmware image check
