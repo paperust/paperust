@@ -31,6 +31,32 @@ fn draw_sleep_picture(storage: &dyn Storage, renderer: &mut Renderer, path: &std
     true
 }
 
+/// Awake, the clock instead of sleep, or asleep.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Power {
+    /// Awake. The light timer ran out (`light_off`): the light is off until the next input.
+    Awake { light_off: bool },
+    /// The clock is on the screen instead of sleep, on external power, showing this minute (UTC
+    /// seconds / 60); the device stays awake, and only holding Power wakes it.
+    Standby { minute: i64 },
+    /// [`Action::Sleep`] was given: the light is off until [`Shell::start`]. `clock` is the
+    /// clock drawn for the sleep on battery: see [`Shell::sleep_clock`].
+    Asleep { clock: Option<crate::ClockFrame> },
+}
+
+/// When the device was last in use, which the auto-sleep and the light timer count from.
+#[derive(Debug, Default)]
+pub(super) struct Activity {
+    /// The platform's clock at the last input or background work, for the auto-sleep
+    /// (`lastActivityMs_` of C++).
+    pub(super) active_ms: u64,
+    /// The platform's clock at the last input (`lastUserActivityMs_` of C++), for the light
+    /// timer.
+    pub(super) input_ms: u64,
+    /// Input, long work or [`Shell::idle`] came since [`Shell::idle_sleep`] last looked.
+    pub(super) worked: bool,
+}
+
 impl Shell {
     /// Sleep asked for by holding Power or by the auto-sleep. An application saves first; when
     /// it cannot, it asks what to do and the device stays awake (`requestSleep` in C++).
@@ -50,7 +76,7 @@ impl Shell {
     /// pass, with its clock in milliseconds, then carries out the request to the radio and the
     /// action as after an input event.
     pub(crate) fn idle_sleep(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
-        if self.standby.is_some() {
+        if let Power::Standby { .. } = self.power {
             return Action::None;
         }
         // The light timer counts from the last input only, as `userIdleTimeMs` in C++: the
@@ -58,21 +84,22 @@ impl Shell {
         let light = self.light_settings();
         if let Some(timer) = light.light_timer_ms()
             && light.brightness() > 0
-            && now_ms.saturating_sub(self.input_ms) >= timer
+            && now_ms.saturating_sub(self.activity.input_ms) >= timer
+            && let Power::Awake { light_off } = &mut self.power
         {
-            self.light_timed_out = true;
+            *light_off = true;
         }
-        let busy = std::mem::take(&mut self.worked) || self.work.is_some() || self.nav.top().keeps_awake();
+        let busy = std::mem::take(&mut self.activity.worked) || self.work.is_some() || self.nav.top().keeps_awake();
         if busy {
-            self.active_ms = now_ms;
+            self.activity.active_ms = now_ms;
             return Action::None;
         }
         let Some(timeout) = self.ctx.settings.auto_sleep_ms() else { return Action::None };
-        if now_ms.saturating_sub(self.active_ms) < timeout {
+        if now_ms.saturating_sub(self.activity.active_ms) < timeout {
             return Action::None;
         }
         // An application that refused is asked again only after another wait.
-        self.active_ms = now_ms;
+        self.activity.active_ms = now_ms;
         self.go_to_sleep(renderer)
     }
 
@@ -103,7 +130,7 @@ impl Shell {
         if self.external_power
             && let Some(utc) = time
         {
-            self.standby = Some(utc.div_euclid(60));
+            self.power = Power::Standby { minute: utc.div_euclid(60) };
             self.draw_clock(renderer, utc);
             return Action::Refresh(RefreshMode::Full);
         }
@@ -114,11 +141,9 @@ impl Shell {
         {
             let frame = self.clock_frame(utc);
             crate::draw_clock_frame(renderer, &frame, false);
-            self.sleep_clock = Some(frame);
-            self.sleeping = true;
+            self.power = Power::Asleep { clock: Some(frame) };
             return Action::Sleep;
         }
-        self.sleep_clock = None;
         // The custom image, without one the cover, without one the text.
         let screen = self.ctx.settings.sleep_screen();
         let drawn = (screen == SleepScreen::CustomImage && self.draw_sleep_image(renderer, !radio_up))
@@ -128,7 +153,7 @@ impl Shell {
             let language = self.ctx.settings.language();
             draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
         }
-        self.sleeping = true;
+        self.power = Power::Asleep { clock: None };
         Action::Sleep
     }
 
@@ -184,20 +209,19 @@ impl Shell {
     /// The clock is on the screen instead of sleep: the platform gives [`crate::Step::Tick`]
     /// every pass of its loop, and input as usual, which wakes on holding Power.
     pub fn shows_clock(&self) -> bool {
-        self.standby.is_some()
+        matches!(self.power, Power::Standby { .. })
     }
 
     /// Keeps the clock current after [`Shell::set_clock`]: a new minute redraws it; without
     /// external power the device goes to sleep as usual.
     pub(crate) fn tick(&mut self, renderer: &mut Renderer) -> Action {
-        let Some(shown) = self.standby else { return Action::None };
+        let Power::Standby { minute: shown } = self.power else { return Action::None };
         if !self.external_power {
-            self.standby = None;
             return self.fall_asleep(renderer);
         }
         match self.wall_clock {
             Some(utc) if utc.div_euclid(60) != shown => {
-                self.standby = Some(utc.div_euclid(60));
+                self.power = Power::Standby { minute: utc.div_euclid(60) };
                 self.draw_clock(renderer, utc);
                 Action::Refresh(RefreshMode::Fast)
             }
@@ -229,7 +253,10 @@ impl Shell {
     /// ([`crate::draw_clock_frame`] of [`crate::ClockFrame::at`]) without starting the shell,
     /// and sleeps again; the power button wakes as from any sleep. `None`: sleep until Power.
     pub fn sleep_clock(&self) -> Option<crate::ClockFrame> {
-        if self.sleeping { self.sleep_clock } else { None }
+        match self.power {
+            Power::Asleep { clock } => clock,
+            _ => None,
+        }
     }
 
     /// The battery charge the status bar of a book shows from its next drawing; `None` while
@@ -246,12 +273,12 @@ impl Shell {
     /// out the action, so that the light is off before the device sleeps.
     pub fn front_light(&self) -> crate::Light {
         let settings = self.light_settings();
-        let off = !self.ctx.has_front_light || self.light_timed_out || self.sleeping || self.standby.is_some();
+        let off = !self.ctx.has_front_light || self.power != Power::Awake { light_off: false };
         crate::Light {
             brightness: if off { 0 } else { settings.brightness() },
             warmth: settings.warmth(),
             // The clock goes off at once (`shutdown(false)` in `ClockStandby`).
-            smooth: settings.smooth_light() && self.standby.is_none(),
+            smooth: settings.smooth_light() && !matches!(self.power, Power::Standby { .. }),
         }
     }
 
@@ -262,7 +289,7 @@ impl Shell {
     /// ([`Action::RefreshGray`]) is then shown black and white: the gray waveforms only lighten
     /// black.
     pub fn inverted(&self) -> bool {
-        self.light_settings().dark() && !self.sleeping && self.standby.is_none()
+        self.light_settings().dark() && matches!(self.power, Power::Awake { .. })
     }
 
     /// The settings the light and the theme follow: those being edited, so that a change shows

@@ -6,7 +6,7 @@ use paperust_gfx::Orientation;
 
 use crate::screens::apps::{APPS_ROWS, CALIBRE_ROW, LOCALSEND_ROW, PRINTER_ROW, TRANSFER_ROW};
 use crate::screens::go_to::GO_TO_ROWS;
-use crate::screens::message::Working;
+use crate::screens::message::{Return, Working};
 use crate::screens::settings::SettingsScreen;
 use crate::settings::{Setting, Settings, SleepScreen};
 use crate::stats;
@@ -52,7 +52,7 @@ impl Shell {
 
     /// Where the error message on top returns: home or not.
     fn message_home(&self) -> Option<bool> {
-        (self.nav.top() as &dyn Any).downcast_ref::<Message>().map(|message| message.home)
+        (self.nav.top() as &dyn Any).downcast_ref::<Message>().map(|message| message.back == Return::Home)
     }
 
     /// Whether "Yes" is selected in the question about the imported files on top.
@@ -884,7 +884,7 @@ fn the_sleep_screen_shows_the_cover() {
     start(&mut shell, &mut renderer);
     let text = sleep(&mut shell, &mut renderer);
     // In the book with a cover: the cover, and the same from home once the book is left.
-    shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")));
+    shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")), Return::Library);
     let cover = sleep(&mut shell, &mut renderer);
     assert!(cover != text);
     shell.ctx.last_book.clear();
@@ -896,7 +896,7 @@ fn the_sleep_screen_shows_the_cover() {
     assert!(sleep(&mut shell, &mut renderer) == text);
     shell.ctx.settings.cycle(Setting::SleepScreen);
     shell.ctx.settings.cycle(Setting::SleepScreen);
-    shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("novel.fb2")));
+    shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("novel.fb2")), Return::Library);
     assert!(sleep(&mut shell, &mut renderer) == text);
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -917,7 +917,7 @@ fn the_sleep_screen_shows_the_custom_image_or_falls_back() {
     };
     start(&mut shell, &mut renderer);
     let text = sleep(&mut shell, &mut renderer);
-    shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")));
+    shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")), Return::Library);
     let cover = sleep(&mut shell, &mut renderer);
     shell.ctx.settings.cycle(Setting::SleepScreen);
     shell.ctx.settings.cycle(Setting::SleepScreen);
@@ -1058,11 +1058,11 @@ fn home_shows_the_cover_of_the_last_book() {
     let mut renderer = renderer();
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
-    shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")));
+    shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")), Return::Library);
     shell.ctx.last_book.clear();
     shell.go_home(&mut renderer);
     assert!(shell.ctx.home.as_ref().unwrap().thumbnail.is_none(), "made in idle time, not by home");
-    shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")));
+    shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")), Return::Library);
     while shell.idle() {}
     assert!(!shell.idle(), "made once");
     shell.ctx.last_book.clear();
@@ -1376,7 +1376,7 @@ fn an_error_found_during_long_work_is_shown() {
     let mut renderer = renderer();
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
-    let shown = shell.open_book(&mut renderer, source);
+    let shown = shell.open_book(&mut renderer, source, Return::Library);
     assert!(shell.top() == Kind::Working, "the place is looked for as long work");
     settle(&mut shell, &mut renderer, shown);
     assert!(shell.message_home() == Some(false));

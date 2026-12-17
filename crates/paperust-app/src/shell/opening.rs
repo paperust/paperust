@@ -14,7 +14,7 @@ use crate::screens::book_menu::{BookAction, BookMenu};
 use crate::screens::draw_working;
 use crate::screens::go_to::GoTo;
 use crate::screens::home::Home;
-use crate::screens::message::Working;
+use crate::screens::message::{Return, Working};
 use crate::screens::reading::Reading;
 use crate::strings::Text;
 
@@ -31,8 +31,8 @@ pub(crate) enum Work {
 /// Why a book is being opened, which decides what follows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Opening {
-    /// Chosen to read; from the home screen, an error returns there.
-    Book { from_home: bool },
+    /// Chosen to read, at home or in the library: an error returns there.
+    Book { back: Return },
     /// The last book, at start.
     Start,
     /// Again, after the settings changed.
@@ -76,18 +76,20 @@ impl Shell {
         Action::Refresh(RefreshMode::Fast)
     }
 
-    /// Opens a book chosen in the library or at home.
-    pub(super) fn open_book(&mut self, renderer: &mut Renderer, source: paperust_formats::BookSource) -> Action {
+    /// Opens a book chosen in the library or at home; an error returns to `back`. So does an
+    /// error drawing its first page, when it opens at once.
+    pub(super) fn open_book(
+        &mut self,
+        renderer: &mut Renderer,
+        source: paperust_formats::BookSource,
+        back: Return,
+    ) -> Action {
         match self.ctx.begin_reader(&source, renderer) {
             Ok(reader) if reader.is_opening() => {
-                let opening = Opening::Book { from_home: self.home_opening };
-                self.show_work(renderer, Work::Open(Box::new(reader), opening))
+                self.show_work(renderer, Work::Open(Box::new(reader), Opening::Book { back }))
             }
-            Ok(reader) => {
-                let opening = Opening::Book { from_home: self.home_opening };
-                self.finish_opening(renderer, Box::new(reader), opening)
-            }
-            Err(error) => self.not_opened(renderer, &source, &error),
+            Ok(reader) => self.finish_opening(renderer, Box::new(reader), Opening::Book { back }, back),
+            Err(error) => self.not_opened(renderer, &source, &error, back),
         }
     }
 
@@ -97,14 +99,22 @@ impl Shell {
         renderer: &mut Renderer,
         source: &paperust_formats::BookSource,
         error: &AppError,
+        back: Return,
     ) -> Action {
         let _ = self.ctx.recent.forget(source);
         self.ctx.browser.refresh();
-        self.show_error(renderer, error)
+        self.show_error(renderer, error, back)
     }
 
-    /// Ends the work of opening a book and shows its page.
-    fn finish_opening(&mut self, renderer: &mut Renderer, mut reader: Box<Reader>, opening: Opening) -> Action {
+    /// Ends the work of opening a book and shows its page; an error drawing it returns to
+    /// `on_error`.
+    fn finish_opening(
+        &mut self,
+        renderer: &mut Renderer,
+        mut reader: Box<Reader>,
+        opening: Opening,
+        on_error: Return,
+    ) -> Action {
         let opened = loop {
             match reader.open_step() {
                 Ok(true) => {}
@@ -113,7 +123,7 @@ impl Shell {
             }
         };
         match opened {
-            Ok(()) => self.opened(renderer, reader, opening),
+            Ok(()) => self.opened(renderer, reader, opening, on_error),
             Err(error) => self.failed_opening(renderer, &reader, opening, &error),
         }
     }
@@ -127,12 +137,9 @@ impl Shell {
         error: &AppError,
     ) -> Action {
         match opening {
-            Opening::Book { from_home } => {
+            Opening::Book { back } => {
                 let source = reader.source().clone();
-                self.home_opening = from_home;
-                let action = self.not_opened(renderer, &source, error);
-                self.home_opening = false;
-                action
+                self.not_opened(renderer, &source, error, back)
             }
             // A book that no longer opens is forgotten; home shows instead.
             Opening::Start => {
@@ -141,12 +148,12 @@ impl Shell {
                 self.show_alone(Box::new(Home));
                 self.redraw(renderer, RefreshMode::Full)
             }
-            Opening::Settings => self.show_error(renderer, error),
+            Opening::Settings => self.show_error(renderer, error, Return::Library),
         }
     }
 
-    /// Shows the page of a book that opened.
-    fn opened(&mut self, renderer: &mut Renderer, reader: Box<Reader>, opening: Opening) -> Action {
+    /// Shows the page of a book that opened; an error drawing it returns to `on_error`.
+    fn opened(&mut self, renderer: &mut Renderer, reader: Box<Reader>, opening: Opening, on_error: Return) -> Action {
         let mut mode = RefreshMode::Half;
         match opening {
             Opening::Book { .. } => {
@@ -167,7 +174,7 @@ impl Shell {
         }
         self.ctx.book = Some(reader);
         self.show_alone(Box::new(Reading));
-        self.redraw(renderer, mode)
+        self.draw_top(renderer, mode, on_error)
     }
 
     /// Goes on with work that the screen drawn by the last action announced. The platform
@@ -177,12 +184,12 @@ impl Shell {
         let Some(mut work) = self.work.take() else { return Action::None };
         // The platform runs the work to its end before it looks at the auto-sleep again, which
         // then counts the work as activity up to then.
-        self.worked = true;
+        self.activity.worked = true;
         if let Work::Reopen(source) = &work {
             let source = source.clone();
             work = match self.ctx.begin_reader(&source, renderer) {
                 Ok(reader) => Work::Open(Box::new(reader), Opening::Settings),
-                Err(error) => return self.show_error(renderer, &error),
+                Err(error) => return self.show_error(renderer, &error, Return::Library),
             };
         }
         let thousandths =
@@ -203,7 +210,7 @@ impl Shell {
                 Err(error) => {
                     return match work {
                         Work::Open(reader, opening) => self.failed_opening(renderer, &reader, opening, &error),
-                        _ => self.show_error(renderer, &error),
+                        _ => self.show_error(renderer, &error, Return::Library),
                     };
                 }
             }
@@ -214,7 +221,8 @@ impl Shell {
     /// Ends long work: the book on its place, or the "Go to" screen.
     fn finish_work(&mut self, renderer: &mut Renderer, work: Work) -> Action {
         match work {
-            Work::Open(reader, opening) => self.finish_opening(renderer, reader, opening),
+            // Opened as long work: an error drawing its page returns to the library.
+            Work::Open(reader, opening) => self.finish_opening(renderer, reader, opening, Return::Library),
             Work::LayOut(reader) => self.open_go_to(renderer, reader),
             Work::Reopen(_) => self.go_home(renderer),
         }
@@ -226,7 +234,7 @@ impl Shell {
         self.ctx.book = Some(reader);
         let go_to = match GoTo::open(&mut self.ctx) {
             Ok(go_to) => go_to,
-            Err(error) => return self.show_error(renderer, &error),
+            Err(error) => return self.show_error(renderer, &error, Return::Library),
         };
         self.show_alone(Box::new(Reading));
         self.nav.push(Box::new(BookMenu::on(&self.ctx, BookAction::GoTo)));

@@ -183,7 +183,7 @@ pub(crate) enum Transition {
     /// The library over home: at its top folder, or where it was left.
     Library { top: bool },
     /// Open a book, chosen at home or in the library.
-    OpenBook { source: BookSource, from_home: bool },
+    OpenBook { source: BookSource },
     /// An error message instead of the screen; the open book closes.
     Error(AppError),
     /// Long work announced by a message, which the shell does.

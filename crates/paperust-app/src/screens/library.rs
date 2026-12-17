@@ -22,7 +22,7 @@ impl Library {
             Opened::Nothing => Transition::Stay,
             Opened::Folder => Transition::Redraw(RefreshMode::Fast),
             Opened::Failed(message) => Transition::Error(message),
-            Opened::Book(source) => Transition::OpenBook { source, from_home: false },
+            Opened::Book(source) => Transition::OpenBook { source },
         }
     }
 }

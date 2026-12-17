@@ -8,11 +8,19 @@ use crate::ctx::Ctx;
 use crate::error::AppError;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 
-/// An error message; Up, Down, Power, a tap or Back returns to the library, or home if the book
-/// was opened there.
+/// Where an error message returns to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Return {
+    /// Home, where the book that did not open was chosen.
+    Home,
+    /// The library, where it was left.
+    Library,
+}
+
+/// An error message; Up, Down, Power, a tap or Back returns to where it says.
 #[derive(Debug)]
 pub(crate) struct Message {
-    pub(crate) home: bool,
+    pub(crate) back: Return,
 }
 
 impl Screen for Message {
@@ -25,10 +33,10 @@ impl Screen for Message {
             Event::Button(InputEvent::Press(Button::Up | Button::Down)) | Event::Back | Event::Tap { .. } => true,
             _ => event.is_short(Button::Power),
         };
-        match leave {
-            false => Transition::Stay,
-            true if self.home => Transition::Home,
-            true => Transition::Library { top: false },
+        match (leave, self.back) {
+            (false, _) => Transition::Stay,
+            (true, Return::Home) => Transition::Home,
+            (true, Return::Library) => Transition::Library { top: false },
         }
     }
 

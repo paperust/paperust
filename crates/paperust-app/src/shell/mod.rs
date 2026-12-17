@@ -26,7 +26,7 @@ use crate::library::book_dir;
 use crate::screens::home::Home;
 use crate::screens::import_question::ImportQuestion;
 use crate::screens::library::Library;
-use crate::screens::message::Message;
+use crate::screens::message::{Message, Return};
 use crate::screens::reading::Reading;
 use crate::screens::{Drawn, Event, Kind, Nav, Screen, Transition, draw_message};
 use crate::strings::Text;
@@ -35,6 +35,7 @@ use crate::{Action, Plane};
 
 use opening::Opening;
 pub(crate) use opening::Work;
+use power::{Activity, Power};
 
 /// A half refresh replaces the fast one after this many page turns, to clear ghosting.
 const TURNS_PER_CLEAN_REFRESH: u32 = 10;
@@ -55,19 +56,14 @@ pub struct Shell {
     largest_free_block: Option<Box<dyn Fn() -> usize>>,
     /// The limits of the board's memory profile.
     limits: Limits,
-    /// The platform's clock at the last input or background work, for the auto-sleep
-    /// (`lastActivityMs_` of C++).
-    active_ms: u64,
-    /// [`Shell::idle`] did work since [`Shell::idle_sleep`] last looked.
-    worked: bool,
-    /// A book is being opened from the home screen: an error about it returns there.
-    home_opening: bool,
+    /// Awake, the clock instead of sleep, or asleep.
+    power: Power,
+    /// When the device was last in use, for the auto-sleep and the light timer.
+    activity: Activity,
     /// UTC seconds of the platform's clock, `None` without one, and whether external power is
     /// connected: with both, the clock shows instead of the sleep screen.
     wall_clock: Option<i64>,
     external_power: bool,
-    /// The clock is on the screen, showing this minute (UTC seconds / 60); the device stays awake.
-    standby: Option<i64>,
     /// The book whose thumbnail was last made or looked for in idle time.
     thumbnail_tried: Option<paperust_formats::BookSource>,
     /// Size of the screen in portrait, which bounds the cover.
@@ -80,15 +76,6 @@ pub struct Shell {
     turns: u32,
     /// The framebuffer holds the black-and-white frame of the open page, as drawn last.
     bw_drawn: bool,
-    /// The platform's clock at the last input (`lastUserActivityMs_` of C++), for the light
-    /// timer.
-    input_ms: u64,
-    /// The light timer ran out: the light is off until the next input.
-    light_timed_out: bool,
-    /// [`Action::Sleep`] was given: the light is off until [`Shell::start`].
-    sleeping: bool,
-    /// The clock drawn for the sleep last asked for, on battery: see [`Shell::sleep_clock`].
-    sleep_clock: Option<crate::ClockFrame>,
 }
 
 impl Shell {
@@ -100,12 +87,10 @@ impl Shell {
         crate::import::import(&storage, &sd_root);
         Self {
             ctx: Ctx::new(storage, sd_root, footer.into()),
-            active_ms: 0,
-            worked: false,
-            home_opening: false,
+            power: Power::Awake { light_off: false },
+            activity: Activity::default(),
             wall_clock: None,
             external_power: false,
-            standby: None,
             thumbnail_tried: None,
             screen: (480, 800),
             nav: Nav::new(Box::new(Home)),
@@ -114,10 +99,6 @@ impl Shell {
             bw_drawn: false,
             largest_free_block: None,
             limits: Profile::Full.limits(),
-            input_ms: 0,
-            light_timed_out: false,
-            sleeping: false,
-            sleep_clock: None,
         }
     }
 
@@ -203,11 +184,9 @@ impl Shell {
     /// page, or the home screen.
     pub(crate) fn start(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
         self.ctx.now_ms = now_ms;
-        self.active_ms = now_ms;
-        self.input_ms = now_ms;
-        self.light_timed_out = false;
-        self.sleeping = false;
-        self.sleep_clock = None;
+        self.activity.active_ms = now_ms;
+        self.activity.input_ms = now_ms;
+        self.power = Power::Awake { light_off: false };
         let (width, height) = (renderer.framebuffer().width().into(), renderer.framebuffer().height().into());
         self.screen = (i32::min(width, height), i32::max(width, height));
         // The question about the imported PapyriX files comes before anything else, until it is
@@ -254,7 +233,7 @@ impl Shell {
         let Some(reader) = self.ctx.book.as_deref_mut() else { return false };
         if reader.idle().unwrap_or(false) {
             // Laying out keeps the device awake, as indexing does in C++.
-            self.worked = true;
+            self.activity.worked = true;
             return true;
         }
         let source = reader.source().clone();
@@ -270,8 +249,15 @@ impl Shell {
         false
     }
 
-    /// Draws the screen on top and tells the platform how to show it.
+    /// Draws the screen on top and tells the platform how to show it; an error returns to the
+    /// library.
     fn redraw(&mut self, renderer: &mut Renderer, mode: RefreshMode) -> Action {
+        self.draw_top(renderer, mode, Return::Library)
+    }
+
+    /// Draws the screen on top and tells the platform how to show it; an error returns to
+    /// `on_error`.
+    fn draw_top(&mut self, renderer: &mut Renderer, mode: RefreshMode, on_error: Return) -> Action {
         self.bw_drawn = false;
         if self.ctx.library_stale && self.nav.top().kind() == Kind::Library {
             self.ctx.library_changed();
@@ -287,7 +273,7 @@ impl Shell {
                 self.bw_drawn = true;
                 Action::RefreshGray { mode, pictures }
             }
-            Err(error) => self.show_error(renderer, &error),
+            Err(error) => self.show_error(renderer, &error, on_error),
         }
     }
 
@@ -303,14 +289,15 @@ impl Shell {
         self.nav = Nav::new(screen);
     }
 
-    /// Shows an error message in place of every screen; the open book closes.
-    fn show_error(&mut self, renderer: &mut Renderer, error: &AppError) -> Action {
+    /// Shows an error message in place of every screen, which returns to `back`; the open book
+    /// closes.
+    fn show_error(&mut self, renderer: &mut Renderer, error: &AppError, back: Return) -> Action {
         // The reading session ends without the place of a book the error closed.
         self.ctx.book = None;
         self.ctx.end_session();
         let language = self.ctx.settings.language();
         draw_message(renderer, Text::CannotRead.get(language), &error.message(language));
-        self.show_alone(Box::new(Message { home: self.home_opening }));
+        self.show_alone(Box::new(Message { back }));
         Action::Refresh(RefreshMode::Half)
     }
 
@@ -325,19 +312,20 @@ impl Shell {
     /// start, which times the reading.
     pub(crate) fn handle(&mut self, renderer: &mut Renderer, event: InputEvent, now_ms: u64) -> Action {
         self.ctx.now_ms = now_ms;
-        self.active_ms = now_ms;
-        self.input_ms = now_ms;
+        self.activity.active_ms = now_ms;
+        self.activity.input_ms = now_ms;
         // Any input brings the light back (`FrontLight::update`).
-        self.light_timed_out = false;
+        if let Power::Awake { light_off } = &mut self.power {
+            *light_off = false;
+        }
         // A long handling (a library scan) counts to its end: the next look of the auto-sleep
         // takes its own clock.
-        self.worked = true;
-        if self.standby.is_some() {
+        self.activity.worked = true;
+        if let Power::Standby { .. } = self.power {
             // Only holding Power wakes, as from sleep.
             if event != InputEvent::LongPress(Button::Power) {
                 return Action::None;
             }
-            self.standby = None;
             return self.start(renderer, now_ms);
         }
         if event == InputEvent::LongPress(Button::Power) {
@@ -408,13 +396,12 @@ impl Shell {
                 self.nav.push(Box::new(Library));
                 self.redraw(renderer, RefreshMode::Half)
             }
-            Transition::OpenBook { source, from_home } => {
-                self.home_opening = from_home;
-                let action = self.open_book(renderer, source);
-                self.home_opening = false;
-                action
+            Transition::OpenBook { source } => {
+                // The return of an error: home if the book was chosen there, or the library.
+                let back = if self.nav.top().kind() == Kind::Home { Return::Home } else { Return::Library };
+                self.open_book(renderer, source, back)
             }
-            Transition::Error(error) => self.show_error(renderer, &error),
+            Transition::Error(error) => self.show_error(renderer, &error, Return::Library),
             Transition::Work(work) => self.show_work(renderer, work),
             // Saved (or given up) after sleep was refused: sleep now, as asked.
             Transition::Sleep => self.fall_asleep(renderer),
@@ -492,13 +479,13 @@ impl Shell {
 
     /// `done` of the `total` bytes of the update are written: the bar, now and then.
     pub(crate) fn firmware_progress(&mut self, renderer: &mut Renderer, done: u64, total: u64) -> Action {
-        self.worked = true;
+        self.activity.worked = true;
         self.update_event(renderer, Event::FirmwareProgress { done, total })
     }
 
     /// The update ended: its result on the screen.
     pub(crate) fn firmware_finished(&mut self, renderer: &mut Renderer, result: crate::FirmwareResult) -> Action {
-        self.worked = true;
+        self.activity.worked = true;
         self.update_event(renderer, Event::FirmwareFinished(result))
     }
 

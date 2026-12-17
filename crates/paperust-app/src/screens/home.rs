@@ -23,7 +23,7 @@ impl Home {
     pub(crate) fn choice(hit: HomeHit, ctx: &mut Ctx) -> Transition {
         match hit {
             HomeHit::Read => match ctx.home.as_ref() {
-                Some(book) => Transition::OpenBook { source: book.source.clone(), from_home: true },
+                Some(book) => Transition::OpenBook { source: book.source.clone() },
                 None => Transition::Stay,
             },
             HomeHit::Browse => Transition::Library { top: true },
