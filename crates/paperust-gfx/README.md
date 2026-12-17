@@ -23,7 +23,8 @@ and page on a canvas; the firmware and the simulator create the renderer for the
   for anti-aliased text and gray image levels.
 - Primitives: `draw_pixel`, `draw_line` (Bresenham), `draw_rect`, `fill_rect`, `clear_area`,
   `clear_screen`; drawing outside the screen is clipped. `fill_rect` writes each panel row as
-  whole bytes with a mask at both ends, not pixel by pixel. `pixel` and `to_pgm` read the result
+  whole bytes with a mask at both ends, not pixel by pixel; a glyph and a row of a bitmap are
+  mapped to the panel once, at their corner, and then by steps. `pixel` and `to_pgm` read the result
   in logical orientation.
 - Dirty rectangles: a canvas notes the rectangles of the panel it writes to (`Canvas::dirty`, in
   panel coordinates), at most eight, kept without allocating; together they cover every pixel
@@ -111,6 +112,9 @@ repository. Run the checks at the repository root (see its
 nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of the whole workspace
 cargo test -p paperust-gfx   # this crate only
 ```
+
+`cargo run --release -p paperust-gfx --example bench` times rectangle fills, a page of text and
+short texts on the host, with the built-in fonts and with a font from the card.
 
 `tests/images.rs` reads the test images and the snapshot frames of paperust-image through
 `PAPERUST_IMAGE_DIR`, at compile time, so the tests do not build without the shared

@@ -649,6 +649,44 @@ both images.
    4,680,960 B (800 B less), remote 4,725,952 B and 4,761,072 B (688 B and 848 B less).
 4. gfx: `Canvas` with dirty rectangles (A9). Partial refresh of a region in the panel
    (growth G2).
+   Done 2026-12-17, except the partial refresh, which stays G2. The `Renderer` holds the
+   framebuffer and the `Fonts`, and no orientation or render mode any more. A frame is drawn on
+   a `Canvas { framebuffer, orientation, mode }` made for it (`Renderer::canvas(orientation)`,
+   `Canvas::with_mode` for a gray plane); a `View` is the same screen without drawing, to
+   measure text, map touch points and hit-test. `Screen::draw` gets a canvas in the screen's
+   orientation, `Screen::event` the view of the frame on the panel. The shell keeps the
+   orientation of the frame it drew last (`Shell::shown_orientation`): taps and swipes are
+   mapped with it, the gray planes of a page are drawn in it, and the runtime shows the frame
+   with it, where all of them read the renderer's state before; the ten places that switched to
+   portrait in the middle of drawing (the radio pages, the message, the sleep screens, the
+   clock) are gone, and the message, the radio pages and the clock assert portrait in debug
+   builds. A canvas
+   notes the rectangles of the panel it writes (`Canvas::dirty`): at most eight, in a fixed
+   array, glyphs, bitmaps and lines by their boxes, rectangles closer than 8 pixels merged, so a
+   line or a page of text is one rectangle and the status line under a page three (its page
+   number, charge and name). Tests check that they cover every pixel that changed, over random
+   primitives in the four orientations and over the text and image scenes of the goldens;
+   nothing sends them to the panel yet, as every screen still starts with `clear_screen`.
+   `fill_rect` writes each panel row as whole bytes with masks at the ends, and a glyph or a
+   row of a bitmap is mapped once at its corner and then by steps. Fonts are named by a
+   `FontId` newtype (the built-in identifiers too; the layout keeps the number, so page caches
+   are the same), and `draw_text` borrows the family instead of cloning it. On the host
+   (`examples/bench.rs`, release build, medians of three runs, before and after): a fill of the
+   whole screen 670 µs and 1.1 µs, a list row of 440 × 40 31 µs and 0.2 µs (landscape) to
+   1.1 µs (portrait), a page of 28 lines 610 to 635 µs and 520 to 545 µs, a thousand texts of
+   one letter 175 µs and 125 µs, 240 µs and 155 µs with a font from the card. On the C3 it is
+   an estimate, not measured: at some 50 to 100 cycles at 160 MHz for a pixel through the old
+   mapping, a fill of the screen took 120 to 240 ms and takes under a millisecond now, a row of
+   a list 5 to 10 ms and some 50 µs.
+   Allocations per page turn are the same, 119 (8,137 B) on the X4 Pro and 154 (9,939 B) on the
+   X3: the clone of a family never allocated (built-in fonts borrow their bytes, a card font
+   shares them through an `Arc`); they are the page read from the cache (A6). No frame changed:
+   the goldens of gfx and ui, the image snapshots and every test pass as they were, and the 465
+   simulator sessions give the same frames, refreshes and radio requests. Left as it was: the
+   simulator maps a scripted or clicked tap in portrait whatever the frame shows (a swipe uses
+   the frame's orientation), so a tap on a landscape page lands elsewhere than on the device.
+   The images, against main: x4pro 4,649,024 B (2,096 B more), C3 4,682,240 B (1,888 B more),
+   remote 4,727,648 B and 4,762,768 B (2,336 B and 2,304 B more).
 
 ### Stage 3. The book pipeline (L, the largest)
 
