@@ -28,6 +28,10 @@ pub(crate) struct Ctx {
     pub(crate) last_book: LastBook,
     pub(crate) recent: RecentBooks,
     pub(crate) stats: stats::Store,
+    /// The open book: from its page and the screens over it (the book menu, its settings and
+    /// their pages, "Go to", the statistics) until it is closed. Outside the screens, so that a
+    /// screen over the book does not move it, and laid out once however the screens change.
+    pub(crate) book: Option<Box<Reader>>,
     /// Time read in the open book.
     pub(crate) session: Session,
     /// The platform's clock at the event being handled, in milliseconds.
@@ -89,6 +93,7 @@ impl Ctx {
             stats: stats::Store::new(Rc::clone(&storage), &data_root, &sd_root),
             storage,
             random: Box::new(crate::secrets::system_random),
+            book: None,
             session: Session::default(),
             now_ms: 0,
             card_font: None,
@@ -221,14 +226,28 @@ impl Ctx {
         let _ = self.recent.record(book);
     }
 
-    /// Ends the reading session of the open book and saves what was read.
-    pub(crate) fn end_session(&mut self, reader: Option<&Reader>) {
-        if let Some(reader) = reader {
+    /// Ends the reading session and saves what was read, with how far into the open book the
+    /// reader got.
+    pub(crate) fn end_session(&mut self) {
+        if let Some(reader) = &self.book {
             note_progress(&mut self.session, reader);
         }
         if let Some((book, session)) = self.session.end(self.now_ms) {
             let _ = self.stats.record(&book, &session);
         }
+    }
+
+    /// Closes the open book for the library: its place saved, put first among the recent
+    /// books, not opened again at start, its reading session ended.
+    pub(crate) fn close_book(&mut self) {
+        if let Some(reader) = &self.book {
+            reader.save_position();
+            self.last_book.clear();
+            self.record_recent(reader);
+        }
+        self.end_session();
+        self.book = None;
+        self.browser.refresh();
     }
 
     /// Books came or went in the books folder: the library lists them, from the books folder

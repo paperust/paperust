@@ -1,5 +1,23 @@
 use super::*;
+use std::any::Any;
 use std::rc::Rc;
+
+use paperust_gfx::Orientation;
+
+use crate::screens::apps::{APPS_ROWS, CALIBRE_ROW, LOCALSEND_ROW, PRINTER_ROW, TRANSFER_ROW};
+use crate::screens::book_menu::{
+    MENU_BOOKMARK, MENU_BRIGHTNESS, MENU_CONTINUE, MENU_FIRST_BOOKMARK, MENU_GO_TO, MENU_LIBRARY, MENU_SETTINGS,
+    MENU_STATISTICS,
+};
+use crate::screens::go_to::GO_TO_ROWS;
+use crate::screens::message::Working;
+use crate::screens::settings::{
+    SETTINGS_BACK, SettingsScreen, settings_books_row, settings_calibre_row, settings_font_row, settings_light_row,
+    settings_sync_time_row, settings_time_zone_row, settings_update_row, settings_wifi_row,
+};
+use crate::settings::{Settings, SleepScreen};
+use crate::stats;
+use crate::transfer::Transfer;
 
 use crate::library::RecentBook;
 use crate::transfer::TimeStatus;
@@ -20,6 +38,67 @@ fn clock() -> u64 {
 /// Lets time pass without input.
 fn wait(ms: u64) {
     CLOCK.with(|clock| clock.set(clock.get() + ms));
+}
+
+/// What the tests look at and do beyond what the platform can.
+impl Shell {
+    /// Which screen is on top.
+    fn top(&self) -> Kind {
+        self.nav.top().kind()
+    }
+
+    /// The screen on top, if it is a `T`.
+    fn top_as<T: Screen>(&mut self) -> Option<&mut T> {
+        (self.nav.top_mut() as &mut dyn Any).downcast_mut::<T>()
+    }
+
+    /// True if the screen on top is a `T`.
+    fn top_is<T: Screen>(&self) -> bool {
+        (self.nav.top() as &dyn Any).is::<T>()
+    }
+
+    /// Where the error message on top returns: home or not.
+    fn message_home(&self) -> Option<bool> {
+        (self.nav.top() as &dyn Any).downcast_ref::<Message>().map(|message| message.home)
+    }
+
+    /// Whether "Yes" is selected in the question about the imported files on top.
+    fn import_yes(&self) -> Option<bool> {
+        (self.nav.top() as &dyn Any).downcast_ref::<ImportQuestion>().map(|question| question.yes)
+    }
+
+    /// The home screen as if a button was chosen there.
+    fn home_choice(&mut self, renderer: &mut Renderer, hit: paperust_ui::HomeHit) -> Action {
+        let transition = Home::choice(hit, &mut self.ctx);
+        self.apply(renderer, transition)
+    }
+
+    /// The top of the library, as from home.
+    fn open_library(&mut self, renderer: &mut Renderer) -> Action {
+        self.apply(renderer, Transition::Library { top: true })
+    }
+
+    /// A row of the settings on top, as if chosen there.
+    fn choose_in_settings(&mut self, renderer: &mut Renderer, row: usize) -> Action {
+        let screen =
+            (self.nav.top_mut() as &mut dyn Any).downcast_mut::<SettingsScreen>().expect("not in the settings");
+        let transition = screen.choose(&mut self.ctx, row);
+        self.apply(renderer, transition)
+    }
+
+    /// Long work on the screen, as after the settings changed, with the open book put aside;
+    /// returns the screens and the book it replaced.
+    fn put_work(&mut self, work: Work) -> (Nav, Option<Box<crate::reader::Reader>>) {
+        self.work = Some(work);
+        (std::mem::replace(&mut self.nav, Nav::new(Box::new(Working))), self.ctx.book.take())
+    }
+
+    /// The screens and the book put aside, back.
+    fn put_back(&mut self, (nav, book): (Nav, Option<Box<crate::reader::Reader>>)) {
+        self.work = None;
+        self.nav = nav;
+        self.ctx.book = book;
+    }
 }
 
 /// First chapter row of a book without bookmarks.
@@ -60,7 +139,7 @@ const UP: Button = Button::Up;
 fn start(shell: &mut Shell, renderer: &mut Renderer) -> Action {
     let shown = shell.start(renderer, clock());
     let shown = settle(shell, renderer, shown);
-    if matches!(shell.state, State::Home) {
+    if shell.top() == Kind::Home {
         shell.open_library(renderer);
     }
     shown
@@ -186,7 +265,7 @@ fn the_back_key_opens_the_menu_and_returns() {
     };
     let top = renderer.framebuffer().clone();
     assert_eq!(back(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half), "home above the top");
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
     shell.open_library(&mut renderer);
 
     // Into the folder (the first row) and back up.
@@ -319,7 +398,8 @@ fn statistics(shell: &mut Shell, renderer: &mut Renderer) -> stats::Record {
         press(shell, renderer, DOWN);
     }
     press(shell, renderer, POWER);
-    let State::Statistics(reader, _) = &shell.state else { panic!("the statistics are not shown") };
+    assert!(shell.top() == Kind::Statistics, "the statistics are not shown");
+    let reader = shell.ctx.book.as_deref().expect("the book");
     let live = shell.ctx.session.snapshot(shell.ctx.now_ms);
     let record = shell.ctx.stats.find(reader.source()).unwrap_or_default().with_live(&live);
     // Any key returns to the menu, on the statistics row.
@@ -391,30 +471,30 @@ fn games_open_from_home_and_keep_the_device_awake_until_saved() {
     // Holding Down on the home screen opens the applications, on the first one.
     shell.handle(&mut renderer, InputEvent::LongPress(DOWN), clock());
     shell.handle(&mut renderer, InputEvent::Release { button: DOWN, long: true }, clock());
-    assert!(matches!(shell.state, State::Apps(_)));
+    assert!(shell.top() == Kind::Apps);
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
-    assert!(matches!(shell.state, State::App(..)));
+    assert!(shell.top() == Kind::App);
     // Moves by buttons and by swipes; Power opens the game's menu, Back closes it.
     press(&mut shell, &mut renderer, UP);
     press(&mut shell, &mut renderer, DOWN);
     swipe(&mut shell, &mut renderer, (300, 400), (100, 400));
     press(&mut shell, &mut renderer, POWER);
     press(&mut shell, &mut renderer, Button::Back);
-    assert!(matches!(shell.state, State::App(..)));
+    assert!(shell.top() == Kind::App);
     // Sleep saves the game.
     assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock()), Action::Sleep);
     let saved = crate::apps::game2048::save_path(&shell.ctx.data_root);
     assert!(saved.exists());
     // Back leaves for the list, and the list for home.
     press(&mut shell, &mut renderer, Button::Back);
-    assert!(matches!(shell.state, State::Apps(_)));
+    assert!(shell.top() == Kind::Apps);
     press(&mut shell, &mut renderer, Button::Back);
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
 
     // When the save cannot be written the device stays awake, asking.
     shell.handle(&mut renderer, InputEvent::LongPress(DOWN), clock());
     tap_row(&mut shell, &mut renderer, 1);
-    assert!(matches!(shell.state, State::App(..)));
+    assert!(shell.top() == Kind::App);
     press(&mut shell, &mut renderer, UP);
     press(&mut shell, &mut renderer, DOWN);
     std::fs::remove_dir_all(shell.ctx.data_root.join("apps")).unwrap();
@@ -436,9 +516,9 @@ fn the_settings_open_the_saved_networks_and_return() {
         press(&mut shell, &mut renderer, DOWN);
     }
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
-    assert!(matches!(&shell.state, State::Page(page, ..) if matches!(**page, Page::Networks(_))));
+    assert!(shell.top_is::<crate::networks::Networks>());
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
-    assert!(matches!(shell.state, State::Settings(None, _)));
+    assert!((shell.top() == Kind::Settings && shell.ctx.book.is_none()));
     assert_eq!(shell.menu_selection(), Some(row), "back on the row of the networks");
 }
 
@@ -468,9 +548,9 @@ fn the_settings_hand_a_firmware_update_to_the_platform() {
     let failed = shell.firmware_finished(&mut renderer, crate::FirmwareResult::WrongDevice);
     assert_eq!(failed, Action::Refresh(RefreshMode::Half));
     press(&mut shell, &mut renderer, UP);
-    assert!(matches!(&shell.state, State::Page(..)));
+    assert!(shell.top() == Kind::Page);
     assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Half));
-    assert!(matches!(shell.state, State::Settings(None, _)));
+    assert!((shell.top() == Kind::Settings && shell.ctx.book.is_none()));
     assert_eq!(shell.menu_selection(), Some(row), "back on the row of the update");
 
     // A success: the screen says so and stays for the restart.
@@ -479,7 +559,7 @@ fn the_settings_hand_a_firmware_update_to_the_platform() {
     assert!(shell.take_firmware_update().is_some());
     shell.firmware_finished(&mut renderer, crate::FirmwareResult::Updated);
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::None);
-    assert!(matches!(&shell.state, State::Page(..)));
+    assert!(shell.top() == Kind::Page);
     assert_eq!(shell.draw_firmware_notice(&mut renderer), Action::Refresh(RefreshMode::Full));
     assert_eq!(shell.draw_firmware_file_kept(&mut renderer), Action::Refresh(RefreshMode::Full));
     std::fs::remove_dir_all(&root).unwrap();
@@ -543,8 +623,7 @@ fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
     press(&mut shell, &mut renderer, POWER);
     fn keyboard(shell: &mut Shell) -> &mut paperust_ui::KeyboardView {
-        let State::Page(page, ..) = &mut shell.state else { panic!("not on the page") };
-        let Page::CalibrePassword(screen) = &mut **page else { panic!("not the password") };
+        let screen = shell.top_as::<crate::calibre_password::PasswordScreen>().expect("not on the password page");
         screen.keyboard().expect("the keyboard")
     }
     assert!(keyboard(&mut shell).password);
@@ -565,7 +644,7 @@ fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
     assert_eq!(crate::CalibrePassword::load(&StdStorage, &shell.ctx.data_root).as_bytes(), b"ab");
     assert_eq!(shell.calibre_password().as_bytes(), b"ab");
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
-    assert!(matches!(shell.state, State::Settings(None, _)));
+    assert!((shell.top() == Kind::Settings && shell.ctx.book.is_none()));
     assert_eq!(shell.menu_selection(), Some(row), "back on the row of the password");
     assert_eq!(shell.calibre_password().as_bytes(), b"ab");
     assert!(!format!("{:?}", shell.calibre_password()).contains("ab"));
@@ -598,23 +677,23 @@ fn home_comes_first_and_leads_everywhere() {
     let mut renderer = renderer();
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     assert_eq!(shell.start(&mut renderer, clock()), Action::Refresh(RefreshMode::Full));
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
     assert!(shell.ctx.home.is_none(), "nothing read yet");
     let empty = renderer.framebuffer().clone();
     // Back reads nothing without a book; Power opens the library, Back returns.
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::None);
     press(&mut shell, &mut renderer, POWER);
-    assert!(matches!(shell.state, State::Browser));
+    assert!(shell.top() == Kind::Library);
     press(&mut shell, &mut renderer, Button::Back);
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
     assert!(renderer.framebuffer() == &empty);
 
     // Up: the settings, which return home.
     press(&mut shell, &mut renderer, UP);
-    assert!(matches!(shell.state, State::Settings(None, _)));
+    assert!((shell.top() == Kind::Settings && shell.ctx.book.is_none()));
     assert!(!shell.in_book_menu());
     press(&mut shell, &mut renderer, Button::Back);
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
 
     // Read a book, leave it for the library and go home: its card is there, and Read,
     // Power and a tap on the card open it.
@@ -625,9 +704,9 @@ fn home_comes_first_and_leads_everywhere() {
     assert_eq!(shell.menu_selection(), Some(MENU_CONTINUE));
     press(&mut shell, &mut renderer, DOWN);
     press(&mut shell, &mut renderer, POWER);
-    assert!(matches!(shell.state, State::Browser));
+    assert!(shell.top() == Kind::Library);
     press(&mut shell, &mut renderer, Button::Back);
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
     assert_eq!(shell.ctx.home.as_ref().map(|book| book.title.as_str()), Some("book"));
     assert!(renderer.framebuffer() != &empty);
     press(&mut shell, &mut renderer, POWER);
@@ -638,7 +717,6 @@ fn home_comes_first_and_leads_everywhere() {
     let home = |shell: &mut Shell, renderer: &mut Renderer| {
         shell.handle(renderer, InputEvent::LongPress(POWER), clock());
         shell.ctx.last_book.clear();
-        shell.state = State::Home;
         shell.go_home(renderer);
     };
     home(&mut shell, &mut renderer);
@@ -647,17 +725,17 @@ fn home_comes_first_and_leads_everywhere() {
     home(&mut shell, &mut renderer);
     let apps = paperust_ui::button_bar_button_rect(2, 480, 800, paperust_ui::BUTTON_HINT_WIDTH);
     tap(&mut shell, &mut renderer, apps.x + 10, apps.y + 10);
-    assert!(matches!(shell.state, State::Apps(_)));
+    assert!(shell.top() == Kind::Apps);
     press(&mut shell, &mut renderer, Button::Back);
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
 
     // A book that no longer opens: the error, then home again, without it.
     home(&mut shell, &mut renderer);
     std::fs::write(root.join("book.txt"), "").unwrap();
     press(&mut shell, &mut renderer, POWER);
-    assert!(matches!(shell.state, State::Message { home: true }));
+    assert!(shell.message_home() == Some(true));
     press(&mut shell, &mut renderer, POWER);
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
     assert!(shell.ctx.home.is_none(), "forgotten among the recent books");
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -699,38 +777,38 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     assert_eq!(store.find(b"Home").unwrap().password, b"pw");
     assert_eq!(shell.ctx.settings.orientation(), Orientation::LandscapeCounterClockwise);
     assert_eq!(shell.start(&mut renderer, clock()), Action::Refresh(RefreshMode::Full));
-    assert!(matches!(shell.state, State::ImportQuestion { yes: false }), "\"No\" comes selected");
+    assert!(shell.import_yes() == Some(false), "\"No\" comes selected");
     assert_eq!(papyrix_files(&root), ["settings.bin", "state.bin", "wifi.bin"], "nothing erased unasked");
 
     // Switched off before the answer: asked again at the next start.
     drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     shell.start(&mut renderer, clock());
-    assert!(matches!(shell.state, State::ImportQuestion { .. }));
+    assert!(shell.top() == Kind::ImportQuestion);
 
     // "Yes" erases exactly the files read, then home.
     press(&mut shell, &mut renderer, UP);
-    assert!(matches!(shell.state, State::ImportQuestion { yes: true }));
+    assert!(shell.import_yes() == Some(true));
     press(&mut shell, &mut renderer, POWER);
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
     assert_eq!(papyrix_files(&root), ["state.bin"]);
     assert_eq!(crate::wifi::saved_count(Rc::new(StdStorage), &shell.ctx.data_root), 1, "the imported networks stay");
 
     // Not asked twice.
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     shell.start(&mut renderer, clock());
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
 
     // "No" keeps them, and is not asked again either.
     let kept = papyrix_card("papyrix-no");
     let mut shell = Shell::new(Rc::new(StdStorage), &kept, "test");
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, POWER);
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
     assert_eq!(papyrix_files(&kept), ["settings.bin", "state.bin", "wifi.bin"]);
     let mut shell = Shell::new(Rc::new(StdStorage), &kept, "test");
     shell.start(&mut renderer, clock());
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
 
     // A tap on "Yes" answers too.
     let tapped = papyrix_card("papyrix-tap");
@@ -740,7 +818,7 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     let message = Text::ErasePapyrixFiles.get(shell.ctx.settings.language());
     let yes = paperust_ui::confirmation_dialog_bounds(&renderer, &theme, message).choices[0];
     tap(&mut shell, &mut renderer, yes.x + yes.width / 2, yes.y + yes.height / 2);
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
     assert_eq!(papyrix_files(&tapped), ["state.bin"]);
 
     // A list that stays on the card (a folder in the way of its backup keeps it from being
@@ -751,23 +829,23 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     std::fs::create_dir_all(paperust_hal::storage::backup_path(&mark).join("x")).unwrap();
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, POWER);
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
     assert!(mark.is_file(), "the list could not go");
     shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock());
     shell.start(&mut renderer, clock());
-    assert!(matches!(shell.state, State::Home), "woken from sleep: not asked again");
+    assert!(shell.top() == Kind::Home, "woken from sleep: not asked again");
 
     // Nothing imported, no question: a card without PapyriX data, and one that already has
     // Paperust's.
     let plain = card("papyrix-none");
     let mut shell = Shell::new(Rc::new(StdStorage), &plain, "test");
     shell.start(&mut renderer, clock());
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
     let used = papyrix_card("papyrix-used");
     Settings::default().save(&StdStorage, &used.join(crate::DATA_DIR)).unwrap();
     let mut shell = Shell::new(Rc::new(StdStorage), &used, "test");
     shell.start(&mut renderer, clock());
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
     assert_eq!(crate::wifi::saved_count(Rc::new(StdStorage), &shell.ctx.data_root), 0);
     assert_eq!(papyrix_files(&used), ["settings.bin", "state.bin", "wifi.bin"]);
     for root in [root, kept, tapped, stuck, plain, used] {
@@ -928,8 +1006,7 @@ fn the_dark_theme_inverts_the_screens_and_switches_with_a_full_refresh() {
     start(&mut shell, &mut renderer);
     assert!(!shell.inverted(), "light by default");
     shell.go_home(&mut renderer);
-    shell.ctx.edited = Some(shell.ctx.settings.clone());
-    shell.state = State::Settings(None, ListState::at(0));
+    shell.nav.push(Box::new(SettingsScreen::open(&mut shell.ctx)));
     // The theme row: a full refresh at each switch, shown at once while being edited.
     assert_eq!(shell.choose_in_settings(&mut renderer, THEME_ROW + 1), Action::Refresh(RefreshMode::Full));
     assert!(shell.inverted());
@@ -1008,7 +1085,8 @@ fn the_status_bar_shows_the_battery_charge() {
     shell.set_battery(Some(75));
     shell.redraw(&mut renderer, RefreshMode::Fast);
     assert_ne!(renderer.framebuffer(), &unknown);
-    let State::Reader(reader) = &shell.state else { panic!("not in the book") };
+    assert!(shell.top() == Kind::Reader, "not in the book");
+    let reader = shell.ctx.book.as_deref().expect("the book");
     assert_eq!(reader.battery, Some(Some(75)));
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -1025,7 +1103,7 @@ fn the_library_starts_at_the_books_folder() {
     assert_eq!(shell.ctx.browser.row_names(), ["Фантастика", "note.txt"], "/books, not the whole card");
     // Back at the top goes home; the library opens at its folder again.
     press(&mut shell, &mut renderer, Button::Back);
-    assert!(matches!(shell.state, State::Home));
+    assert!(shell.top() == Kind::Home);
     press(&mut shell, &mut renderer, DOWN);
     assert_eq!(shell.ctx.browser.row_names(), ["Фантастика", "note.txt"]);
 
@@ -1283,9 +1361,9 @@ fn an_error_found_during_long_work_is_shown() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     let shown = shell.open_book(&mut renderer, source);
-    assert!(matches!(shell.state, State::Working(_)), "the place is looked for as long work");
+    assert!(shell.top() == Kind::Working, "the place is looked for as long work");
     settle(&mut shell, &mut renderer, shown);
-    assert!(matches!(shell.state, State::Message { home: false }));
+    assert!(shell.message_home() == Some(false));
     assert!(shell.ctx.last_book.load().is_none(), "an empty book is not the last one");
 }
 
@@ -2141,7 +2219,7 @@ fn auto_sleep_comes_after_the_time_without_input() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     press(&mut shell, &mut renderer, POWER);
-    assert!(matches!(shell.state, State::Reader(_)));
+    assert!(shell.top() == Kind::Reader);
     // Laying out the book keeps it awake.
     while shell.idle() {}
     let laid_out = now() + TEN_MINUTES;
@@ -2154,15 +2232,14 @@ fn auto_sleep_comes_after_the_time_without_input() {
     assert_eq!(shell.idle_sleep(&mut renderer, pressed), Action::None);
     assert_eq!(shell.idle_sleep(&mut renderer, pressed + TEN_MINUTES - 1), Action::None);
     assert_eq!(shell.idle_sleep(&mut renderer, pressed + TEN_MINUTES), Action::Sleep);
-    assert!(matches!(shell.state, State::Reader(_)), "wakes in the book");
+    assert!(shell.top() == Kind::Reader, "wakes in the book");
 
     // Long work under way keeps it awake.
     let book = shell.reading_position();
-    let reader = std::mem::replace(&mut shell.state, State::Browser);
     let source = paperust_formats::BookSource::file(root.join("book.txt"));
-    shell.state = State::Working(Work::Reopen(source));
+    let reader = shell.put_work(Work::Reopen(source));
     assert_eq!(shell.idle_sleep(&mut renderer, pressed + 5 * TEN_MINUTES), Action::None);
-    shell.state = reader;
+    shell.put_back(reader);
     assert_eq!(shell.reading_position(), book);
     assert_eq!(shell.idle_sleep(&mut renderer, pressed + 6 * TEN_MINUTES - 1), Action::None);
     assert_eq!(shell.idle_sleep(&mut renderer, pressed + 6 * TEN_MINUTES), Action::Sleep);
@@ -2191,7 +2268,7 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
     shell.set_front_light(true);
     start(&mut shell, &mut renderer);
     press(&mut shell, &mut renderer, POWER);
-    assert!(matches!(shell.state, State::Reader(_)));
+    assert!(shell.top() == Kind::Reader);
     // The book menu: brightness and warmth before the bookmark row, applied and kept at once.
     press(&mut shell, &mut renderer, POWER);
     while shell.menu_selection() != Some(MENU_BRIGHTNESS) {
@@ -2207,8 +2284,8 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
     // The bookmark row comes after them.
     press(&mut shell, &mut renderer, DOWN);
     press(&mut shell, &mut renderer, POWER);
-    assert!(matches!(shell.state, State::Reader(_)));
-    let State::Reader(reader) = &shell.state else { unreachable!() };
+    assert!(shell.top() == Kind::Reader);
+    let reader = shell.ctx.book.as_deref().expect("the book");
     assert!(reader.bookmark_here().is_some(), "the bookmark row added one");
 
     // The settings: the four rows after the saved networks; a change shows while editing.
@@ -2247,7 +2324,8 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
     press(&mut shell, &mut renderer, DOWN);
     assert_eq!(shell.front_light().brightness, 40);
     // The timer being edited counts too, as the light shows the edited level.
-    let reader = std::mem::replace(&mut shell.state, State::Browser);
+    let reader = (std::mem::replace(&mut shell.nav, Nav::new(Box::new(Home))), shell.ctx.book.take());
+    shell.nav.push(Box::new(SettingsScreen::open(&mut shell.ctx)));
     let mut edited = shell.ctx.settings.clone();
     for _ in 0..4 {
         edited.step_light(2);
@@ -2256,16 +2334,14 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
     let mut half_minute = edited.clone();
     half_minute.step_light(2);
     shell.ctx.edited = Some(edited);
-    shell.state = State::Settings(None, ListState::at(0));
     let typed = now();
     assert_eq!(shell.idle_sleep(&mut renderer, typed + 600_000), Action::None);
     assert_eq!(shell.front_light().brightness, 40, "no timer while edited");
     shell.ctx.edited = Some(half_minute);
-    shell.state = State::Settings(None, ListState::at(0));
     shell.idle_sleep(&mut renderer, typed + 600_001);
     assert_eq!(shell.front_light().brightness, 0, "the edited 30 s");
     shell.ctx.edited = None;
-    shell.state = reader;
+    shell.put_back(reader);
     press(&mut shell, &mut renderer, DOWN);
 
     // Off from the sleep screen until the device starts again.
@@ -2333,9 +2409,9 @@ fn long_work_counts_to_its_end() {
     assert_eq!(shell.idle_sleep(&mut renderer, started), Action::None);
     // Work that runs past the time of the auto-sleep within one pass of the loop.
     let source = paperust_formats::BookSource::file(root.join("book.txt"));
-    shell.state = State::Working(Work::Reopen(source));
+    shell.put_work(Work::Reopen(source));
     while shell.settle(&mut renderer) != Action::None {}
-    assert!(matches!(shell.state, State::Reader(_)));
+    assert!(shell.top() == Kind::Reader);
     let done = started + 2 * TEN_MINUTES;
     assert_eq!(shell.idle_sleep(&mut renderer, done), Action::None, "not at once after the work");
     assert_eq!(shell.idle_sleep(&mut renderer, done + TEN_MINUTES - 1), Action::None);
@@ -2481,11 +2557,11 @@ fn a_long_power_press_sleeps_from_anywhere() {
 fn open_transfer(shell: &mut Shell, renderer: &mut Renderer) {
     shell.start(renderer, clock());
     shell.home_choice(renderer, paperust_ui::HomeHit::Apps);
-    while !matches!(&shell.state, State::Apps(list) if list.selected == TRANSFER_ROW) {
+    while !(shell.top() == Kind::Apps && shell.menu_selection() == Some(TRANSFER_ROW)) {
         press(shell, renderer, DOWN);
     }
     assert_eq!(press(shell, renderer, POWER), Action::Refresh(RefreshMode::Half));
-    assert!(matches!(shell.state, State::Transfer(..)));
+    assert!(shell.top() == Kind::Transfer);
     assert_eq!(shell.take_net_request(), None, "the radio stays off on the mode list");
 }
 
@@ -2534,7 +2610,7 @@ fn saved_networks_are_tried_in_order_and_the_one_that_answers_goes_first() {
     // The link drops: the server stops, the screen stays; it comes back, the server too.
     assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::Refresh(RefreshMode::Half));
     assert!(!serving(&shell));
-    assert!(matches!(shell.state, State::Transfer(..)));
+    assert!(shell.top() == Kind::Transfer);
     assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::None);
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "192.168.1.8".into() });
     assert!(serving(&shell));
@@ -2544,7 +2620,7 @@ fn saved_networks_are_tried_in_order_and_the_one_that_answers_goes_first() {
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     assert_eq!(shell.take_net_request(), None);
     assert!(!serving(&shell));
-    assert!(matches!(&shell.state, State::Apps(list) if list.selected == TRANSFER_ROW));
+    assert!((shell.top() == Kind::Apps && shell.menu_selection() == Some(TRANSFER_ROW)));
     assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.1".into() }), Action::None);
     assert_eq!(shell.take_net_request(), None);
     std::fs::remove_dir_all(&root).unwrap();
@@ -2564,11 +2640,11 @@ fn when_every_saved_network_fails_the_modes_return() {
     assert_eq!(shell.net_event(&mut renderer, NetEvent::Failed), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     assert!(!serving(&shell));
-    assert!(matches!(shell.state, State::Transfer(..)));
+    assert!(shell.top() == Kind::Transfer);
     // Back on the mode list leaves; the radio is told to stop once more.
     press(&mut shell, &mut renderer, Button::Back);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-    assert!(matches!(shell.state, State::Apps(_)));
+    assert!(shell.top() == Kind::Apps);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2606,7 +2682,7 @@ fn a_hotspot_serves_until_the_device_sleeps() {
     assert_eq!(shell.take_net_request(), None);
     assert!(!serving(&shell));
     shell.start(&mut renderer, clock());
-    assert!(matches!(shell.state, State::Apps(_)));
+    assert!(shell.top() == Kind::Apps);
     assert_eq!(shell.take_net_request(), None);
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -2622,7 +2698,7 @@ fn a_connection_can_be_cancelled() {
     assert_eq!(shell.take_net_request(), connect("Home", "secret"));
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-    assert!(matches!(shell.state, State::Transfer(..)));
+    assert!(shell.top() == Kind::Transfer);
     // The answer to the cancelled request is ignored.
     assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() }), Action::None);
     assert!(!serving(&shell));
@@ -2630,8 +2706,7 @@ fn a_connection_can_be_cancelled() {
 }
 
 fn transfer(shell: &mut Shell) -> &mut Transfer {
-    let State::Transfer(transfer, ..) = &mut shell.state else { panic!("not on the file transfer screen") };
-    transfer
+    shell.top_as::<Transfer>().expect("not on the file transfer screen")
 }
 
 fn scanned(ssid: &str, rssi: i8, secured: bool) -> crate::ScannedNetwork {
@@ -2748,7 +2823,7 @@ fn join_network_lists_the_scan_and_asks_again_when_it_is_empty() {
     assert_eq!(shell.take_net_request(), Some(NetRequest::Scan));
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-    assert!(matches!(shell.state, State::Transfer(..)));
+    assert!(shell.top() == Kind::Transfer);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2840,7 +2915,7 @@ fn saved_and_open_networks_join_without_the_keyboard_and_no_keeps_nothing() {
     assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::None);
     assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Fast), "No is marked");
     press(&mut shell, &mut renderer, POWER);
-    assert!(matches!(shell.state, State::Transfer(..)));
+    assert!(shell.top() == Kind::Transfer);
     assert!(!serving(&shell), "the link went down during the question");
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.7".into() });
     assert!(serving(&shell));
@@ -2917,7 +2992,7 @@ fn only_the_server_screen_with_a_link_serves() {
 fn open_calibre(shell: &mut Shell, renderer: &mut Renderer) {
     shell.start(renderer, clock());
     shell.home_choice(renderer, paperust_ui::HomeHit::Apps);
-    while !matches!(&shell.state, State::Apps(list) if list.selected == CALIBRE_ROW) {
+    while !(shell.top() == Kind::Apps && shell.menu_selection() == Some(CALIBRE_ROW)) {
         press(shell, renderer, DOWN);
     }
     assert_eq!(press(shell, renderer, POWER), Action::Refresh(RefreshMode::Half));
@@ -2999,7 +3074,7 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
     // Back leaves for its row and turns the radio off.
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-    assert!(matches!(&shell.state, State::Apps(list) if list.selected == CALIBRE_ROW));
+    assert!((shell.top() == Kind::Apps && shell.menu_selection() == Some(CALIBRE_ROW)));
     assert_eq!(shell.service(), None);
     shell.open_library(&mut renderer);
     assert_eq!(shell.ctx.browser.root(), root.join("books"));
@@ -3049,7 +3124,7 @@ fn calibre_keeps_a_typed_password_and_follows_the_link() {
     // Power while the session runs stops it, as Back does.
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-    assert!(matches!(&shell.state, State::Apps(list) if list.selected == CALIBRE_ROW));
+    assert!((shell.top() == Kind::Apps && shell.menu_selection() == Some(CALIBRE_ROW)));
 
     // Sleep stops the radio before the device sleeps.
     press(&mut shell, &mut renderer, POWER);
@@ -3081,7 +3156,7 @@ fn calibre_news_elsewhere_only_keeps_the_library_current() {
 fn open_localsend(shell: &mut Shell, renderer: &mut Renderer) {
     shell.start(renderer, clock());
     shell.home_choice(renderer, paperust_ui::HomeHit::Apps);
-    while !matches!(&shell.state, State::Apps(list) if list.selected == LOCALSEND_ROW) {
+    while !(shell.top() == Kind::Apps && shell.menu_selection() == Some(LOCALSEND_ROW)) {
         press(shell, renderer, DOWN);
     }
     assert_eq!(PRINTER_ROW, LOCALSEND_ROW + 1, "the printer after LocalSend, as in C++");
@@ -3143,7 +3218,7 @@ fn localsend_receives_files_on_a_saved_network() {
     assert_eq!(shell.take_net_request(), None);
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-    assert!(matches!(&shell.state, State::Apps(list) if list.selected == LOCALSEND_ROW));
+    assert!((shell.top() == Kind::Apps && shell.menu_selection() == Some(LOCALSEND_ROW)));
     assert_eq!(shell.service(), None);
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -3170,7 +3245,7 @@ fn localsend_serves_on_the_hotspot() {
     assert_eq!(shell.service(), Some(Service::LocalSend));
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-    assert!(matches!(&shell.state, State::Apps(list) if list.selected == LOCALSEND_ROW));
+    assert!((shell.top() == Kind::Apps && shell.menu_selection() == Some(LOCALSEND_ROW)));
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3178,7 +3253,7 @@ fn localsend_serves_on_the_hotspot() {
 fn open_printer(shell: &mut Shell, renderer: &mut Renderer) {
     shell.start(renderer, clock());
     shell.home_choice(renderer, paperust_ui::HomeHit::Apps);
-    while !matches!(&shell.state, State::Apps(list) if list.selected == PRINTER_ROW) {
+    while !(shell.top() == Kind::Apps && shell.menu_selection() == Some(PRINTER_ROW)) {
         press(shell, renderer, DOWN);
     }
     assert_eq!(PRINTER_ROW, APPS_ROWS - 1, "the last row");
@@ -3276,7 +3351,7 @@ fn the_printer_shows_its_pages_and_pages_through_them() {
     assert_eq!(shell.service(), Some(Service::Printer));
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-    assert!(matches!(&shell.state, State::Apps(list) if list.selected == PRINTER_ROW));
+    assert!((shell.top() == Kind::Apps && shell.menu_selection() == Some(PRINTER_ROW)));
     std::fs::remove_dir_all(&root).unwrap();
 }
 

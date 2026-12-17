@@ -15,7 +15,7 @@ use paperust_ui::{KeyboardHit, KeyboardState, KeyboardView, Theme};
 
 use crate::ctx::Ctx;
 use crate::list::{ListState, Row};
-use crate::screens::{self, Drawn, Event, Transition};
+use crate::screens::{self, Drawn, Event, Kind, Transition};
 use crate::strings::{Language, Text};
 use crate::wifi::{MAX_NETWORKS, MAX_SSID_BYTES, WifiStore};
 
@@ -440,6 +440,10 @@ impl Networks {
 }
 
 impl screens::Screen for Networks {
+    fn kind(&self) -> Kind {
+        Kind::Page
+    }
+
     fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
         let language = ctx.shown_settings().language();
         match event {

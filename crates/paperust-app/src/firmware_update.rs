@@ -21,7 +21,7 @@ use paperust_ui::Theme;
 
 use crate::ctx::Ctx;
 use crate::list::MARGIN;
-use crate::screens::{self, Drawn, Event, Transition};
+use crate::screens::{self, Drawn, Event, Kind, Transition};
 use crate::strings::{Language, Text};
 
 /// The image the settings update from, at the root of the card (`PAPYRIX_FIRMWARE_FILE`).
@@ -222,6 +222,10 @@ pub fn forced_end(result: FirmwareResult, removed: bool) -> ForcedEnd {
 }
 
 impl screens::Screen for UpdateScreen {
+    fn kind(&self) -> Kind {
+        Kind::Page
+    }
+
     fn event(&mut self, event: Event, _: &Renderer, ctx: &mut Ctx) -> Transition {
         let transition = match event {
             Event::Button(event) => self.handle(event),

@@ -13,7 +13,7 @@ use paperust_ui::Theme;
 
 use super::{AppDirection, AppInput, Context, Random};
 use crate::ctx::Ctx;
-use crate::screens::{Drawn, Event, Screen, Transition};
+use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 use crate::strings::Text;
 
 /// The board and the score (`game2048::Game`).
@@ -661,6 +661,10 @@ impl Game2048App {
 }
 
 impl Screen for Game2048App {
+    fn kind(&self) -> Kind {
+        Kind::App
+    }
+
     fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
         match super::input(&event) {
             Some(input) => self.handle_input(input, renderer, &ctx.app_context()),

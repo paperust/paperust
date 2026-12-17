@@ -27,7 +27,7 @@ use paperust_ui::KeyboardView;
 use crate::ctx::Ctx;
 use crate::list::{ListState, Row};
 use crate::networks::{KeyboardInput, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
-use crate::screens::{self, Drawn, Event, Transition};
+use crate::screens::{self, Drawn, Event, Kind, Transition};
 use crate::strings::{Language, Text};
 use crate::wifi::{base64_decode, base64_encode};
 
@@ -283,6 +283,10 @@ impl PasswordScreen {
 }
 
 impl screens::Screen for PasswordScreen {
+    fn kind(&self) -> Kind {
+        Kind::Page
+    }
+
     fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
         let language = ctx.shown_settings().language();
         let transition = match event {

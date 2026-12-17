@@ -1,87 +1,42 @@
-//! The application: a home screen, a file browser and a book reader, driven by three buttons.
+//! The application: a home screen, a file browser and a book reader, driven by three buttons
+//! and, on some boards, a touch screen.
 //!
-//! Home (the first screen without a book left open): the card of the last book with its cover,
-//! and four buttons: Read, Library, Apps, Settings. A short Power press reads the book (opens
-//! the library without one), Down opens the library, Up the settings, holding Down the
-//! applications, Back reads the book; a tap works on the buttons and on the card. Back at the
-//! top of the library returns home.
-//!
-//! Browser: Up and Down move the selection, a short Power press opens it. Reader: a short Up
-//! or Down press turns the page, holding Up or Down jumps to the previous or next chapter, a
-//! short Power press opens the book menu: back to reading, to the library, to the reading
-//! settings, or to a chapter of the table of contents. Holding Power sends the device to sleep
-//! from anywhere.
-//!
-//! Touch screen: in a book, a tap on the left third of the screen turns back, on the right
-//! third forward, in the middle opens the book menu; a swipe to the left turns forward, to
-//! the right back. In a list a tap opens the row under the finger and a swipe up or down
-//! scrolls by a screenful. The touch key below the screen is Back: it opens the menu of a
-//! book, returns from the menu to the page and from the settings to the menu (applying
-//! changes), and goes up a folder in the browser. The open book and the page are remembered, so the device wakes up where
-//! the reader stopped.
+//! The shell keeps the screens on a stack ([`Nav`]) and gives the events of the platform to the
+//! one on top ([`crate::screens`] tells what each does); what they share is the [`Ctx`]. It
+//! carries out what the screen asks for ([`Transition`]) and draws the frame, and keeps for
+//! itself what is not a screen's: long work ([`opening`]), sleep and the clock ([`power`]), the
+//! panel's refreshes and the gray planes of a page. Holding Power sends the device to sleep from
+//! anywhere. The open book and the page are remembered, so the device wakes up where the reader
+//! stopped.
+
+mod opening;
+mod power;
 
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use paperust_gfx::{Orientation, Renderer};
+use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::Storage;
 use paperust_platform::{Button, InputEvent, Limits, Profile};
 
-use crate::browser::{Browser, Opened};
-use crate::ctx::{Ctx, library_root, note_progress};
+use crate::ctx::Ctx;
 use crate::library::book_dir;
-use crate::list::{ListState, Row};
-use crate::reader::Reader;
-use crate::screens::{Drawn, Event, Screen, Transition};
-use crate::screens::{draw_message, draw_working};
-use crate::settings::{Settings, SleepScreen};
-use crate::stats;
+use crate::screens::home::Home;
+use crate::screens::import_question::ImportQuestion;
+use crate::screens::library::Library;
+use crate::screens::message::Message;
+use crate::screens::reading::Reading;
+use crate::screens::{Drawn, Event, Kind, Nav, Screen, Transition, draw_message};
 use crate::strings::Text;
-use crate::transfer::{CalibreStatus, LocalSendStatus, NetEvent, NetRequest, PrinterStatus, Service, Transfer};
+use crate::transfer::{CalibreStatus, LocalSendStatus, NetEvent, NetRequest, PrinterStatus, Service};
 use crate::{Action, Plane};
+
+use opening::Opening;
+pub(crate) use opening::Work;
 
 /// A half refresh replaces the fast one after this many page turns, to clear ghosting.
 const TURNS_PER_CLEAN_REFRESH: u32 = 10;
-
-/// Rows of the book menu before the bookmarks, which come before the chapters.
-const MENU_CONTINUE: usize = 0;
-const MENU_LIBRARY: usize = 1;
-const MENU_SETTINGS: usize = 2;
-const MENU_GO_TO: usize = 3;
-const MENU_STATISTICS: usize = 4;
-/// Without a front light; with one, its brightness and warmth come first (`MENU_BRIGHTNESS`,
-/// `MENU_WARMTH`), the rows after them move down by [`MENU_LIGHT_ROWS`].
-const MENU_BOOKMARK: usize = 5;
-const MENU_FIRST_BOOKMARK: usize = 6;
-const MENU_BRIGHTNESS: usize = 5;
-const MENU_WARMTH: usize = 6;
-const MENU_LIGHT_ROWS: usize = 2;
-
-/// Rows the front light adds to the book menu before the bookmark row.
-fn menu_light_rows(light: bool) -> usize {
-    if light { MENU_LIGHT_ROWS } else { 0 }
-}
-/// Rows of the "Go to" screen: 0 % to 100 % in steps of this many percent.
-const GO_TO_STEP_PERCENT: usize = 5;
-const GO_TO_ROWS: usize = 100 / GO_TO_STEP_PERCENT + 1;
-
-/// A picture converted for the sleep screen (a cover or the custom image), centred on white
-/// over the whole portrait screen; false, drawing nothing, if it cannot be read.
-fn draw_sleep_picture(storage: &dyn Storage, renderer: &mut Renderer, path: &std::path::Path) -> bool {
-    let Some(mut bitmap) = storage
-        .open(path)
-        .ok()
-        .and_then(|file| paperust_image::BmpReader::new(std::io::BufReader::new(file), false).ok())
-    else {
-        return false;
-    };
-    let (width, height) = (renderer.screen_width(), renderer.screen_height());
-    let rect = paperust_ui::centered_rect(bitmap.width(), bitmap.height(), 0, 0, width, height);
-    renderer.clear_screen(paperust_platform::Color::White);
-    renderer.draw_bitmap(&mut bitmap, rect.x, rect.y, rect.width, rect.height);
-    true
-}
 
 /// A plane without anything on it: white, or no gray pixels.
 fn empty_plane(plane: Plane) -> paperust_platform::Color {
@@ -89,184 +44,6 @@ fn empty_plane(plane: Plane) -> paperust_platform::Color {
         Plane::Bw | Plane::BwWithoutImages => paperust_platform::Color::White,
         Plane::GrayLsb | Plane::GrayMsb => paperust_platform::Color::Black,
     }
-}
-
-/// First row of the chapters in the book menu.
-fn first_chapter_row(reader: &Reader, light: bool) -> usize {
-    MENU_FIRST_BOOKMARK + menu_light_rows(light) + reader.bookmarks().len()
-}
-/// First row of the settings screen; the settings follow it, then the font family.
-const SETTINGS_BACK: usize = 0;
-
-/// Row of the font family on the settings screen, the last one.
-fn settings_font_row(settings: &Settings) -> usize {
-    settings.len() + 1
-}
-
-/// Row of the books folder on the settings screen, after the font family.
-fn settings_books_row(settings: &Settings) -> usize {
-    settings_font_row(settings) + 1
-}
-
-/// Row of the time zone of the clock, after the books folder.
-fn settings_time_zone_row(settings: &Settings) -> usize {
-    settings_books_row(settings) + 1
-}
-
-/// Row of the time sync over the network, after the time zone (the "Sync Now" of the C++
-/// clock app, which has no counterpart here).
-fn settings_sync_time_row(settings: &Settings) -> usize {
-    settings_time_zone_row(settings) + 1
-}
-
-/// Row of the saved Wi-Fi networks, after the time sync.
-fn settings_wifi_row(settings: &Settings) -> usize {
-    settings_sync_time_row(settings) + 1
-}
-
-/// Row of "File transfer" in the list of applications, after "Back" and the applications.
-const TRANSFER_ROW: usize = crate::apps::APPS.len() + 1;
-/// Row of "Calibre Sync", after "File transfer" as in C++.
-const CALIBRE_ROW: usize = TRANSFER_ROW + 1;
-/// Row of "LocalSend", after "Calibre Sync": the first application of C++ after its menu
-/// entries.
-const LOCALSEND_ROW: usize = CALIBRE_ROW + 1;
-/// Row of "Printer", after "LocalSend" as in C++.
-const PRINTER_ROW: usize = LOCALSEND_ROW + 1;
-/// Rows of the list of applications.
-const APPS_ROWS: usize = PRINTER_ROW + 1;
-
-/// Rows of the settings screen.
-fn settings_rows(settings: &Settings, light: bool) -> usize {
-    settings_light_row(settings) + if light { crate::settings::LIGHT_ROWS } else { 0 }
-}
-
-/// Row of the Calibre password, after the saved networks.
-fn settings_calibre_row(settings: &Settings) -> usize {
-    settings_wifi_row(settings) + 1
-}
-
-/// Row of the firmware update, after the Calibre password (`Firmware Update` of the C++
-/// settings menu).
-fn settings_update_row(settings: &Settings) -> usize {
-    settings_calibre_row(settings) + 1
-}
-
-/// First row of the front light, after the firmware update, on a board with one:
-/// brightness, warmth, the timer and smoothing.
-fn settings_light_row(settings: &Settings) -> usize {
-    settings_update_row(settings) + 1
-}
-
-/// Long work that a message on screen announces.
-enum Work {
-    /// Lay out the book again after the settings changed, and open it on the same place.
-    Reopen(paperust_formats::BookSource),
-    /// Find the place in a book being opened, which can mean laying out much of it.
-    Open(Box<Reader>, Opening),
-    /// Lay out the whole book and show the "Go to" screen, whose percents need all the pages.
-    LayOut(Box<Reader>),
-}
-
-/// Why a book is being opened, which decides what follows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Opening {
-    /// Chosen to read; from the home screen, an error returns there.
-    Book { from_home: bool },
-    /// The last book, at start.
-    Start,
-    /// Again, after the settings changed.
-    Settings,
-}
-
-impl Work {
-    /// Title and hint of the screen shown while the work goes on.
-    fn texts(&self) -> (Text, Text) {
-        match self {
-            Work::Reopen(_) | Work::Open(_, Opening::Settings) => (Text::ApplyingSettings, Text::LayingOutAgain),
-            Work::Open(..) => (Text::OpeningBook, Text::FindingThePlace),
-            Work::LayOut(_) => (Text::GoTo, Text::LayingOutToEnd),
-        }
-    }
-
-    /// How far the work got, as parts of a whole.
-    fn progress(&self) -> (u64, u64) {
-        match self {
-            Work::Reopen(_) => (0, 1),
-            Work::Open(reader, _) | Work::LayOut(reader) => reader.layout_progress(),
-        }
-    }
-}
-
-/// Least progress, in thousandths, worth showing on the panel during long work: each refresh
-/// costs time of its own.
-const PROGRESS_STEP: u64 = 50;
-/// Most batches of layout between two refreshes of the progress bar.
-const PROGRESS_BATCHES: usize = 64;
-
-/// A screen of its own behind a row of the settings.
-#[derive(Debug)]
-enum Page {
-    /// The saved Wi-Fi networks.
-    Networks(crate::networks::Networks),
-    CalibrePassword(crate::calibre_password::PasswordScreen),
-    FirmwareUpdate(crate::firmware_update::UpdateScreen),
-}
-
-impl Page {
-    fn screen(&mut self) -> &mut dyn Screen {
-        match self {
-            Page::Networks(networks) => networks,
-            Page::CalibrePassword(screen) => screen,
-            Page::FirmwareUpdate(screen) => screen,
-        }
-    }
-
-    /// The row of the settings that opened it.
-    fn row(&self, settings: &Settings) -> usize {
-        match self {
-            Page::Networks(_) => settings_wifi_row(settings),
-            Page::CalibrePassword(_) => settings_calibre_row(settings),
-            Page::FirmwareUpdate(_) => settings_update_row(settings),
-        }
-    }
-}
-
-enum State {
-    /// The home screen.
-    Home,
-    Browser,
-    Reader(Box<Reader>),
-    /// The menu of the open book: continue, library, settings, table of contents.
-    BookMenu(Box<Reader>, ListState),
-    /// The reading settings being edited ([`Ctx::edited`]), from a book or from home; they
-    /// apply when the screen is left.
-    Settings(Option<Box<Reader>>, ListState),
-    /// A screen opened from a row of the settings, which it returns to as they were.
-    Page(Box<Page>, Option<Box<Reader>>),
-    /// The place in the book to go to, in percent of its pages.
-    GoTo(Box<Reader>, ListState),
-    /// The reading statistics of the open book.
-    Statistics(Box<Reader>, ListState),
-    /// The list of applications, from home.
-    Apps(ListState),
-    /// An application on the screen; the number is its row in the list.
-    App(Box<dyn Screen>, usize),
-    /// Joining a network for a service: from the list of applications, or the time sync from
-    /// the settings (true), which it returns to as they were.
-    Transfer(Box<Transfer>, Option<Box<Reader>>, bool),
-    /// A message on screen announces long work; [`Shell::settle`] does it.
-    Working(Work),
-    /// An error message; any button returns to the browser, or home if the book was opened
-    /// there.
-    Message {
-        home: bool,
-    },
-    /// Whether to erase the PapyriX files imported at the first start, with "Yes" or "No"
-    /// selected; the answer goes on with the start.
-    ImportQuestion {
-        yes: bool,
-    },
 }
 
 pub struct Shell {
@@ -294,7 +71,11 @@ pub struct Shell {
     thumbnail_tried: Option<paperust_formats::BookSource>,
     /// Size of the screen in portrait, which bounds the cover.
     screen: (i32, i32),
-    state: State,
+    /// The screens, the one on top on the screen.
+    nav: Nav,
+    /// The long work the screen on top ([`Working`]) announces, which [`Shell::settle`] does.
+    work: Option<Work>,
+    /// Pages turned since the panel was last cleaned, across books.
     turns: u32,
     /// The framebuffer holds the black-and-white frame of the open page, as drawn last.
     bw_drawn: bool,
@@ -326,7 +107,8 @@ impl Shell {
             standby: None,
             thumbnail_tried: None,
             screen: (480, 800),
-            state: State::Home,
+            nav: Nav::new(Box::new(Home)),
+            work: None,
             turns: 0,
             bw_drawn: false,
             largest_free_block: None,
@@ -374,12 +156,7 @@ impl Shell {
     /// The access code the web server requires while the file transfer screen serves; made
     /// anew for every visit of the screen, when its link comes up.
     pub fn web_access_code(&self) -> Option<&str> {
-        match &self.state {
-            State::Transfer(transfer, ..) if transfer.service() == Some(Service::Web) => {
-                Some(transfer.access_code()).filter(|code| !code.is_empty())
-            }
-            _ => None,
-        }
+        self.nav.top().web_access_code()
     }
 
     pub fn set_touch_screen(&mut self, present: bool) {
@@ -389,39 +166,6 @@ impl Shell {
     /// Tells whether the board has a front light.
     pub fn set_front_light(&mut self, present: bool) {
         self.ctx.has_front_light = present;
-    }
-
-    /// The level the platform should give the front light now, as `FrontLight` of C++ drives
-    /// it: the brightness and warmth of the settings (those being edited, so that a change
-    /// shows at once), off after the light timer until the next input, while the clock shows
-    /// asleep on external power (`ClockStandby` shuts the light down), and from
-    /// [`Action::Sleep`] on. The platform asks after every call it makes and before carrying
-    /// out the action, so that the light is off before the device sleeps.
-    pub fn front_light(&self) -> crate::Light {
-        let settings = self.light_settings();
-        let off = !self.ctx.has_front_light || self.light_timed_out || self.sleeping || self.standby.is_some();
-        crate::Light {
-            brightness: if off { 0 } else { settings.brightness() },
-            warmth: settings.warmth(),
-            // The clock goes off at once (`shutdown(false)` in `ClockStandby`).
-            smooth: settings.smooth_light() && self.standby.is_none(),
-        }
-    }
-
-    /// Whether the platform shows the frame inverted, white on black: the dark theme of the
-    /// settings (those being edited, so that a change shows at once). The sleep screen and the
-    /// clock asleep keep their colours: a cover or a picture is not shown as a negative, and the
-    /// clock of a timer wake is drawn on the sleep screen's frame. A grayscale frame
-    /// ([`Action::RefreshGray`]) is then shown black and white: the gray waveforms only lighten
-    /// black.
-    pub fn inverted(&self) -> bool {
-        self.light_settings().dark() && !self.sleeping && self.standby.is_none()
-    }
-
-    /// The settings the light and the theme follow: those being edited, so that a change shows
-    /// at once.
-    fn light_settings(&self) -> &Settings {
-        self.ctx.shown_settings()
     }
 
     /// Takes a step: what the platform tells the shell, or asks it to go on with. Returns what
@@ -467,38 +211,35 @@ impl Shell {
         self.screen = (i32::min(width, height), i32::max(width, height));
         // The question about the imported PapyriX files comes before anything else, until it is
         // answered.
-        if matches!(self.state, State::Home)
+        if self.nav.top().kind() == Kind::Home
             && !self.ctx.import_answered
             && !crate::import::pending(&*self.ctx.storage, &self.ctx.data_root).is_empty()
         {
-            self.state = State::ImportQuestion { yes: false };
+            self.show_alone(Box::new(ImportQuestion { yes: false }));
         }
-        if matches!(self.state, State::Home) {
+        if self.nav.top().kind() == Kind::Home {
             if let Some(source) = self.ctx.last_book.load() {
                 match self.ctx.begin_reader(&source, renderer) {
                     Ok(reader) if reader.is_opening() => {
                         return self.show_work(renderer, Work::Open(Box::new(reader), Opening::Start));
                     }
                     Ok(mut reader) => match reader.open_step() {
-                        Ok(_) => self.state = State::Reader(Box::new(reader)),
+                        Ok(_) => {
+                            self.ctx.book = Some(Box::new(reader));
+                            self.show_alone(Box::new(Reading));
+                        }
                         Err(_) => self.ctx.last_book.clear(),
                     },
                     // A book that no longer opens is forgotten; home shows instead.
                     Err(_) => self.ctx.last_book.clear(),
                 }
             }
-            if matches!(self.state, State::Home) {
+            if self.nav.top().kind() == Kind::Home {
                 self.ctx.load_home();
             }
         }
         // Waking on a book left open: a new session.
-        if let State::Reader(reader)
-        | State::BookMenu(reader, _)
-        | State::Settings(Some(reader), _)
-        | State::Page(_, Some(reader))
-        | State::Transfer(_, Some(reader), _)
-        | State::GoTo(reader, _)
-        | State::Statistics(reader, _) = &self.state
+        if let Some(reader) = &self.ctx.book
             && !self.ctx.session.is_active()
         {
             self.ctx.session.begin(reader.source(), now_ms);
@@ -509,23 +250,13 @@ impl Shell {
     /// Uses time without input: lays out more of the open book. Returns whether calling again
     /// would do more work; the platform may rest when it does not.
     pub fn idle(&mut self) -> bool {
-        let source = match &mut self.state {
-            State::Reader(reader)
-            | State::BookMenu(reader, _)
-            | State::Settings(Some(reader), _)
-            | State::Page(_, Some(reader))
-            | State::Transfer(_, Some(reader), _)
-            | State::GoTo(reader, _)
-            | State::Statistics(reader, _) => {
-                if reader.idle().unwrap_or(false) {
-                    // Laying out keeps the device awake, as indexing does in C++.
-                    self.worked = true;
-                    return true;
-                }
-                reader.source().clone()
-            }
-            _ => return false,
-        };
+        let Some(reader) = self.ctx.book.as_deref_mut() else { return false };
+        if reader.idle().unwrap_or(false) {
+            // Laying out keeps the device awake, as indexing does in C++.
+            self.worked = true;
+            return true;
+        }
+        let source = reader.source().clone();
         // With the layout done, the thumbnail for the home screen, once per opened book, as
         // `ReaderState` makes it in idle time.
         if self.thumbnail_tried.as_ref() != Some(&source) {
@@ -538,326 +269,51 @@ impl Shell {
         false
     }
 
+    /// Draws the screen on top and tells the platform how to show it.
     fn redraw(&mut self, renderer: &mut Renderer, mode: RefreshMode) -> Action {
         self.bw_drawn = false;
-        if self.ctx.library_stale && matches!(self.state, State::Browser) {
+        if self.ctx.library_stale && self.nav.top().kind() == Kind::Library {
             self.ctx.library_changed();
         }
-        // The page of a book turns with the reading orientation; lists stay in portrait. Touch
-        // points are mapped with the orientation of the screen drawn last.
-        let orientation = match self.state {
-            State::Reader(_) => self.ctx.settings.orientation(),
-            _ => Orientation::Portrait,
-        };
-        renderer.set_orientation(orientation);
-        let language = self.ctx.settings.language();
-        let t = |text: Text| text.get(language);
-        let battery = self.ctx.battery;
-        let mut mode = mode;
-        let drawn = match &mut self.state {
-            State::Home => {
-                self.ctx.draw_home(renderer);
-                Ok(())
+        let screen = self.nav.top_mut();
+        renderer.set_orientation(screen.orientation(&self.ctx));
+        match screen.draw(renderer, &mut self.ctx) {
+            Ok(Drawn::Frame) => Action::Refresh(mode),
+            // The screen changed all over: an application as it opens.
+            Ok(Drawn::Full) => Action::Refresh(RefreshMode::Full),
+            Ok(Drawn::Gray { pictures }) => {
+                // The framebuffer holds the black-and-white plane the panel asks for first.
+                self.bw_drawn = true;
+                Action::RefreshGray { mode, pictures }
             }
-            State::Browser => {
-                self.ctx.browser.draw(renderer, &self.ctx.footer, language);
-                Ok(())
-            }
-            State::Reader(reader) => {
-                reader.battery = battery;
-                reader.draw(renderer)
-            }
-            State::BookMenu(reader, list) => {
-                let mut rows = vec![
-                    Row::with_note(t(Text::ContinueReading), format!("{}", reader.page_index() + 1)),
-                    Row::new(t(Text::Library)),
-                    Row::new(t(Text::Settings)),
-                    Row::new(t(Text::GoToRow)),
-                    Row::new(t(Text::Statistics)),
-                ];
-                if self.ctx.has_front_light {
-                    for row in 0..MENU_LIGHT_ROWS {
-                        let (label, value) = self.ctx.settings.light_row(row, language);
-                        rows.push(Row::with_note(label, value));
-                    }
-                }
-                rows.push(Row::new(if reader.bookmark_here().is_some() {
-                    t(Text::RemoveBookmark)
-                } else if reader.bookmarks_full() {
-                    t(Text::BookmarksFull)
-                } else {
-                    t(Text::AddBookmark)
-                }));
-                rows.extend(reader.bookmarks().iter().map(|bookmark| {
-                    // A page counted in another layout is only known once the bookmark is used.
-                    let page = if bookmark.exact { format!("{}", bookmark.page + 1) } else { String::new() };
-                    Row::with_note(format!("* {}", bookmark.label), page)
-                }));
-                rows.extend(reader.sections().iter().enumerate().map(|(index, section)| {
-                    let title = if section.title.is_empty() {
-                        format!("{} {}", t(Text::Section), index + 1)
-                    } else {
-                        section.title.clone()
-                    };
-                    Row::with_note(title, format!("{}", section.page + 1))
-                }));
-                let footer = if reader.is_complete() {
-                    t(Text::HintOpen).to_string()
-                } else {
-                    format!("{}    {}", t(Text::HintOpen), t(Text::ChaptersStillFound))
-                };
-                list.draw(renderer, &reader.source().name(), &rows, "", &footer);
-                Ok(())
-            }
-            State::Settings(from_book, list) => {
-                let edited = self.ctx.shown_settings();
-                let changed = *edited != self.ctx.settings;
-                // In the language being chosen, so that the choice shows at once.
-                let language = edited.language();
-                let t = |text: Text| text.get(language);
-                let apply = if from_book.is_some() { Text::ApplyAndReturn } else { Text::ApplyAndReturnHome };
-                let mut rows = vec![Row::new(t(if changed { apply } else { Text::Back }))];
-                rows.extend((0..edited.len()).map(|index| {
-                    let (label, value) = edited.row(index, language);
-                    Row::with_note(label, value)
-                }));
-                let (label, value) = edited.font_row(language);
-                rows.push(Row::with_note(label, value));
-                let (label, value) = edited.books_row();
-                rows.push(Row::with_note(t(label), value));
-                let (label, value) = edited.time_zone_row();
-                rows.push(Row::with_note(t(label), value));
-                rows.push(Row::new(t(Text::SyncTime)));
-                let saved = crate::wifi::saved_count(Rc::clone(&self.ctx.storage), &self.ctx.data_root);
-                rows.push(Row::with_note(t(Text::WifiNetworks), format!("{saved}")));
-                let calibre = if self.ctx.calibre_password.is_set() { Text::PasswordSet } else { Text::PasswordNotSet };
-                rows.push(Row::with_note(t(Text::CalibrePassword), t(calibre)));
-                rows.push(Row::new(t(Text::FirmwareUpdate)));
-                if self.ctx.has_front_light {
-                    for row in 0..crate::settings::LIGHT_ROWS {
-                        let (label, value) = edited.light_row(row, language);
-                        rows.push(Row::with_note(label, value));
-                    }
-                }
-                list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
-                Ok(())
-            }
-            State::Page(page, _) => page.screen().draw(renderer, &mut self.ctx).map(|_| ()),
-            State::GoTo(reader, list) => {
-                let rows: Vec<Row> = (0..GO_TO_ROWS)
-                    .map(|row| {
-                        let percent = row * GO_TO_STEP_PERCENT;
-                        Row::with_note(format!("{percent} %"), format!("{}", reader.page_at_percent(percent) + 1))
-                    })
-                    .collect();
-                list.draw(renderer, t(Text::GoTo), &rows, "", t(Text::HintGo));
-                Ok(())
-            }
-            State::Statistics(reader, list) => {
-                let live = self.ctx.session.snapshot(self.ctx.now_ms);
-                let record = self.ctx.stats.find(reader.source()).unwrap_or_default().with_live(&live);
-                let units = [t(Text::SecondsUnit), t(Text::MinutesUnit), t(Text::HoursUnit)];
-                let rows = [
-                    Row::new(t(Text::Back)),
-                    Row::with_note(
-                        t(Text::Progress),
-                        record.progress.map_or_else(|| "—".to_string(), |percent| format!("{percent}%")),
-                    ),
-                    Row::with_note(
-                        t(Text::TimeRead),
-                        stats::format_duration(record.seconds, units, language == crate::strings::Language::Russian),
-                    ),
-                    Row::with_note(t(Text::Sessions), format!("{}", record.sessions)),
-                    Row::with_note(t(Text::PagesTurned), format!("{}", record.pages)),
-                ];
-                list.draw(renderer, &reader.source().name(), &rows, "", t(Text::HintReturn));
-                Ok(())
-            }
-            State::Apps(list) => {
-                let mut rows = vec![Row::new(t(Text::Back))];
-                rows.extend(crate::apps::APPS.iter().map(|name| Row::new(*name)));
-                rows.push(Row::new(t(Text::FileTransfer)));
-                rows.push(Row::new(t(Text::CalibreSync)));
-                rows.push(Row::new(t(Text::LocalSend)));
-                rows.push(Row::new(t(Text::Printer)));
-                list.draw(renderer, t(Text::Apps), &rows, "", t(Text::HintOpen));
-                Ok(())
-            }
-            // The application chooses the refresh: full when it opens, fast for moves.
-            State::App(app, _) => app.draw(renderer, &mut self.ctx).map(|drawn| {
-                if drawn == Drawn::Full {
-                    mode = RefreshMode::Full;
-                }
-            }),
-            State::Transfer(transfer, ..) => Screen::draw(&mut **transfer, renderer, &mut self.ctx).map(|_| ()),
-            State::ImportQuestion { yes } => {
-                renderer.clear_screen(paperust_platform::Color::White);
-                paperust_ui::draw_dialog(
-                    renderer,
-                    &paperust_ui::Theme::light(),
-                    t(Text::ImportedFromPapyrix),
-                    t(Text::ErasePapyrixFiles),
-                    if *yes { 0 } else { 1 },
-                    t(Text::Yes),
-                    t(Text::No),
-                );
-                Ok(())
-            }
-            State::Message { .. } | State::Working(_) => Ok(()),
-        };
-        match drawn {
-            Ok(()) => match &self.state {
-                State::Reader(reader) if self.ctx.settings.text_smoothing() && reader.font_is_antialiased() => {
-                    // The framebuffer holds the black-and-white plane the panel asks for first.
-                    self.bw_drawn = true;
-                    Action::RefreshGray { mode, pictures: reader.page_has_pictures() }
-                }
-                _ => Action::Refresh(mode),
-            },
             Err(message) => self.show_error(renderer, &message),
         }
     }
 
-    /// Shows the screen of long work, which [`Shell::settle`] then does.
-    fn show_work(&mut self, renderer: &mut Renderer, work: Work) -> Action {
-        let (title, hint) = work.texts();
-        let language = self.ctx.settings.language();
-        draw_working(renderer, title.get(language), hint.get(language), work.progress());
-        self.state = State::Working(work);
-        Action::Refresh(RefreshMode::Fast)
+    /// Puts a screen alone on the stack, in place of all the others. The open book goes with
+    /// them unless the screen is its page.
+    fn show_alone(&mut self, screen: Box<dyn Screen>) {
+        if screen.kind() != Kind::Reader {
+            self.ctx.book = None;
+        }
+        self.nav = Nav::new(screen);
     }
 
+    /// Shows an error message in place of every screen; the open book closes.
     fn show_error(&mut self, renderer: &mut Renderer, message: &str) -> Action {
-        self.ctx.end_session(None);
+        // The reading session ends without the place of a book the error closed.
+        self.ctx.book = None;
+        self.ctx.end_session();
         draw_message(renderer, Text::CannotRead.get(self.ctx.settings.language()), message);
-        self.state = State::Message { home: self.home_opening };
+        self.show_alone(Box::new(Message { home: self.home_opening }));
         Action::Refresh(RefreshMode::Half)
     }
 
-    /// Leaves an error message: home if the book was opened there, otherwise the browser.
-    fn leave_message(&mut self, renderer: &mut Renderer) -> Action {
-        if matches!(self.state, State::Message { home: true }) {
-            return self.go_home(renderer);
-        }
-        self.state = State::Browser;
+    /// Shows the home screen, its book read again.
+    fn go_home(&mut self, renderer: &mut Renderer) -> Action {
+        self.ctx.load_home();
+        self.show_alone(Box::new(Home));
         self.redraw(renderer, RefreshMode::Half)
-    }
-
-    fn open_selected(&mut self, renderer: &mut Renderer) -> Action {
-        match self.ctx.browser.open_selected() {
-            Opened::Nothing => Action::None,
-            Opened::Folder => self.redraw(renderer, RefreshMode::Fast),
-            Opened::Failed(message) => self.show_error(renderer, &message),
-            Opened::Book(source) => self.open_book(renderer, source),
-        }
-    }
-
-    /// Opens a book chosen in the library or at home.
-    fn open_book(&mut self, renderer: &mut Renderer, source: paperust_formats::BookSource) -> Action {
-        match self.ctx.begin_reader(&source, renderer) {
-            Ok(reader) if reader.is_opening() => {
-                let opening = Opening::Book { from_home: self.home_opening };
-                self.show_work(renderer, Work::Open(Box::new(reader), opening))
-            }
-            Ok(reader) => {
-                let opening = Opening::Book { from_home: self.home_opening };
-                self.finish_opening(renderer, Box::new(reader), opening)
-            }
-            Err(message) => self.not_opened(renderer, &source, &message),
-        }
-    }
-
-    /// A book that does not open is not offered again among the recent ones.
-    fn not_opened(&mut self, renderer: &mut Renderer, source: &paperust_formats::BookSource, message: &str) -> Action {
-        let _ = self.ctx.recent.forget(source);
-        self.ctx.browser.refresh();
-        self.show_error(renderer, message)
-    }
-
-    /// Ends the work of opening a book and shows its page.
-    fn finish_opening(&mut self, renderer: &mut Renderer, mut reader: Box<Reader>, opening: Opening) -> Action {
-        let opened = loop {
-            match reader.open_step() {
-                Ok(true) => {}
-                Ok(false) => break Ok(()),
-                Err(message) => break Err(message),
-            }
-        };
-        match opened {
-            Ok(()) => self.opened(renderer, reader, opening),
-            Err(message) => self.failed_opening(renderer, &reader, opening, &message),
-        }
-    }
-
-    /// A book that did not open.
-    fn failed_opening(&mut self, renderer: &mut Renderer, reader: &Reader, opening: Opening, message: &str) -> Action {
-        match opening {
-            Opening::Book { from_home } => {
-                let source = reader.source().clone();
-                self.home_opening = from_home;
-                let action = self.not_opened(renderer, &source, message);
-                self.home_opening = false;
-                action
-            }
-            // A book that no longer opens is forgotten; home shows instead.
-            Opening::Start => {
-                self.ctx.last_book.clear();
-                self.ctx.load_home();
-                self.state = State::Home;
-                self.redraw(renderer, RefreshMode::Full)
-            }
-            Opening::Settings => self.show_error(renderer, message),
-        }
-    }
-
-    /// Shows the page of a book that opened.
-    fn opened(&mut self, renderer: &mut Renderer, reader: Box<Reader>, opening: Opening) -> Action {
-        let mut mode = RefreshMode::Half;
-        match opening {
-            Opening::Book { .. } => {
-                // Remember the book first, so that even a power loss returns to it.
-                let _ = self.ctx.last_book.save(reader.source());
-                self.ctx.record_recent(&reader);
-                self.ctx.session.begin(reader.source(), self.ctx.now_ms);
-                self.turns = 0;
-            }
-            Opening::Start => {
-                if !self.ctx.session.is_active() {
-                    self.ctx.session.begin(reader.source(), self.ctx.now_ms);
-                }
-                // As every start: a clean panel.
-                mode = RefreshMode::Full;
-            }
-            Opening::Settings => reader.save_position(),
-        }
-        self.state = State::Reader(reader);
-        self.redraw(renderer, mode)
-    }
-
-    /// Turns the page, or with `chapter` jumps to the neighbouring chapter.
-    fn turn_page(&mut self, renderer: &mut Renderer, forward: bool, chapter: bool) -> Action {
-        let State::Reader(reader) = &mut self.state else { return Action::None };
-        let moved = if chapter { reader.jump_chapter(forward) } else { reader.turn(forward) };
-        match moved {
-            Ok(false) => Action::None,
-            Ok(true) => {
-                self.ctx.session.on_activity(self.ctx.now_ms, !chapter);
-                note_progress(&mut self.ctx.session, reader);
-                self.turns += 1;
-                // Saved on every turn, so that even a power loss keeps the place.
-                reader.save_position();
-                // A chapter start is a new scene: clean the panel.
-                let clean = chapter || self.turns.is_multiple_of(TURNS_PER_CLEAN_REFRESH);
-                let action = self.redraw(renderer, if clean { RefreshMode::Half } else { RefreshMode::Fast });
-                if let Action::RefreshGray { pictures: true, .. } = action {
-                    // Shown in two fast steps whatever the mode, a page with pictures does not
-                    // count towards the clean refresh, as in the C++ firmware.
-                    self.turns -= 1;
-                }
-                action
-            }
-            Err(message) => self.show_error(renderer, &message),
-        }
     }
 
     /// Acts on an input event; `now_ms` is the platform's clock, in milliseconds from any
@@ -882,463 +338,86 @@ impl Shell {
         if event == InputEvent::LongPress(Button::Power) {
             return self.go_to_sleep(renderer);
         }
-        match event {
-            InputEvent::Tap { x, y } => {
-                return match renderer.from_panel(i32::from(x), i32::from(y)) {
-                    Some((x, y)) => self.tap(renderer, x, y),
-                    None => Action::None,
-                };
-            }
+        let event = match event {
+            InputEvent::Tap { x, y } => match renderer.from_panel(i32::from(x), i32::from(y)) {
+                Some((x, y)) => Event::Tap { x, y },
+                None => return Action::None,
+            },
             InputEvent::Swipe { from, to } => {
                 let from = renderer.from_panel(i32::from(from.0), i32::from(from.1));
                 let to = renderer.from_panel(i32::from(to.0), i32::from(to.1));
-                return match from.zip(to) {
-                    // An application gets where the swipe started, as in C++.
-                    Some((from, to)) if matches!(self.state, State::App(..)) => {
-                        self.screen_event(renderer, Event::Swipe { from, to })
-                    }
-                    Some((from, to)) => self.swipe(renderer, to.0 - from.0, to.1 - from.1),
-                    None => Action::None,
-                };
-            }
-            _ => {}
-        }
-        if event == (InputEvent::Release { button: Button::Back, long: false }) {
-            return self.back(renderer);
-        }
-        let short_power = event == InputEvent::Release { button: Button::Power, long: false };
-        match &mut self.state {
-            State::Home => match event {
-                _ if short_power => {
-                    let hit =
-                        if self.ctx.home.is_some() { paperust_ui::HomeHit::Read } else { paperust_ui::HomeHit::Browse };
-                    self.home_choice(renderer, hit)
-                }
-                InputEvent::Release { button: Button::Down, long: false } => {
-                    self.home_choice(renderer, paperust_ui::HomeHit::Browse)
-                }
-                InputEvent::Release { button: Button::Up, long: false } => {
-                    self.home_choice(renderer, paperust_ui::HomeHit::Settings)
-                }
-                // Three buttons have no key of their own for Apps: holding Down opens them.
-                InputEvent::LongPress(Button::Down) => self.home_choice(renderer, paperust_ui::HomeHit::Apps),
-                _ => Action::None,
-            },
-            // Only presses: the repeats of the Down held on the home screen would move the list.
-            State::Apps(list) => match event {
-                InputEvent::Press(button @ (Button::Up | Button::Down)) => {
-                    if list.step(button == Button::Down, APPS_ROWS) {
-                        self.redraw(renderer, RefreshMode::Fast)
-                    } else {
-                        Action::None
-                    }
-                }
-                _ if short_power || event == (InputEvent::Release { button: Button::Confirm, long: false }) => {
-                    let row = list.selected;
-                    self.choose_app(renderer, row)
-                }
-                _ => Action::None,
-            },
-            State::App(..) | State::Page(..) | State::Transfer(..) => self.screen_event(renderer, Event::Button(event)),
-            State::Browser => match event {
-                InputEvent::Press(button @ (Button::Up | Button::Down))
-                | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    if self.ctx.browser.step(button == Button::Down) {
-                        self.redraw(renderer, RefreshMode::Fast)
-                    } else {
-                        Action::None
-                    }
-                }
-                _ if short_power => self.open_selected(renderer),
-                _ => Action::None,
-            },
-            // Pages turn on release, so that holding a button can mean something else.
-            State::Reader(_) => match event {
-                InputEvent::Release { button: Button::Down, long: false } => self.turn_page(renderer, true, false),
-                InputEvent::Release { button: Button::Up, long: false } => self.turn_page(renderer, false, false),
-                InputEvent::LongPress(Button::Down) => self.turn_page(renderer, true, true),
-                InputEvent::LongPress(Button::Up) => self.turn_page(renderer, false, true),
-                _ if short_power => self.open_menu_of_book(renderer),
-                _ => Action::None,
-            },
-            State::BookMenu(reader, list) => match event {
-                InputEvent::Press(button @ (Button::Up | Button::Down))
-                | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    let rows = first_chapter_row(reader, self.ctx.has_front_light) + reader.sections().len();
-                    if list.step(button == Button::Down, rows) {
-                        self.redraw(renderer, RefreshMode::Fast)
-                    } else {
-                        Action::None
-                    }
-                }
-                _ if short_power => {
-                    let selected = list.selected;
-                    self.choose_in_book_menu(renderer, selected)
-                }
-                _ => Action::None,
-            },
-            State::Settings(_, list) => match event {
-                InputEvent::Press(button @ (Button::Up | Button::Down))
-                | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    let rows = settings_rows(self.ctx.shown_settings(), self.ctx.has_front_light);
-                    if list.step(button == Button::Down, rows) {
-                        self.redraw(renderer, RefreshMode::Fast)
-                    } else {
-                        Action::None
-                    }
-                }
-                _ if short_power => {
-                    let selected = list.selected;
-                    self.choose_in_settings(renderer, selected)
-                }
-                _ => Action::None,
-            },
-            State::Statistics(..) => match event {
-                _ if short_power => self.leave_statistics(renderer),
-                _ => Action::None,
-            },
-            State::GoTo(_, list) => match event {
-                InputEvent::Press(button @ (Button::Up | Button::Down))
-                | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    if list.step(button == Button::Down, GO_TO_ROWS) {
-                        self.redraw(renderer, RefreshMode::Fast)
-                    } else {
-                        Action::None
-                    }
-                }
-                _ if short_power => {
-                    let selected = list.selected;
-                    self.choose_in_go_to(renderer, selected)
-                }
-                _ => Action::None,
-            },
-            State::ImportQuestion { yes } => match event {
-                InputEvent::Press(button @ (Button::Up | Button::Left | Button::Down | Button::Right)) => {
-                    *yes = matches!(button, Button::Up | Button::Left);
-                    self.redraw(renderer, RefreshMode::Fast)
-                }
-                _ if short_power || event == (InputEvent::Release { button: Button::Confirm, long: false }) => {
-                    let erase = *yes;
-                    self.answer_import(renderer, erase)
-                }
-                _ => Action::None,
-            },
-            State::Message { .. } => match event {
-                InputEvent::Press(Button::Up | Button::Down) => self.leave_message(renderer),
-                _ if short_power => self.leave_message(renderer),
-                _ => Action::None,
-            },
-            // The platform settles this state before it reads the next event.
-            State::Working(_) => Action::None,
-        }
-    }
-
-    /// A tap at a point of the screen, in logical coordinates.
-    fn tap(&mut self, renderer: &mut Renderer, x: i32, y: i32) -> Action {
-        match &mut self.state {
-            State::Home => {
-                let (width, height) = (renderer.screen_width(), renderer.screen_height());
-                let hit = self.ctx.home_view(self.ctx.settings.language()).hit_test(x, y, width, height);
-                self.home_choice(renderer, hit)
-            }
-            State::Browser => {
-                if self.ctx.browser.select_at(y) {
-                    self.open_selected(renderer)
-                } else {
-                    Action::None
+                match from.zip(to) {
+                    Some((from, to)) => Event::Swipe { from, to },
+                    None => return Action::None,
                 }
             }
-            State::Reader(_) => {
-                let third = renderer.screen_width() / 3;
-                if x < third {
-                    self.turn_page(renderer, false, false)
-                } else if x >= renderer.screen_width() - third {
-                    self.turn_page(renderer, true, false)
-                } else {
-                    self.open_menu_of_book(renderer)
-                }
-            }
-            State::BookMenu(_, list) => match list.row_at(y) {
-                Some(row) => {
-                    list.selected = row;
-                    self.choose_in_book_menu(renderer, row)
-                }
-                None => Action::None,
-            },
-            State::Settings(_, list) => match list.row_at(y) {
-                Some(row) => {
-                    list.selected = row;
-                    self.choose_in_settings(renderer, row)
-                }
-                None => Action::None,
-            },
-            State::GoTo(_, list) => match list.row_at(y) {
-                Some(row) => {
-                    list.selected = row;
-                    self.choose_in_go_to(renderer, row)
-                }
-                None => Action::None,
-            },
-            State::Statistics(..) => self.leave_statistics(renderer),
-            State::Apps(list) => match list.row_at(y) {
-                Some(row) => {
-                    list.selected = row;
-                    self.choose_app(renderer, row)
-                }
-                None => Action::None,
-            },
-            State::App(..) | State::Page(..) | State::Transfer(..) => self.screen_event(renderer, Event::Tap { x, y }),
-            State::Message { .. } => self.leave_message(renderer),
-            State::ImportQuestion { .. } => {
-                let theme = paperust_ui::Theme::light();
-                let message = Text::ErasePapyrixFiles.get(self.ctx.settings.language());
-                let layout = paperust_ui::confirmation_dialog_bounds(renderer, &theme, message);
-                match layout.choices.iter().position(|choice| choice.contains(x, y)) {
-                    Some(choice) => self.answer_import(renderer, choice == 0),
-                    None => Action::None,
-                }
-            }
-            State::Working(_) => Action::None,
-        }
-    }
-
-    /// The answer to the question about the imported PapyriX files; either answer is final.
-    /// The start the question held up goes on: the book left open, or home.
-    fn answer_import(&mut self, renderer: &mut Renderer, erase: bool) -> Action {
-        crate::import::answer(&*self.ctx.storage, &self.ctx.sd_root, &self.ctx.data_root, erase);
-        self.ctx.import_answered = true;
-        self.state = State::Home;
-        self.start(renderer, self.ctx.now_ms)
-    }
-
-    /// A row of the list of applications: Back goes home, the others start.
-    fn choose_app(&mut self, renderer: &mut Renderer, row: usize) -> Action {
-        if row == 0 {
-            return self.go_home(renderer);
-        }
-        let service = match row {
-            TRANSFER_ROW => Some(Service::Web),
-            CALIBRE_ROW => Some(Service::Calibre),
-            LOCALSEND_ROW => Some(Service::LocalSend),
-            PRINTER_ROW => Some(Service::Printer),
-            _ => None,
+            InputEvent::Release { button: Button::Back, long: false } => Event::Back,
+            event => Event::Button(event),
         };
-        if let Some(service) = service {
-            self.state = State::Transfer(
-                Box::new(Transfer::new(Rc::clone(&self.ctx.storage), &self.ctx.sd_root, &self.ctx.data_root, service)),
-                None,
-                false,
-            );
-            return self.redraw(renderer, RefreshMode::Half);
-        }
-        let seed = self.ctx.now_ms;
-        match crate::apps::start(row - 1, &self.ctx.app_context(), seed) {
-            Some(app) => {
-                self.state = State::App(app, row);
-                self.redraw(renderer, RefreshMode::Full)
-            }
-            None => Action::None,
-        }
+        self.event(renderer, event)
     }
 
-    /// Sleep asked for by holding Power or by the auto-sleep. An application saves first; when
-    /// it cannot, it asks what to do and the device stays awake (`requestSleep` in C++).
-    fn go_to_sleep(&mut self, renderer: &mut Renderer) -> Action {
-        if let State::App(app, _) = &mut self.state
-            && !app.prepare_sleep(&mut self.ctx)
-        {
-            return self.redraw(renderer, RefreshMode::Fast);
-        }
-        self.fall_asleep(renderer)
+    /// Gives an event to the screen on top and carries out what it asks for.
+    fn event(&mut self, renderer: &mut Renderer, event: Event) -> Action {
+        let transition = self.nav.top_mut().event(event, renderer, &mut self.ctx);
+        self.apply(renderer, transition)
     }
 
-    /// The auto-sleep (`getAutoSleepTimeoutMs` in the loop of C++): after the time of the
-    /// settings without input, the device goes to sleep as when Power is held, with the clock
-    /// on external power. A joined network or a hotspot up under a service screen, long work
-    /// ([`Shell::settle`]), laying out a book in [`Shell::idle`] and input count as activity
-    /// up to the first look after them, as they reset the idle timer of C++. The platform
-    /// asks with [`crate::Step::IdleSleep`] every pass of its loop, after the input of the
-    /// pass, with its clock in milliseconds, then carries out the request to the radio and the
-    /// action as after an input event.
-    pub(crate) fn idle_sleep(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
-        if self.standby.is_some() {
-            return Action::None;
-        }
-        // The light timer counts from the last input only, as `userIdleTimeMs` in C++: the
-        // radio and long work keep the device awake, not the light on.
-        let light = self.light_settings();
-        if let Some(timer) = light.light_timer_ms()
-            && light.brightness() > 0
-            && now_ms.saturating_sub(self.input_ms) >= timer
-        {
-            self.light_timed_out = true;
-        }
-        let busy = std::mem::take(&mut self.worked)
-            || matches!(self.state, State::Working(_))
-            || matches!(&self.state, State::Transfer(transfer, ..) if transfer.link_up());
-        if busy {
-            self.active_ms = now_ms;
-            return Action::None;
-        }
-        let Some(timeout) = self.ctx.settings.auto_sleep_ms() else { return Action::None };
-        if now_ms.saturating_sub(self.active_ms) < timeout {
-            return Action::None;
-        }
-        // An application that refused is asked again only after another wait.
-        self.active_ms = now_ms;
-        self.go_to_sleep(renderer)
-    }
-
-    /// Saves the open book and shows the sleep screen.
-    fn fall_asleep(&mut self, renderer: &mut Renderer) -> Action {
-        // The radio is still up in this step: it goes off only after it, so its memory (the
-        // Wi-Fi driver and lwIP on the C3) is not back while the sleep screen is drawn.
-        let radio_up = matches!(self.state, State::Transfer(..)) || self.ctx.net_request.is_some();
-        // The radio goes off before the device sleeps; it wakes in the list of applications.
-        if matches!(self.state, State::Transfer(..)) {
-            self.leave_transfer();
-        }
-        let mut state = std::mem::replace(&mut self.state, State::Browser);
-        if let State::Reader(reader)
-        | State::BookMenu(reader, _)
-        | State::Settings(Some(reader), _)
-        | State::Page(_, Some(reader))
-        | State::Transfer(_, Some(reader), _)
-        | State::GoTo(reader, _)
-        | State::Statistics(reader, _) = &mut state
-        {
-            reader.save_position();
-            self.ctx.end_session(Some(reader));
-        }
-        let sleeping_book = match &state {
-            State::Reader(reader)
-            | State::BookMenu(reader, _)
-            | State::Settings(Some(reader), _)
-            | State::Page(_, Some(reader))
-            | State::Transfer(_, Some(reader), _)
-            | State::GoTo(reader, _)
-            | State::Statistics(reader, _) => Some(reader.source().clone()),
-            _ => self.ctx.home.as_ref().map(|book| book.source.clone()),
-        };
-        self.state = state;
-        let time = self.wall_clock.filter(|utc| *utc >= paperust_platform::rtc::EARLIEST_VALID_UTC);
-        if self.external_power
-            && let Some(utc) = time
-        {
-            self.standby = Some(utc.div_euclid(60));
-            self.draw_clock(renderer, utc);
-            return Action::Refresh(RefreshMode::Full);
-        }
-        // On battery in the "Power saving" mode the clock is the sleep screen, and the platform
-        // sleeps with a timer for the next minute (`enterStandby`).
-        if self.ctx.settings.clock_on_battery()
-            && let Some(utc) = time
-        {
-            let frame = self.clock_frame(utc);
-            crate::draw_clock_frame(renderer, &frame, false);
-            self.sleep_clock = Some(frame);
-            self.sleeping = true;
-            return Action::Sleep;
-        }
-        self.sleep_clock = None;
-        // The custom image, without one the cover, without one the text.
-        let screen = self.ctx.settings.sleep_screen();
-        let drawn = (screen == SleepScreen::CustomImage && self.draw_sleep_image(renderer, !radio_up))
-            || (screen != SleepScreen::Text
-                && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book)));
-        if !drawn {
-            let language = self.ctx.settings.language();
-            draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
-        }
-        self.sleeping = true;
-        Action::Sleep
-    }
-
-    /// Gives an event to the screen of its own on top: an application, a page of the settings
-    /// or the file transfer screen, and carries out what it asks for.
-    fn screen_event(&mut self, renderer: &mut Renderer, event: Event) -> Action {
-        let transition = match &mut self.state {
-            State::App(app, _) => app.event(event, renderer, &mut self.ctx),
-            State::Page(page, _) => page.screen().event(event, renderer, &mut self.ctx),
-            State::Transfer(transfer, ..) => transfer.event(event, renderer, &mut self.ctx),
-            _ => return Action::None,
-        };
+    /// Carries out what the screen on top asked for.
+    fn apply(&mut self, renderer: &mut Renderer, transition: Transition) -> Action {
         match transition {
             Transition::Stay => Action::None,
             Transition::Redraw(mode) => self.redraw(renderer, mode),
+            Transition::Push(screen, mode) => {
+                self.nav.push(screen);
+                self.redraw(renderer, mode)
+            }
             Transition::Pop => {
-                self.state = match std::mem::replace(&mut self.state, State::Browser) {
-                    State::App(_, row) => State::Apps(ListState::at(row)),
-                    State::Page(page, reader) => {
-                        let row = page.row(self.ctx.shown_settings());
-                        State::Settings(reader, ListState::at(row))
-                    }
-                    other @ State::Transfer(..) => {
-                        self.state = other;
-                        self.leave_transfer();
-                        std::mem::replace(&mut self.state, State::Browser)
-                    }
-                    other => other,
-                };
+                self.nav.pop();
+                self.nav.top_mut().resume(&mut self.ctx);
                 self.redraw(renderer, RefreshMode::Half)
             }
+            Transition::PopToRoot => {
+                self.nav.pop_to_root();
+                self.redraw(renderer, RefreshMode::Half)
+            }
+            Transition::Turned { chapter } => {
+                self.turns += 1;
+                // A chapter start is a new scene: clean the panel.
+                let clean = chapter || self.turns.is_multiple_of(TURNS_PER_CLEAN_REFRESH);
+                let action = self.redraw(renderer, if clean { RefreshMode::Half } else { RefreshMode::Fast });
+                if let Action::RefreshGray { pictures: true, .. } = action {
+                    // Shown in two fast steps whatever the mode, a page with pictures does not
+                    // count towards the clean refresh, as in the C++ firmware.
+                    self.turns -= 1;
+                }
+                action
+            }
+            Transition::Home => self.go_home(renderer),
+            Transition::Library { top } => {
+                if top {
+                    self.ctx.browser.show_root();
+                }
+                // Back at the top of the library returns home.
+                self.show_alone(Box::new(Home));
+                self.nav.push(Box::new(Library));
+                self.redraw(renderer, RefreshMode::Half)
+            }
+            Transition::OpenBook { source, from_home } => {
+                self.home_opening = from_home;
+                let action = self.open_book(renderer, source);
+                self.home_opening = false;
+                action
+            }
+            Transition::Error(message) => self.show_error(renderer, &message),
+            Transition::Work(work) => self.show_work(renderer, work),
             // Saved (or given up) after sleep was refused: sleep now, as asked.
             Transition::Sleep => self.fall_asleep(renderer),
+            Transition::Start => {
+                self.show_alone(Box::new(Home));
+                self.start(renderer, self.ctx.now_ms)
+            }
         }
-    }
-
-    /// Opens the saved Wi-Fi networks from the settings.
-    fn open_networks(&mut self, renderer: &mut Renderer) -> Action {
-        let networks = crate::networks::Networks::new(Rc::clone(&self.ctx.storage), &self.ctx.data_root);
-        self.open_page(renderer, Page::Networks(networks))
-    }
-
-    /// Opens a page from the settings.
-    fn open_page(&mut self, renderer: &mut Renderer, page: Page) -> Action {
-        self.state = match std::mem::replace(&mut self.state, State::Browser) {
-            State::Settings(reader, _) => State::Page(Box::new(page), reader),
-            other => other,
-        };
-        self.redraw(renderer, RefreshMode::Half)
-    }
-
-    /// Leaves the file transfer screen for where it was opened, on its row, turning the radio
-    /// off.
-    fn leave_transfer(&mut self) {
-        self.ctx.net_request = Some(NetRequest::Stop);
-        self.state = match std::mem::replace(&mut self.state, State::Browser) {
-            State::Transfer(_, reader, true) => {
-                let row = settings_sync_time_row(self.ctx.shown_settings());
-                State::Settings(reader, ListState::at(row))
-            }
-            State::Transfer(transfer, ..) => State::Apps(ListState::at(match transfer.purpose() {
-                Service::Web | Service::Time => TRANSFER_ROW,
-                Service::Calibre => CALIBRE_ROW,
-                Service::LocalSend => LOCALSEND_ROW,
-                Service::Printer => PRINTER_ROW,
-            })),
-            other => other,
-        };
-    }
-
-    /// Opens the time sync from the settings screen: the networks to join for it.
-    fn open_time_sync(&mut self, renderer: &mut Renderer) -> Action {
-        self.state = match std::mem::replace(&mut self.state, State::Browser) {
-            State::Settings(reader, _) => {
-                let edited = self.ctx.shown_settings();
-                let format = crate::transfer::ClockFormat {
-                    utc_offset: edited.utc_offset(),
-                    use_24h: edited.use_24h(),
-                    date_format: edited.date_format(),
-                };
-                let transfer =
-                    Transfer::new(Rc::clone(&self.ctx.storage), &self.ctx.sd_root, &self.ctx.data_root, Service::Time)
-                        .with_clock_format(format);
-                State::Transfer(Box::new(transfer), reader, true)
-            }
-            other => other,
-        };
-        self.redraw(renderer, RefreshMode::Half)
     }
 
     /// The request to the radio made since the last call: [`crate::Effect::Radio`] of
@@ -1368,13 +447,13 @@ impl Shell {
             }
             _ => {}
         }
-        if self.ctx.library_stale && matches!(self.state, State::Browser) {
+        if self.ctx.library_stale && self.nav.top().kind() == Kind::Library {
             self.ctx.library_changed();
         }
-        if !matches!(self.state, State::Transfer(..)) {
+        if self.nav.top().kind() != Kind::Transfer {
             return Action::None;
         }
-        self.screen_event(renderer, Event::Net(event))
+        self.event(renderer, Event::Net(event))
     }
 
     /// The service the platform should run, if any: the HTTP server while the web server
@@ -1384,10 +463,7 @@ impl Shell {
     /// [`NetEvent::LocalSend`] and stops it when this is no longer its service; a session that
     /// ended is not started again until this has been something else.
     pub fn service(&self) -> Option<Service> {
-        match &self.state {
-            State::Transfer(transfer, ..) => transfer.service(),
-            _ => None,
-        }
+        self.nav.top().service()
     }
 
     /// The books folder as a path from the card's root (`/books`; `/` for the card itself):
@@ -1421,12 +497,10 @@ impl Shell {
         self.update_event(renderer, Event::FirmwareFinished(result))
     }
 
-    /// News of the update for its page of the settings, if it is on the screen.
+    /// News of the update for its page of the settings, if it is on the screen; the other
+    /// screens ignore it.
     fn update_event(&mut self, renderer: &mut Renderer, event: Event) -> Action {
-        match &self.state {
-            State::Page(page, _) if matches!(**page, Page::FirmwareUpdate(_)) => self.screen_event(renderer, event),
-            _ => Action::None,
-        }
+        self.event(renderer, event)
     }
 
     /// Draws the notice of the update at start from [`crate::FORCED_FIRMWARE_FILE`], which
@@ -1451,422 +525,6 @@ impl Shell {
         }
     }
 
-    /// Returns from the statistics to the book menu.
-    fn leave_statistics(&mut self, renderer: &mut Renderer) -> Action {
-        self.state = match std::mem::replace(&mut self.state, State::Browser) {
-            State::Statistics(reader, _) => State::BookMenu(reader, ListState::at(MENU_STATISTICS)),
-            other => other,
-        };
-        self.redraw(renderer, RefreshMode::Half)
-    }
-
-    /// The Back key.
-    fn back(&mut self, renderer: &mut Renderer) -> Action {
-        match &self.state {
-            State::Home => self.home_choice(renderer, paperust_ui::HomeHit::Read),
-            State::Browser => {
-                if self.ctx.browser.go_up() {
-                    self.redraw(renderer, RefreshMode::Fast)
-                } else {
-                    self.go_home(renderer)
-                }
-            }
-            State::Reader(_) => self.open_menu_of_book(renderer),
-            State::Apps(_) => self.go_home(renderer),
-            State::App(..) | State::Page(..) | State::Transfer(..) => self.screen_event(renderer, Event::Back),
-            State::BookMenu(..) => self.choose_in_book_menu(renderer, MENU_CONTINUE),
-            State::Settings(..) => self.leave_settings(renderer),
-            State::Statistics(..) => self.leave_statistics(renderer),
-            State::GoTo(..) => {
-                self.state = match std::mem::replace(&mut self.state, State::Browser) {
-                    State::GoTo(reader, _) => State::BookMenu(reader, ListState::at(MENU_GO_TO)),
-                    other => other,
-                };
-                self.redraw(renderer, RefreshMode::Half)
-            }
-            State::Message { .. } => self.leave_message(renderer),
-            // Back keeps the files, as "No" does.
-            State::ImportQuestion { .. } => self.answer_import(renderer, false),
-            State::Working(_) => Action::None,
-        }
-    }
-
-    /// A swipe by this much, in logical coordinates.
-    fn swipe(&mut self, renderer: &mut Renderer, dx: i32, dy: i32) -> Action {
-        let horizontal = dx.abs() > dy.abs();
-        let scrolled = match &mut self.state {
-            // Sliding the page to the left brings the next one.
-            State::Reader(_) if horizontal => return self.turn_page(renderer, dx < 0, false),
-            // Sliding a list up brings the rows below.
-            State::Browser if !horizontal => self.ctx.browser.page(dy < 0),
-            State::BookMenu(_, list) | State::Settings(_, list) | State::GoTo(_, list) if !horizontal => {
-                list.page(dy < 0)
-            }
-            _ => false,
-        };
-        if scrolled { self.redraw(renderer, RefreshMode::Fast) } else { Action::None }
-    }
-
-    /// The sleep screen of `SleepCover`: the cover of the book on the whole screen, made from
-    /// the book if it has none yet (`generateCoverBmp`). False, drawing nothing, without one.
-    fn draw_sleep_cover(&self, renderer: &mut Renderer, book: &paperust_formats::BookSource) -> bool {
-        renderer.set_orientation(Orientation::Portrait);
-        let (width, height) = (renderer.screen_width(), renderer.screen_height());
-        let request = paperust_formats::cover::CoverRequest { max_width: width, max_height: height };
-        let dir = book_dir(&self.ctx.data_root, book);
-        let paperust_formats::cover::CoverOutcome::Ready(path) =
-            paperust_formats::cover::book_cover(book, &dir, request, &mut || false)
-        else {
-            return false;
-        };
-        draw_sleep_picture(&*self.ctx.storage, renderer, &path)
-    }
-
-    /// The sleep screen of "Custom image": the picture from the web file manager on the whole
-    /// screen, converted for it at a sleep with memory to spare ([`crate::sleep_image`]): not
-    /// while the radio is up (`radio_off` false), and not without a block of
-    /// [`Limits::sleep_image_block`]. False, drawing nothing, without a frame of the picture.
-    fn draw_sleep_image(&self, renderer: &mut Renderer, radio_off: bool) -> bool {
-        renderer.set_orientation(Orientation::Portrait);
-        let (width, height) = (renderer.screen_width(), renderer.screen_height());
-        crate::sleep_image::frame(
-            &*self.ctx.storage,
-            &self.ctx.data_root,
-            width,
-            height,
-            radio_off && self.sleep_image_memory(),
-        )
-        .is_some_and(|path| draw_sleep_picture(&*self.ctx.storage, renderer, &path))
-    }
-
-    /// Whether the allocator can give the block the custom sleep image needs for its conversion:
-    /// always without a probe of the allocator or a limit of the profile.
-    fn sleep_image_memory(&self) -> bool {
-        match (&self.largest_free_block, self.limits.sleep_image_block) {
-            (Some(probe), Some(block)) => probe() >= block,
-            _ => true,
-        }
-    }
-
-    /// Shows the home screen.
-    fn go_home(&mut self, renderer: &mut Renderer) -> Action {
-        self.ctx.load_home();
-        self.state = State::Home;
-        self.redraw(renderer, RefreshMode::Half)
-    }
-
-    /// Acts on a button of the home screen.
-    fn home_choice(&mut self, renderer: &mut Renderer, hit: paperust_ui::HomeHit) -> Action {
-        match hit {
-            paperust_ui::HomeHit::Read => {
-                let Some(source) = self.ctx.home.as_ref().map(|book| book.source.clone()) else { return Action::None };
-                self.home_opening = true;
-                let action = self.open_book(renderer, source);
-                self.home_opening = false;
-                action
-            }
-            paperust_ui::HomeHit::Browse => self.open_library(renderer),
-            paperust_ui::HomeHit::Apps => {
-                self.state = State::Apps(ListState::at(1));
-                self.redraw(renderer, RefreshMode::Half)
-            }
-            paperust_ui::HomeHit::Settings => {
-                self.ctx.prepare_settings();
-                self.ctx.edited = Some(self.ctx.settings.clone());
-                self.state = State::Settings(None, ListState::at(SETTINGS_BACK + 1));
-                self.redraw(renderer, RefreshMode::Half)
-            }
-            paperust_ui::HomeHit::None => Action::None,
-        }
-    }
-
-    /// Shows the top of the library.
-    fn open_library(&mut self, renderer: &mut Renderer) -> Action {
-        self.ctx.browser.show_root();
-        self.state = State::Browser;
-        self.redraw(renderer, RefreshMode::Half)
-    }
-
-    /// Opens the menu of the open book on the current chapter, or on "Continue reading".
-    fn open_menu_of_book(&mut self, renderer: &mut Renderer) -> Action {
-        let State::Reader(reader) = &self.state else { return Action::None };
-        reader.save_position();
-        let selected = reader
-            .current_section()
-            .map_or(MENU_CONTINUE, |index| first_chapter_row(reader, self.ctx.has_front_light) + index);
-        self.open_book_menu(renderer, ListState::at(selected))
-    }
-
-    /// Acts on a row of the settings screen: leaves it, or switches a setting to its next
-    /// value.
-    fn choose_in_settings(&mut self, renderer: &mut Renderer, selected: usize) -> Action {
-        if selected == SETTINGS_BACK {
-            return self.leave_settings(renderer);
-        }
-        if matches!(self.state, State::Settings(..))
-            && let Some(edited) = &mut self.ctx.edited
-        {
-            let dark = edited.dark();
-            if selected <= edited.len() {
-                edited.cycle(selected - 1);
-            } else if selected == settings_font_row(edited) {
-                edited.cycle_font(&self.ctx.fonts_available);
-            } else if selected == settings_books_row(edited) {
-                edited.cycle_books_folder(&self.ctx.folders_available);
-            } else if selected == settings_time_zone_row(edited) {
-                edited.cycle_time_zone();
-            } else if selected == settings_sync_time_row(edited) {
-                return self.open_time_sync(renderer);
-            } else if selected == settings_wifi_row(edited) {
-                return self.open_networks(renderer);
-            } else if selected == settings_calibre_row(edited) {
-                let screen =
-                    crate::calibre_password::PasswordScreen::new(Rc::clone(&self.ctx.storage), &self.ctx.data_root);
-                return self.open_page(renderer, Page::CalibrePassword(screen));
-            } else if selected == settings_update_row(edited) {
-                let screen = crate::firmware_update::UpdateScreen::new(Rc::clone(&self.ctx.storage), &self.ctx.sd_root);
-                return self.open_page(renderer, Page::FirmwareUpdate(screen));
-            } else if self.ctx.has_front_light
-                && (settings_light_row(edited)..settings_rows(edited, true)).contains(&selected)
-            {
-                edited.step_light(selected - settings_light_row(edited));
-            } else {
-                return Action::None;
-            }
-            // The theme shows at once; the whole screen changes, so the refresh is full.
-            let mode = if edited.dark() != dark { RefreshMode::Full } else { RefreshMode::Fast };
-            return self.redraw(renderer, mode);
-        }
-        Action::None
-    }
-
-    /// Shows the "Go to" screen of a book laid out to its end, on the row of the current page.
-    fn open_go_to(&mut self, renderer: &mut Renderer, mut reader: Box<Reader>) -> Action {
-        if let Err(message) = reader.lay_out_all() {
-            return self.show_error(renderer, &message);
-        }
-        let row = (reader.percent() + GO_TO_STEP_PERCENT / 2) / GO_TO_STEP_PERCENT;
-        self.state = State::GoTo(reader, ListState::at(row.min(GO_TO_ROWS - 1)));
-        self.redraw(renderer, RefreshMode::Half)
-    }
-
-    /// Goes to a row of the "Go to" screen.
-    fn choose_in_go_to(&mut self, renderer: &mut Renderer, selected: usize) -> Action {
-        let State::GoTo(mut reader, list) = std::mem::replace(&mut self.state, State::Browser) else {
-            return Action::None;
-        };
-        if selected >= GO_TO_ROWS {
-            self.state = State::GoTo(reader, list);
-            return Action::None;
-        }
-        let before = reader.page_index();
-        match reader.go_to_percent(selected * GO_TO_STEP_PERCENT) {
-            Ok(()) => {
-                reader.save_position();
-                if reader.page_index() != before {
-                    self.ctx.session.on_activity(self.ctx.now_ms, false);
-                }
-                note_progress(&mut self.ctx.session, &reader);
-                self.state = State::Reader(reader);
-                self.redraw(renderer, RefreshMode::Half)
-            }
-            Err(message) => self.show_error(renderer, &message),
-        }
-    }
-
-    fn open_book_menu(&mut self, renderer: &mut Renderer, list: ListState) -> Action {
-        self.state = match std::mem::replace(&mut self.state, State::Browser) {
-            State::Reader(reader) => State::BookMenu(reader, list),
-            other => other,
-        };
-        self.redraw(renderer, RefreshMode::Half)
-    }
-
-    fn choose_in_book_menu(&mut self, renderer: &mut Renderer, selected: usize) -> Action {
-        let State::BookMenu(mut reader, list) = std::mem::replace(&mut self.state, State::Browser) else {
-            return Action::None;
-        };
-        let page_before = reader.page_index();
-        if selected == MENU_LIBRARY {
-            reader.save_position();
-            self.ctx.last_book.clear();
-            self.ctx.record_recent(&reader);
-            self.ctx.end_session(Some(&reader));
-            self.ctx.browser.refresh();
-            return self.redraw(renderer, RefreshMode::Half);
-        }
-        if selected == MENU_STATISTICS {
-            note_progress(&mut self.ctx.session, &reader);
-            self.state = State::Statistics(reader, ListState::at(0));
-            return self.redraw(renderer, RefreshMode::Half);
-        }
-        if selected == MENU_SETTINGS {
-            self.ctx.prepare_settings();
-            self.ctx.edited = Some(self.ctx.settings.clone());
-            self.state = State::Settings(Some(reader), ListState::at(SETTINGS_BACK + 1));
-            return self.redraw(renderer, RefreshMode::Half);
-        }
-        if selected == MENU_GO_TO {
-            if !reader.is_complete() {
-                return self.show_work(renderer, Work::LayOut(reader));
-            }
-            return self.open_go_to(renderer, reader);
-        }
-        let light = self.ctx.has_front_light;
-        if light && (selected == MENU_BRIGHTNESS || selected == MENU_WARMTH) {
-            // Applied and kept at once, as the light controls of C++'s reader menu.
-            self.ctx.settings.step_light(selected - MENU_BRIGHTNESS);
-            let _ = self.ctx.settings.save(&*self.ctx.storage, &self.ctx.data_root);
-            self.state = State::BookMenu(reader, list);
-            return self.redraw(renderer, RefreshMode::Fast);
-        }
-        let selected = if light && selected > MENU_WARMTH { selected - MENU_LIGHT_ROWS } else { selected };
-        if selected == MENU_BOOKMARK {
-            match reader.toggle_bookmark() {
-                Ok(true) => {}
-                Err(message) => return self.show_error(renderer, &message),
-                // Full: stay in the menu.
-                Ok(false) => {
-                    self.state = State::BookMenu(reader, list);
-                    return Action::None;
-                }
-            }
-        } else if (MENU_FIRST_BOOKMARK..first_chapter_row(&reader, false)).contains(&selected) {
-            match reader.go_to_bookmark(selected - MENU_FIRST_BOOKMARK) {
-                Ok(_) => reader.save_position(),
-                Err(message) => return self.show_error(renderer, &message),
-            }
-        } else if selected >= first_chapter_row(&reader, false) {
-            let page = reader
-                .sections()
-                .get(selected - first_chapter_row(&reader, false))
-                .map(|section| section.page as usize);
-            match page.map(|page| reader.go_to(page)) {
-                Some(Ok(true)) => reader.save_position(),
-                Some(Err(message)) => return self.show_error(renderer, &message),
-                // The chapter is not there any more: stay in the menu.
-                _ => {
-                    self.state = State::BookMenu(reader, list);
-                    return Action::None;
-                }
-            }
-        }
-        if reader.page_index() != page_before {
-            // A bookmark or a chapter moved the reader.
-            self.ctx.session.on_activity(self.ctx.now_ms, false);
-            note_progress(&mut self.ctx.session, &reader);
-        }
-        self.state = State::Reader(reader);
-        self.redraw(renderer, RefreshMode::Half)
-    }
-
-    /// Leaves the settings screen. Changed settings are saved and the book is laid out again,
-    /// opening on the same place; unchanged settings return to the book menu.
-    fn leave_settings(&mut self, renderer: &mut Renderer) -> Action {
-        let State::Settings(reader, _) = std::mem::replace(&mut self.state, State::Browser) else {
-            return Action::None;
-        };
-        let edited = self.ctx.edited.take().unwrap_or_else(|| self.ctx.settings.clone());
-        let Some(reader) = reader else {
-            // From home: saved if changed, and home again.
-            if edited != self.ctx.settings {
-                let root = library_root(&*self.ctx.storage, &self.ctx.sd_root, &edited);
-                if root != library_root(&*self.ctx.storage, &self.ctx.sd_root, &self.ctx.settings) {
-                    self.ctx.browser = Browser::with_library(
-                        Rc::clone(&self.ctx.storage),
-                        &self.ctx.sd_root,
-                        &root,
-                        &self.ctx.data_root,
-                    );
-                }
-                self.ctx.settings = edited;
-                let _ = self.ctx.settings.save(&*self.ctx.storage, &self.ctx.data_root);
-            }
-            return self.go_home(renderer);
-        };
-        if edited == self.ctx.settings {
-            self.state = State::BookMenu(reader, ListState::at(MENU_SETTINGS));
-            return self.redraw(renderer, RefreshMode::Half);
-        }
-        let root = library_root(&*self.ctx.storage, &self.ctx.sd_root, &edited);
-        if root != library_root(&*self.ctx.storage, &self.ctx.sd_root, &self.ctx.settings) {
-            // The library starts at the new folder.
-            self.ctx.browser =
-                Browser::with_library(Rc::clone(&self.ctx.storage), &self.ctx.sd_root, &root, &self.ctx.data_root);
-        }
-        if !edited.changes_layout(&self.ctx.settings) {
-            // Only how the page is drawn changed: the pages stay.
-            self.ctx.settings = edited;
-            let _ = self.ctx.settings.save(&*self.ctx.storage, &self.ctx.data_root);
-            self.state = State::Reader(reader);
-            return self.redraw(renderer, RefreshMode::Half);
-        }
-        // The place is saved with its position in the chapter, which survives the new layout.
-        reader.save_position();
-        let source = reader.source().clone();
-        drop(reader);
-        self.ctx.settings = edited;
-        // A failed write keeps the settings for this session only.
-        let _ = self.ctx.settings.save(&*self.ctx.storage, &self.ctx.data_root);
-        // Finding the place again can take a minute deep in a large book: say so first.
-        self.show_work(renderer, Work::Reopen(source))
-    }
-
-    /// Goes on with work that the screen drawn by the last action announced. The platform
-    /// calls this after showing every action, and again after showing what it returns, until
-    /// it returns [`Action::None`]: long work comes back now and then with the progress bar.
-    pub(crate) fn settle(&mut self, renderer: &mut Renderer) -> Action {
-        if !matches!(self.state, State::Working(_)) {
-            return Action::None;
-        }
-        // The platform runs the work to its end before it looks at the auto-sleep again, which
-        // then counts the work as activity up to then.
-        self.worked = true;
-        let State::Working(mut work) = std::mem::replace(&mut self.state, State::Browser) else {
-            return Action::None;
-        };
-        if let Work::Reopen(source) = &work {
-            let source = source.clone();
-            work = match self.ctx.begin_reader(&source, renderer) {
-                Ok(reader) => Work::Open(Box::new(reader), Opening::Settings),
-                Err(message) => return self.show_error(renderer, &message),
-            };
-        }
-        let thousandths =
-            |(done, total): (u64, u64)| done.min(total).saturating_mul(1000).checked_div(total).unwrap_or(0);
-        let shown = thousandths(work.progress());
-        for _ in 0..PROGRESS_BATCHES {
-            let step = match &mut work {
-                Work::Open(reader, _) => reader.open_step(),
-                Work::LayOut(reader) => reader.lay_out_step(),
-                Work::Reopen(_) => Ok(false),
-            };
-            match step {
-                Ok(true) if thousandths(work.progress()) >= shown + PROGRESS_STEP => {
-                    return self.show_work(renderer, work);
-                }
-                Ok(true) => {}
-                Ok(false) => return self.finish_work(renderer, work),
-                Err(message) => {
-                    return match work {
-                        Work::Open(reader, opening) => self.failed_opening(renderer, &reader, opening, &message),
-                        _ => self.show_error(renderer, &message),
-                    };
-                }
-            }
-        }
-        self.show_work(renderer, work)
-    }
-
-    /// Ends long work: the book on its place, or the "Go to" screen.
-    fn finish_work(&mut self, renderer: &mut Renderer, work: Work) -> Action {
-        match work {
-            Work::Open(reader, opening) => self.finish_opening(renderer, reader, opening),
-            Work::LayOut(reader) => self.open_go_to(renderer, reader),
-            Work::Reopen(_) => self.go_home(renderer),
-        }
-    }
-
     /// Draws a picture of the open page for [`Action::RefreshGray`]. The platform calls this
     /// only right after that action, for the planes the panel needs, in its order.
     pub fn draw_plane(&mut self, renderer: &mut Renderer, plane: Plane) {
@@ -1876,9 +534,12 @@ impl Shell {
             self.bw_drawn = true;
             return;
         }
-        let State::Reader(reader) = &mut self.state else {
-            renderer.clear_screen(empty_plane(plane));
-            return;
+        let reader = match self.ctx.book.as_deref_mut() {
+            Some(reader) if self.nav.top().kind() == Kind::Reader => reader,
+            _ => {
+                renderer.clear_screen(empty_plane(plane));
+                return;
+            }
         };
         reader.battery = self.ctx.battery;
         if reader.draw_plane(renderer, plane).is_err() {
@@ -1889,139 +550,45 @@ impl Shell {
         self.bw_drawn = plane == Plane::Bw;
     }
 
-    /// The selected row of the book menu.
+    /// The open book, while its page or a screen over it other than the statistics is on top.
+    fn book_on_screen(&self) -> Option<&crate::reader::Reader> {
+        self.ctx.book.as_deref().filter(|_| self.nav.top().kind() != Kind::Statistics)
+    }
+
+    /// True while the menu of the open book or its settings screen is on screen.
+    pub fn in_book_menu(&self) -> bool {
+        self.book_on_screen().is_some() && self.nav.top().kind() != Kind::Reader
+    }
+
+    /// Index of the chapter the open book is in.
+    pub fn current_chapter(&self) -> Option<usize> {
+        self.book_on_screen().and_then(|reader| reader.current_section())
+    }
+
+    /// True when the whole open book is laid out.
+    pub fn book_is_complete(&self) -> bool {
+        self.book_on_screen().is_some_and(|reader| reader.is_complete())
+    }
+
+    /// Page shown by the reader and the number of pages laid out so far; `None` in the browser.
+    pub fn reading_position(&self) -> Option<(usize, usize)> {
+        self.book_on_screen().map(|reader| (reader.page_index(), reader.pages_known()))
+    }
+
+    /// The selected row of the list on top: the book menu, the settings, "Go to".
     #[cfg(test)]
     fn menu_selection(&self) -> Option<usize> {
-        match &self.state {
-            State::BookMenu(_, list) | State::Settings(_, list) | State::GoTo(_, list) => Some(list.selected),
-            _ => None,
-        }
+        self.nav.top().selected_row()
     }
 
     /// The words of the page shown, and the labels of the bookmarks.
     #[cfg(test)]
     fn page_and_bookmarks(&mut self) -> (String, Vec<String>) {
-        match &mut self.state {
-            State::Reader(reader) | State::BookMenu(reader, _) => {
+        match self.ctx.book.as_deref_mut() {
+            Some(reader) if matches!(self.nav.top().kind(), Kind::Reader | Kind::BookMenu) => {
                 (reader.page_text(), reader.bookmarks().iter().map(|bookmark| bookmark.label.clone()).collect())
             }
             _ => panic!("no book is open"),
-        }
-    }
-
-    /// True while the menu of the open book or its settings screen is on screen.
-    pub fn in_book_menu(&self) -> bool {
-        matches!(
-            self.state,
-            State::BookMenu(..)
-                | State::Settings(Some(_), _)
-                | State::Page(_, Some(_))
-                | State::Transfer(_, Some(_), _)
-                | State::GoTo(..)
-        )
-    }
-
-    /// Index of the chapter the open book is in.
-    pub fn current_chapter(&self) -> Option<usize> {
-        match &self.state {
-            State::Reader(reader)
-            | State::BookMenu(reader, _)
-            | State::Settings(Some(reader), _)
-            | State::Page(_, Some(reader))
-            | State::Transfer(_, Some(reader), _)
-            | State::GoTo(reader, _) => reader.current_section(),
-            _ => None,
-        }
-    }
-
-    /// True when the whole open book is laid out.
-    pub fn book_is_complete(&self) -> bool {
-        match &self.state {
-            State::Reader(reader)
-            | State::BookMenu(reader, _)
-            | State::Settings(Some(reader), _)
-            | State::Page(_, Some(reader))
-            | State::Transfer(_, Some(reader), _)
-            | State::GoTo(reader, _) => reader.is_complete(),
-            _ => false,
-        }
-    }
-
-    /// The time and the power supply, from the platform: UTC seconds (`None` without a set
-    /// clock) and whether external power is connected. With both, sleep shows a clock instead of
-    /// the sleep screen and the device stays awake: see [`crate::Step::Tick`].
-    pub fn set_clock(&mut self, utc_seconds: Option<i64>, external_power: bool) {
-        self.wall_clock = utc_seconds;
-        self.external_power = external_power;
-    }
-
-    /// The clock is on the screen instead of sleep: the platform gives [`crate::Step::Tick`]
-    /// every pass of its loop, and input as usual, which wakes on holding Power.
-    pub fn shows_clock(&self) -> bool {
-        self.standby.is_some()
-    }
-
-    /// Keeps the clock current after [`Shell::set_clock`]: a new minute redraws it; without
-    /// external power the device goes to sleep as usual.
-    pub(crate) fn tick(&mut self, renderer: &mut Renderer) -> Action {
-        let Some(shown) = self.standby else { return Action::None };
-        if !self.external_power {
-            self.standby = None;
-            return self.fall_asleep(renderer);
-        }
-        match self.wall_clock {
-            Some(utc) if utc.div_euclid(60) != shown => {
-                self.standby = Some(utc.div_euclid(60));
-                self.draw_clock(renderer, utc);
-                Action::Refresh(RefreshMode::Fast)
-            }
-            _ => Action::None,
-        }
-    }
-
-    /// The clock at `utc` with the settings and the battery as they are.
-    fn clock_frame(&self, utc: i64) -> crate::ClockFrame {
-        let frame = crate::ClockFrame {
-            utc_seconds: utc,
-            utc_offset: self.ctx.settings.utc_offset(),
-            use_24h: self.ctx.settings.use_24h(),
-            date_format: self.ctx.settings.date_format(),
-            russian: self.ctx.settings.language() == crate::strings::Language::Russian,
-            battery_percent: -1,
-        };
-        frame.at(utc, self.ctx.battery.flatten())
-    }
-
-    /// The clock of the C++ clock app in its standby form, in the time zone of the settings.
-    fn draw_clock(&self, renderer: &mut Renderer, utc: i64) {
-        crate::draw_clock_frame(renderer, &self.clock_frame(utc), self.external_power);
-    }
-
-    /// After [`Action::Sleep`]: the clock it drew, when the device sleeps on battery in the
-    /// "Power saving" mode. The platform then wakes at the next minute
-    /// ([`crate::next_minute_delay`] of its time), draws the frame at the new time
-    /// ([`crate::draw_clock_frame`] of [`crate::ClockFrame::at`]) without starting the shell,
-    /// and sleeps again; the power button wakes as from any sleep. `None`: sleep until Power.
-    pub fn sleep_clock(&self) -> Option<crate::ClockFrame> {
-        if self.sleeping { self.sleep_clock } else { None }
-    }
-
-    /// The battery charge the status bar of a book shows from its next drawing; `None` while
-    /// the gauge has no valid value.
-    pub fn set_battery(&mut self, percentage: Option<u16>) {
-        self.ctx.battery = Some(percentage.map(|percentage| percentage.min(100)));
-    }
-
-    /// Page shown by the reader and the number of pages laid out so far; `None` in the browser.
-    pub fn reading_position(&self) -> Option<(usize, usize)> {
-        match &self.state {
-            State::Reader(reader)
-            | State::BookMenu(reader, _)
-            | State::Settings(Some(reader), _)
-            | State::Page(_, Some(reader))
-            | State::Transfer(_, Some(reader), _)
-            | State::GoTo(reader, _) => Some((reader.page_index(), reader.pages_known())),
-            _ => None,
         }
     }
 }

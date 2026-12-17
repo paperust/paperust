@@ -30,7 +30,7 @@ use paperust_ui::{KeyboardView, QR_PADDING, QR_SIZE, Theme};
 use crate::ctx::Ctx;
 use crate::list::{ListState, MARGIN, Row};
 use crate::networks::{KeyboardInput, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
-use crate::screens::{self, Drawn, Event, Transition, draw_message};
+use crate::screens::{self, Drawn, Event, Kind, Transition, draw_message};
 use crate::strings::{Language, Text};
 use crate::wifi::{MAX_SSID_BYTES, WifiStore};
 
@@ -662,11 +662,6 @@ impl Transfer {
     /// The request made by the last call, if any.
     pub fn take_request(&mut self) -> Option<NetRequest> {
         self.request.take()
-    }
-
-    /// What the network is joined for.
-    pub fn purpose(&self) -> Service {
-        self.service
     }
 
     /// The service the platform should run: the web server while its screen is up and so is
@@ -1788,6 +1783,10 @@ fn wifi_qr_escape(text: &str) -> String {
 }
 
 impl screens::Screen for Transfer {
+    fn kind(&self) -> Kind {
+        Kind::Transfer
+    }
+
     fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
         let language = ctx.shown_settings().language();
         let transition = match event {
@@ -1820,6 +1819,24 @@ impl screens::Screen for Transfer {
     fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
         Transfer::draw(self, renderer, ctx.shown_settings().language());
         Ok(Drawn::Frame)
+    }
+
+    fn service(&self) -> Option<Service> {
+        Transfer::service(self)
+    }
+
+    /// Made anew for every visit of the screen, when its link comes up.
+    fn web_access_code(&self) -> Option<&str> {
+        if Transfer::service(self) == Some(Service::Web) {
+            Some(self.access_code()).filter(|code| !code.is_empty())
+        } else {
+            None
+        }
+    }
+
+    /// A joined network or a hotspot up counts as activity for the auto-sleep.
+    fn keeps_awake(&self) -> bool {
+        self.link_up()
     }
 }
 
