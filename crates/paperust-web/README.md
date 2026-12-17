@@ -41,7 +41,9 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
 - `Server::restrict_origins` and `Server::restrict_hosts` refuse requests from pages of other
   origins and DNS rebinding. `Server::require_code` answers only requests that carry an access
   code (the `paperust_code` cookie the page sets after `/?code=`, or the `X-Paperust-Code`
-  header); the page itself loads without it and asks for the code.
+  header); the page itself loads without it and asks for the code. The gate is the public
+  module `access` (`Gate`), which the remote API of the remote image uses with a cookie of its
+  own.
 - `Host` is the device side: `/api/status` reports its `Status`.
 - The page's Sleep tab shows the sleep image and uploads a new one. A JPEG, PNG (not
   interlaced) or BMP file of at most 512 KiB within 1056 × 1600 pixels goes as it is; any other
