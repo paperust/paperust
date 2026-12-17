@@ -8,8 +8,7 @@ use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
 
 use crate::ctx::{Ctx, note_progress};
-use crate::list::ListState;
-use crate::screens::book_menu::{BookMenu, MENU_CONTINUE, first_chapter_row};
+use crate::screens::book_menu::{BookAction, BookMenu};
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 
 /// The page of [`Ctx::book`], at the bottom of the stack while the book is open.
@@ -38,10 +37,8 @@ impl Reading {
     fn open_menu(ctx: &mut Ctx) -> Transition {
         let Some(reader) = ctx.book.as_deref() else { return Transition::Stay };
         reader.save_position();
-        let selected = reader
-            .current_section()
-            .map_or(MENU_CONTINUE, |index| first_chapter_row(reader, ctx.has_front_light) + index);
-        Transition::Push(Box::new(BookMenu::new(ListState::at(selected))), RefreshMode::Half)
+        let action = reader.current_section().map_or(BookAction::Continue, BookAction::Chapter);
+        Transition::Push(Box::new(BookMenu::on(ctx, action)), RefreshMode::Half)
     }
 }
 

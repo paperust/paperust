@@ -8,9 +8,8 @@ use paperust_hal::RefreshMode;
 
 use super::Shell;
 use crate::Action;
-use crate::list::ListState;
 use crate::reader::Reader;
-use crate::screens::book_menu::{BookMenu, MENU_GO_TO};
+use crate::screens::book_menu::{BookAction, BookMenu};
 use crate::screens::draw_working;
 use crate::screens::go_to::GoTo;
 use crate::screens::home::Home;
@@ -218,7 +217,7 @@ impl Shell {
             Err(message) => return self.show_error(renderer, &message),
         };
         self.show_alone(Box::new(Reading));
-        self.nav.push(Box::new(BookMenu::new(ListState::at(MENU_GO_TO))));
+        self.nav.push(Box::new(BookMenu::on(&self.ctx, BookAction::GoTo)));
         self.nav.push(Box::new(go_to));
         self.redraw(renderer, RefreshMode::Half)
     }

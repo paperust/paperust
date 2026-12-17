@@ -17,60 +17,63 @@ use crate::firmware_update::UpdateScreen;
 use crate::list::{ListState, Row};
 use crate::networks::Networks;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
-use crate::settings::{LightRow, Setting, Settings};
+use crate::settings::{LightRow, Setting};
 use crate::shell::Work;
 use crate::strings::Text;
 use crate::transfer::{ClockFormat, Service, Transfer};
 
-/// First row of the settings screen; the settings follow it, then the font family.
-pub(crate) const SETTINGS_BACK: usize = 0;
-
-/// Row of the font family on the settings screen, the last one.
-pub(crate) fn settings_font_row(_: &Settings) -> usize {
-    Setting::ALL.len() + 1
+/// What a row of the settings screen does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SettingsAction {
+    /// Leaves the screen: "Back", or "Apply" once something changed.
+    Leave,
+    /// Switches a setting to its next value.
+    Cycle(Setting),
+    /// The font family of the current font size.
+    Font,
+    BooksFolder,
+    /// The time zone of the clock.
+    TimeZone,
+    /// The time sync over the network (the "Sync Now" of the C++ clock app, which has no
+    /// counterpart here).
+    SyncTime,
+    /// The saved Wi-Fi networks.
+    Networks,
+    CalibrePassword,
+    /// `Firmware Update` of the C++ settings menu.
+    FirmwareUpdate,
+    /// A row of the front light, on a board with one.
+    Light(LightRow),
 }
 
-/// Row of the books folder on the settings screen, after the font family.
-pub(crate) fn settings_books_row(settings: &Settings) -> usize {
-    settings_font_row(settings) + 1
-}
+/// The rows after "Back" and the settings with a fixed list of values ([`Setting::ALL`]); the
+/// front light ([`LightRow::ALL`]) follows them on a board with one.
+const OTHER_ROWS: [SettingsAction; 7] = [
+    SettingsAction::Font,
+    SettingsAction::BooksFolder,
+    SettingsAction::TimeZone,
+    SettingsAction::SyncTime,
+    SettingsAction::Networks,
+    SettingsAction::CalibrePassword,
+    SettingsAction::FirmwareUpdate,
+];
 
-/// Row of the time zone of the clock, after the books folder.
-pub(crate) fn settings_time_zone_row(settings: &Settings) -> usize {
-    settings_books_row(settings) + 1
-}
-
-/// Row of the time sync over the network, after the time zone (the "Sync Now" of the C++
-/// clock app, which has no counterpart here).
-pub(crate) fn settings_sync_time_row(settings: &Settings) -> usize {
-    settings_time_zone_row(settings) + 1
-}
-
-/// Row of the saved Wi-Fi networks, after the time sync.
-pub(crate) fn settings_wifi_row(settings: &Settings) -> usize {
-    settings_sync_time_row(settings) + 1
+/// The action of a row; `None` past the last row.
+fn action_at(row: usize, light: bool) -> Option<SettingsAction> {
+    let Some(row) = row.checked_sub(1) else { return Some(SettingsAction::Leave) };
+    if let Some(setting) = Setting::ALL.get(row) {
+        return Some(SettingsAction::Cycle(*setting));
+    }
+    let row = row - Setting::ALL.len();
+    if let Some(action) = OTHER_ROWS.get(row) {
+        return Some(*action);
+    }
+    LightRow::ALL.get(row - OTHER_ROWS.len()).filter(|_| light).map(|row| SettingsAction::Light(*row))
 }
 
 /// Rows of the settings screen.
-fn settings_rows(settings: &Settings, light: bool) -> usize {
-    settings_light_row(settings) + if light { LightRow::ALL.len() } else { 0 }
-}
-
-/// Row of the Calibre password, after the saved networks.
-pub(crate) fn settings_calibre_row(settings: &Settings) -> usize {
-    settings_wifi_row(settings) + 1
-}
-
-/// Row of the firmware update, after the Calibre password (`Firmware Update` of the C++
-/// settings menu).
-pub(crate) fn settings_update_row(settings: &Settings) -> usize {
-    settings_calibre_row(settings) + 1
-}
-
-/// First row of the front light, after the firmware update, on a board with one:
-/// brightness, warmth, the timer and smoothing.
-pub(crate) fn settings_light_row(settings: &Settings) -> usize {
-    settings_update_row(settings) + 1
+fn rows(light: bool) -> usize {
+    1 + Setting::ALL.len() + OTHER_ROWS.len() + if light { LightRow::ALL.len() } else { 0 }
 }
 
 /// The settings screen, over home or over the book menu.
@@ -80,57 +83,108 @@ pub(crate) struct SettingsScreen {
 }
 
 impl SettingsScreen {
-    /// Opens the settings on their first row: the fonts and folders to choose from are listed,
-    /// and the settings in use are copied to be edited.
+    /// Opens the settings on their first setting: the fonts and folders to choose from are
+    /// listed, and the settings in use are copied to be edited.
     pub(crate) fn open(ctx: &mut Ctx) -> Self {
         ctx.prepare_settings();
         ctx.edited = Some(ctx.settings.clone());
-        Self { list: ListState::at(SETTINGS_BACK + 1) }
+        Self { list: ListState::at(1) }
     }
 
-    /// Acts on a row: leaves the screen, switches a setting to its next value, or opens a
+    /// Acts on a row.
+    pub(crate) fn choose(&mut self, ctx: &mut Ctx, row: usize) -> Transition {
+        match action_at(row, ctx.has_front_light) {
+            Some(action) => self.act(ctx, action),
+            None => Transition::Stay,
+        }
+    }
+
+    /// Acts on an action: leaves the screen, switches a setting to its next value, or opens a
     /// screen over the settings.
-    pub(crate) fn choose(&mut self, ctx: &mut Ctx, selected: usize) -> Transition {
-        if selected == SETTINGS_BACK {
+    fn act(&mut self, ctx: &mut Ctx, action: SettingsAction) -> Transition {
+        if action == SettingsAction::Leave {
             return SettingsScreen::leave(ctx);
         }
         let Some(edited) = ctx.edited.as_mut() else { return Transition::Stay };
         let dark = edited.dark();
-        if let Some(setting) = selected.checked_sub(1).and_then(|index| Setting::ALL.get(index)) {
-            edited.cycle(*setting);
-        } else if selected == settings_font_row(edited) {
-            edited.cycle_font(&ctx.fonts_available);
-        } else if selected == settings_books_row(edited) {
-            edited.cycle_books_folder(&ctx.folders_available);
-        } else if selected == settings_time_zone_row(edited) {
-            edited.cycle_time_zone();
-        } else if selected == settings_sync_time_row(edited) {
-            // The networks to join for the time sync.
-            let format = ClockFormat {
-                utc_offset: edited.utc_offset(),
-                use_24h: edited.use_24h(),
-                date_format: edited.date_format(),
-            };
-            let transfer = Transfer::new(Rc::clone(&ctx.storage), &ctx.sd_root, &ctx.data_root, Service::Time)
-                .with_clock_format(format);
-            return Transition::Push(Box::new(transfer), RefreshMode::Half);
-        } else if selected == settings_wifi_row(edited) {
-            let networks = Networks::new(Rc::clone(&ctx.storage), &ctx.data_root);
-            return Transition::Push(Box::new(networks), RefreshMode::Half);
-        } else if selected == settings_calibre_row(edited) {
-            let screen = PasswordScreen::new(Rc::clone(&ctx.storage), &ctx.data_root);
-            return Transition::Push(Box::new(screen), RefreshMode::Half);
-        } else if selected == settings_update_row(edited) {
-            let screen = UpdateScreen::new(Rc::clone(&ctx.storage), &ctx.sd_root);
-            return Transition::Push(Box::new(screen), RefreshMode::Half);
-        } else if ctx.has_front_light && (settings_light_row(edited)..settings_rows(edited, true)).contains(&selected) {
-            edited.step_light(LightRow::ALL[selected - settings_light_row(edited)]);
-        } else {
-            return Transition::Stay;
+        match action {
+            SettingsAction::Leave => return Transition::Stay,
+            SettingsAction::Cycle(setting) => edited.cycle(setting),
+            SettingsAction::Font => edited.cycle_font(&ctx.fonts_available),
+            SettingsAction::BooksFolder => edited.cycle_books_folder(&ctx.folders_available),
+            SettingsAction::TimeZone => edited.cycle_time_zone(),
+            SettingsAction::SyncTime => {
+                // The networks to join for the time sync.
+                let format = ClockFormat {
+                    utc_offset: edited.utc_offset(),
+                    use_24h: edited.use_24h(),
+                    date_format: edited.date_format(),
+                };
+                let transfer = Transfer::new(Rc::clone(&ctx.storage), &ctx.sd_root, &ctx.data_root, Service::Time)
+                    .with_clock_format(format);
+                return Transition::Push(Box::new(transfer), RefreshMode::Half);
+            }
+            SettingsAction::Networks => {
+                let networks = Networks::new(Rc::clone(&ctx.storage), &ctx.data_root);
+                return Transition::Push(Box::new(networks), RefreshMode::Half);
+            }
+            SettingsAction::CalibrePassword => {
+                let screen = PasswordScreen::new(Rc::clone(&ctx.storage), &ctx.data_root);
+                return Transition::Push(Box::new(screen), RefreshMode::Half);
+            }
+            SettingsAction::FirmwareUpdate => {
+                let screen = UpdateScreen::new(Rc::clone(&ctx.storage), &ctx.sd_root);
+                return Transition::Push(Box::new(screen), RefreshMode::Half);
+            }
+            SettingsAction::Light(row) => edited.step_light(row),
         }
         // The theme shows at once; the whole screen changes, so the refresh is full.
         let mode = if edited.dark() != dark { RefreshMode::Full } else { RefreshMode::Fast };
         Transition::Redraw(mode)
+    }
+
+    /// The row of an action: its label and value, in the language being chosen.
+    fn item(ctx: &Ctx, action: SettingsAction) -> Row {
+        let edited = ctx.shown_settings();
+        let language = edited.language();
+        let t = |text: Text| text.get(language).to_string();
+        let (label, value) = match action {
+            SettingsAction::Leave => {
+                let apply = if ctx.book.is_some() { Text::ApplyAndReturn } else { Text::ApplyAndReturnHome };
+                (t(if *edited != ctx.settings { apply } else { Text::Back }), String::new())
+            }
+            SettingsAction::Cycle(setting) => {
+                let (label, value) = edited.row(setting, language);
+                (label.to_string(), value.to_string())
+            }
+            SettingsAction::Font => {
+                let (label, value) = edited.font_row(language);
+                (label.to_string(), value)
+            }
+            SettingsAction::BooksFolder => {
+                let (label, value) = edited.books_row();
+                (t(label), value)
+            }
+            SettingsAction::TimeZone => {
+                let (label, value) = edited.time_zone_row();
+                (t(label), value)
+            }
+            SettingsAction::SyncTime => (t(Text::SyncTime), String::new()),
+            SettingsAction::Networks => {
+                let saved = crate::wifi::saved_count(Rc::clone(&ctx.storage), &ctx.data_root);
+                (t(Text::WifiNetworks), format!("{saved}"))
+            }
+            SettingsAction::CalibrePassword => {
+                let set = if ctx.calibre_password.is_set() { Text::PasswordSet } else { Text::PasswordNotSet };
+                (t(Text::CalibrePassword), t(set))
+            }
+            SettingsAction::FirmwareUpdate => (t(Text::FirmwareUpdate), String::new()),
+            SettingsAction::Light(row) => {
+                let (label, value) = edited.light_row(row, language);
+                (label.to_string(), value)
+            }
+        };
+        Row::with_note(label, value)
     }
 
     /// Leaves the settings screen. Changed settings are saved; from a book they apply to it:
@@ -196,7 +250,7 @@ impl Screen for SettingsScreen {
             },
             _ => {
                 let moved = match (event.list_step(), event.list_page()) {
-                    (Some(down), _) => self.list.step(down, settings_rows(ctx.shown_settings(), ctx.has_front_light)),
+                    (Some(down), _) => self.list.step(down, rows(ctx.has_front_light)),
                     (_, Some(down)) => self.list.page(down),
                     _ => false,
                 };
@@ -206,35 +260,11 @@ impl Screen for SettingsScreen {
     }
 
     fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
-        let edited = ctx.shown_settings();
-        let changed = *edited != ctx.settings;
-        // In the language being chosen, so that the choice shows at once.
-        let language = edited.language();
-        let t = |text: Text| text.get(language);
-        let apply = if ctx.book.is_some() { Text::ApplyAndReturn } else { Text::ApplyAndReturnHome };
-        let mut rows = vec![Row::new(t(if changed { apply } else { Text::Back }))];
-        rows.extend(Setting::ALL.iter().map(|setting| {
-            let (label, value) = edited.row(*setting, language);
-            Row::with_note(label, value)
-        }));
-        let (label, value) = edited.font_row(language);
-        rows.push(Row::with_note(label, value));
-        let (label, value) = edited.books_row();
-        rows.push(Row::with_note(t(label), value));
-        let (label, value) = edited.time_zone_row();
-        rows.push(Row::with_note(t(label), value));
-        rows.push(Row::new(t(Text::SyncTime)));
-        let saved = crate::wifi::saved_count(Rc::clone(&ctx.storage), &ctx.data_root);
-        rows.push(Row::with_note(t(Text::WifiNetworks), format!("{saved}")));
-        let calibre = if ctx.calibre_password.is_set() { Text::PasswordSet } else { Text::PasswordNotSet };
-        rows.push(Row::with_note(t(Text::CalibrePassword), t(calibre)));
-        rows.push(Row::new(t(Text::FirmwareUpdate)));
-        if ctx.has_front_light {
-            for row in LightRow::ALL {
-                let (label, value) = edited.light_row(row, language);
-                rows.push(Row::with_note(label, value));
-            }
-        }
+        let rows: Vec<Row> = (0..rows(ctx.has_front_light))
+            .filter_map(|row| action_at(row, ctx.has_front_light))
+            .map(|action| Self::item(ctx, action))
+            .collect();
+        let t = |text: Text| text.get(ctx.shown_settings().language());
         self.list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
         Ok(Drawn::Frame)
     }
@@ -247,5 +277,26 @@ impl Screen for SettingsScreen {
     #[cfg(test)]
     fn selected_row(&self) -> Option<usize> {
         Some(self.list.selected)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rows stay where they were when they were numbered: the light rows last, only on a
+    /// board with a front light.
+    #[test]
+    fn the_rows_keep_their_places() {
+        assert_eq!((rows(false), rows(true)), (23, 27));
+        assert_eq!(action_at(0, false), Some(SettingsAction::Leave));
+        assert_eq!(action_at(1, false), Some(SettingsAction::Cycle(Setting::FontSize)));
+        assert_eq!(action_at(15, false), Some(SettingsAction::Cycle(Setting::Theme)));
+        assert_eq!(action_at(16, false), Some(SettingsAction::Font));
+        assert_eq!(action_at(22, false), Some(SettingsAction::FirmwareUpdate));
+        assert_eq!(action_at(23, false), None);
+        assert_eq!(action_at(23, true), Some(SettingsAction::Light(LightRow::Brightness)));
+        assert_eq!(action_at(26, true), Some(SettingsAction::Light(LightRow::Smooth)));
+        assert_eq!(action_at(27, true), None);
     }
 }

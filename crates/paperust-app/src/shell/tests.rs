@@ -5,16 +5,9 @@ use std::rc::Rc;
 use paperust_gfx::Orientation;
 
 use crate::screens::apps::{APPS_ROWS, CALIBRE_ROW, LOCALSEND_ROW, PRINTER_ROW, TRANSFER_ROW};
-use crate::screens::book_menu::{
-    MENU_BOOKMARK, MENU_BRIGHTNESS, MENU_CONTINUE, MENU_FIRST_BOOKMARK, MENU_GO_TO, MENU_LIBRARY, MENU_SETTINGS,
-    MENU_STATISTICS,
-};
 use crate::screens::go_to::GO_TO_ROWS;
 use crate::screens::message::Working;
-use crate::screens::settings::{
-    SETTINGS_BACK, SettingsScreen, settings_books_row, settings_calibre_row, settings_font_row, settings_light_row,
-    settings_sync_time_row, settings_time_zone_row, settings_update_row, settings_wifi_row,
-};
+use crate::screens::settings::SettingsScreen;
 use crate::settings::{Setting, Settings, SleepScreen};
 use crate::stats;
 use crate::transfer::Transfer;
@@ -102,7 +95,30 @@ impl Shell {
 }
 
 /// First chapter row of a book without bookmarks.
+/// The rows of the book menu as the reader sees them, without a front light: the bookmarks
+/// follow the bookmark row, the chapters the bookmarks. With a front light, its brightness and
+/// warmth come before the bookmark row.
+const MENU_CONTINUE: usize = 0;
+const MENU_LIBRARY: usize = 1;
+const MENU_SETTINGS: usize = 2;
+const MENU_GO_TO: usize = 3;
+const MENU_STATISTICS: usize = 4;
+const MENU_BOOKMARK: usize = 5;
+const MENU_FIRST_BOOKMARK: usize = 6;
+const MENU_BRIGHTNESS: usize = 5;
 const FIRST_CHAPTER: usize = MENU_FIRST_BOOKMARK;
+
+/// The rows of the settings screen as the reader sees them: "Back", the 15 settings with a
+/// fixed list of values, then the others, and the front light last on a board with one.
+const SETTINGS_BACK: usize = 0;
+const SETTINGS_FONT: usize = 16;
+const SETTINGS_BOOKS: usize = 17;
+const SETTINGS_TIME_ZONE: usize = 18;
+const SETTINGS_SYNC_TIME: usize = 19;
+const SETTINGS_WIFI: usize = 20;
+const SETTINGS_CALIBRE: usize = 21;
+const SETTINGS_UPDATE: usize = 22;
+const SETTINGS_LIGHT: usize = 23;
 use paperust_builtin_fonts as builtin;
 use paperust_platform::Framebuffer;
 
@@ -510,8 +526,8 @@ fn the_settings_open_the_saved_networks_and_return() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, UP);
-    let edited = shell.ctx.edited.as_ref().expect("not in the settings");
-    let row = settings_wifi_row(edited);
+    assert!(shell.ctx.edited.is_some(), "not in the settings");
+    let row = SETTINGS_WIFI;
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
     }
@@ -530,8 +546,8 @@ fn the_settings_hand_a_firmware_update_to_the_platform() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, UP);
-    let edited = shell.ctx.edited.as_ref().expect("not in the settings");
-    let row = settings_update_row(edited);
+    assert!(shell.ctx.edited.is_some(), "not in the settings");
+    let row = SETTINGS_UPDATE;
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
     }
@@ -578,8 +594,8 @@ fn a_step_returns_the_request_before_its_frame_and_the_update_after_it() {
 
     // The update screen of the settings: Power hands the image over after its frame.
     press(&mut shell, &mut renderer, UP);
-    let edited = shell.ctx.edited.as_ref().expect("not in the settings");
-    let row = settings_update_row(edited);
+    assert!(shell.ctx.edited.is_some(), "not in the settings");
+    let row = SETTINGS_UPDATE;
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
     }
@@ -614,8 +630,8 @@ fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
     assert!(!shell.calibre_password().is_set());
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, UP);
-    let edited = shell.ctx.edited.as_ref().expect("not in the settings");
-    let row = settings_calibre_row(edited);
+    assert!(shell.ctx.edited.is_some(), "not in the settings");
+    let row = SETTINGS_CALIBRE;
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
     }
@@ -1118,7 +1134,7 @@ fn the_library_starts_at_the_books_folder() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    while shell.menu_selection() != Some(settings_books_row(&shell.ctx.settings)) {
+    while shell.menu_selection() != Some(SETTINGS_BOOKS) {
         press(&mut shell, &mut renderer, UP);
     }
     assert_eq!(shell.ctx.folders_available, ["books"], "hidden folders are not offered");
@@ -1165,7 +1181,7 @@ fn a_font_family_from_the_card_lays_the_book_out() {
     }
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.ctx.fonts_available, ["Big", "Broken"]);
-    while shell.menu_selection() != Some(settings_font_row(&shell.ctx.settings)) {
+    while shell.menu_selection() != Some(SETTINGS_FONT) {
         press(&mut shell, &mut renderer, UP);
     }
     press(&mut shell, &mut renderer, POWER);
@@ -2190,7 +2206,7 @@ fn the_time_zone_is_a_setting() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    let row = settings_time_zone_row(&shell.ctx.settings);
+    let row = SETTINGS_TIME_ZONE;
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
     }
@@ -2294,7 +2310,7 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    let first = settings_light_row(&shell.ctx.settings);
+    let first = SETTINGS_LIGHT;
     while shell.menu_selection() != Some(first) {
         press(&mut shell, &mut renderer, DOWN);
     }
@@ -2433,7 +2449,7 @@ fn the_time_syncs_from_the_settings_over_a_station() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    let row = settings_sync_time_row(&shell.ctx.settings);
+    let row = SETTINGS_SYNC_TIME;
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
     }
