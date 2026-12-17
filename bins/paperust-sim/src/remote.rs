@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 use paperust_app::ScannedNetwork;
 use paperust_hal::storage::StdStorage;
-use paperust_platform::Board;
+use paperust_platform::{Board, Profile};
 use paperust_remote::config::{ConfigFile, Hotspot};
 use paperust_remote::{Display, Facts, Heap, Link, LinkKind, MemoryPlanes, Mode, Remote, Server, State};
 use paperust_runtime::Runtime;
@@ -89,7 +89,13 @@ pub fn run(options: &Options) -> Result<(), String> {
     let now = || started.elapsed().as_millis() as u64;
     loop {
         let config = open()?;
-        let mut state = State::new(facts(options.board), options.board.profile());
+        // Display mode mirrors as the board's profile, as the C3 does; remote mode always as
+        // `Full`, as on the X4 Pro, the only device that runs it.
+        let profile = match mode {
+            Mode::Display => options.board.profile(),
+            Mode::Remote => Profile::Full,
+        };
+        let mut state = State::new(facts(options.board), profile);
         state.link = Some(link(config.config().hotspot));
         state.config = Some(config);
         let (mut board, app, renderer) = parts(options.board, options.sd, now());

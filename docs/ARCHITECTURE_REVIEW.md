@@ -531,9 +531,10 @@ both images.
    former `SLEEP_IMAGE_BLOCK` of the shell; none on `Full`), and `remote_parked`, the requests
    of the remote API that may wait (2 on `Lite`, 4 on `Full`; the simulator keeps 8). The mirror
    of paperust-remote took its own `Profile` with the same two values; it takes the board's now,
-   and the simulator's remote image on the X3 and the X4 mirrors as `Lite`, as the C3 does. No
-   other behaviour changed. Left where they are, as they are the same on every board today or
-   belong to libraries of their own repositories that take no product profile (D1): the image
+   and the simulator's remote image on the X3 and the X4 mirrors as `Lite` in display mode, as
+   the C3 does (remote mode stays `Full`: no device runs it on `Lite`). No other behaviour
+   changed. Left where they are, as they are the same on every board today or belong to
+   libraries of their own repositories that take no product profile (D1): the image
    limits of paperust-image (2048 × 3072, a progressive JPEG up to 512 KiB, a PNG scanline up to
    64 KiB) and the `progressive_jpeg: true` of every conversion (the sleep image here; covers and
    page pictures in paperust-formats); the ZIP limits of formats (B9); the upload chunk (1436 B)

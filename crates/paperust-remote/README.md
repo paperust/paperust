@@ -21,9 +21,10 @@ and runs in the simulator as on the device.
   which stops the services and keeps the link.
 - `Mirror`: the frames numbered, the last one kept as the panel was given it, with the grayscale
   planes it asked for. The board's memory profile (`Profile` of paperust-platform) decides:
-  `Profile::Full` keeps them as they are; `Profile::Lite` (the ESP32-C3, and the simulator's X3
-  and X4) keeps them in PackBits, at most the room of one plane (the copy of the grayscale
-  planes stops as soon as they would not fit), and only while a client watches.
+  `Profile::Full` keeps them as they are; `Profile::Lite` (the ESP32-C3, and display mode of the
+  simulator's X3 and X4; remote mode in the simulator is always `Full`, as no device runs it on
+  `Lite`) keeps them in PackBits, at most the room of one plane (the copy of the grayscale planes
+  stops as soon as they would not fit), and only while a client watches.
 - `script`: the language of input of the simulator's `--script`, moved here so that the remote
   API takes the same steps: the seven buttons (`up`, `power-hold`, `down-repeat:3`), taps in
   portrait screen coordinates and swipes.

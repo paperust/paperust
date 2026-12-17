@@ -71,6 +71,8 @@ def display(device, out):
     # A black square in the top left corner of the screen held in portrait.
     picture = Image.new("L", (panel_height, panel_width), 255)
     ImageDraw.Draw(picture).rectangle((0, 0, 99, 99), fill=0)
+    # The C3 keeps the frames shown only once a client watches.
+    device.watch()
     shown = device.show_image(picture)
     print(f"display: frame {shown['seq']} shown")
     screen = device.frame_image().convert("L")

@@ -91,20 +91,59 @@ class Device:
             query["after"] = after
         if wait_ms is not None:
             query["wait"] = wait_ms
-        status, headers, data = self.request("GET", "/api/frame", query)
+        status, headers, data = self._frame(query, wait_ms)
         return Frame(data, headers) if status == 200 else None
 
     def frame_bytes(self, fmt="png"):
         """The frame as the reader holds the screen: `png` or `pgm`; or `raw` or `rle`."""
-        return self.request("GET", "/api/frame", {"format": fmt})[2]
+        status, _, data = self._frame({"format": fmt})
+        if status != 200:
+            raise ApiError(status, "no frame came")
+        return data
+
+    def _frame(self, query, wait_ms=None):
+        """`GET /api/frame` with `query`. A device that keeps frames only while a client watches
+        (the C3 mirror) answers 410 for a frame shown before anyone watched; that request started
+        the watch, so it is tried once more for the next frame, within `wait_ms` (10 s by
+        default)."""
+        try:
+            return self.request("GET", "/api/frame", query)
+        except ApiError as error:
+            if error.status != 410 or "after" in query:
+                raise
+        seq = self.status()["frame"]["seq"]
+        retry = dict(query, after=seq, wait=wait_ms if wait_ms is not None else 10000)
+        return self.request("GET", "/api/frame", retry)
 
     def frame_image(self):
-        """The frame as a Pillow image, as the reader holds the screen."""
+        """The frame as a Pillow image, as the reader holds the screen. A device that sends its
+        frames only raw or in PackBits (the C3) gives the black-and-white plane of a frame held
+        in portrait."""
         import io
 
         from PIL import Image
 
-        return Image.open(io.BytesIO(self.frame_bytes("png")))
+        try:
+            return Image.open(io.BytesIO(self.frame_bytes("png")))
+        except ApiError as error:
+            if error.status != 415:
+                raise
+        frame = self.frame()
+        if frame is None or frame.orientation != "portrait":
+            raise ApiError(415, "only a frame held in portrait is turned here; ask for raw")
+        plane = (frame.width + 7) // 8 * frame.height
+        panel = Image.frombytes("1", (frame.width, frame.height), frame.data[:plane])
+        # The way back of `show_image`.
+        return panel.transpose(Image.Transpose.ROTATE_270)
+
+    def watch(self):
+        """Starts the watch of a device that keeps frames only while a client watches (the C3
+        mirror): the frames shown from now on are kept. Harmless on any other device."""
+        try:
+            self.request("GET", "/api/frame", {"format": "raw"})
+        except ApiError as error:
+            if error.status not in (404, 410):
+                raise
 
     def set_mode(self, mode):
         """`remote` or `display`: kept in remote.txt, and the device restarts into it."""

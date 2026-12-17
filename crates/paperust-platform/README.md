@@ -19,7 +19,8 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
 - `Profile` (`Lite`, `Full`): the memory profile a board gives (D8 of
   `docs/ARCHITECTURE_REVIEW.md`), `Lite` on the ESP32-C3 boards (X3, X4: about 380 KB of heap, no
   PSRAM), `Full` on the X4 Pro and the PC; the firmware and the simulator take it from
-  `Board::profile`, so `--board x3` and `--board x4` run `Lite`. The features are the same; the
+  `Board::profile`, so `--board x3` and `--board x4` run `Lite` (except the simulator's remote
+  mode, which mirrors as `Full`, as on the X4 Pro, the only device that runs it). The features are the same; the
   profile sets `Limits`, the values of the product that differ between the boards:
   `sleep_image_block`, the free block the conversion of the custom sleep image waits for (112 KiB
   on `Lite`, none on `Full`), and `remote_parked`, the requests of the remote API that may wait
