@@ -178,9 +178,30 @@ a test rig keeps its address. Parked requests are closed when the link drops.
 
 As built (`firmware/paperust-fw/src/remote.rs`, `net.rs`): the update at start from
 `/force_update.bin` runs first, on the wrapped board, so the image can be left even when no
-network comes up; then the status screen without a code ("No network yet"), then the bring-up.
-Steps 1 and 2 repeat every 5 s until a link is up (with `hotspot=never`, until a saved network
-joins; with `hotspot=always` the saved networks are not tried). `remote.txt` is opened only once
+network comes up; only then is the radio driver created (`remote::run` gets a closure with the
+modem), so the update never competes with Wi-Fi for memory on the C3. Then the status screen
+without a code ("No network yet"), then the bring-up. Steps 1 and 2 repeat every 5 s until a
+link is up (with `hotspot=always` the saved networks are not tried; with `hotspot=never` the
+saved networks not heard are tried too, after the heard ones, for hidden networks). A hotspot
+password that cannot be kept (no card, a failed write) is made for this start only
+(`secrets::session_hotspot_password`) and shown. The buttons are read during the bring-up
+(scans and joins stop for them): in remote mode a button, or 12 rounds without a network, gives
+up and starts the reader without the API (its radio as on the normal image, the image confirmed
+as usual, so Settings can install another one); in display mode a button shows the status
+screen with the reason (`State::notice`, such as "No network yet: no card, so no saved
+networks, hotspot=never (try 3)"). Until the first real screen the image is not confirmed: on
+its first start after an update, a restart while it waits goes back to the previous image.
+
+Not built, on purpose: with `hotspot=auto` the image does not look for its saved networks again
+while on the hotspot. On the ESP32 a scan from an access point needs the station interface as
+well and moves the radio across channels, which drops or stalls the hotspot's clients, and the
+image promises a stable address to a test rig; a restart tries the saved networks again. Hidden
+networks are tried only with `hotspot=never`: with `auto` they would delay the hotspot by up to
+15 s each (eight saved networks: two minutes) whenever the device is away from them.
+
+The address follows DHCP: `Radio::tend` publishes the address of the held link
+(`net::held_address`, `Facts::address`), and `Remote::poll` and `Display::poll` move
+`State::link` and the names the server accepts (`Server::set_hosts`) to a new one. `remote.txt` is opened only once
 the radio is on, so that a new code comes from a truly random hardware generator; its mode and
 hotspot are read before. Then `Radio::hold_link(follow, service)`: `Radio::stop` keeps `wifi`
 and `link` and stops only the services; `Radio::tend`, called from the board's `Host::pass`,

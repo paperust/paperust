@@ -16,8 +16,8 @@ use paperust_gfx::{Orientation, Renderer};
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::{StdStorage, Storage};
 use paperust_net::mdns::ServiceInfo;
-use paperust_platform::Board;
 use paperust_platform::firmware::ImageRules;
+use paperust_platform::{Board, InputEvent};
 use paperust_remote::config::{self, Config, ConfigFile, Hotspot};
 use paperust_remote::display::draw_status;
 use paperust_remote::{
@@ -31,10 +31,16 @@ use crate::{SD_ROOT, app_desc, net, update};
 const RETRY_AFTER: Duration = Duration::from_secs(5);
 /// In remote mode the status screen stays this long, or until a button, before the reader.
 const STATUS_WAIT: Duration = Duration::from_secs(5);
+/// In remote mode, rounds without a network before the reader starts without the API.
+const MAX_ROUNDS: u32 = 12;
+/// After a button that interrupted the bring-up, its release is waited for this long, so that
+/// the reader does not get half a press.
+const RELEASE_WAIT: Duration = Duration::from_millis(1500);
 
 /// A board the remote image runs on.
 pub trait RemoteBoard: Host {
-    fn held_radio(&mut self) -> Option<&mut net::Radio>;
+    /// The radio driver of the board, which the image creates after the update at start.
+    fn radio_slot(&mut self) -> &mut Option<net::Radio>;
     /// The image showed its first screen: it is confirmed a while later.
     fn first_screen(&self);
 }
@@ -72,16 +78,25 @@ fn data_root() -> PathBuf {
 }
 
 /// Runs the remote image: the update at start from `force_update.bin` first, so that the
-/// image can always be left, then the link, then the mode of `remote.txt`.
+/// image can always be left, then the radio from `radio` (after the update, so that the two
+/// never compete for memory), the link, then the mode of `remote.txt`.
 pub fn run<H: RemoteBoard>(
     host: H,
     app: Shell,
     renderer: Renderer<'static>,
     rules: &ImageRules,
     options: Options,
+    radio: impl FnOnce() -> Option<net::Radio>,
 ) -> ! {
     let Options { board, image, profile, remote_mode, max_parked, planes, card_mounted } = options;
-    let facts = Facts { board, image: image.into(), version: app_desc::version!().into(), heap, remote_mode };
+    let facts = Facts {
+        board,
+        image: image.into(),
+        version: app_desc::version!().into(),
+        heap,
+        remote_mode,
+        address: net::held_address,
+    };
     let mut state = State::new(facts, profile);
     // The code is made once the radio is on (the hardware generator is random then); the mode
     // and the hotspot are read now.
@@ -104,14 +119,15 @@ pub fn run<H: RemoteBoard>(
     state.power = host.power(false);
     show_status(&mut host, &mut renderer, &state, "");
 
-    let Some(radio) = host.held_radio() else {
-        log::error!("remote: no radio; the normal image runs without the API");
-        let mut runtime = Runtime::new(Remote::new(host, state), app, renderer);
-        runtime.start();
-        runtime.host().inner().first_screen();
-        runtime.run()
+    let Some(mut radio) = radio() else {
+        state.notice = Some("No radio".into());
+        without_api(host, app, renderer, state)
     };
-    let link = bring_up(radio, hotspot);
+    let Some(link) = bring_up(&mut radio, hotspot, card_mounted, &mut host, &mut renderer, &mut state) else {
+        *host.radio_slot() = Some(radio);
+        without_api(host, app, renderer, state)
+    };
+    state.notice = None;
     let storage: Rc<dyn Storage> = Rc::new(StdStorage);
     let config = match ConfigFile::open(storage, &data_root(), &mut net::hardware_random) {
         Ok(config) => Some(config),
@@ -126,6 +142,7 @@ pub fn run<H: RemoteBoard>(
     };
     let name = format!("{}-{}", image.replace('_', "-"), mac_suffix(radio.mac()));
     radio.hold_link(state.mode == Mode::Display, service(&name, board, state.mode));
+    *host.radio_slot() = Some(radio);
     let server = serve(&link, &name, &code, max_parked);
     log::info!(
         "remote: http://{}:{REMOTE_PORT}/ and http://{name}.local:{REMOTE_PORT}/ on {:?} {}",
@@ -168,6 +185,16 @@ pub fn run<H: RemoteBoard>(
     }
 }
 
+/// The reader without the API, its radio as on the normal image: no radio, or no network and
+/// a button pressed (or too many rounds) in remote mode. Settings can install another image.
+fn without_api<H: RemoteBoard>(host: H, app: Shell, renderer: Renderer<'static>, state: State) -> ! {
+    log::error!("remote: {}; the reader runs without the API", state.notice.as_deref().unwrap_or("no network"));
+    let mut runtime = Runtime::new(Remote::new(host, state), app, renderer);
+    runtime.start();
+    runtime.host().inner().first_screen();
+    runtime.run()
+}
+
 fn show_status<H: Host>(host: &mut H, renderer: &mut Renderer<'static>, state: &State, code: &str) {
     draw_status(renderer, state, code, REMOTE_PORT);
     let frame = FrameRef::Mono(renderer.framebuffer().as_bytes());
@@ -176,40 +203,102 @@ fn show_status<H: Host>(host: &mut H, renderer: &mut Renderer<'static>, state: &
     }
 }
 
+/// Whether a button was pressed; its release, if it comes soon, is taken too.
+fn button<H: Host>(host: &mut H) -> bool {
+    let Some(event) = host.next_event() else { return false };
+    log::info!("remote: {event:?} during the bring-up");
+    let pressed = Instant::now();
+    while !matches!(event, InputEvent::Release { .. }) && pressed.elapsed() < RELEASE_WAIT {
+        if let Some(InputEvent::Release { .. }) = host.next_event() {
+            break;
+        }
+        host.rest();
+    }
+    true
+}
+
 /// The link of the image (docs/REMOTE.md, 3.1): the first saved network heard that joins, in
-/// the order the user set; else the hotspot, unless `hotspot` is `never`; tried again until
-/// one comes up.
-fn bring_up(radio: &mut net::Radio, hotspot: Hotspot) -> Link {
+/// the order the user set (with `hotspot=never` then the others too, for hidden networks); else
+/// the hotspot, unless `hotspot` is `never`; tried again every [`RETRY_AFTER`]. Meanwhile a
+/// button gives up in remote mode (`None`: the reader starts without the API, as after
+/// [`MAX_ROUNDS`] rounds), and shows the status screen with the reason in display mode.
+fn bring_up<H: Host>(
+    radio: &mut net::Radio,
+    hotspot: Hotspot,
+    card: bool,
+    host: &mut H,
+    renderer: &mut Renderer<'static>,
+    state: &mut State,
+) -> Option<Link> {
     let data = data_root();
     let storage: Rc<dyn Storage> = Rc::new(StdStorage);
     let mut store = WifiStore::new(storage.clone(), &data);
     store.load();
-    loop {
-        let heard = radio.scan_now();
+    let mut pressed = false;
+    for round in 1.. {
+        let mut interrupted = || {
+            pressed |= button(host);
+            pressed
+        };
+        let heard = radio.scan_now(&mut interrupted);
+        let mut reason = match (card, store.credentials().is_empty()) {
+            (false, _) => "no card, so no saved networks",
+            (true, true) => "no saved networks",
+            (true, false) => "no saved network joined",
+        };
         if hotspot != Hotspot::Always {
-            let saved = store.credentials().iter().filter(|saved| heard.iter().any(|one| one.ssid == saved.ssid));
-            for network in saved {
+            let (near, far): (Vec<_>, Vec<_>) =
+                store.credentials().iter().partition(|saved| heard.iter().any(|one| one.ssid == saved.ssid));
+            // Without the hotspot to fall back on, hidden networks are worth the wait.
+            let tried = if hotspot == Hotspot::Never { [near, far].concat() } else { near };
+            for network in tried {
+                if interrupted() {
+                    break;
+                }
                 let ssid = String::from_utf8_lossy(&network.ssid).into_owned();
                 log::info!("remote: joining {ssid}");
-                if let Some(ip) = radio.connect_now(&network.ssid, &network.password) {
-                    return Link { kind: LinkKind::Station, ssid, ip: ip.to_string(), heard, password: None };
+                if let Some(ip) = radio.connect_now(&network.ssid, &network.password, &mut interrupted) {
+                    return Some(Link { kind: LinkKind::Station, ssid, ip: ip.to_string(), heard, password: None });
                 }
             }
         }
-        if hotspot != Hotspot::Never {
+        if hotspot != Hotspot::Never && !interrupted() {
             let stored = secrets::load_hotspot_password(&*storage, &data);
-            let made = || secrets::hotspot_password(&*storage, &data, &mut net::hardware_random).ok();
-            match radio.start_hotspot(stored, made) {
+            let mut made = None;
+            let make = || {
+                // Without a card the password lives for this start only; the screen shows it.
+                let password = secrets::hotspot_password(&*storage, &data, &mut net::hardware_random)
+                    .unwrap_or_else(|_| secrets::session_hotspot_password(&mut net::hardware_random));
+                made = Some(password.clone());
+                Some(password)
+            };
+            match radio.start_hotspot(stored.clone(), make) {
                 NetEvent::HotspotStarted { ssid, ip } => {
-                    let password = secrets::load_hotspot_password(&*storage, &data);
-                    return Link { kind: LinkKind::Hotspot, ssid, ip, heard, password };
+                    return Some(Link { kind: LinkKind::Hotspot, ssid, ip, heard, password: stored.or(made) });
                 }
-                event => log::error!("remote: hotspot: {event:?}"),
+                event => {
+                    log::error!("remote: hotspot: {event:?}");
+                    reason = "the hotspot did not start";
+                }
             }
         }
-        log::warn!("remote: no network joined; trying again");
-        std::thread::sleep(RETRY_AFTER);
+        let never = if hotspot == Hotspot::Never { ", hotspot=never" } else { "" };
+        state.notice = Some(format!("No network yet: {reason}{never} (try {round})"));
+        log::warn!("remote: {}", state.notice.as_deref().unwrap_or_default());
+        let waited = Instant::now();
+        while !pressed && waited.elapsed() < RETRY_AFTER {
+            pressed = button(host);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        if state.mode == Mode::Remote && (pressed || round >= MAX_ROUNDS) {
+            return None;
+        }
+        if pressed {
+            pressed = false;
+            show_status(host, renderer, state, "");
+        }
     }
+    None
 }
 
 /// The last two bytes of the MAC address in hex, so that two devices get two names.

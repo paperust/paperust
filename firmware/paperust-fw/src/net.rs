@@ -681,11 +681,23 @@ impl Radio {
     }
 }
 
+/// The address of the held link, 0 while it is down: kept by [`Radio::tend`].
+#[cfg(feature = "remote")]
+static HELD_ADDRESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The address of the held link now (a DHCP lease may change it), `None` while it is down.
+#[cfg(feature = "remote")]
+pub fn held_address() -> Option<Ipv4Addr> {
+    let ip = Ipv4Addr::from(HELD_ADDRESS.load(std::sync::atomic::Ordering::Relaxed));
+    (!ip.is_unspecified()).then_some(ip)
+}
+
 /// The remote image (docs/REMOTE.md, 3.1): the link it holds for its whole life.
 #[cfg(feature = "remote")]
 impl Radio {
-    /// Blocks until a scan is done: the networks heard, strongest first.
-    pub fn scan_now(&mut self) -> Vec<ScannedNetwork> {
+    /// Blocks until a scan is done, or `interrupted` says so: the networks heard, strongest
+    /// first.
+    pub fn scan_now(&mut self, interrupted: &mut dyn FnMut() -> bool) -> Vec<ScannedNetwork> {
         if let Some(NetEvent::ScanDone(networks)) = self.request(NetRequest::Scan) {
             return networks;
         }
@@ -693,14 +705,24 @@ impl Radio {
             match self.poll() {
                 Some(NetEvent::ScanDone(networks)) => return networks,
                 Some(_) => {}
+                None if interrupted() => {
+                    self.stop();
+                    return Vec::new();
+                }
                 None => std::thread::sleep(Duration::from_millis(50)),
             }
         }
     }
 
-    /// Blocks until the network `ssid` is joined, or not within [`CONNECT_TIMEOUT`]: its
-    /// address.
-    pub fn connect_now(&mut self, ssid: &[u8], password: &[u8]) -> Option<Ipv4Addr> {
+    /// Blocks until the network `ssid` is joined, or not within [`CONNECT_TIMEOUT`], or
+    /// `interrupted` says so: its address. A hidden network is found too: the driver asks for
+    /// it by name.
+    pub fn connect_now(
+        &mut self,
+        ssid: &[u8],
+        password: &[u8],
+        interrupted: &mut dyn FnMut() -> bool,
+    ) -> Option<Ipv4Addr> {
         let request = NetRequest::Connect { ssid: ssid.to_vec(), password: password.to_vec() };
         if self.request(request).is_some() {
             return None;
@@ -710,6 +732,10 @@ impl Radio {
                 Some(NetEvent::Connected { .. }) => return self.station_ip(),
                 Some(NetEvent::Failed) => return None,
                 Some(_) => {}
+                None if interrupted() => {
+                    self.stop();
+                    return None;
+                }
                 None => std::thread::sleep(Duration::from_millis(50)),
             }
         }
@@ -750,6 +776,7 @@ impl Radio {
             Ipv4Addr::from(u32::MAX.checked_shl(32 - bits).unwrap_or(0))
         });
         let Some(held) = &mut self.held else { return };
+        HELD_ADDRESS.store(up.map_or(0, |(ip, _)| u32::from(ip)), std::sync::atomic::Ordering::Relaxed);
         let Some((ip, _)) = up.filter(|_| !held.printing) else {
             held.advertiser = None;
             return;

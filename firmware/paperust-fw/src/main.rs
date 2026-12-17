@@ -388,15 +388,16 @@ fn main() -> Result<(), sys::EspError> {
         shown_at: Instant::now(),
         last_report: Instant::now(),
     };
-    // The remote image: the radio from the start, for the link it holds (docs/REMOTE.md).
+    // The remote image: the radio once the update at start is done, for the link it holds
+    // (docs/REMOTE.md).
     #[cfg(feature = "remote")]
     {
-        let mut board = board;
         let page = (i32::from(width.min(height)), i32::from(width.max(height)));
-        match net::Radio::new(peripherals.modem, SD_ROOT, page, boot) {
-            Ok(radio) => board.radio = Some(radio),
-            Err(error) => log::error!("wifi: no driver: {error}"),
-        }
+        let radio = move || {
+            net::Radio::new(peripherals.modem, SD_ROOT, page, boot)
+                .inspect_err(|error| log::error!("wifi: no driver: {error}"))
+                .ok()
+        };
         app.set_battery(battery::last().percentage);
         let options = remote::Options {
             board: BOARD,
@@ -407,7 +408,7 @@ fn main() -> Result<(), sys::EspError> {
             planes: Box::new(paperust_remote::MemoryPlanes::default()),
             card_mounted,
         };
-        remote::run(board, app, renderer, &update_rules, options)
+        remote::run(board, app, renderer, &update_rules, options, radio)
     }
     #[cfg(not(feature = "remote"))]
     {

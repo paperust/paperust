@@ -221,8 +221,8 @@ impl<Card> Host for XteinkC3<Card> {
 
 #[cfg(feature = "remote")]
 impl<Card> crate::remote::RemoteBoard for XteinkC3<Card> {
-    fn held_radio(&mut self) -> Option<&mut net::Radio> {
-        self.radio.as_mut()
+    fn radio_slot(&mut self) -> &mut Option<net::Radio> {
+        &mut self.radio
     }
 
     fn first_screen(&self) {

@@ -318,16 +318,21 @@ fn main() -> Result<(), sys::EspError> {
         shown_at: Instant::now(),
         last_report: Instant::now(),
     };
-    // The remote image, display mode only: the radio from the start, for the link it holds
-    // (docs/REMOTE.md). Display mode never asks for the radio, so the board keeps it.
+    // The remote image, display mode only: the radio once the update at start is done, so that
+    // the two never compete for memory, for the link it holds (docs/REMOTE.md). Display mode
+    // never asks for the radio, so the board keeps it.
     #[cfg(feature = "remote")]
     {
         let mut host = host;
-        match net::Radio::new(peripherals.modem, SD_ROOT, host.page, boot) {
-            Ok(radio) => host.radio = Some(radio),
-            Err(error) => log::error!("wifi: no driver: {error}"),
-        }
-        log_heap("with the radio");
+        let page = host.page;
+        let radio = move || {
+            log_heap("before the radio");
+            let radio = net::Radio::new(peripherals.modem, SD_ROOT, page, boot)
+                .inspect_err(|error| log::error!("wifi: no driver: {error}"))
+                .ok();
+            log_heap("with the radio");
+            radio
+        };
         host.read = host.sensors.read(boot.elapsed().as_millis() as u32);
         app.set_battery(host.read.0.percentage);
         // Gray planes wait on the card: no PSRAM for three planes.
@@ -341,7 +346,7 @@ fn main() -> Result<(), sys::EspError> {
             planes: Box::new(paperust_remote::CardPlanes::new(planes)),
             card_mounted,
         };
-        remote::run(host, app, renderer, &update_rules, options)
+        remote::run(host, app, renderer, &update_rules, options, radio)
     }
     #[cfg(not(feature = "remote"))]
     {
