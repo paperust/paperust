@@ -50,11 +50,25 @@ fn button(name: &str) -> Option<Button> {
     BUTTONS.iter().find(|(known, _)| *known == name).map(|(_, button)| *button)
 }
 
+/// The longest repeat a script may ask for (`up-repeat:N`): a held button repeats some ten times
+/// a second, so this is well over a minute.
+pub const MAX_REPEAT: u32 = 1000;
+
 /// The steps of `script`, presses expanded into the events the buttons thread reports: a short
 /// press is `Press`, `Release`; a hold adds `LongPress`; a repeat adds `Repeat`s after it.
 pub fn parse(script: &str) -> Result<Vec<Step>, String> {
+    parse_at_most(script, usize::MAX)
+}
+
+/// [`parse`], refusing a script of more than `max` steps before it makes them: input from the
+/// network is bounded by the queue it goes to.
+pub fn parse_at_most(script: &str, max: usize) -> Result<Vec<Step>, String> {
     let mut steps = Vec::new();
+    let too_many = || format!("too many steps: at most {max}");
     for step in script.split(',').map(str::trim).filter(|step| !step.is_empty()) {
+        if steps.len() >= max {
+            return Err(too_many());
+        }
         match step {
             "idle" => steps.push(Step::Idle),
             "restart" => steps.push(Step::Restart),
@@ -80,6 +94,12 @@ pub fn parse(script: &str) -> Result<Vec<Step>, String> {
                 let (Some(button), Ok(count)) = (button(name), count.parse::<u32>()) else {
                     return Err(format!("a repeat is written BUTTON-repeat:N, not {repeat}"));
                 };
+                if count > MAX_REPEAT {
+                    return Err(format!("a repeat is at most {MAX_REPEAT}, not {count}"));
+                }
+                if steps.len().saturating_add(count as usize + 3) > max {
+                    return Err(too_many());
+                }
                 steps.push(Step::Input(InputEvent::Press(button)));
                 steps.push(Step::Input(InputEvent::LongPress(button)));
                 steps.extend((0..count).map(|_| Step::Input(InputEvent::Repeat(button))));
@@ -98,6 +118,9 @@ pub fn parse(script: &str) -> Result<Vec<Step>, String> {
                 steps.push(Step::Input(InputEvent::Release { button, long }));
             }
         }
+    }
+    if steps.len() > max {
+        return Err(too_many());
     }
     Ok(steps)
 }
@@ -225,5 +248,16 @@ mod tests {
             swipe(Orientation::Portrait, panel, -1, 0),
             Some(InputEvent::Swipe { from: (400, 239 - 80), to: (400, 239 + 80) })
         );
+    }
+
+    #[test]
+    fn repeats_and_scripts_are_bounded() {
+        assert!(parse("up-repeat:4000000000").unwrap_err().contains("at most 1000"));
+        assert_eq!(parse("up-repeat:1000").unwrap().len(), 1003);
+        assert_eq!(parse_at_most("up,down", 6).unwrap().len(), 4);
+        assert!(parse_at_most("up,down,power", 5).unwrap_err().contains("too many steps"));
+        assert!(parse_at_most("down-repeat:100", 64).is_err());
+        // A long script stops at the limit, not at its end.
+        assert!(parse_at_most(&"up,".repeat(100_000), 64).is_err());
     }
 }

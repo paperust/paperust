@@ -185,7 +185,10 @@ impl State {
             return Err(InputError::Asleep);
         }
         let mut events = Vec::new();
-        for step in script::parse(script).map_err(InputError::Bad)? {
+        let room = MAX_QUEUED.saturating_sub(self.queue.len());
+        let steps = script::parse_at_most(script, room)
+            .map_err(|why| if why.starts_with("too many") { InputError::Full } else { InputError::Bad(why) })?;
+        for step in steps {
             let event = match step {
                 Step::Input(event) => Some(event),
                 Step::Tap(x, y) if self.facts.board.has_touch() => script::tap(self.panel(), x, y),
