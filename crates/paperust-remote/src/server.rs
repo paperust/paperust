@@ -104,6 +104,16 @@ impl Server {
         self.read_cap = bytes;
     }
 
+    /// The names requests may address the device by (`Host`, and `Origin` with `http://`).
+    pub fn hosts(&self) -> &[String] {
+        &self.hosts
+    }
+
+    /// New names, such as a new address from DHCP.
+    pub fn set_hosts(&mut self, hosts: Vec<String>) {
+        self.hosts = hosts;
+    }
+
     pub fn port(&self) -> io::Result<u16> {
         Ok(self.listener.local_addr()?.port())
     }

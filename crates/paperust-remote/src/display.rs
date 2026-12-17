@@ -321,6 +321,7 @@ impl<H: Host> Display<H> {
 
     /// Answers the clients of the API, then carries out what they asked for.
     pub fn poll(&mut self) {
+        self.core.state.follow_address(self.server.as_mut());
         if let Some(server) = &mut self.server {
             server.poll(&mut DisplayApi { core: &mut self.core, screen: &mut self.host });
         }
@@ -531,6 +532,9 @@ pub fn draw_status(renderer: &mut Renderer<'static>, state: &State, code: &str, 
     if let Some(Some(percent)) = state.power.battery {
         lines.push((format!("Battery: {percent} %"), false));
     }
+    if let Some(notice) = &state.notice {
+        lines.push((notice.clone(), true));
+    }
     lines.push((format!("{} {}", state.facts.image, state.facts.version), false));
     for (text, bold) in lines {
         let style = if bold { Style::Bold } else { Style::Regular };
@@ -539,7 +543,9 @@ pub fn draw_status(renderer: &mut Renderer<'static>, state: &State, code: &str, 
     }
     y += line;
     let hints: &[&str] = match state.mode {
-        Mode::Remote => &["The reader starts in a moment"],
+        Mode::Remote if state.link.is_some() => &["The reader starts in a moment"],
+        Mode::Remote => &["A button: the reader, without the remote API"],
+        Mode::Display if state.link.is_none() => &["A button: why there is no network yet"],
         Mode::Display if state.facts.remote_mode => {
             &["Power: this screen", "Hold Power: the reader", "Hold Up here: a new access code"]
         }

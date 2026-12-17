@@ -290,6 +290,53 @@ fn an_image_with_display_mode_only_refuses_remote_mode() {
     assert_eq!(reread.config().mode, Mode::Display);
 }
 
+/// The address of the device in [`a_new_address_is_followed`]: 0 while the link is down.
+static ADDRESS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[test]
+fn a_new_address_is_followed() {
+    use std::sync::atomic::Ordering;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let hosts = ["10.0.0.7", "10.0.0.7:8080", "paperust-x4pro-1a2b.local", "10.0.0.70"].map(String::from).to_vec();
+    let server = Server::new(listener, CODE, hosts, 2).unwrap();
+    let mut state = State::new(facts(Board::X4Pro), Profile::Full);
+    state.facts.address = || Some(Ipv4Addr::from(ADDRESS.load(Ordering::Relaxed))).filter(|ip| !ip.is_unspecified());
+    state.link = Some(Link {
+        kind: LinkKind::Station,
+        ssid: "Home".into(),
+        ip: "10.0.0.7".into(),
+        heard: Vec::new(),
+        password: None,
+    });
+    let mut display = Display::new(Fake::new(), state, Box::new(MemoryPlanes::default())).with_server(server);
+    let status = |display: &mut Display<Fake>, host: &str| {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let head = request("GET", "/api/status", &[("Host", host), ("X-Paperust-Code", CODE)]);
+        stream.write_all(head.as_bytes()).unwrap();
+        for _ in 0..10 {
+            display.poll();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        read(stream)
+    };
+    assert_eq!(status(&mut display, "10.0.0.7:8080").status, 200);
+    // The link is down: nothing changes.
+    display.poll();
+    assert_eq!(status(&mut display, "10.0.0.7").status, 200);
+
+    ADDRESS.store(u32::from(Ipv4Addr::new(10, 0, 0, 9)), Ordering::Relaxed);
+    assert_eq!(status(&mut display, "10.0.0.7:8080").status, 403, "the old address");
+    let answer = status(&mut display, "10.0.0.9:8080");
+    assert_eq!(answer.status, 200);
+    assert!(answer.text().contains("\"ip\":\"10.0.0.9\""), "{}", answer.text());
+    assert_eq!(status(&mut display, "10.0.0.9").status, 200);
+    assert_eq!(status(&mut display, "paperust-x4pro-1a2b.local").status, 200, "the mDNS name stays");
+    assert_eq!(status(&mut display, "10.0.0.70").status, 200, "a name that only starts with the old one");
+    assert_eq!(display.state().link.as_ref().unwrap().ip, "10.0.0.9");
+}
+
 #[test]
 fn the_lite_mirror_of_the_c3_keeps_what_a_client_watches() {
     let path = std::env::temp_dir().join(format!("paperust-remote-{}-lite.bin", std::process::id()));

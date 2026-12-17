@@ -54,7 +54,10 @@ and runs in the simulator as on the device.
   (`Facts::remote_mode` false, the C3) refuses `POST /api/mode mode=remote` with 409 and shows
   the status screen when Power is held; `/api/status` lists the `modes` it has.
 - `display::draw_status`, the status screen, also drawn by the firmware while its link comes up
-  and, in remote mode, before the reader starts.
+  (with `State::notice`, why there is no network yet) and, in remote mode, before the reader
+  starts.
+- A new address of the link (`Facts::address`, a new DHCP lease on the device) moves the link
+  of the status and the names the server accepts (`Server::set_hosts`) to it.
 - `API` (`paperust-remote-api`), the `api` field of `/api/status`: `just fw` checks that no normal
   image contains it.
 - The page at `/` (`assets/remote.html`, gzipped by `build.rs` and named by a hash for
@@ -104,7 +107,7 @@ address and the lock, the status, every frame format and the ETag, a wait for th
 for idle, refused input, sleep and wake, the mode kept in `remote.txt`, the C3 mirror.
 `src/display_tests.rs` does the same for display mode: the status screen, mono frames raw and
 packed, refused frames, gray frames from memory and from a file, the buttons and the events, a
-new code and the switch to remote mode, and an image with display mode only. The PNG
+new code and the switch to remote mode, an image with display mode only, and a new address. The PNG
 is read back with its CRCs checked and its zlib stream inflated by
 `miniz_oxide`.
 

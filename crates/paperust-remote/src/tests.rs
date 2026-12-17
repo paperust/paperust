@@ -191,6 +191,7 @@ pub(crate) fn facts(board: Board) -> Facts {
         version: "0.0.0+remote".into(),
         heap: || Heap { free: 100, largest: 50, psram_free: 0 },
         remote_mode: true,
+        address: || None,
     }
 }
 

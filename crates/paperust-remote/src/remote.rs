@@ -3,6 +3,7 @@
 //! awake and keeps the link of the remote image up whatever the application asks of the radio.
 
 use std::collections::VecDeque;
+use std::net::Ipv4Addr;
 use std::path::Path;
 
 use paperust_app::{ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, ScannedNetwork, Shell};
@@ -45,6 +46,9 @@ pub struct Facts {
     pub heap: fn() -> Heap,
     /// Whether the image has remote mode: the C3 image has display mode only.
     pub remote_mode: bool,
+    /// The address of the link now, on a device whose DHCP lease may change it; `None` while
+    /// the link is down or when it never changes (the simulator).
+    pub address: fn() -> Option<Ipv4Addr>,
 }
 
 /// The network the remote image holds for its whole life.
@@ -133,6 +137,10 @@ pub struct State {
     pub(crate) now_ms: u64,
     /// The mode the image runs in.
     pub mode: Mode,
+    /// A line for the status screen, such as why there is no network yet.
+    pub notice: Option<String>,
+    /// The address last read from [`Facts::address`].
+    address: Option<Ipv4Addr>,
     /// `remote.txt`, when the card has one.
     pub config: Option<ConfigFile>,
     pub(crate) pending: Option<Pending>,
@@ -154,8 +162,37 @@ impl State {
             restarting: false,
             now_ms: 0,
             mode: Mode::Remote,
+            notice: None,
+            address: None,
             config: None,
             pending: None,
+        }
+    }
+
+    /// Follows a new address of the link (a new DHCP lease): the link and the names the
+    /// `server` accepts change to it.
+    pub(crate) fn follow_address(&mut self, server: Option<&mut Server>) {
+        let now = (self.facts.address)();
+        if now.is_none() || now == self.address {
+            return;
+        }
+        self.address = now;
+        let (Some(link), Some(ip)) = (&mut self.link, now) else { return };
+        let (old, new) = (std::mem::replace(&mut link.ip, ip.to_string()), ip.to_string());
+        if old == new {
+            return;
+        }
+        log::info!("remote: the address is now {new}");
+        if let Some(server) = server {
+            let hosts = server
+                .hosts()
+                .iter()
+                .map(|host| match host.strip_prefix(old.as_str()) {
+                    Some(port) if port.is_empty() || port.starts_with(':') => format!("{new}{port}"),
+                    _ => host.clone(),
+                })
+                .collect();
+            server.set_hosts(hosts);
         }
     }
 
@@ -257,6 +294,7 @@ impl<H: Host> Remote<H> {
     /// Answers the clients of the remote API, then carries out what they asked for.
     pub fn poll(&mut self) {
         self.state.now_ms = self.inner.now_ms();
+        self.state.follow_address(self.server.as_mut());
         if let Some(server) = &mut self.server {
             server.poll(&mut RemoteApi { state: &mut self.state });
         }

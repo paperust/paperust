@@ -40,6 +40,8 @@ fn facts(board: Board) -> Facts {
         version: concat!(env!("CARGO_PKG_VERSION"), "+remote").into(),
         heap: Heap::default,
         remote_mode: true,
+        // The loopback address never changes.
+        address: || None,
     }
 }
 
