@@ -469,6 +469,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "paperust-remote"
+version = "0.0.0"
+dependencies = [
+ "log",
+ "miniz_oxide",
+ "paperust-app",
+ "paperust-builtin-fonts",
+ "paperust-epd",
+ "paperust-gfx",
+ "paperust-hal",
+ "paperust-net",
+ "paperust-platform",
+ "paperust-runtime",
+]
+
+[[package]]
 name = "paperust-runtime"
 version = "0.0.0"
 dependencies = [
@@ -494,6 +510,7 @@ dependencies = [
  "paperust-hal",
  "paperust-net",
  "paperust-platform",
+ "paperust-remote",
  "paperust-runtime",
  "paperust-web",
 ]

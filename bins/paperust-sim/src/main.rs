@@ -13,27 +13,10 @@ mod window;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use paperust_platform::{Board, Button, InputEvent};
+use paperust_platform::Board;
+use paperust_remote::script::{self, Step};
 
 use crate::device::Device;
-
-/// One step of a headless script.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Step {
-    Input(InputEvent),
-    /// A tap at a point of the screen, in screen coordinates.
-    Tap(i32, i32),
-    /// A swipe across the middle of the screen in a direction: (1, 0) is to the right.
-    Swipe(i32, i32),
-    /// Give the application idle time until it has no background work left.
-    Idle,
-    /// Restart the device, as a wake from deep sleep does.
-    Restart,
-    /// Let this many seconds pass.
-    Wait(u64),
-    /// Disconnect external power.
-    Unplug,
-}
 
 /// Simulated time between two steps of a script, so that reading takes time.
 const STEP_MS: u64 = 1000;
@@ -56,8 +39,9 @@ struct Args {
 const USAGE: &str =
     "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--window] [--web PORT] [--web-code CODE]
   --sd DIR         directory used as the SD card (default: out/sdcard)
-  --script STEPS   comma-separated steps: up, down, power (short presses), up-hold, down-hold,
-                   power-hold (long presses), up-repeat:N, down-repeat:N (held for N repeats),
+  --script STEPS   comma-separated steps: up, down, power, back, confirm, left, right (short
+                   presses), up-hold, power-hold... (long presses), up-repeat:N, down-repeat:N
+                   (held for N repeats),
                    tap:X:Y (a tap at a point of the screen),
                    swipe-left, swipe-right, swipe-up, swipe-down,
                    idle (run background work to the end), restart (as after deep sleep),
@@ -71,81 +55,6 @@ const USAGE: &str =
   --web PORT       after the script, serve the card over HTTP on 127.0.0.1:PORT until stopped;
                    it asks for the access code it prints, as the reader does
   --web-code CODE  the access code of --web instead of a random one (for scripts)";
-
-fn parse_script(script: &str) -> Result<Vec<Step>, String> {
-    let mut events = Vec::new();
-    for step in script.split(',').map(str::trim).filter(|step| !step.is_empty()) {
-        let (button, long) = match step {
-            "idle" => {
-                events.push(Step::Idle);
-                continue;
-            }
-            "restart" => {
-                events.push(Step::Restart);
-                continue;
-            }
-            "swipe-left" => {
-                events.push(Step::Swipe(-1, 0));
-                continue;
-            }
-            "swipe-right" => {
-                events.push(Step::Swipe(1, 0));
-                continue;
-            }
-            "swipe-up" => {
-                events.push(Step::Swipe(0, -1));
-                continue;
-            }
-            "swipe-down" => {
-                events.push(Step::Swipe(0, 1));
-                continue;
-            }
-            wait if wait.starts_with("wait:") => {
-                let seconds =
-                    wait["wait:".len()..].parse().map_err(|_| format!("a wait is written wait:S, not {wait}"))?;
-                events.push(Step::Wait(seconds));
-                continue;
-            }
-            repeat if repeat.starts_with("up-repeat:") || repeat.starts_with("down-repeat:") => {
-                let (name, count) = repeat.split_once(':').unwrap_or_default();
-                let button = if name == "up-repeat" { Button::Up } else { Button::Down };
-                let Ok(count) = count.parse::<u32>() else {
-                    return Err(format!("a repeat is written {name}:N, not {repeat}"));
-                };
-                events.push(Step::Input(InputEvent::Press(button)));
-                events.push(Step::Input(InputEvent::LongPress(button)));
-                events.extend((0..count).map(|_| Step::Input(InputEvent::Repeat(button))));
-                events.push(Step::Input(InputEvent::Release { button, long: true }));
-                continue;
-            }
-            tap if tap.starts_with("tap:") => {
-                let mut numbers = tap[4..].split(':').map(str::parse::<i32>);
-                match (numbers.next(), numbers.next(), numbers.next()) {
-                    (Some(Ok(x)), Some(Ok(y)), None) => events.push(Step::Tap(x, y)),
-                    _ => return Err(format!("a tap is written tap:X:Y, not {tap}")),
-                }
-                continue;
-            }
-            "up" => (Button::Up, false),
-            "down" => (Button::Down, false),
-            "up-hold" => (Button::Up, true),
-            "down-hold" => (Button::Down, true),
-            "power" => (Button::Power, false),
-            "power-hold" => (Button::Power, true),
-            "unplug" => {
-                events.push(Step::Unplug);
-                continue;
-            }
-            other => return Err(format!("unknown script step: {other}")),
-        };
-        events.push(Step::Input(InputEvent::Press(button)));
-        if long {
-            events.push(Step::Input(InputEvent::LongPress(button)));
-        }
-        events.push(Step::Input(InputEvent::Release { button, long }));
-    }
-    Ok(events)
-}
 
 fn parse_args() -> Result<Args, String> {
     let mut parsed = Args {
@@ -169,7 +78,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--out" => parsed.out = PathBuf::from(value("--out")?),
             "--sd" => parsed.sd = PathBuf::from(value("--sd")?),
-            "--script" => parsed.script = parse_script(&value("--script")?)?,
+            "--script" => parsed.script = script::parse(&value("--script")?)?,
             "--plugged" => {
                 let utc = value("--plugged")?;
                 parsed.plugged = Some(utc.parse().map_err(|_| format!("--plugged needs UTC seconds, not {utc}"))?);
@@ -298,47 +207,5 @@ fn main() -> ExitCode {
             eprintln!("{message}");
             ExitCode::FAILURE
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn script_expands_to_button_events() {
-        let events = parse_script("up, power-hold, idle, restart").unwrap();
-        assert_eq!(
-            events,
-            [
-                Step::Input(InputEvent::Press(Button::Up)),
-                Step::Input(InputEvent::Release { button: Button::Up, long: false }),
-                Step::Input(InputEvent::Press(Button::Power)),
-                Step::Input(InputEvent::LongPress(Button::Power)),
-                Step::Input(InputEvent::Release { button: Button::Power, long: true }),
-                Step::Idle,
-                Step::Restart,
-            ]
-        );
-        assert!(parse_script("jump").is_err());
-        assert_eq!(
-            parse_script("tap:10:700, swipe-left, swipe-down").unwrap(),
-            [Step::Tap(10, 700), Step::Swipe(-1, 0), Step::Swipe(0, 1)]
-        );
-        let down = |event| Step::Input(event);
-        assert_eq!(
-            parse_script("down-repeat:2").unwrap(),
-            [
-                down(InputEvent::Press(Button::Down)),
-                down(InputEvent::LongPress(Button::Down)),
-                down(InputEvent::Repeat(Button::Down)),
-                down(InputEvent::Repeat(Button::Down)),
-                down(InputEvent::Release { button: Button::Down, long: true }),
-            ]
-        );
-        assert!(parse_script("up-repeat:x").is_err());
-        assert!(parse_script("tap:10").is_err());
-        assert!(parse_script("tap:10:x").is_err());
-        assert!(parse_script("tap:1:2:3").is_err());
     }
 }

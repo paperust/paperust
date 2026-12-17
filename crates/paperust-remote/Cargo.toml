@@ -1,0 +1,28 @@
+[package]
+name = "paperust-remote"
+description = "The remote image of the reader: the device driven and mirrored from a browser"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# A product crate of this repository: not published.
+publish = false
+
+[dependencies]
+log = "0.4"
+paperust-app.workspace = true
+paperust-epd.workspace = true
+paperust-gfx.workspace = true
+paperust-hal.workspace = true
+paperust-net.workspace = true
+paperust-platform.workspace = true
+paperust-runtime.workspace = true
+
+[dev-dependencies]
+miniz_oxide = "0.9"
+paperust-builtin-fonts.workspace = true
+
+[lints]
+workspace = true

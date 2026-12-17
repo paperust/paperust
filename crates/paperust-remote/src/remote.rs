@@ -1,0 +1,394 @@
+//! Remote mode: the reader runs as usual on a board wrapped by [`Remote`], a [`Host`] that
+//! mirrors every frame, takes input from the network after the board's own, keeps the device
+//! awake and keeps the link of the remote image up whatever the application asks of the radio.
+
+use std::collections::VecDeque;
+use std::path::Path;
+
+use paperust_app::{ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, ScannedNetwork, Shell};
+use paperust_epd::{FrameRef, PanelError};
+use paperust_gfx::Orientation;
+use paperust_hal::{Clock, RefreshMode};
+use paperust_platform::{Board, Button, InputEvent};
+use paperust_runtime::{Host, Power, Screen};
+
+use crate::mirror::{Mirror, Profile};
+use crate::script::{self, Step};
+
+/// Input events waiting at most: a script of some 20 presses.
+pub const MAX_QUEUED: usize = 64;
+/// At or below this charge, on battery, the device sleeps for real.
+pub const CRITICAL_BATTERY: u16 = 3;
+
+/// The free memory, for `/api/status`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Heap {
+    /// Free internal RAM and its largest block.
+    pub free: u32,
+    pub largest: u32,
+    /// Free PSRAM, 0 without it.
+    pub psram_free: u32,
+}
+
+/// What the image tells about itself.
+#[derive(Debug, Clone)]
+pub struct Facts {
+    pub board: Board,
+    /// The `project_name` of the image, `paperust-<board tag>`.
+    pub image: String,
+    /// The version of the image, with its `+remote` suffix.
+    pub version: String,
+    /// Reads the free memory now.
+    pub heap: fn() -> Heap,
+}
+
+/// The network the remote image holds for its whole life.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Link {
+    pub kind: LinkKind,
+    pub ssid: String,
+    pub ip: String,
+    /// The networks heard when the link came up, given to a scan of the application.
+    pub heard: Vec<ScannedNetwork>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkKind {
+    Station,
+    Hotspot,
+}
+
+/// The mode of the remote image, kept in its configuration and read at start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// The reader runs; frames are mirrored and input comes from the network too.
+    Remote,
+    /// No reader: the device shows the frames a client sends.
+    Display,
+}
+
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Remote => "remote",
+            Mode::Display => "display",
+        }
+    }
+
+    pub fn parse(name: &[u8]) -> Option<Self> {
+        match name {
+            b"remote" => Some(Mode::Remote),
+            b"display" => Some(Mode::Display),
+            _ => None,
+        }
+    }
+}
+
+/// Why input from the network was refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InputError {
+    /// Not a script, or a step that is not input of the device (`idle`, `wait`, `restart`).
+    Bad(String),
+    /// A tap or a swipe on a board without a touch screen.
+    NoTouch,
+    /// The application sleeps: `/api/wake` first.
+    Asleep,
+    /// More than [`MAX_QUEUED`] events would wait.
+    Full,
+}
+
+/// What the remote layer knows of the device, for its routes.
+#[derive(Debug)]
+pub struct State {
+    pub facts: Facts,
+    pub mirror: Mirror,
+    /// Input from the network, given to the application after the board's own.
+    queue: VecDeque<InputEvent>,
+    /// The application rested since the last input from the network was taken.
+    idle: bool,
+    /// The application fell asleep and sleep is emulated: the radio stays on.
+    asleep: bool,
+    /// A rest was asked for since [`Remote::take_rested`].
+    rested: bool,
+    pub power: Power,
+    pub light: Light,
+    /// The last frame's orientation, for swipes.
+    orientation: Orientation,
+    pub link: Option<Link>,
+    /// The device restarts, or was asked to.
+    restarting: bool,
+    now_ms: u64,
+}
+
+impl State {
+    pub fn new(facts: Facts, profile: Profile) -> Self {
+        Self {
+            facts,
+            mirror: Mirror::new(profile),
+            queue: VecDeque::new(),
+            idle: false,
+            asleep: false,
+            rested: false,
+            power: Power::default(),
+            light: Light { brightness: 0, warmth: 0, smooth: false },
+            orientation: Orientation::Portrait,
+            link: None,
+            restarting: false,
+            now_ms: 0,
+        }
+    }
+
+    /// The panel's native size.
+    pub fn panel(&self) -> (u16, u16) {
+        self.facts.board.panel_size()
+    }
+
+    pub fn idle(&self) -> bool {
+        self.idle
+    }
+
+    pub fn asleep(&self) -> bool {
+        self.asleep
+    }
+
+    pub fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// The clock of the board at the last call of the loop, in milliseconds.
+    pub fn now_ms(&self) -> u64 {
+        self.now_ms
+    }
+
+    /// Queues the input steps of `script` for the application.
+    pub fn inject(&mut self, script: &str) -> Result<usize, InputError> {
+        if self.asleep {
+            return Err(InputError::Asleep);
+        }
+        let mut events = Vec::new();
+        for step in script::parse(script).map_err(InputError::Bad)? {
+            let event = match step {
+                Step::Input(event) => Some(event),
+                Step::Tap(x, y) if self.facts.board.has_touch() => script::tap(self.panel(), x, y),
+                Step::Swipe(dx, dy) if self.facts.board.has_touch() => {
+                    script::swipe(self.orientation, self.panel(), dx, dy)
+                }
+                Step::Tap(..) | Step::Swipe(..) => return Err(InputError::NoTouch),
+                other => return Err(InputError::Bad(format!("not input of the device: {other:?}"))),
+            };
+            events.push(event.ok_or_else(|| InputError::Bad("a point off the screen".into()))?);
+        }
+        if self.queue.len() + events.len() > MAX_QUEUED {
+            return Err(InputError::Full);
+        }
+        if !events.is_empty() {
+            self.idle = false;
+        }
+        self.queue.extend(events.iter().copied());
+        Ok(events.len())
+    }
+
+    /// Whether the battery is so low that the device must really sleep.
+    fn critical(&self) -> bool {
+        matches!(self.power.battery, Some(Some(percent)) if percent <= CRITICAL_BATTERY) && !self.power.external
+    }
+}
+
+/// The board under the loop, wrapped for remote mode.
+pub struct Remote<H> {
+    inner: H,
+    state: State,
+}
+
+impl<H: Host> Remote<H> {
+    pub fn new(inner: H, state: State) -> Self {
+        Self { inner, state }
+    }
+
+    pub fn inner(&self) -> &H {
+        &self.inner
+    }
+
+    pub fn inner_mut(&mut self) -> &mut H {
+        &mut self.inner
+    }
+
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    pub fn state_mut(&mut self) -> &mut State {
+        &mut self.state
+    }
+
+    /// Whether the device restarted (on the PC, where [`Host::restart`] returns): the loop is to
+    /// be built anew, as at a start.
+    pub fn restarting(&self) -> bool {
+        self.state.restarting
+    }
+
+    /// Whether the loop rested since the last call: a loop without a rest of its own (the
+    /// simulator) waits a moment then.
+    pub fn take_rested(&mut self) -> bool {
+        std::mem::take(&mut self.state.rested)
+    }
+
+    /// Restarts the device: a new start of the image, as a wake from deep sleep is.
+    pub fn restart_now(&mut self) {
+        log::info!("remote: restart");
+        self.state.restarting = true;
+        self.inner.restart();
+    }
+}
+
+impl<H: Host> Clock for Remote<H> {
+    fn now_ms(&self) -> u64 {
+        self.inner.now_ms()
+    }
+}
+
+impl<H: Host> Screen for Remote<H> {
+    fn grayscale(&self) -> bool {
+        self.inner.grayscale()
+    }
+
+    fn show(&mut self, frame: FrameRef<'_>, mode: RefreshMode, orientation: Orientation) -> Result<(), PanelError> {
+        let (panel, now) = (self.state.panel(), self.inner.now_ms());
+        self.state.orientation = orientation;
+        self.state.mirror.show(&mut self.inner, panel, frame, mode, orientation, now)
+    }
+
+    fn light(&mut self, light: Light) {
+        self.state.light = light;
+        self.inner.light(light);
+    }
+}
+
+/// A screen in front of the board's while it writes an update: its frames are mirrored too.
+struct Mirrored<'a> {
+    screen: &'a mut dyn Screen,
+    state: &'a mut State,
+}
+
+impl Screen for Mirrored<'_> {
+    fn grayscale(&self) -> bool {
+        self.screen.grayscale()
+    }
+
+    fn show(&mut self, frame: FrameRef<'_>, mode: RefreshMode, orientation: Orientation) -> Result<(), PanelError> {
+        let (panel, now) = (self.state.panel(), self.state.now_ms);
+        self.state.mirror.show(&mut *self.screen, panel, frame, mode, orientation, now)
+    }
+
+    fn light(&mut self, light: Light) {
+        self.state.light = light;
+        self.screen.light(light);
+    }
+}
+
+impl<H: Host> Host for Remote<H> {
+    /// Sleep is emulated, so the device stays on the network: the sleep screen stays up, and a
+    /// long press of Power or `/api/wake` restarts the device, as a wake from deep sleep does.
+    /// At a critical battery the board sleeps for real.
+    fn sleep(&mut self, clock: Option<ClockFrame>) {
+        if self.state.critical() {
+            log::warn!("remote: the battery is low, sleeping for real");
+            self.inner.sleep(clock);
+            return;
+        }
+        log::info!("remote: asleep, the radio stays on");
+        self.state.asleep = true;
+        self.state.queue.clear();
+    }
+
+    /// The board's own input first, then input from the network.
+    fn next_event(&mut self) -> Option<InputEvent> {
+        self.state.now_ms = self.inner.now_ms();
+        if let Some(event) = self.inner.next_event() {
+            if self.state.asleep {
+                if event == InputEvent::LongPress(Button::Power) {
+                    self.restart_now();
+                }
+                return None;
+            }
+            self.state.idle = false;
+            return Some(event);
+        }
+        if self.state.asleep {
+            return None;
+        }
+        self.state.queue.pop_front()
+    }
+
+    /// Nothing waits: once the input from the network is all taken, the application is idle.
+    fn rest(&mut self) {
+        if self.state.queue.is_empty() {
+            self.state.idle = true;
+        }
+        self.state.rested = true;
+        self.inner.rest();
+    }
+
+    fn power(&mut self, clock_shown: bool) -> Power {
+        let power = self.inner.power(clock_shown);
+        self.state.power = power;
+        power
+    }
+
+    /// The link stays up while the board's radio does what the application asks: the services
+    /// on it start and stop as usual.
+    fn radio_demand(&mut self, _: bool, app: &Shell) {
+        self.inner.radio_demand(true, app);
+    }
+
+    /// Requests that would leave the link held are answered here: joining that network or its
+    /// hotspot succeeds at once, any other fails, and a scan gives the networks heard at start.
+    /// `Stop` goes to the board, which keeps the link and stops the services.
+    fn radio(&mut self, request: NetRequest, app: &mut Shell) -> Option<NetEvent> {
+        let Some(link) = &self.state.link else {
+            return self.inner.radio(request, app);
+        };
+        match request {
+            NetRequest::Connect { ssid, .. } => {
+                Some(if link.kind == LinkKind::Station && ssid == link.ssid.as_bytes() {
+                    NetEvent::Connected { ip: link.ip.clone() }
+                } else {
+                    NetEvent::Failed
+                })
+            }
+            NetRequest::StartHotspot => Some(if link.kind == LinkKind::Hotspot {
+                NetEvent::HotspotStarted { ssid: link.ssid.clone(), ip: link.ip.clone() }
+            } else {
+                NetEvent::HotspotFailed
+            }),
+            NetRequest::Scan => Some(NetEvent::ScanDone(link.heard.clone())),
+            NetRequest::Stop => self.inner.radio(NetRequest::Stop, app),
+        }
+    }
+
+    fn radio_news(&mut self, app: &mut Shell) -> Option<NetEvent> {
+        self.inner.radio_news(app)
+    }
+
+    fn serve(&mut self, app: &mut Shell) {
+        self.inner.serve(app);
+    }
+
+    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
+        let Self { inner, state } = self;
+        inner.ota(image, &mut |screen, done, total| progress(&mut Mirrored { screen, state }, done, total))
+    }
+
+    fn restart(&mut self) {
+        self.restart_now();
+    }
+
+    fn pass(&mut self) {
+        self.state.now_ms = self.inner.now_ms();
+        self.inner.pass();
+    }
+
+    fn keeps_awake(&self) -> bool {
+        true
+    }
+}

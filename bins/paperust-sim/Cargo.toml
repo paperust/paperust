@@ -21,6 +21,7 @@ paperust-hal.workspace = true
 paperust-net.workspace = true
 paperust-web.workspace = true
 paperust-platform.workspace = true
+paperust-remote.workspace = true
 paperust-runtime.workspace = true
 
 [lints]

@@ -153,6 +153,7 @@ crates/paperust-hal            hardware traits: Clock, Storage (the card), and R
 crates/paperust-platform       boards, input, touch, battery, clock time, front light, firmware image check
 crates/paperust-builtin-fonts  the fonts built into the firmware
 crates/paperust-web            the web file manager: the routes of the web server and its page (fuzz/: fuzz target)
+crates/paperust-remote         the remote image: the board wrapped for a browser or a test, the mirror of the frames
 firmware/paperust-fw           ESP-IDF firmware: the boards under the runtime (separate Cargo workspace, built in Docker)
 bins/paperust-sim              PC simulator: a simulated board under the runtime
 tools/heap                     heap measurements under valgrind
