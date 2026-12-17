@@ -104,7 +104,11 @@ Storage of the capture, per board:
 - X4 Pro: three plane buffers allocated once at start; blocks of 16 KB and more go to PSRAM
   (`firmware/paperust-fw/src/heap.rs`), so internal RAM is not touched.
 - C3: one `Vec` of PackBits RLE, the `Bw` plane first and the gray planes if they fit, capped at
-  one frame (51.0 KiB on the X3); a gray part that does not fit is dropped and flagged. The
+  one plane's room (51.0 KiB on the X3); a gray part that does not fit is dropped and flagged.
+  As built, the copy of the gray planes stops as soon as the running total would pass the cap
+  (`rle::encode_at_most`), so there is never more than the cap in flight. Answers send from the
+  kept frame itself (`Rc`), without a copy: on the C3 PackBits as kept, or raw decoded piece by
+  piece; PNG and PGM need the frame unpacked and get 415 there. The
   buffer exists only while a client watches: from the first authenticated frame request until
   10 minutes after the last one. While nobody watches, the sequence number still grows.
 
@@ -179,7 +183,14 @@ gets only general changes (2.1). The server runs on the main loop, as the web se
 (N3 moves both to a worker later):
 
 - Non-blocking accept from `serve`, `pass` and `rest`; one request read at a time through
-  `Budgeted` with a 2 s budget (a slow client cannot stall the reader for 30 s).
+  `Budgeted` with a 2 s budget plus a second per 64 KiB (a slow client cannot stall the reader
+  for 30 s). As built, after a review: the address and the code are checked as soon as the
+  headers are in (`Handler::accepts` of paperust-net), so a client without them sends no body;
+  a request is at most 64 KiB (display mode: plus the three planes of a frame in PackBits at
+  their worst); a spent budget ends the connection at once instead of letting the reader retry
+  until its own 5 to 10 s timeouts; answers, direct and parked, are written within a budget of
+  2 s plus a second per 64 KiB (`Connection::write_within`), so a client that reads slowly is
+  dropped too. The loop is held by one client for at most its budget.
 - A wait request (`after=`, `/api/idle`) is parked: socket, deadline and condition. At most 4 on
   the X4 Pro, 2 on the C3; one more gets 503. Each poll answers the parked ones whose condition
   holds or whose deadline passed (204).
@@ -216,8 +227,12 @@ chosen; SSE could come later as a notice channel if the page needs one.
 The remote image is a tool for a trusted LAN or its own hotspot; the normal image does not
 contain it (a CI check, 7.4).
 
-- **Code gate.** Every route but `GET /` and `GET /?code=` needs the code: the cookie the page
-  sets, or `X-Paperust-Code` (the gate of paperust-web, moved to `paperust_web::access`). The code
+- **Code gate.** Every route but `GET /` and the sign-in `POST /` (form field `code`) needs the
+  code: the cookie the page sets, or `X-Paperust-Code` (the gate of paperust-web, moved to
+  `paperust_web::access`). As built, sign-in is a POST, not `GET /?code=`: a page of another
+  origin could load `/?code=WRONG` as a picture ten times and lock the gate, but a form it posts
+  carries its `Origin`, which is refused before the code counts; the code also stays out of the
+  browser's history. (The web file manager still signs in with `GET /?code=`; a follow-up.) The code
   is random at the first start (`secrets::access_code`), kept in `/.config/paperust/remote.txt`
   so that a test rig keeps it across restarts, and may be set there. After `MAX_WRONG_CODES`
   wrong codes the server refuses all until a restart or a Power press on the device.
@@ -236,8 +251,9 @@ contain it (a CI check, 7.4).
 ## 5. Power and lifecycle
 
 - **No auto-sleep** (`keeps_awake`). Holding Power in remote mode makes the app draw its sleep
-  screen as usual; the decorator then emulates sleep with the radio up (2.2), and a Power press or
-  `POST /api/wake` restarts the device. So sleep screens are testable and the device stays
+  screen as usual; the decorator then emulates sleep with the radio up (2.2), turns the front
+  light off as a real sleep does, and a long press of Power (a short one does nothing, as on a
+  sleeping device) or `POST /api/wake` restarts the device. So sleep screens are testable and the device stays
   reachable. A real sleep only at a critical battery.
 - **Buttons.** Remote mode: all physical buttons go to the app, before injected events. Display
   mode: 2.5.
@@ -304,13 +320,13 @@ JSON bodies; errors are `text/plain`. All routes but the first two need the code
 | Method, path | Query or body | Answer |
 | --- | --- | --- |
 | `GET /` | | the page (gzip, `ETag`, 304), as paperust-web serves `app.html` |
-| `GET /?code=CODE` | | 303 to `/` with the cookie, or to `/?wrong` |
+| `POST /` | form `code=CODE` (the page's sign-in; `Origin`, when sent, must be the device) | 303 to `/` with the cookie, or to `/?wrong`; 403 from another origin. `GET /?code=` only serves the page |
 | `GET /api/status` | | 200 `{board, image, version, mode, uptime_s, heap: {free, largest, psram_free}, battery: {percent, external}, link: {kind, ssid, ip}, frame: {seq, width, height, panel, gray, gray_dropped, refresh, orientation, kept}, idle, asleep, light: {brightness, warmth}, touch, buttons, queued}` |
-| `GET /api/frame` | `format=png\|raw\|rle\|pgm` (png), `after=SEQ`, `wait=MS` (≤ 30000) | 200 the frame with `X-Paperust-Seq`, `-Width`, `-Height` (the panel), `-Gray`, `-Refresh`, `-Orientation` and `ETag: "<seq>"`; with `after`, parked until `seq > SEQ`; 204 on timeout; 304 for `If-None-Match: "<seq>"`; 404 before the first frame; 410 when the C3 dropped it (not watched) |
-| `POST /api/input` | form `events=up,down-hold,tap:240:400` (2.6 grammar, input steps only; 64 events wait at most) | 202 `{queued, seq}`; 400 bad step; 409 in display mode, asleep, or a tap without touch; 429 queue full |
+| `GET /api/frame` | `format=png\|raw\|rle\|pgm` (png; raw or rle only on the C3, 415 otherwise), `after=SEQ`, `wait=MS` (≤ 30000) | 200 the frame with `X-Paperust-Seq`, `-Width`, `-Height` (the panel), `-Gray`, `-Refresh`, `-Orientation` and `ETag: "<seq>"`; with `after`, parked until `seq > SEQ`; 204 on timeout; 304 for `If-None-Match: "<seq>"`; 404 before the first frame; 410 when the C3 dropped it (not watched) |
+| `POST /api/input` | form `events=up,down-hold,tap:240:400` (2.6 grammar, input steps only; 64 events wait at most, a repeat is at most 1000 and parsing stops at the room left) | 202 `{queued, seq}`; 400 bad step; 409 in display mode, asleep, or a tap without touch; 429 queue full |
 | `GET /api/idle` | `wait=MS` | 200 `{idle: true, seq}` once idle (2.2); 204 on timeout; 409 in display mode |
 | `GET /api/events` | `after=N`, `wait=MS` | display mode: 200 `{next, events: ["press:power", "release:power", "long:up", ...]}` since the `N`th; 204 on timeout; 409 in remote mode |
-| `POST /api/display` | multipart field `frame`; `format=raw\|rle` (raw), `gray=0\|1`, `refresh=full\|half\|fast` (full), `orientation=portrait\|landscape` (portrait, for the mirror) | 200 `{seq}` after the refresh; 400 no frame or a bad parameter; 409 in remote mode; 413 wrong size; 415 unknown format; 401 before the upload is read without the code |
+| `POST /api/display` | multipart field `frame`; `format=raw\|rle` (raw), `gray=0\|1`, `refresh=full\|half\|fast` (full), `orientation=portrait\|landscape` (portrait, for the mirror) | 200 `{seq}` after the refresh; 400 no frame or a bad parameter; 409 in remote mode; 413 wrong size; 415 unknown format; without the code 401 before any of the upload is read. A gray frame replaces the stored one only once complete and checked |
 | `POST /api/wake` | | 202 `{restarting}`, then a restart if asleep; 409 if awake |
 | `POST /api/mode` | form `mode=display\|remote` | 202, then a restart; 200 if already in it; 503 without `remote.txt` |
 | `POST /api/restart` | | 202, then a restart once the answer is sent |
