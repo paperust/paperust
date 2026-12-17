@@ -80,7 +80,9 @@ of the paperust repository drive the same `Shell`.
   refresh), books folder, reader fonts, front light (brightness, warmth, timer, fades;
   `Shell::front_light` gives the level to set), Wi-Fi networks, the Calibre password, firmware
   update. Kept in `/.config/paperust/settings.txt`: `key=value` lines after a version line
-  `v=1`, which the release before it ignores as it ignores any key it does not know. Every
+  `v=1`, which the release before it ignores as it ignores any key it does not know. A file
+  with a newer `v=` is read as version 1 and saved as version 1, without the keys it does not
+  know. Every
   setting is a typed field (`FontSize`, `Orientation`, `SleepScreen`, `Theme`, …), and one table
   of keys says how each is read and written.
 - **Strings**: every text of the interface in English and Russian.

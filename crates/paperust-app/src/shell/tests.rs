@@ -95,7 +95,6 @@ impl Shell {
     }
 }
 
-/// First chapter row of a book without bookmarks.
 /// The rows of the book menu as the reader sees them, without a front light: the bookmarks
 /// follow the bookmark row, the chapters the bookmarks. With a front light, its brightness and
 /// warmth come before the bookmark row.
@@ -107,6 +106,7 @@ const MENU_STATISTICS: usize = 4;
 const MENU_BOOKMARK: usize = 5;
 const MENU_FIRST_BOOKMARK: usize = 6;
 const MENU_BRIGHTNESS: usize = 5;
+/// First chapter row of a book without bookmarks.
 const FIRST_CHAPTER: usize = MENU_FIRST_BOOKMARK;
 
 /// The rows of the settings screen as the reader sees them: "Back", the 15 settings with a
