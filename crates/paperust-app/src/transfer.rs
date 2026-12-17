@@ -298,6 +298,29 @@ fn save_question(language: Language) -> Dialog<'static> {
     }
 }
 
+/// The rows of the mode list, one per mode offered.
+struct ModeRows<'a> {
+    modes: &'a [Mode],
+    language: Language,
+}
+
+impl RowSource for ModeRows<'_> {
+    fn len(&self) -> usize {
+        self.modes.len()
+    }
+
+    fn row(&self, index: usize, row: &mut Row) {
+        let text = match self.modes.get(index) {
+            Some(Mode::Back) => Text::Back,
+            Some(Mode::Saved) => Text::RecentNetwork,
+            Some(Mode::Join) => Text::JoinNetwork,
+            Some(Mode::Hotspot) => Text::CreateHotspot,
+            None => return,
+        };
+        row.label.push_str(text.get(self.language));
+    }
+}
+
 /// The rows of the networks found: "Back", each network with its signal, "Scan".
 struct ScannedRows<'a> {
     back: &'a str,
@@ -1327,16 +1350,8 @@ impl Transfer {
         let modes = self.modes();
         match &mut self.phase {
             Phase::Modes(list) => {
-                let labels = modes.iter().map(|mode| {
-                    t(match mode {
-                        Mode::Back => Text::Back,
-                        Mode::Saved => Text::RecentNetwork,
-                        Mode::Join => Text::JoinNetwork,
-                        Mode::Hotspot => Text::CreateHotspot,
-                    })
-                });
-                let labels: Vec<&str> = labels.collect();
-                list.draw(renderer, theme, t(Text::NetworkMode), &labels.as_slice(), "", t(Text::HintOpen));
+                let rows = ModeRows { modes: &modes, language };
+                list.draw(renderer, theme, t(Text::NetworkMode), &rows, "", t(Text::HintOpen));
             }
             Phase::Networks(_) if self.scan.status == ScanStatus::Scanning => {
                 draw_message(renderer, t(Text::Scanning), t(Text::HintReturn))

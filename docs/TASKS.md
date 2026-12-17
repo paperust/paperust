@@ -651,7 +651,7 @@ Done (2026-12-14): the `Auto sleep` setting (5/10/15/30 min, never; 10 min by de
 ### U1. UI crate: elements and themes, scene comparison — O
 
 **Read.** `src/ui/Elements.cpp` (842 lines), `tools/screens` in C++ (43 scenes, the
-`--check` mode), `tools/oracle/oracle.sh` (the `screens` command), `crates/paperust-app/src/list.rs`.
+`--check` mode), `tools/oracle/oracle.sh` (the `screens` command), `crates/paperust-ui/src/list.rs`.
 
 **Do.** `crates/paperust-ui`: the elements from `Elements.cpp` (title, list row, button,
 progress bar, battery icon, popup message) as free functions

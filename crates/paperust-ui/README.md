@@ -1,6 +1,6 @@
 # paperust-ui
 
-UI elements and widgets (the list, the dialog, the status line), the theme, the on-screen keyboard, the home and clock views, the 2048 board and QR codes.
+UI elements and widgets (the list, the dialog, the status line), the theme, the keyboard, the home and clock views, QR codes.
 
 The interface layer of [Paperust](https://github.com/paperust/paperust), an independent firmware
 for Xteink e-paper readers: free functions `draw_*(renderer, theme, ...)` that draw plain view
