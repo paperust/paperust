@@ -429,7 +429,9 @@ impl Device {
     /// A touch-screen event for points given in screen coordinates; the application gets
     /// panel coordinates, as from a touch controller. `None` if a point is off the screen.
     pub fn touch_event(&self, from: (i32, i32), to: Option<(i32, i32)>) -> Option<InputEvent> {
-        // In portrait whatever the frame on the panel, as the simulator has always mapped taps.
+        // Points are in the window's portrait coordinates whatever the frame on the panel, so a
+        // click reaches the panel point a touch there would on the device; a scripted
+        // `Step::Tap` gives the same coordinates, while scripted swipes follow the frame.
         let shown = self.runtime.host().shown.view(Orientation::Portrait);
         let panel = |(x, y): (i32, i32)| shown.to_panel(x, y).map(|(x, y)| (x as i16, y as i16));
         let from = panel(from)?;

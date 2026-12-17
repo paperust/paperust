@@ -663,7 +663,7 @@ both images.
    builds. A canvas
    notes the rectangles of the panel it writes (`Canvas::dirty`): at most eight, in a fixed
    array, glyphs, bitmaps and lines by their boxes, rectangles closer than 8 pixels merged, so a
-   line or a page of text is one rectangle and the status line under a page three (its page
+   line or a page of text is one rectangle and the status line under a page makes three (its page
    number, charge and name). Tests check that they cover every pixel that changed, over random
    primitives in the four orientations and over the text and image scenes of the goldens;
    nothing sends them to the panel yet, as every screen still starts with `clear_screen`.
@@ -683,8 +683,9 @@ both images.
    shares them through an `Arc`); they are the page read from the cache (A6). No frame changed:
    the goldens of gfx and ui, the image snapshots and every test pass as they were, and the 465
    simulator sessions give the same frames, refreshes and radio requests. Left as it was: the
-   simulator maps a scripted or clicked tap in portrait whatever the frame shows (a swipe uses
-   the frame's orientation), so a tap on a landscape page lands elsewhere than on the device.
+   simulator maps a scripted tap (`Step::Tap`) in portrait window coordinates whatever the frame
+   shows, while a scripted swipe follows the frame's orientation; a click in the window, which
+   shows the panel in portrait, reaches the same panel point as a touch there on the device.
    The images, against main: x4pro 4,649,024 B (2,096 B more), C3 4,682,240 B (1,888 B more),
    remote 4,727,648 B and 4,762,768 B (2,336 B and 2,304 B more).
 

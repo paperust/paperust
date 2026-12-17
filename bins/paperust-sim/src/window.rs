@@ -13,7 +13,8 @@ use crate::device::Device;
 const LONG_PRESS_MS: u64 = 400;
 const KEYS: [(Key, Button); 3] = [(Key::Up, Button::Up), (Key::Down, Button::Down), (Key::P, Button::Power)];
 
-/// The window holds the panel upright, as the touch points of [`Device::touch_event`] are.
+/// The window shows the panel in portrait, the coordinates [`Device::touch_event`] takes, so a
+/// click reaches the panel point a touch at that spot would on the device.
 const WINDOW_ORIENTATION: Orientation = Orientation::Portrait;
 
 fn pixels(device: &Device) -> Vec<u32> {

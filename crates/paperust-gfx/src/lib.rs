@@ -1014,8 +1014,8 @@ impl<'a, 'f> Canvas<'a, 'f> {
             let index = if scale.is_some() { ((dest as u32).wrapping_mul(inverse) >> 16) as i32 } else { dest };
             index.min(limit - 1)
         };
-        let dx_start = (-x).max(0);
-        let dx_end = dest_width.min(self.screen_width() - x);
+        let dx_start = x.saturating_neg().max(0);
+        let dx_end = dest_width.min(self.screen_width().saturating_sub(x));
         if dx_start >= dx_end {
             return;
         }
@@ -1114,9 +1114,12 @@ impl<'a, 'f> Canvas<'a, 'f> {
 
     fn blit_glyph(&mut self, glyph: &Glyph, bitmap: &[u8], two_bit: bool, x: i32, baseline: i32, black: bool) {
         let (width, height) = (i32::from(glyph.width), i32::from(glyph.height));
-        let left = x + i32::from(glyph.left);
-        let top = baseline - i32::from(glyph.top);
-        self.mark(left, top, width, height);
+        let left = x.saturating_add(i32::from(glyph.left));
+        let top = baseline.saturating_sub(i32::from(glyph.top));
+        // A glyph off the screen is skipped before its corner is mapped, which far off the
+        // screen would overflow; one on it has its corner within a glyph of the screen.
+        let Some(rect) = self.view.panel_rect(left, top, width, height) else { return };
+        self.dirty.add(rect);
         let ink = if black { Color::Black } else { Color::White };
         // The pixels are mapped by steps from the glyph's corner; the framebuffer ignores the
         // ones off the panel, which are the ones off the screen.

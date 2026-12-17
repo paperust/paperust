@@ -116,6 +116,20 @@ fn clipped_images_draw_their_visible_part() {
     assert!(!black(&renderer, 0, 4), "nothing above the image");
 }
 
+#[test]
+fn images_far_off_the_screen_draw_nothing() {
+    let rows = vec![vec![0u8; 6]; 6];
+    for orientation in [NATIVE, Orientation::Portrait, Orientation::LandscapeClockwise, Orientation::PortraitInverted] {
+        let mut screen = screen(8, 8);
+        let mut canvas = screen.canvas(orientation);
+        for (x, y) in [(i32::MIN, 0), (i32::MIN + 3, 2), (2, i32::MIN + 3), (i32::MAX - 3, 2)] {
+            canvas.draw_bitmap(&mut two_bit(&rows, false), x, y, 0, 0);
+        }
+        assert!(canvas.dirty().is_empty(), "{orientation:?}: {:?}", canvas.dirty());
+        assert!((0..8).all(|y| (0..8).all(|x| !black(&canvas, x, y))), "{orientation:?}: drawn");
+    }
+}
+
 /// 16 x 2, 1 bit, bottom-up, palette black then white: the top row is 0x80 0x00, the bottom row
 /// 0x7F 0x00 (the C++ "printout" bitmap). `inverted` swaps the palette and every bit, so the
 /// picture stays the same.

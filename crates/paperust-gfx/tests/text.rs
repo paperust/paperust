@@ -167,3 +167,17 @@ fn the_dirty_rectangles_cover_the_text_drawn() {
         }
     }
 }
+
+#[test]
+fn text_far_off_the_screen_draws_nothing() {
+    let mut renderer = renderer();
+    let before = renderer.framebuffer().clone();
+    for orientation in [Orientation::Portrait, Orientation::LandscapeClockwise] {
+        let mut canvas = renderer.canvas(orientation);
+        for (x, y) in [(i32::MIN, 10), (i32::MIN + 3, 10), (10, i32::MIN + 3), (i32::MIN + 3, i32::MIN + 3)] {
+            canvas.draw_text(builtin::UI, x, y, "Wj", true, Style::Regular);
+        }
+        assert!(canvas.dirty().is_empty(), "{orientation:?}: {:?}", canvas.dirty());
+    }
+    assert!(*renderer.framebuffer() == before, "nothing drawn");
+}
