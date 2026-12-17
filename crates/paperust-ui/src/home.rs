@@ -9,7 +9,7 @@ use paperust_image::{THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH};
 
 use crate::{
     Rect, Theme, button_bar_index, draw_battery, draw_book_placeholder, draw_brand_title, draw_button_bar,
-    draw_centered_text_wrapped, ink,
+    draw_centered_text_wrapped,
 };
 
 /// Lines of the hint on the card without a book (`MAX_EMPTY_HINT_LINES`).
@@ -42,36 +42,24 @@ impl CardDimensions {
     }
 }
 
-/// Keeps at most `cap` bytes of a text, up to a NUL, and drops a code point cut at the end
+/// Keeps at most `cap` bytes of a text, up to a NUL, without cutting a character
 /// (`HomeView::copyUtf8Safe`).
-pub fn copy_utf8_safe(text: &[u8], cap: usize) -> Vec<u8> {
-    let text = text.split(|byte| *byte == 0).next().unwrap_or_default();
-    let mut kept = text[..text.len().min(cap)].to_vec();
-    let Some(last) = kept.len().checked_sub(1) else { return kept };
-    let mut lead = last;
-    while lead > 0 && kept[lead] & 0xC0 == 0x80 {
-        lead -= 1;
+pub fn copy_utf8_safe(text: &str, cap: usize) -> String {
+    let text = text.split('\0').next().unwrap_or_default();
+    let mut end = text.len().min(cap);
+    while !text.is_char_boundary(end) {
+        end -= 1;
     }
-    let expect = match kept[lead] {
-        byte if byte < 0x80 => 1,
-        byte if byte >> 5 == 0x6 => 2,
-        byte if byte >> 4 == 0xE => 3,
-        byte if byte >> 3 == 0x1E => 4,
-        _ => 1,
-    };
-    if kept.len() - lead < expect {
-        kept.truncate(lead);
-    }
-    kept
+    text[..end].to_string()
 }
 
 /// What the home screen shows (`HomeView`). Texts the C++ view takes from `I18n` are fields.
 #[derive(Debug, Clone, Default)]
 pub struct HomeView<'a> {
-    pub brand: &'a [u8],
+    pub brand: &'a str,
     /// Title and author, already cut with [`copy_utf8_safe`]; empty without a book.
-    pub title: Vec<u8>,
-    pub author: Vec<u8>,
+    pub title: String,
+    pub author: String,
     pub has_book: bool,
     /// The caller drew the cover into the card; no placeholder, no clearing of the screen.
     pub has_cover: bool,
@@ -80,11 +68,11 @@ pub struct HomeView<'a> {
     pub battery_percent: i32,
     pub battery_charging: bool,
     /// Labels of the four buttons; the first is shown only with a book.
-    pub labels: [&'a [u8]; 4],
-    pub no_book: &'a [u8],
+    pub labels: [&'a str; 4],
+    pub no_book: &'a str,
     /// Text of the placeholder without a cover (`NO_COVER`).
-    pub no_cover: &'a [u8],
-    pub hint: &'a [u8],
+    pub no_cover: &'a str,
+    pub hint: &'a str,
 }
 
 /// Where a tap on the home screen lands (`HomeView::Hit`).
@@ -117,7 +105,7 @@ impl HomeView<'_> {
 /// `render(HomeView)`: everything but the cover; the platform shows the frame.
 pub fn draw_home(r: &mut Renderer, t: &Theme, v: &HomeView) {
     if !v.has_cover {
-        r.clear_screen(t.background());
+        r.clear_screen(t.paper);
     }
     let page_width = r.screen_width();
     let page_height = r.screen_height();
@@ -130,13 +118,13 @@ pub fn draw_home(r: &mut Renderer, t: &Theme, v: &HomeView) {
             let area = card.cover_area();
             draw_book_placeholder(r, t, area.x, area.y, area.width, area.height, v.no_cover);
         }
-        let font = v.title_font_id.unwrap_or(t.ui_font_id);
+        let font = v.title_font_id.unwrap_or(t.metrics.ui_font);
         let line_height = r.line_height(font);
         const TEXT_SPACING: i32 = 10;
         const BUTTON_BAR_HEIGHT: i32 = 50;
         let text_start_y = card.y + card.height + TEXT_SPACING;
         let available = page_height - text_start_y - BUTTON_BAR_HEIGHT - TEXT_SPACING;
-        let has_author = v.author.first().is_some_and(|byte| *byte != 0);
+        let has_author = !v.author.is_empty();
         let author_height = if has_author { line_height * 3 / 2 } else { 0 };
         // A font without height would divide by zero in C++; it has at least one line here.
         let max_title_lines = ((available - author_height).checked_div(line_height).unwrap_or(1)).max(1);
@@ -145,32 +133,32 @@ pub fn draw_home(r: &mut Renderer, t: &Theme, v: &HomeView) {
         let mut text_y = text_start_y;
         for line in &lines {
             let x = card.x + (card.width - r.text_width(font, line, Style::Regular)) / 2;
-            r.draw_text(font, x, text_y, line, t.primary_text_black, Style::Regular);
+            r.draw_text(font, x, text_y, line, t.ink_black(), Style::Regular);
             text_y += line_height;
         }
         if has_author {
             text_y += line_height / 4;
             let author = r.truncated_text(font, &v.author, card.width, Style::Regular);
             let x = card.x + (card.width - r.text_width(font, &author, Style::Regular)) / 2;
-            r.draw_text(font, x, text_y, author, t.secondary_text_black, Style::Regular);
+            r.draw_text(font, x, text_y, author, t.ink_black(), Style::Regular);
         }
     } else {
-        r.draw_rect(card.x, card.y, card.width, card.height, ink(t.primary_text_black));
-        let line_height = r.line_height(t.ui_font_id);
+        r.draw_rect(card.x, card.y, card.width, card.height, t.ink);
+        let line_height = r.line_height(t.metrics.ui_font);
         let center_y = card.y + card.height / 2;
-        let x = card.x + (card.width - r.text_width(t.ui_font_id, v.no_book, Style::Regular)) / 2;
-        r.draw_text(t.ui_font_id, x, center_y - line_height, v.no_book, t.primary_text_black, Style::Regular);
+        let x = card.x + (card.width - r.text_width(t.metrics.ui_font, v.no_book, Style::Regular)) / 2;
+        r.draw_text(t.metrics.ui_font, x, center_y - line_height, v.no_book, t.ink_black(), Style::Regular);
         draw_centered_text_wrapped(
             r,
-            t.ui_font_id,
+            t.metrics.ui_font,
             center_y + line_height / 2,
             v.hint,
             card.width,
             MAX_EMPTY_HINT_LINES,
-            t.secondary_text_black,
+            t.ink_black(),
             Style::Regular,
         );
     }
-    let first: &[u8] = if v.has_book { v.labels[0] } else { b"" };
+    let first = if v.has_book { v.labels[0] } else { "" };
     draw_button_bar(r, t, [first, v.labels[1], v.labels[2], v.labels[3]]);
 }

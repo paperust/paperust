@@ -5,14 +5,16 @@ UI elements, themes, the on-screen keyboard, the home and clock views, the 2048 
 The interface layer of [Paperust](https://github.com/paperust/paperust), an independent firmware
 for Xteink e-paper readers: free functions `draw_*(renderer, theme, ...)` that draw plain view
 structures into a `paperust_gfx::Renderer`, and hit tests that use the same geometry. It holds
-no state of the application and touches no hardware; texts are parameters (bytes), so the
+no state of the application and touches no hardware; texts are parameters (`&str`), so the
 caller chooses the language. [paperust-app](../paperust-app) builds
 every screen from these elements.
 
 ## Features
 
-- `Theme`: colours, margins, row sizes and font ids of the interface, `Theme::light()` and
-  `Theme::dark()`.
+- `Theme { ink, paper, metrics }`: the colour of text, frames and selection fills, the colour
+  of the background and of selected text, and `Metrics` (margins, row sizes, the UI, small and
+  title fonts); `Theme::light()` and `Theme::dark()`. The app keeps one in its context and
+  draws in the light theme; its dark theme is the platform's inversion of the frame.
 - Elements the screens of the app draw: `draw_title`, `draw_enum_value` (a label with its value
   on the right), `draw_centered_text` (at most two centred lines), `draw_progress`, and
   `centered_rect` to fit a cover into a viewport.
@@ -22,7 +24,8 @@ every screen from these elements.
   caller draws the cover into `CardDimensions::cover_area` first. Without a cover the card
   shows a drawn book; the battery is drawn with its percentage.
 - On-screen keyboard: `KeyboardState` (a 10 × 10 grid of a control row, lower case, upper case,
-  digits and symbols) and the text entry screen `KeyboardView` with `draw_keyboard_view` and
+  digits and symbols) whose `key()` is a `Key` (a character, Backspace or Confirm), and the
+  text entry screen `KeyboardView` with `draw_keyboard_view` and
   `KeyboardView::hit_test`.
 - Clock: `ClockView`, `draw_clock` (hours above minutes in block digits, 12- or 24-hour, the
   date in four formats, the battery in quarters), `format_date`.
@@ -40,11 +43,12 @@ front buttons left, right, back, confirm, which no board of Paperust has.
 
 - `unsafe_code = "forbid"` for the whole workspace; there is no `unwrap` or `expect` outside the
   tests.
-- Texts are bytes and are cut, never trusted: the home view keeps at most `MAX_TITLE_BYTES` (255)
-  of a title and `MAX_AUTHOR_BYTES` (95) of an author with `copy_utf8_safe`, which drops a code
-  point cut at the end.
-- `KeyboardView` holds at most `KeyboardView::MAX_INPUT_LEN` (64) bytes of input and
-  `KeyboardView::MAX_TITLE_LEN` (47) of a title. Its `Debug` output shows only the length of the
+- Texts are cut, never trusted: the home view keeps at most `MAX_TITLE_BYTES` (255) of a title
+  and `MAX_AUTHOR_BYTES` (95) of an author with `copy_utf8_safe`, which stops at a NUL and
+  never cuts a character.
+- `KeyboardView` holds at most `KeyboardView::MAX_INPUT_LEN` (64) bytes of input (bytes: a
+  network name or password need not be UTF-8) and `KeyboardView::MAX_TITLE_LEN` (47) of a
+  title. Its `Debug` output shows only the length of the
   input, so a password never reaches a log.
 - `draw_qr_code` draws nothing and returns `false` when the data does not fit a version 4 symbol.
 - `draw_progress` saturates its products and draws `0%` for a zero total; the bookmark
@@ -63,10 +67,10 @@ for (id, family) in builtin::families() {
     renderer.insert_font(*id, family.clone());
 }
 let theme = Theme::light();
-renderer.clear_screen(theme.background());
+renderer.clear_screen(theme.paper);
 draw_title(&mut renderer, &theme, 20, "Library");
 draw_enum_value(&mut renderer, &theme, 100, "Font size", "Medium", true, 30);
-draw_button_bar(&mut renderer, &theme, [b"Back", b"Open", b"Up", b"Down"]);
+draw_button_bar(&mut renderer, &theme, ["Back", "Open", "Up", "Down"]);
 // The frame is in renderer.framebuffer(); the platform sends it to the panel.
 ```
 

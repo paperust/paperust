@@ -70,7 +70,7 @@ impl Shell {
     pub(super) fn show_work(&mut self, renderer: &mut Renderer, work: Work) -> Action {
         let (title, hint) = work.texts();
         let language = self.ctx.settings.language();
-        draw_working(renderer, title.get(language), hint.get(language), work.progress());
+        draw_working(renderer, &self.ctx.theme, title.get(language), hint.get(language), work.progress());
         self.work = Some(work);
         self.show_alone(Box::new(Working));
         Action::Refresh(RefreshMode::Fast)

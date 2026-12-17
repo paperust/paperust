@@ -4,11 +4,38 @@
 //! to each other, so neither table can miss a key. Texts with a number take it after the text
 //! (`Section 3`).
 
+use std::borrow::Cow;
+
 /// Language of the interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
     English,
     Russian,
+}
+
+/// Bytes of unknown encoding, such as a network name, as text the renderer draws as it would
+/// draw the bytes: each byte that is not part of valid UTF-8 becomes U+FFFD, as the renderer's
+/// decoder reads it (`String::from_utf8_lossy` would merge a broken sequence into one).
+pub(crate) fn shown_text(bytes: &[u8]) -> Cow<'_, str> {
+    let mut text = String::new();
+    let mut rest = bytes;
+    loop {
+        match std::str::from_utf8(rest) {
+            Ok(valid) if rest.len() == bytes.len() => return Cow::Borrowed(valid),
+            Ok(valid) => {
+                text.push_str(valid);
+                return Cow::Owned(text);
+            }
+            Err(error) => {
+                let (valid, after) = rest.split_at(error.valid_up_to());
+                // Valid up to there, as the error says.
+                text.push_str(std::str::from_utf8(valid).unwrap_or_default());
+                let broken = error.error_len().unwrap_or(after.len());
+                text.extend(std::iter::repeat_n(char::REPLACEMENT_CHARACTER, broken));
+                rest = &after[broken..];
+            }
+        }
+    }
 }
 
 macro_rules! texts {
@@ -391,6 +418,17 @@ mod tests {
             }
         }
         literals
+    }
+
+    #[test]
+    fn bytes_are_shown_as_the_renderer_decodes_them() {
+        assert!(matches!(shown_text("Кафе".as_bytes()), Cow::Borrowed("Кафе")));
+        // One U+FFFD per byte of a broken sequence, an overlong form, a surrogate, a cut end.
+        assert_eq!(shown_text(b"ab\xE2\x82c"), "ab\u{FFFD}\u{FFFD}c");
+        assert_eq!(shown_text(b"\xC0\x80"), "\u{FFFD}\u{FFFD}");
+        assert_eq!(shown_text(b"\xED\xA0\x80x"), "\u{FFFD}\u{FFFD}\u{FFFD}x");
+        assert_eq!(shown_text(b"x\xF0\x9F"), "x\u{FFFD}\u{FFFD}");
+        assert_eq!(shown_text(b"\xFFok"), "\u{FFFD}ok");
     }
 
     #[test]

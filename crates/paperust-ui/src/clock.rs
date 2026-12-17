@@ -3,9 +3,10 @@
 
 use paperust_fonts::Style;
 use paperust_gfx::Renderer;
+use paperust_platform::Color;
 use paperust_platform::rtc::{DateTime, EARLIEST_VALID_UTC};
 
-use crate::{Theme, draw_battery_icon, ink};
+use crate::{Theme, draw_battery_icon};
 
 const TOP_ZONE_HEIGHT: i32 = 58;
 const BOTTOM_SYSTEM_HEIGHT: i32 = 56;
@@ -38,46 +39,45 @@ pub struct ClockView<'a> {
     pub battery_percent: i32,
     pub external_power: bool,
     /// Names of the days from Sunday.
-    pub weekdays: [&'a [u8]; 7],
+    pub weekdays: [&'a str; 7],
     /// Shown instead of the time before the clock was set.
-    pub not_set: &'a [u8],
+    pub not_set: &'a str,
     /// The line at the bottom.
-    pub hint: &'a [u8],
+    pub hint: &'a str,
 }
 
 /// `formatDate`: the weekday and the date.
-pub fn format_date(time: &DateTime, date_format: u8, weekdays: &[&[u8]; 7]) -> Vec<u8> {
+pub fn format_date(time: &DateTime, date_format: u8, weekdays: &[&str; 7]) -> String {
     let (year, month, day) = (time.year, time.month, time.day);
-    let date = match date_format {
-        1 => format!(" {day:02}/{month:02}/{year:04}"),
-        2 => format!(" {month:02}/{day:02}/{year:04}"),
-        3 => format!(" {day:02}.{month:02}.{year:04}"),
-        _ => format!(" {year:04}/{month:02}/{day:02}"),
-    };
-    let weekday: &[u8] = weekdays.get(usize::from(time.weekday)).copied().unwrap_or(b"---");
-    [weekday, date.as_bytes()].concat()
+    let weekday = weekdays.get(usize::from(time.weekday)).copied().unwrap_or("---");
+    match date_format {
+        1 => format!("{weekday} {day:02}/{month:02}/{year:04}"),
+        2 => format!("{weekday} {month:02}/{day:02}/{year:04}"),
+        3 => format!("{weekday} {day:02}.{month:02}.{year:04}"),
+        _ => format!("{weekday} {year:04}/{month:02}/{day:02}"),
+    }
 }
 
-fn draw_block_digit(r: &mut Renderer, x: i32, y: i32, digit: i32, cell: i32, black: bool) {
+fn draw_block_digit(r: &mut Renderer, x: i32, y: i32, digit: i32, cell: i32, ink: Color) {
     let Some(rows) = usize::try_from(digit).ok().and_then(|digit| BLOCK_DIGITS.get(digit)) else { return };
     for (row, bits) in (0..).zip(rows) {
         for column in 0..5 {
             if bits & (1 << (4 - column)) != 0 {
-                r.fill_rect(x + column * cell, y + row * cell, cell, cell, ink(black));
+                r.fill_rect(x + column * cell, y + row * cell, cell, cell, ink);
             }
         }
     }
 }
 
 /// `drawBlockNumber`: two digits (or one without a leading zero) centred on `center_x`.
-fn draw_block_number(r: &mut Renderer, center_x: i32, y: i32, value: i32, leading_zero: bool, cell: i32, black: bool) {
+fn draw_block_number(r: &mut Renderer, center_x: i32, y: i32, value: i32, leading_zero: bool, cell: i32, ink: Color) {
     let one_digit = !leading_zero && value < 10;
     let mut x = center_x - if one_digit { 5 * cell } else { 11 * cell } / 2;
     if !one_digit {
-        draw_block_digit(r, x, y, value / 10, cell, black);
+        draw_block_digit(r, x, y, value / 10, cell, ink);
         x += 6 * cell;
     }
-    draw_block_digit(r, x, y, value % 10, cell, black);
+    draw_block_digit(r, x, y, value % 10, cell, ink);
 }
 
 /// `drawBig`: hours above minutes in block digits, AM or PM under them, the date at the top.
@@ -87,29 +87,23 @@ fn draw_big(r: &mut Renderer, t: &Theme, time: &DateTime, view: &ClockView) {
     const ROW_GAP: i32 = 26;
     let center_x = r.screen_width() / 2;
     let bottom = r.screen_height() - BOTTOM_SYSTEM_HEIGHT - CONTENT_BOTTOM_GAP;
-    let (hour, leading_zero, period): (i32, bool, &[u8]) = if view.use_24h {
-        (i32::from(time.hour), true, b"")
+    let (hour, leading_zero, period) = if view.use_24h {
+        (i32::from(time.hour), true, "")
     } else {
         let hour = i32::from(time.hour % 12);
-        (if hour == 0 { 12 } else { hour }, false, if time.hour < 12 { b"AM" } else { b"PM" })
+        (if hour == 0 { 12 } else { hour }, false, if time.hour < 12 { "AM" } else { "PM" })
     };
-    let period_height = if view.use_24h { 0 } else { 8 + r.line_height(t.small_font_id) };
+    let period_height = if view.use_24h { 0 } else { 8 + r.line_height(t.metrics.small_font) };
     let content_height = 2 * DIGIT_HEIGHT + ROW_GAP + period_height;
     let y = TOP_ZONE_HEIGHT + (bottom - TOP_ZONE_HEIGHT - content_height) / 2;
-    draw_block_number(r, center_x, y, hour, leading_zero, CELL, t.primary_text_black);
+    draw_block_number(r, center_x, y, hour, leading_zero, CELL, t.ink);
     let minute_y = y + DIGIT_HEIGHT + ROW_GAP;
-    draw_block_number(r, center_x, minute_y, i32::from(time.minute), true, CELL, t.primary_text_black);
+    draw_block_number(r, center_x, minute_y, i32::from(time.minute), true, CELL, t.ink);
     if !view.use_24h {
-        r.draw_centered_text(
-            t.small_font_id,
-            minute_y + DIGIT_HEIGHT + 8,
-            period,
-            t.secondary_text_black,
-            Style::Regular,
-        );
+        r.draw_centered_text(t.metrics.small_font, minute_y + DIGIT_HEIGHT + 8, period, t.ink_black(), Style::Regular);
     }
     let date = format_date(time, view.date_format, &view.weekdays);
-    r.draw_centered_text(t.ui_font_id, TOP_ZONE_HEIGHT + 12, date, t.secondary_text_black, Style::Regular);
+    r.draw_centered_text(t.metrics.ui_font, TOP_ZONE_HEIGHT + 12, date, t.ink_black(), Style::Regular);
 }
 
 /// The time of `view` in its zone; `None` before the clock was set.
@@ -123,12 +117,12 @@ fn local_time(view: &ClockView) -> Option<DateTime> {
 /// `renderFrame` of a standby frame: clears the screen and draws the clock, the battery and the
 /// hint.
 pub fn draw_clock(r: &mut Renderer, t: &Theme, view: &ClockView) {
-    r.clear_screen(t.background());
+    r.clear_screen(t.paper);
     match local_time(view) {
         Some(time) => draw_big(r, t, &time, view),
         None => {
-            let y = (r.screen_height() - r.line_height(t.ui_font_id)) / 2;
-            r.draw_centered_text(t.ui_font_id, y, view.not_set, t.primary_text_black, Style::Regular);
+            let y = (r.screen_height() - r.line_height(t.metrics.ui_font)) / 2;
+            r.draw_centered_text(t.metrics.ui_font, y, view.not_set, t.ink_black(), Style::Regular);
         }
     }
     const BATTERY_BODY_WIDTH: i32 = 30;
@@ -137,5 +131,5 @@ pub fn draw_clock(r: &mut Renderer, t: &Theme, view: &ClockView) {
     let x = r.screen_width() - BATTERY_RIGHT_MARGIN - BATTERY_BODY_WIDTH - BATTERY_TIP_WIDTH;
     draw_battery_icon(r, t, x, 22, view.battery_percent, view.external_power);
     let y = r.screen_height() - 34;
-    r.draw_centered_text(t.small_font_id, y, view.hint, t.secondary_text_black, Style::Regular);
+    r.draw_centered_text(t.metrics.small_font, y, view.hint, t.ink_black(), Style::Regular);
 }

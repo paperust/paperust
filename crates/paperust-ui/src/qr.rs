@@ -9,7 +9,7 @@
 use paperust_gfx::Renderer;
 use qrcodegen::{Mask, QrCode, QrCodeEcc, QrSegment, Version};
 
-use crate::ink;
+use crate::Theme;
 
 /// `QR_VERSION`.
 const QR_VERSION: u8 = 4;
@@ -24,12 +24,14 @@ pub const QR_SIZE: i32 = QR_MODULES * QR_MODULE_SIZE + 2 * QR_PADDING;
 
 /// The symbol of `data` as `qrcode_initText` builds it, or `None` when `data` does not fit
 /// into version 4 (C++ never passes such data; ricmoo would write past its buffer).
-fn qr_code(data: &[u8]) -> Option<QrCode> {
+fn qr_code(data: &str) -> Option<QrCode> {
     // ricmoo encodes the whole text in one segment: numeric, else alphanumeric, else bytes.
-    let segment = match std::str::from_utf8(data) {
-        Ok(text) if QrSegment::is_numeric(text) => QrSegment::make_numeric(text),
-        Ok(text) if QrSegment::is_alphanumeric(text) => QrSegment::make_alphanumeric(text),
-        _ => QrSegment::make_bytes(data),
+    let segment = if QrSegment::is_numeric(data) {
+        QrSegment::make_numeric(data)
+    } else if QrSegment::is_alphanumeric(data) {
+        QrSegment::make_alphanumeric(data)
+    } else {
+        QrSegment::make_bytes(data.as_bytes())
     };
     let segments = [segment];
     let version = Version::new(QR_VERSION);
@@ -115,13 +117,14 @@ fn ricmoo_penalty(code: &QrCode) -> u32 {
 }
 
 /// `drawQRCode`: the code of `data` with its top left module at `x`, `y`, on a background
-/// border of [`QR_PADDING`]. Draws nothing and returns false when `data` does not fit.
-pub fn draw_qr_code(r: &mut Renderer, x: i32, y: i32, data: &[u8], fg_black: bool) -> bool {
+/// border of [`QR_PADDING`] in the paper colour. Draws nothing and returns false when `data`
+/// does not fit.
+pub fn draw_qr_code(r: &mut Renderer, t: &Theme, x: i32, y: i32, data: &str) -> bool {
     let Some(code) = qr_code(data) else {
         return false;
     };
     let size = code.size() * QR_MODULE_SIZE;
-    r.fill_rect(x - QR_PADDING, y - QR_PADDING, size + 2 * QR_PADDING, size + 2 * QR_PADDING, ink(!fg_black));
+    r.fill_rect(x - QR_PADDING, y - QR_PADDING, size + 2 * QR_PADDING, size + 2 * QR_PADDING, t.paper);
     for row in 0..code.size() {
         for column in 0..code.size() {
             if code.get_module(column, row) {
@@ -130,7 +133,7 @@ pub fn draw_qr_code(r: &mut Renderer, x: i32, y: i32, data: &[u8], fg_black: boo
                     y + row * QR_MODULE_SIZE,
                     QR_MODULE_SIZE,
                     QR_MODULE_SIZE,
-                    ink(fg_black),
+                    t.ink,
                 );
             }
         }
@@ -144,21 +147,21 @@ mod tests {
 
     #[test]
     fn codes_have_the_cpp_size() {
-        let code = qr_code(b"http://192.168.4.1/").expect("a short URL fits");
+        let code = qr_code("http://192.168.4.1/").expect("a short URL fits");
         assert_eq!(code.size(), QR_MODULES);
         assert_eq!(code.error_correction_level(), QrCodeEcc::Low);
         assert_eq!(code.size() * QR_MODULE_SIZE + 2 * QR_PADDING, QR_SIZE);
         // Longest texts of the screen: a 32-byte SSID, the longest IPv4 address.
-        assert!(qr_code(format!("WIFI:S:{};;", "\u{ff}".repeat(16)).as_bytes()).is_some());
-        assert!(qr_code(b"http://255.255.255.255/").is_some());
-        assert!(qr_code(b"").is_some(), "an empty text is an empty numeric segment, as in ricmoo");
+        assert!(qr_code(&format!("WIFI:S:{};;", "\u{ff}".repeat(16))).is_some());
+        assert!(qr_code("http://255.255.255.255/").is_some());
+        assert!(qr_code("").is_some(), "an empty text is an empty numeric segment, as in ricmoo");
     }
 
     #[test]
     fn mask_follows_ricmoo() {
         // The qr_modes golden of the C++ library has mask 0 here; qrcodegen alone picks 1.
         let text = "HTTP://10.0.0.2/";
-        assert_eq!(qr_code(text.as_bytes()).map(|code| code.mask().value()), Some(0));
+        assert_eq!(qr_code(text).map(|code| code.mask().value()), Some(0));
         let version = Version::new(QR_VERSION);
         let segments = QrSegment::make_segments(text);
         let automatic = QrCode::encode_segments_advanced(&segments, QrCodeEcc::Low, version, version, None, false);
@@ -168,12 +171,12 @@ mod tests {
     #[test]
     fn data_too_long_is_skipped() {
         // Version 4-L holds 78 bytes.
-        assert!(qr_code(&[b'a'; 78]).is_some());
-        assert!(qr_code(&[b'a'; 79]).is_none());
-        assert!(qr_code(&[0xff; 1000]).is_none());
+        assert!(qr_code(&"a".repeat(78)).is_some());
+        assert!(qr_code(&"a".repeat(79)).is_none());
+        assert!(qr_code(&"\u{ff}".repeat(500)).is_none());
         let mut r = Renderer::new(paperust_platform::Framebuffer::new(800, 480));
         let before = r.framebuffer().as_bytes().to_vec();
-        assert!(!draw_qr_code(&mut r, 10, 10, &[b'a'; 200], true));
+        assert!(!draw_qr_code(&mut r, &Theme::light(), 10, 10, &"a".repeat(200)));
         assert_eq!(r.framebuffer().as_bytes(), before.as_slice());
     }
 }

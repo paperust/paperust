@@ -69,6 +69,9 @@ pub(crate) struct Ctx {
     /// The question about the imported PapyriX files was answered since `new`: it is not asked
     /// again, even when its list could not be removed from the card.
     pub(crate) import_answered: bool,
+    /// Colours and metrics of the interface: always the light theme, which the platform shows
+    /// inverted for the dark one.
+    pub(crate) theme: paperust_ui::Theme,
 }
 
 impl Ctx {
@@ -111,6 +114,7 @@ impl Ctx {
             calibre_password,
             firmware_request: None,
             import_answered: false,
+            theme: paperust_ui::Theme::light(),
         }
     }
 }
@@ -328,15 +332,15 @@ impl Ctx {
 
     /// The home screen as drawn now.
     pub(crate) fn home_view(&self, language: crate::strings::Language) -> paperust_ui::HomeView<'static> {
-        let t = |text: Text| text.get(language).as_bytes();
+        let t = |text: Text| text.get(language);
         let book = self.home.as_ref();
         paperust_ui::HomeView {
-            brand: BRAND.as_bytes(),
-            title: book.map_or_else(Vec::new, |book| {
-                paperust_ui::copy_utf8_safe(book.title.as_bytes(), paperust_ui::MAX_TITLE_BYTES)
+            brand: BRAND,
+            title: book.map_or_else(String::new, |book| {
+                paperust_ui::copy_utf8_safe(&book.title, paperust_ui::MAX_TITLE_BYTES)
             }),
-            author: book.map_or_else(Vec::new, |book| {
-                paperust_ui::copy_utf8_safe(book.author.as_bytes(), paperust_ui::MAX_AUTHOR_BYTES)
+            author: book.map_or_else(String::new, |book| {
+                paperust_ui::copy_utf8_safe(&book.author, paperust_ui::MAX_AUTHOR_BYTES)
             }),
             has_book: book.is_some(),
             has_cover: false,
@@ -353,12 +357,11 @@ impl Ctx {
 
     /// Draws the home screen: the cover into the card first, as `HomeState` does.
     pub(crate) fn draw_home(&mut self, renderer: &mut Renderer) {
-        let theme = paperust_ui::Theme::light();
         let mut view = self.home_view(self.settings.language());
         if let Some(path) = self.home.as_ref().and_then(|book| book.thumbnail.clone()) {
             let card = paperust_ui::CardDimensions::calculate(renderer.screen_width(), renderer.screen_height());
             let area = card.cover_area();
-            renderer.clear_screen(theme.background());
+            renderer.clear_screen(self.theme.paper);
             renderer.clear_area(area.x, area.y, area.width, area.height, 0xFF);
             let bitmap = self
                 .storage
@@ -383,7 +386,7 @@ impl Ctx {
                 book.thumbnail = None;
             }
         }
-        paperust_ui::draw_home(renderer, &theme, &view);
+        paperust_ui::draw_home(renderer, &self.theme, &view);
     }
 
     pub(crate) fn app_context(&self) -> crate::apps::Context<'_> {
@@ -392,6 +395,7 @@ impl Ctx {
             data_root: &self.data_root,
             language: self.settings.language(),
             has_touch: self.has_touch,
+            theme: &self.theme,
         }
     }
 }

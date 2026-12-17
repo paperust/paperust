@@ -17,7 +17,7 @@ use crate::ctx::Ctx;
 use crate::error::AppError;
 use crate::list::{ListState, Row};
 use crate::screens::{self, Drawn, Event, Kind, Transition};
-use crate::strings::{Language, Text};
+use crate::strings::{Language, Text, shown_text};
 use crate::wifi::{MAX_NETWORKS, MAX_SSID_BYTES, WifiStore};
 
 /// Rows of the actions of a network, after "Back".
@@ -115,9 +115,15 @@ pub(crate) fn keyboard_button(view: &mut KeyboardView, event: InputEvent) -> Key
 }
 
 /// A tap at a point of the screen on the keyboard, in screen coordinates.
-pub(crate) fn keyboard_tap(view: &mut KeyboardView, renderer: &Renderer, x: i32, y: i32) -> KeyboardInput {
+pub(crate) fn keyboard_tap(
+    view: &mut KeyboardView,
+    renderer: &Renderer,
+    theme: &Theme,
+    x: i32,
+    y: i32,
+) -> KeyboardInput {
     let (width, height) = (renderer.screen_width(), renderer.screen_height());
-    let margin = i32::from(Theme::light().screen_margin_side);
+    let margin = theme.metrics.margin_side;
     match view.hit_test(x, y, width, height, margin) {
         KeyboardHit::Key { row, column } => {
             view.keyboard = KeyboardState { cursor_x: column, cursor_y: row };
@@ -138,10 +144,10 @@ pub(crate) fn keyboard_tap(view: &mut KeyboardView, renderer: &Renderer, x: i32,
 }
 
 /// Draws the keyboard screen.
-pub(crate) fn draw_keyboard(renderer: &mut Renderer, view: &KeyboardView, language: Language) {
+pub(crate) fn draw_keyboard(renderer: &mut Renderer, theme: &Theme, view: &KeyboardView, language: Language) {
     let t = |text: Text| text.get(language);
-    let labels = [t(Text::Back).as_bytes(), t(Text::Select).as_bytes(), b"<".as_slice(), b">".as_slice()];
-    paperust_ui::draw_keyboard_view(renderer, &Theme::light(), view, labels);
+    let labels = [t(Text::Back), t(Text::Select), "<", ">"];
+    paperust_ui::draw_keyboard_view(renderer, theme, view, labels);
 }
 
 impl Networks {
@@ -245,7 +251,7 @@ impl Networks {
     }
 
     /// A tap at a point of the screen, in screen coordinates.
-    pub fn tap(&mut self, renderer: &Renderer, x: i32, y: i32, language: Language) -> Transition {
+    pub fn tap(&mut self, renderer: &Renderer, theme: &Theme, x: i32, y: i32, language: Language) -> Transition {
         match &mut self.screen {
             Screen::Saved(list) | Screen::Actions { list, .. } => match list.row_at(y) {
                 Some(row) => {
@@ -254,15 +260,16 @@ impl Networks {
                 }
                 None => Transition::Stay,
             },
-            Screen::Name { view, .. } | Screen::Password { view, .. } => match keyboard_tap(view, renderer, x, y) {
-                KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
-                KeyboardInput::Press => self.press_key(language),
-                KeyboardInput::Back => self.back(language),
-                KeyboardInput::Nothing => Transition::Stay,
-            },
+            Screen::Name { view, .. } | Screen::Password { view, .. } => {
+                match keyboard_tap(view, renderer, theme, x, y) {
+                    KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
+                    KeyboardInput::Press => self.press_key(language),
+                    KeyboardInput::Back => self.back(language),
+                    KeyboardInput::Nothing => Transition::Stay,
+                }
+            }
             Screen::Forget { ssid, yes } => {
-                let theme = Theme::light();
-                let layout = paperust_ui::confirmation_dialog_bounds(renderer, &theme, &*ssid);
+                let layout = paperust_ui::confirmation_dialog_bounds(renderer, theme, &shown_text(ssid));
                 let inside = |rect: paperust_ui::Rect| {
                     x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height
                 };
@@ -398,10 +405,9 @@ impl Networks {
         }
     }
 
-    pub fn draw(&mut self, renderer: &mut Renderer, language: Language) {
+    pub fn draw(&mut self, renderer: &mut Renderer, theme: &Theme, language: Language) {
         let t = |text: Text| text.get(language);
         let notice = self.notice.map(t);
-        let theme = Theme::light();
         match &mut self.screen {
             Screen::Saved(list) => {
                 let mut rows = vec![Row::new(t(Text::Back))];
@@ -422,15 +428,15 @@ impl Networks {
                 let title = String::from_utf8_lossy(ssid).into_owned();
                 list.draw(renderer, notice.unwrap_or(&title), &rows, "", t(Text::HintOpen));
             }
-            Screen::Name { view, .. } | Screen::Password { view, .. } => draw_keyboard(renderer, view, language),
+            Screen::Name { view, .. } | Screen::Password { view, .. } => draw_keyboard(renderer, theme, view, language),
             Screen::Forget { ssid, yes } => {
                 renderer.clear_screen(paperust_platform::Color::White);
                 let title = notice.unwrap_or(t(Text::ForgetNetwork));
                 paperust_ui::draw_dialog(
                     renderer,
-                    &theme,
+                    theme,
                     title,
-                    &*ssid,
+                    &shown_text(ssid),
                     if *yes { 0 } else { 1 },
                     t(Text::Yes),
                     t(Text::No),
@@ -450,13 +456,13 @@ impl screens::Screen for Networks {
         match event {
             Event::Button(event) => self.handle(event, language),
             Event::Back => self.back(language),
-            Event::Tap { x, y } => self.tap(renderer, x, y, language),
+            Event::Tap { x, y } => self.tap(renderer, &ctx.theme, x, y, language),
             _ => Transition::Stay,
         }
     }
 
     fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        Networks::draw(self, renderer, ctx.shown_settings().language());
+        Networks::draw(self, renderer, &ctx.theme, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }
 }
@@ -519,13 +525,9 @@ mod tests {
         short(&mut networks, Button::Down);
         short(&mut networks, Button::Power);
         type_and_confirm(&mut networks, "");
-        assert!(
-            matches!(&networks.screen, Screen::Name { view, .. } if view.title == Text::InvalidSsid.get(EN).as_bytes())
-        );
+        assert!(matches!(&networks.screen, Screen::Name { view, .. } if view.title == Text::InvalidSsid.get(EN)));
         type_and_confirm(&mut networks, "home");
-        assert!(
-            matches!(&networks.screen, Screen::Name { view, .. } if view.title == Text::SsidAlreadySaved.get(EN).as_bytes())
-        );
+        assert!(matches!(&networks.screen, Screen::Name { view, .. } if view.title == Text::SsidAlreadySaved.get(EN)));
         // Backspace through the keyboard: the control row's first key.
         let Screen::Name { view, .. } = &mut networks.screen else { panic!() };
         while !view.input().is_empty() {
@@ -589,7 +591,7 @@ mod tests {
         for (id, family) in paperust_builtin_fonts::families() {
             renderer.insert_font(*id, family.clone());
         }
-        networks.draw(&mut renderer, EN);
+        networks.draw(&mut renderer, &Theme::light(), EN);
         let add = MAX_NETWORKS + 1;
         while networks.selected() != Some(add) {
             short(&mut networks, Button::Down);
@@ -597,15 +599,15 @@ mod tests {
         short(&mut networks, Button::Power);
         assert_eq!(networks.notice, Some(Text::NetworkLimit));
         assert!(matches!(networks.screen, Screen::Saved(_)));
-        networks.draw(&mut renderer, Language::Russian);
+        networks.draw(&mut renderer, &Theme::light(), Language::Russian);
 
         // Touch: a key of the keyboard types it, the dialog's buttons answer.
         short(&mut networks, Button::Up);
         short(&mut networks, Button::Power);
         short(&mut networks, Button::Power);
-        networks.draw(&mut renderer, EN);
-        let key = KeyboardView::key_bounds(2, 3, renderer.screen_width(), i32::from(Theme::light().screen_margin_side));
-        networks.tap(&renderer, key.x + 1, key.y + 1, EN);
+        networks.draw(&mut renderer, &Theme::light(), EN);
+        let key = KeyboardView::key_bounds(2, 3, renderer.screen_width(), Theme::light().metrics.margin_side);
+        networks.tap(&renderer, &Theme::light(), key.x + 1, key.y + 1, EN);
         let Screen::Name { view, .. } = &networks.screen else { panic!() };
         assert_eq!(view.input(), b"n7n", "the name came filled in, then n");
         assert!(matches!(networks.back(EN), Transition::Redraw(RefreshMode::Fast)));
@@ -613,9 +615,9 @@ mod tests {
             short(&mut networks, Button::Down);
         }
         short(&mut networks, Button::Power);
-        networks.draw(&mut renderer, EN);
-        let layout = paperust_ui::confirmation_dialog_bounds(&renderer, &Theme::light(), b"n7");
-        networks.tap(&renderer, layout.choices[0].x + 1, layout.choices[0].y + 1, EN);
+        networks.draw(&mut renderer, &Theme::light(), EN);
+        let layout = paperust_ui::confirmation_dialog_bounds(&renderer, &Theme::light(), "n7");
+        networks.tap(&renderer, &Theme::light(), layout.choices[0].x + 1, layout.choices[0].y + 1, EN);
         assert!(networks.store().find(b"n7").is_none());
     }
 }

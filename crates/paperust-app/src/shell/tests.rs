@@ -680,9 +680,9 @@ fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
     assert_eq!(shell.net_event(&mut renderer, refused), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
     let before = renderer.framebuffer().clone();
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
     assert!(renderer.framebuffer() == &before, "the refusal is what the screen shows");
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.service(), Some(Service::Calibre));
     std::fs::remove_dir_all(&root).unwrap();
@@ -2129,9 +2129,9 @@ fn asleep_on_external_power_the_clock_shows() {
         date_format: 0,
         battery_percent: -1,
         external_power: true,
-        weekdays: [b"SUN", b"MON", b"TUE", b"WED", b"THU", b"FRI", b"SAT"],
-        not_set: b"Time not synced",
-        hint: b"Hold Power to wake",
+        weekdays: ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"],
+        not_set: "Time not synced",
+        hint: "Hold Power to wake",
     };
     paperust_ui::draw_clock(&mut expected, &paperust_ui::Theme::light(), &view);
     assert!(renderer.framebuffer() == expected.framebuffer());
@@ -2485,7 +2485,7 @@ fn the_time_syncs_from_the_settings_over_a_station() {
     assert_eq!(shell.net_event(&mut renderer, NetEvent::Time(TimeStatus::Failed)), Action::None);
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
     assert_eq!(shell.service(), Some(Service::Time));
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
     // The link drops: the sync stops, and runs again when it is back.
     shell.net_event(&mut renderer, NetEvent::Lost);
     assert_eq!(shell.service(), None);
@@ -2495,7 +2495,7 @@ fn the_time_syncs_from_the_settings_over_a_station() {
     let failed = shell.net_event(&mut renderer, NetEvent::Time(TimeStatus::Failed));
     assert_eq!(failed, Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), Some(Service::Time));
     let synced = NetEvent::Time(TimeStatus::Synced { utc_seconds: 1_797_206_400 });
@@ -2503,7 +2503,7 @@ fn the_time_syncs_from_the_settings_over_a_station() {
     assert_eq!(shell.service(), None, "done");
     assert_eq!(shell.net_event(&mut renderer, synced), Action::None, "only once");
     for language in [crate::strings::Language::English, crate::strings::Language::Russian] {
-        transfer(&mut shell).draw(&mut renderer, language);
+        transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), language);
     }
     // Power leaves for the settings, on the row, with the radio off.
     press(&mut shell, &mut renderer, POWER);
@@ -2851,7 +2851,7 @@ fn join_network_lists_the_scan_and_asks_again_when_it_is_empty() {
     );
     assert_eq!(selected, 1, "on the strongest network");
     // Drawn in both languages.
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
 
     // Back returns to the modes on "Join Network" and turns the radio off.
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
@@ -3069,7 +3069,7 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
     );
     assert_eq!(shell.service(), Some(Service::Calibre), "the session runs; no web server");
     assert_eq!(shell.take_net_request(), None);
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
 
     assert_eq!(
         calibre_event(&mut shell, &mut renderer, Connected { library: String::new() }),
@@ -3083,7 +3083,7 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
     let receiving = |received| Receiving { title: "Book".into(), received, total: 100_000 };
     assert_eq!(calibre_event(&mut shell, &mut renderer, receiving(0)), Action::Refresh(RefreshMode::Half));
     assert_eq!(calibre_event(&mut shell, &mut renderer, receiving(50_000)), Action::Refresh(RefreshMode::Fast));
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
 
     // The book made the books folder: the library starts there now.
     std::fs::create_dir_all(root.join("books")).unwrap();
@@ -3099,7 +3099,7 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
     // Calibre closes after a book: complete; the session is over.
     assert_eq!(calibre_event(&mut shell, &mut renderer, Disconnected), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
     assert_eq!(calibre_event(&mut shell, &mut renderer, receiving(1)), Action::None, "late news is ignored");
     // Power starts it again, without a word to the radio.
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
@@ -3107,7 +3107,7 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
     assert_eq!(shell.take_net_request(), None);
     assert_eq!(calibre_event(&mut shell, &mut renderer, NotFound), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
 
     // Back leaves for its row and turns the radio off.
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
@@ -3148,7 +3148,7 @@ fn calibre_keeps_a_typed_password_and_follows_the_link() {
     assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
     assert_eq!(calibre_event(&mut shell, &mut renderer, Connected { library: "L".into() }), Action::None);
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.3".into() });
     assert_eq!(shell.service(), Some(Service::Calibre));
 
@@ -3156,7 +3156,7 @@ fn calibre_keeps_a_typed_password_and_follows_the_link() {
     let failed = calibre(Failed(crate::CalibreFailure::Card));
     assert_eq!(shell.net_event(&mut renderer, failed), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.service(), Some(Service::Calibre));
     // Power while the session runs stops it, as Back does.
@@ -3221,17 +3221,17 @@ fn localsend_receives_files_on_a_saved_network() {
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
     assert_eq!(shell.service(), Some(Service::LocalSend));
     assert_eq!(localsend(&mut shell, &mut renderer, Ready), Action::None);
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
 
     let receiving = |received| Receiving { name: "a.epub".into(), received, total: 10_000 };
     assert_eq!(localsend(&mut shell, &mut renderer, receiving(0)), Action::Refresh(RefreshMode::Half));
     assert_eq!(localsend(&mut shell, &mut renderer, receiving(5_000)), Action::Refresh(RefreshMode::Fast));
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
     let received = Received { path: "/received/a.epub".into(), name: "a.epub".into() };
     assert_eq!(localsend(&mut shell, &mut renderer, received), Action::Refresh(RefreshMode::Half));
     assert!(shell.ctx.library_stale, "the library lists it when shown");
     assert_eq!(localsend(&mut shell, &mut renderer, Dropped), Action::Refresh(RefreshMode::Half));
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
     assert_eq!(shell.service(), Some(Service::LocalSend), "a broken file does not stop the receiver");
 
     // The link drops and returns: the receiver stops and starts again. What it stored
@@ -3242,14 +3242,14 @@ fn localsend_receives_files_on_a_saved_network() {
     let late = Received { path: "/received/b.epub".into(), name: "b.epub".into() };
     assert_eq!(localsend(&mut shell, &mut renderer, late), Action::Refresh(RefreshMode::Half));
     assert_eq!(transfer(&mut shell).localsend_files(), Some(2));
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
     assert_eq!(shell.service(), Some(Service::LocalSend));
 
     // A failed start is shown; Power tries again; Power while it runs leaves.
     assert_eq!(localsend(&mut shell, &mut renderer, Failed), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
     assert_eq!(localsend(&mut shell, &mut renderer, receiving(1)), Action::None, "late news is ignored");
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.service(), Some(Service::LocalSend));
@@ -3274,7 +3274,7 @@ fn localsend_serves_on_the_hotspot() {
     let started = NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "192.168.4.1".into() };
     assert_eq!(shell.net_event(&mut renderer, started.clone()), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), Some(Service::LocalSend), "LocalSend, not the web server");
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
     shell.net_event(&mut renderer, NetEvent::Lost);
     assert_eq!(shell.service(), None);
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.9".into() });
@@ -3339,16 +3339,16 @@ fn the_printer_shows_its_pages_and_pages_through_them() {
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
     assert_eq!(shell.service(), Some(Service::Printer));
     assert_eq!(printer(&mut shell, &mut renderer, Ready), Action::None);
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
 
     // Paging from the details: the newest first, then older; the broken one says so.
     assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Half));
     assert_eq!(transfer(&mut shell).printer_view(), Some((0, Some("print-000010.bmp".into()))));
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
     assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::None, "the newest");
     assert_eq!(press(&mut shell, &mut renderer, Button::Up), Action::Refresh(RefreshMode::Half));
     assert_eq!(transfer(&mut shell).printer_view(), Some((0, Some("print-000003.bmp".into()))));
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
     // Back returns to the details, not out.
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
     assert_eq!(transfer(&mut shell).printer_view(), Some((0, None)));
@@ -3360,11 +3360,11 @@ fn the_printer_shows_its_pages_and_pages_through_them() {
     assert_eq!(printer(&mut shell, &mut renderer, printed), Action::Refresh(RefreshMode::Full));
     assert_eq!(transfer(&mut shell).printer_view(), Some((1, Some("print-000011.bmp".into()))));
     assert!(shell.ctx.library_stale);
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
     assert_eq!(printer(&mut shell, &mut renderer, PrintFailed), Action::None, "the page stays");
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(transfer(&mut shell).printer_view(), Some((1, None)), "Power: the details");
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
 
     // The link goes: a page told late still counts.
     shell.net_event(&mut renderer, NetEvent::Lost);
@@ -3384,7 +3384,7 @@ fn the_printer_shows_its_pages_and_pages_through_them() {
     // A failed start; Power tries again; Power while it runs leaves.
     assert_eq!(printer(&mut shell, &mut renderer, Failed), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
-    transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
+    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.service(), Some(Service::Printer));
     press(&mut shell, &mut renderer, POWER);

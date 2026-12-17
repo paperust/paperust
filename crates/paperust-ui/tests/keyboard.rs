@@ -1,6 +1,6 @@
 //! The keyboard's moves, keys and touch areas, with the cases of `ServiceViewsTouchTest.cpp`.
 
-use paperust_ui::{CTRL_BACKSPACE, CTRL_CONFIRM, KeyboardHit, KeyboardState, KeyboardView};
+use paperust_ui::{Key, KeyboardHit, KeyboardState, KeyboardView};
 
 #[test]
 fn touch_areas_match_cpp() {
@@ -20,28 +20,28 @@ fn text_holds_64_bytes() {
         password.append_char(b'a');
     }
     assert_eq!(password.input().len(), 64, "Wi-Fi keyboard accepts 64-byte passwords");
-    password.set_title(b"abc\0def".as_slice());
-    assert_eq!(password.title, b"abc");
+    password.set_title("abc\0def");
+    assert_eq!(password.title, "abc");
 }
 
 #[test]
 fn moves_and_keys_follow_keyboard_state() {
     let mut state = KeyboardState::default();
-    assert_eq!(state.key_char(), b'a');
+    assert_eq!(state.key(), Some(Key::Char(b'a')));
     // Left at the start of a letter row goes to the end of the row above, not into the controls.
     state.move_left();
-    assert_eq!(state.key_char(), b'a');
+    assert_eq!(state.key(), Some(Key::Char(b'a')));
     state.cursor_x = 5;
     state.move_up();
     assert_eq!((state.cursor_x, state.cursor_y), (4, 0), "snapped to Space");
-    assert_eq!(state.key_char(), b' ');
+    assert_eq!(state.key(), Some(Key::Char(b' ')));
     state.move_right();
-    assert_eq!(state.key_char(), CTRL_CONFIRM);
+    assert_eq!(state.key(), Some(Key::Confirm));
     state.move_right();
     assert_eq!(state.cursor_x, 8, "Confirm is the last control");
     state.move_left();
     state.move_left();
-    assert_eq!(state.key_char(), CTRL_BACKSPACE);
+    assert_eq!(state.key(), Some(Key::Backspace));
     for _ in 0..20 {
         state.move_down();
     }
@@ -49,7 +49,7 @@ fn moves_and_keys_follow_keyboard_state() {
     state.cursor_x = 9;
     state.move_right();
     assert_eq!((state.cursor_x, state.cursor_y), (9, 9), "the last key stays");
-    assert_eq!(state.key_char(), b'<');
+    assert_eq!(state.key(), Some(Key::Char(b'<')));
     state.move_up();
     state.cursor_x = 0;
     state.move_left();

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::{Storage, backup_path};
-use paperust_ui::Theme;
+use paperust_platform::Color;
 
 use super::{AppDirection, AppInput, Context, Random};
 use crate::ctx::Ctx;
@@ -254,7 +254,7 @@ pub struct Game2048App {
 const ROWS_TOP: i32 = 60;
 
 fn row_height(context: &Context) -> i32 {
-    i32::from(Theme::light().item_height).max(if context.has_touch { 46 } else { 30 })
+    context.theme.metrics.item_height.max(if context.has_touch { 46 } else { 30 })
 }
 
 impl Game2048App {
@@ -495,10 +495,9 @@ impl Game2048App {
         let input = match input {
             AppInput::Tap { x, y } => {
                 let choice = if self.prompt == Prompt::Restart {
-                    let theme = Theme::light();
                     let layout = paperust_ui::confirmation_dialog_bounds(
                         renderer,
-                        &theme,
+                        context.theme,
                         Text::GameRestart.get(context.language),
                     );
                     layout.choices.iter().position(|choice| choice.contains(x, y))
@@ -578,40 +577,47 @@ impl Game2048App {
     }
 
     fn draw_options(&self, renderer: &mut Renderer, context: &Context) {
-        let theme = Theme::light();
+        let theme = context.theme;
         let t = |text: Text| text.get(context.language);
         let (title, rows) = self.options();
         let height = row_height(context);
-        renderer.clear_screen(theme.background());
+        renderer.clear_screen(theme.paper);
         let title = match title {
             Some(text) => t(text),
             None if self.prompt == Prompt::Win => "2048!",
             None => "2048",
         };
-        paperust_ui::draw_title(renderer, &theme, i32::from(theme.screen_margin_top), title);
+        paperust_ui::draw_title(renderer, theme, theme.metrics.margin_top, title);
         let selected = if self.prompt == Prompt::None { self.menu_selected } else { self.selected };
         for (index, row) in rows.iter().enumerate() {
             let y = ROWS_TOP + index as i32 * height;
-            paperust_ui::draw_enum_value(renderer, &theme, y, t(*row), "", index == selected, height);
+            paperust_ui::draw_enum_value(renderer, theme, y, t(*row), "", index == selected, height);
         }
         if self.prompt == Prompt::ExitError {
             let y = ROWS_TOP + rows.len() as i32 * height + 24;
             renderer.draw_centered_text(
-                theme.small_font_id,
+                theme.metrics.small_font,
                 y,
                 t(Text::GameKeepSave),
-                theme.primary_text_black,
+                theme.ink == Color::Black,
                 paperust_fonts::Style::Regular,
             );
         }
-        paperust_ui::draw_button_bar(renderer, &theme, [t(Text::Back).as_bytes(), t(Text::Open).as_bytes(), b"", b""]);
+        paperust_ui::draw_button_bar(renderer, theme, [t(Text::Back), t(Text::Open), "", ""]);
     }
 
     fn draw_restart(&self, renderer: &mut Renderer, context: &Context) {
-        let theme = Theme::light();
         let t = |text: Text| text.get(context.language);
         let selected = self.selected as i32;
-        paperust_ui::draw_dialog(renderer, &theme, "2048", t(Text::GameRestart), selected, t(Text::Yes), t(Text::No));
+        paperust_ui::draw_dialog(
+            renderer,
+            context.theme,
+            "2048",
+            t(Text::GameRestart),
+            selected,
+            t(Text::Yes),
+            t(Text::No),
+        );
     }
 }
 
@@ -623,14 +629,14 @@ impl Game2048App {
         if self.menu_open || (self.prompt != Prompt::None && !restart) {
             self.draw_options(renderer, context);
         } else {
-            let theme = Theme::light();
-            let t = |text: Text| text.get(context.language).as_bytes();
+            let t = |text: Text| text.get(context.language);
             let touch = context.has_touch;
             let hint = if touch { t(Text::GameTouchHint) } else { t(Text::GameButtonHint) };
-            let arrows: [&[u8]; 2] = if touch { [b"", b""] } else { [b"<", b">"] };
+            let arrows = if touch { ["", ""] } else { ["<", ">"] };
             let buttons = [t(Text::Back), t(Text::Menu), arrows[0], arrows[1]];
             let game = self.game;
-            paperust_ui::draw_game2048(renderer, &theme, &game.cells, game.score, touch, t(Text::Score), hint, buttons);
+            let theme = context.theme;
+            paperust_ui::draw_game2048(renderer, theme, &game.cells, game.score, touch, t(Text::Score), hint, buttons);
         }
         if restart {
             self.draw_restart(renderer, context);
@@ -682,6 +688,7 @@ mod tests {
     use super::*;
     use crate::strings::Language;
     use paperust_hal::storage::StdStorage;
+    use paperust_ui::Theme;
 
     fn data(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("paperust-2048-{}-{name}", std::process::id()));
@@ -802,8 +809,10 @@ mod tests {
         ));
     }
 
+    const THEME: Theme = Theme::light();
+
     fn context(root: &Path) -> Context<'_> {
-        Context { storage: &StdStorage, data_root: root, language: Language::English, has_touch: true }
+        Context { storage: &StdStorage, data_root: root, language: Language::English, has_touch: true, theme: &THEME }
     }
 
     fn renderer() -> Renderer<'static> {

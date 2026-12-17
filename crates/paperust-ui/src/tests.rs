@@ -68,12 +68,10 @@ const SCENES: &[(&str, bool, Draw)] = &[
         )
     }),
     ("dialog_dark", true, |r, t| draw_dialog(r, t, "Delete book?", "Remove it?", 1, "Yes", "No")),
-    ("buttons", false, |r, t| draw_button_bar(r, t, [b"Back", b"Open", b"Up", b"Down"])),
+    ("buttons", false, |r, t| draw_button_bar(r, t, ["Back", "Open", "Up", "Down"])),
     // The labels of the C++ scene in the order of its front buttons left, right, back, confirm.
-    ("buttons_cut", false, |r, t| {
-        draw_button_bar(r, t, ["Previous page of the book".as_bytes(), b"Down", b"Back", b""])
-    }),
-    ("landscape_buttons", false, |r, t| draw_button_bar(r, t, [b"Back", b"Open", b"", b"Down"])),
+    ("buttons_cut", false, |r, t| draw_button_bar(r, t, ["Previous page of the book", "Down", "Back", ""])),
+    ("landscape_buttons", false, |r, t| draw_button_bar(r, t, ["Back", "Open", "", "Down"])),
     ("dialog_over", false, |r, t| {
         r.fill_rect(0, 0, r.screen_width(), r.screen_height(), Color::Black);
         draw_dialog(
@@ -87,33 +85,43 @@ const SCENES: &[(&str, bool, Draw)] = &[
         );
     }),
     ("home", false, |r, t| {
-        draw_home(r, t, &home_view(b"Lorem Ipsum Dolor", b"Amet Consectetur Adipisci", true, 87, true))
+        draw_home(r, t, &home_view("Lorem Ipsum Dolor", "Amet Consectetur Adipisci", true, 87, true))
     }),
-    ("home_empty", false, |r, t| draw_home(r, t, &home_view(b"", b"", false, 87, true))),
-    ("home_files", true, |r, t| draw_home(r, t, &home_view(b"", b"", false, 5, false))),
+    ("home_empty", false, |r, t| draw_home(r, t, &home_view("", "", false, 87, true))),
+    ("home_files", true, |r, t| draw_home(r, t, &home_view("", "", false, 5, false))),
     ("home_long", true, |r, t| {
-        let view = home_view(b"The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card", b"Somebody With A Very Long Name Indeed, And Another Coauthor", true, 42, true);
+        let view = home_view(
+            "The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card",
+            "Somebody With A Very Long Name Indeed, And Another Coauthor",
+            true,
+            42,
+            true,
+        );
         draw_home(r, t, &view);
     }),
     ("home_no_author", false, |r, t| {
-        draw_home(r, t, &home_view(b"The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card", b"", true, 100, true))
+        draw_home(
+            r,
+            t,
+            &home_view(
+                "The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card",
+                "",
+                true,
+                100,
+                true,
+            ),
+        )
     }),
     ("qr_url", false, |r, t| {
-        draw_qr_code(
-            r,
-            (480 - QR_SIZE) / 2 + QR_PADDING,
-            80 + QR_PADDING,
-            b"http://192.168.4.1/",
-            t.primary_text_black,
-        );
+        draw_qr_code(r, t, (480 - QR_SIZE) / 2 + QR_PADDING, 80 + QR_PADDING, "http://192.168.4.1/");
     }),
     ("qr_wifi", true, |r, t| {
-        draw_qr_code(r, (480 - QR_SIZE) / 2 + QR_PADDING, 80 + QR_PADDING, b"WIFI:S:Paperust;;", t.primary_text_black);
+        draw_qr_code(r, t, (480 - QR_SIZE) / 2 + QR_PADDING, 80 + QR_PADDING, "WIFI:S:Paperust;;");
     }),
     ("qr_modes", false, |r, t| {
-        draw_qr_code(r, 10 + QR_PADDING, 10 + QR_PADDING, b"0123456789", t.primary_text_black);
-        draw_qr_code(r, 260 + QR_PADDING, 290 + QR_PADDING, b"HTTP://10.0.0.2/", t.primary_text_black);
-        draw_qr_code(r, 10 + QR_PADDING, 570 + QR_PADDING, "WIFI:S:Кафе;;".as_bytes(), t.primary_text_black);
+        draw_qr_code(r, t, 10 + QR_PADDING, 10 + QR_PADDING, "0123456789");
+        draw_qr_code(r, t, 260 + QR_PADDING, 290 + QR_PADDING, "HTTP://10.0.0.2/");
+        draw_qr_code(r, t, 10 + QR_PADDING, 570 + QR_PADDING, "WIFI:S:Кафе;;");
     }),
     ("clock", false, |r, t| clock(r, t, (1_772_892_309, 0), (true, 0), (87, false))),
     ("clock_12h", false, |r, t| clock(r, t, (1_772_892_309, -14), (false, 1), (12, true))),
@@ -128,17 +136,17 @@ const SCENES: &[(&str, bool, Draw)] = &[
 ];
 
 /// The home view of the C++ scenes, with its English texts.
-fn home_view(title: &[u8], author: &[u8], has_book: bool, battery: i32, recents: bool) -> HomeView<'static> {
+fn home_view(title: &str, author: &str, has_book: bool, battery: i32, recents: bool) -> HomeView<'static> {
     HomeView {
-        brand: b"PapyriX",
+        brand: "PapyriX",
         title: copy_utf8_safe(title, MAX_TITLE_BYTES),
         author: copy_utf8_safe(author, MAX_AUTHOR_BYTES),
         has_book,
         battery_percent: battery,
-        labels: [b"Read", if recents { b"Books" } else { b"Files" }, b"Apps", b"Settings"],
-        no_book: b"No book open",
-        no_cover: b"No Cover",
-        hint: if recents { b"Press \"Books\" to explore" } else { b"Press \"Files\" to explore" },
+        labels: ["Read", if recents { "Books" } else { "Files" }, "Apps", "Settings"],
+        no_book: "No book open",
+        no_cover: "No Cover",
+        hint: if recents { "Press \"Books\" to explore" } else { "Press \"Files\" to explore" },
         ..HomeView::default()
     }
 }
@@ -158,17 +166,17 @@ fn clock(
         date_format,
         battery_percent: battery,
         external_power: usb,
-        weekdays: [b"SUN", b"MON", b"TUE", b"WED", b"THU", b"FRI", b"SAT"],
-        not_set: b"Time not synced",
-        hint: b"Press Power to unlock",
+        weekdays: ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"],
+        not_set: "Time not synced",
+        hint: "Press Power to unlock",
     };
     draw_clock(r, t, &view);
 }
 
 fn game2048(r: &mut Renderer, t: &Theme, cells: [u8; 16], score: u32, touch: bool) {
-    let hint: &[u8] = if touch { b"Swipe or tap an arrow" } else { b"Use direction buttons" };
-    let arrows: [&[u8]; 2] = if touch { [b"", b""] } else { [b"<", b">"] };
-    draw_game2048(r, t, &cells, score, touch, b"Score", hint, [b"Back", b"Menu", arrows[0], arrows[1]]);
+    let hint: &str = if touch { "Swipe or tap an arrow" } else { "Use direction buttons" };
+    let arrows: [&str; 2] = if touch { ["", ""] } else { ["<", ">"] };
+    draw_game2048(r, t, &cells, score, touch, "Score", hint, ["Back", "Menu", arrows[0], arrows[1]]);
 }
 
 fn golden(name: &str) -> Vec<u8> {
@@ -194,7 +202,7 @@ fn elements_match_cpp() {
             Orientation::Portrait
         });
         let theme = if *dark { Theme::dark() } else { Theme::light() };
-        renderer.clear_screen(theme.background());
+        renderer.clear_screen(theme.paper);
         draw(&mut renderer, &theme);
         let expected = golden(name);
         let actual = renderer.framebuffer().as_bytes();

@@ -1,9 +1,10 @@
 //! The 2048 board (`src/ui/views/Game2048View.cpp`).
 
+use paperust_builtin_fonts as builtin;
 use paperust_fonts::Style;
 use paperust_gfx::Renderer;
 
-use crate::{Rect, Theme, draw_button_bar, draw_title, ink};
+use crate::{Rect, Theme, draw_button_bar, draw_title};
 
 /// Where the board and the touch arrows go (`Game2048Layout`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -52,50 +53,49 @@ pub fn draw_game2048(
     cells: &[u8; 16],
     score: u32,
     has_touch: bool,
-    score_label: &[u8],
-    hint: &[u8],
-    buttons: [&[u8]; 4],
+    score_label: &str,
+    hint: &str,
+    buttons: [&str; 4],
 ) {
     let layout = game2048_layout(r.screen_width(), r.screen_height(), has_touch);
-    r.clear_screen(t.background());
-    draw_title(r, t, i32::from(t.screen_margin_top), "2048");
-    let mut line = score_label.to_vec();
-    line.extend_from_slice(format!(": {score}").as_bytes());
-    r.draw_centered_text(t.ui_font_id, 70, &line, t.primary_text_black, Style::Regular);
+    r.clear_screen(t.paper);
+    draw_title(r, t, t.metrics.margin_top, "2048");
+    let line = format!("{score_label}: {score}");
+    r.draw_centered_text(t.metrics.ui_font, 70, &line, t.ink_black(), Style::Regular);
     let cell = (layout.board.width - 18) / 4;
     for (index, value) in (0..).zip(cells.iter().copied()) {
         let x = layout.board.x + (index % 4) * (cell + 6);
         let y = layout.board.y + (index / 4) * (cell + 6);
         let high = value >= 6;
         if high {
-            r.fill_rect(x, y, cell, cell, ink(t.selection_fill_black));
+            r.fill_rect(x, y, cell, cell, t.ink);
         } else {
-            r.draw_rect(x, y, cell, cell, ink(t.primary_text_black));
+            r.draw_rect(x, y, cell, cell, t.ink);
         }
         if value == 0 || value > 17 {
             continue;
         }
         let number = format!("{}", 1u32 << value);
         let fonts = [
-            t.reader_font_id_large,
-            t.reader_font_id_medium,
-            t.reader_font_id,
-            t.reader_font_id_xsmall,
-            t.ui_font_id,
-            t.small_font_id,
+            builtin::READER_LARGE,
+            builtin::READER_MEDIUM,
+            builtin::READER_SMALL,
+            builtin::READER_XSMALL,
+            t.metrics.ui_font,
+            t.metrics.small_font,
         ];
         let font = fonts
             .into_iter()
             .find(|font| r.text_width(*font, &number, Style::Bold) <= cell - 12)
-            .unwrap_or(t.small_font_id);
+            .unwrap_or(t.metrics.small_font);
         let text_width = r.text_width(font, &number, Style::Bold);
-        let black = if high { t.selection_text_black } else { t.primary_text_black };
+        let black = if high { t.paper_black() } else { t.ink_black() };
         let text_y = y + (cell - r.line_height(font)) / 2;
         r.draw_text(font, x + (cell - text_width) / 2, text_y, &number, black, Style::Bold);
     }
-    r.draw_centered_text(t.small_font_id, layout.hint_y, hint, t.primary_text_black, Style::Regular);
+    r.draw_centered_text(t.metrics.small_font, layout.hint_y, hint, t.ink_black(), Style::Regular);
     if has_touch {
-        let color = ink(t.primary_text_black);
+        let color = t.ink;
         for (index, rect) in (0..).zip(layout.arrows) {
             r.draw_rect(rect.x, rect.y, rect.width, rect.height, color);
             let (cx, cy) = (rect.x + rect.width / 2, rect.y + rect.height / 2);

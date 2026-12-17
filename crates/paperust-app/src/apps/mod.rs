@@ -52,6 +52,7 @@ pub struct Context<'a> {
     pub data_root: &'a Path,
     pub language: Language,
     pub has_touch: bool,
+    pub theme: &'a paperust_ui::Theme,
 }
 
 /// The input of an application from an event of its screen: the buttons of the board, the

@@ -109,7 +109,7 @@ pub fn next_minute_delay(utc_seconds: i64) -> Option<u64> {
 /// sign of charging. `external_power` adds it, for the clock that stays awake.
 pub fn draw_clock_frame(renderer: &mut Renderer, frame: &ClockFrame, external_power: bool) {
     let language = if frame.russian { Language::Russian } else { Language::English };
-    let t = |text: Text| text.get(language).as_bytes();
+    let t = |text: Text| text.get(language);
     let view = paperust_ui::ClockView {
         utc_seconds: frame.utc_seconds,
         utc_offset: frame.utc_offset,
@@ -131,6 +131,7 @@ pub fn draw_clock_frame(renderer: &mut Renderer, frame: &ClockFrame, external_po
         hint: t(Text::HoldPowerToWake),
     };
     renderer.set_orientation(Orientation::Portrait);
+    // Asleep the platform does not invert the frame: the clock is always black on white.
     paperust_ui::draw_clock(renderer, &paperust_ui::Theme::light(), &view);
 }
 

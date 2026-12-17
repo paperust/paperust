@@ -4,7 +4,7 @@
 use paperust_fonts::Style;
 use paperust_gfx::Renderer;
 
-use crate::{Rect, Theme, button_bar_index, draw_button_bar, draw_title, ink};
+use crate::{Rect, Theme, button_bar_index, draw_button_bar, draw_title};
 
 pub const NUM_ROWS: i32 = 10;
 pub const KEYS_PER_ROW: i32 = 10;
@@ -16,13 +16,19 @@ const SPACE_END: i32 = 6;
 const CONFIRM_START: i32 = 7;
 const CONFIRM_END: i32 = 9;
 
-/// Backspace and Confirm, as `getKeyboardChar` gives them.
-pub const CTRL_BACKSPACE: u8 = 0x02;
-pub const CTRL_CONFIRM: u8 = 0x03;
+/// A key of the keyboard (`getKeyboardChar`, which gives Backspace and Confirm as control
+/// codes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    /// A character, the space included.
+    Char(u8),
+    Backspace,
+    Confirm,
+}
 
-/// `KEYBOARD_GRID`: the control row, lower case, upper case, digits and symbols.
-const GRID: [[u8; 10]; 10] = [
-    [2, 2, 2, 1, 1, 1, 1, 3, 3, 3],
+/// The rows of characters of `KEYBOARD_GRID`, below its control row: lower case, upper case,
+/// digits and symbols.
+const GRID: [[u8; 10]; 9] = [
     *b"abcdefghij",
     *b"klmnopqrst",
     *b"uvwxyz.-_@",
@@ -115,31 +121,28 @@ impl KeyboardState {
         }
     }
 
-    /// `getKeyboardChar`: the character of the key, [`CTRL_BACKSPACE`], a space,
-    /// [`CTRL_CONFIRM`], or 0 off the grid.
-    pub fn key_char(&self) -> u8 {
+    /// `getKeyboardChar`: the key under the cursor; `None` off the grid.
+    pub fn key(&self) -> Option<Key> {
         if self.cursor_y == CONTROL_ROW {
             return if self.is_on_backspace() {
-                CTRL_BACKSPACE
+                Some(Key::Backspace)
             } else if self.is_on_space() {
-                b' '
+                Some(Key::Char(b' '))
             } else if self.is_on_confirm() {
-                CTRL_CONFIRM
+                Some(Key::Confirm)
             } else {
-                0
+                None
             };
         }
-        usize::try_from(self.cursor_y)
-            .ok()
-            .zip(usize::try_from(self.cursor_x).ok())
-            .and_then(|(row, column)| GRID.get(row)?.get(column).copied())
-            .unwrap_or(0)
+        let row = usize::try_from(self.cursor_y - 1).ok()?;
+        let column = usize::try_from(self.cursor_x).ok()?;
+        GRID.get(row)?.get(column).map(|c| Key::Char(*c))
     }
 }
 
 /// `keyboard`: the grid from `y`, the key under the cursor in brackets.
 fn draw_keyboard(r: &mut Renderer, t: &Theme, y: i32, state: &KeyboardState) {
-    let margin = i32::from(t.screen_margin_side);
+    let margin = t.metrics.margin_side;
     const BORDER_PADDING: i32 = 10;
     const KEY_SPACING_H: i32 = 2;
     const KEY_SPACING_V: i32 = 6;
@@ -148,8 +151,8 @@ fn draw_keyboard(r: &mut Renderer, t: &Theme, y: i32, state: &KeyboardState) {
     let grid_width = r.screen_width() - 2 * margin - 2 * BORDER_PADDING;
     let key_w = (grid_width - (KEYS_PER_ROW - 1) * KEY_SPACING_H) / KEYS_PER_ROW;
     let start_x = margin + BORDER_PADDING;
-    let font = t.ui_font_id;
-    let black = t.primary_text_black;
+    let font = t.metrics.ui_font;
+    let black = t.ink_black();
     let mut current_y = y + BORDER_PADDING;
     let mut zone = 0;
     for row in 0..NUM_ROWS {
@@ -177,7 +180,7 @@ fn draw_keyboard(r: &mut Renderer, t: &Theme, y: i32, state: &KeyboardState) {
             }
         } else {
             for column in 0..KEYS_PER_ROW {
-                let key = [GRID[row as usize][column as usize]];
+                let key = [GRID[row as usize - 1][column as usize]];
                 let key_x = start_x + column * (key_w + KEY_SPACING_H);
                 let char_w = r.text_width(font, key, Style::Regular);
                 let char_x = key_x + (key_w - char_w) / 2;
@@ -193,7 +196,7 @@ fn draw_keyboard(r: &mut Renderer, t: &Theme, y: i32, state: &KeyboardState) {
         current_y += KEY_H + KEY_SPACING_V;
         if ZONE_SEPARATORS.get(zone) == Some(&row) {
             let separator_y = current_y + SEPARATOR_HEIGHT / 2 - 1;
-            r.draw_line(start_x, separator_y, start_x + grid_width, separator_y, ink(black));
+            r.draw_line(start_x, separator_y, start_x + grid_width, separator_y, t.ink);
             current_y += SEPARATOR_HEIGHT;
             zone += 1;
         }
@@ -214,7 +217,7 @@ pub enum KeyboardHit {
 /// The text entry screen (`KeyboardView`): a title, the text typed so far and the keyboard.
 #[derive(Clone, Default)]
 pub struct KeyboardView {
-    pub title: Vec<u8>,
+    pub title: String,
     input: Vec<u8>,
     pub keyboard: KeyboardState,
     pub password: bool,
@@ -224,7 +227,7 @@ impl std::fmt::Debug for KeyboardView {
     // The text may be a password: only its length shows, so that it never reaches a log.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KeyboardView")
-            .field("title", &String::from_utf8_lossy(&self.title))
+            .field("title", &self.title)
             .field("input_len", &self.input.len())
             .field("keyboard", &self.keyboard)
             .field("password", &self.password)
@@ -237,12 +240,11 @@ impl KeyboardView {
     pub const KEYBOARD_Y: i32 = 110;
     /// Characters the text holds (`MAX_INPUT_LEN` without the NUL).
     pub const MAX_INPUT_LEN: usize = 64;
-    /// Bytes of the title kept (`MAX_TITLE_LEN` without the NUL).
+    /// Bytes of the title kept (`MAX_TITLE_LEN` without the NUL), without cutting a character.
     pub const MAX_TITLE_LEN: usize = 47;
 
-    pub fn set_title(&mut self, title: impl AsRef<[u8]>) {
-        let title = title.as_ref().split(|byte| *byte == 0).next().unwrap_or_default();
-        self.title = title[..title.len().min(Self::MAX_TITLE_LEN)].to_vec();
+    pub fn set_title(&mut self, title: &str) {
+        self.title = crate::copy_utf8_safe(title, Self::MAX_TITLE_LEN);
     }
 
     /// The text typed so far.
@@ -266,17 +268,17 @@ impl KeyboardView {
 
     /// `confirmKey`: presses the key under the cursor; true for Confirm.
     pub fn confirm_key(&mut self) -> bool {
-        match self.keyboard.key_char() {
-            CTRL_BACKSPACE => {
+        match self.keyboard.key() {
+            Some(Key::Backspace) => {
                 self.backspace();
                 false
             }
-            CTRL_CONFIRM => true,
-            0 => false,
-            c => {
+            Some(Key::Confirm) => true,
+            Some(Key::Char(c)) => {
                 self.append_char(c);
                 false
             }
+            None => false,
         }
     }
 
@@ -318,25 +320,25 @@ impl KeyboardView {
 
 /// `render(KeyboardView)`: everything but showing the frame. `labels` are the four buttons
 /// (`BACK`, `SELECT`, `<`, `>` in C++).
-pub fn draw_keyboard_view(r: &mut Renderer, t: &Theme, v: &KeyboardView, labels: [&[u8]; 4]) {
-    r.clear_screen(t.background());
-    draw_title(r, t, i32::from(t.screen_margin_top), &v.title);
+pub fn draw_keyboard_view(r: &mut Renderer, t: &Theme, v: &KeyboardView, labels: [&str; 4]) {
+    r.clear_screen(t.paper);
+    draw_title(r, t, t.metrics.margin_top, &v.title);
     let input_y = 50;
-    let input_x = i32::from(t.screen_margin_side) + 10;
+    let input_x = t.metrics.margin_side + 10;
     let input_w = r.screen_width() - 2 * input_x;
-    r.draw_rect(input_x, input_y, input_w, 40, ink(t.primary_text_black));
+    r.draw_rect(input_x, input_y, input_w, 40, t.ink);
     if v.input.is_empty() {
-        r.draw_text(t.ui_font_id, input_x + 8, input_y + 10, "_", t.secondary_text_black, Style::Regular);
+        r.draw_text(t.metrics.ui_font, input_x + 8, input_y + 10, "_", t.ink_black(), Style::Regular);
     } else {
         let mut shown: Vec<u8> = if v.password { vec![b'*'; v.input.len()] } else { v.input.clone() };
         shown.push(b'_');
         // Cut from the left, a byte at a time as C++ does, until it fits.
         let max_w = input_w - 16;
         let mut start = 0;
-        while start < shown.len() && r.text_width(t.ui_font_id, &shown[start..], Style::Regular) > max_w {
+        while start < shown.len() && r.text_width(t.metrics.ui_font, &shown[start..], Style::Regular) > max_w {
             start += 1;
         }
-        r.draw_text(t.ui_font_id, input_x + 8, input_y + 10, &shown[start..], t.primary_text_black, Style::Regular);
+        r.draw_text(t.metrics.ui_font, input_x + 8, input_y + 10, &shown[start..], t.ink_black(), Style::Regular);
     }
     draw_keyboard(r, t, KeyboardView::KEYBOARD_Y, &v.keyboard);
     draw_button_bar(r, t, labels);

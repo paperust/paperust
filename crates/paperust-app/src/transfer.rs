@@ -470,9 +470,8 @@ fn clock_text(utc: i64, format: ClockFormat, language: Language) -> Option<(Stri
     };
     let weekdays =
         [Text::Sunday, Text::Monday, Text::Tuesday, Text::Wednesday, Text::Thursday, Text::Friday, Text::Saturday]
-            .map(|day| day.get(language).as_bytes());
-    let date = paperust_ui::format_date(&time, format.date_format, &weekdays);
-    Some((clock, String::from_utf8_lossy(&date).into_owned()))
+            .map(|day| day.get(language));
+    Some((clock, paperust_ui::format_date(&time, format.date_format, &weekdays)))
 }
 
 /// `print-NNNNNN.bmp` and its number (`parsePrintSequence`).
@@ -1027,7 +1026,7 @@ impl Transfer {
     }
 
     /// A tap at a point of the screen: a row of a list, a key, a button of the question.
-    pub fn tap(&mut self, renderer: &Renderer, x: i32, y: i32, language: Language) -> Transition {
+    pub fn tap(&mut self, renderer: &Renderer, theme: &Theme, x: i32, y: i32, language: Language) -> Transition {
         let listed = !matches!(self.phase, Phase::Networks(_)) || self.scan.status == ScanStatus::Done;
         match &mut self.phase {
             Phase::Modes(list) | Phase::Networks(list) if listed => match list.row_at(y) {
@@ -1037,18 +1036,15 @@ impl Transfer {
                 }
                 None => Transition::Stay,
             },
-            Phase::Password { entry, .. } => match keyboard_tap(&mut entry.0, renderer, x, y) {
+            Phase::Password { entry, .. } => match keyboard_tap(&mut entry.0, renderer, theme, x, y) {
                 KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
                 KeyboardInput::Press => self.press_key(),
                 KeyboardInput::Back => self.back(),
                 KeyboardInput::Nothing => Transition::Stay,
             },
             Phase::SavePrompt { .. } => {
-                let layout = paperust_ui::confirmation_dialog_bounds(
-                    renderer,
-                    &Theme::light(),
-                    Text::SavePasswordMsg.get(language),
-                );
+                let layout =
+                    paperust_ui::confirmation_dialog_bounds(renderer, theme, Text::SavePasswordMsg.get(language));
                 let inside = |rect: paperust_ui::Rect| {
                     x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height
                 };
@@ -1298,7 +1294,7 @@ impl Transfer {
         matches!(self.phase, Phase::SavePrompt { .. })
     }
 
-    pub fn draw(&mut self, renderer: &mut Renderer, language: Language) {
+    pub fn draw(&mut self, renderer: &mut Renderer, theme: &Theme, language: Language) {
         let t = |text: Text| text.get(language);
         let modes = self.modes();
         match &mut self.phase {
@@ -1336,7 +1332,7 @@ impl Transfer {
                 let title = if self.scan.networks.is_empty() { Text::NoNetworksFound } else { Text::SelectNetwork };
                 list.draw(renderer, t(title), &rows, "", t(Text::HintOpen));
             }
-            Phase::Password { entry, .. } => draw_keyboard(renderer, &entry.0, language),
+            Phase::Password { entry, .. } => draw_keyboard(renderer, theme, &entry.0, language),
             Phase::Connecting { ssid, .. } => {
                 draw_message(renderer, t(Text::Connecting), &String::from_utf8_lossy(ssid))
             }
@@ -1346,7 +1342,7 @@ impl Transfer {
                 renderer.clear_screen(Color::White);
                 paperust_ui::draw_dialog(
                     renderer,
-                    &Theme::light(),
+                    theme,
                     t(Text::SavePasswordQuestion),
                     t(Text::SavePasswordMsg),
                     if *yes { 0 } else { 1 },
@@ -1356,19 +1352,18 @@ impl Transfer {
             }
             Phase::StartingHotspot => draw_message(renderer, t(Text::Connecting), HOTSPOT_SSID),
             Phase::HotspotFailed => draw_message(renderer, t(Text::HotspotFailed), t(Text::HintReturn)),
-            Phase::Serving(serving) => draw_server(renderer, language, serving, &self.access_code),
-            Phase::Calibre(screen) => draw_calibre(renderer, language, screen),
-            Phase::LocalSend(screen) => draw_localsend(renderer, language, screen),
-            Phase::Printer(screen) => draw_printer(renderer, language, screen),
-            Phase::Time(screen) => draw_time(renderer, language, screen, self.clock_format),
+            Phase::Serving(serving) => draw_server(renderer, theme, language, serving, &self.access_code),
+            Phase::Calibre(screen) => draw_calibre(renderer, theme, language, screen),
+            Phase::LocalSend(screen) => draw_localsend(renderer, theme, language, screen),
+            Phase::Printer(screen) => draw_printer(renderer, theme, language, screen),
+            Phase::Time(screen) => draw_time(renderer, theme, language, screen, self.clock_format),
         }
     }
 }
 
 /// The time sync screen: the sync under way, the time set, or what went wrong.
-fn draw_time(renderer: &mut Renderer, language: Language, screen: &TimeScreen, format: ClockFormat) {
+fn draw_time(renderer: &mut Renderer, theme: &Theme, language: Language, screen: &TimeScreen, format: ClockFormat) {
     let t = |text: Text| text.get(language);
-    let theme = Theme::light();
     renderer.set_orientation(Orientation::Portrait);
     renderer.clear_screen(Color::White);
     let (width, height) = (renderer.screen_width(), renderer.screen_height());
@@ -1379,7 +1374,7 @@ fn draw_time(renderer: &mut Renderer, language: Language, screen: &TimeScreen, f
     let line = renderer.line_height(builtin::UI);
     let mut y = height / 2 - 80;
     let mut text = |renderer: &mut Renderer, words: &str| {
-        let lines = paperust_ui::draw_centered_text(renderer, &theme, y, words);
+        let lines = paperust_ui::draw_centered_text(renderer, theme, y, words);
         y += (lines.max(1) * line).max(30) + 10;
     };
     let hint = match screen.clock {
@@ -1494,9 +1489,8 @@ fn printer_status(screen: &mut PrinterScreen, status: PrinterStatus) -> Transiti
 /// The printer screen (`render` of `PrinterApp`): a printout centred on white with its hints,
 /// or the title and the printer's details: network, address, uri, pages printed, printouts
 /// kept, and the state.
-fn draw_printer(renderer: &mut Renderer, language: Language, screen: &PrinterScreen) {
+fn draw_printer(renderer: &mut Renderer, theme: &Theme, language: Language, screen: &PrinterScreen) {
     let t = |text: Text| text.get(language);
-    let theme = Theme::light();
     renderer.set_orientation(Orientation::Portrait);
     renderer.clear_screen(Color::White);
     let (width, height) = (renderer.screen_width(), renderer.screen_height());
@@ -1511,7 +1505,7 @@ fn draw_printer(renderer: &mut Renderer, language: Language, screen: &PrinterScr
             renderer.draw_bitmap_streamed(&mut bitmap, x, y)
         });
         if !drawn {
-            paperust_ui::draw_centered_text(renderer, &theme, height / 2, t(Text::InvalidImage));
+            paperust_ui::draw_centered_text(renderer, theme, height / 2, t(Text::InvalidImage));
         }
         // The hints over the page, on white.
         renderer.fill_rect(0, footer_y - 4, width, height - footer_y + 4, Color::White);
@@ -1525,7 +1519,7 @@ fn draw_printer(renderer: &mut Renderer, language: Language, screen: &PrinterScr
     let line = renderer.line_height(builtin::UI);
     let mut y = height / 2 - 140;
     let mut text = |renderer: &mut Renderer, words: &str| {
-        let lines = paperust_ui::draw_centered_text(renderer, &theme, y, words);
+        let lines = paperust_ui::draw_centered_text(renderer, theme, y, words);
         y += (lines.max(1) * line).max(30) + 10;
     };
     if !screen.link {
@@ -1590,9 +1584,8 @@ fn localsend_status(screen: &mut LocalSendScreen, status: LocalSendStatus) -> Tr
 /// The LocalSend screen (`render` of `LocalsendApp`): the title, then the file under way with
 /// its bar, or the files received and the last one, and how to find the reader: the network,
 /// the address, its name, and that LocalSend must not encrypt.
-fn draw_localsend(renderer: &mut Renderer, language: Language, screen: &LocalSendScreen) {
+fn draw_localsend(renderer: &mut Renderer, theme: &Theme, language: Language, screen: &LocalSendScreen) {
     let t = |text: Text| text.get(language);
-    let theme = Theme::light();
     renderer.set_orientation(Orientation::Portrait);
     renderer.clear_screen(Color::White);
     let (width, height) = (renderer.screen_width(), renderer.screen_height());
@@ -1603,7 +1596,7 @@ fn draw_localsend(renderer: &mut Renderer, language: Language, screen: &LocalSen
     let line = renderer.line_height(builtin::UI);
     let mut y = height / 2 - 120;
     let mut text = |renderer: &mut Renderer, words: &str| {
-        let lines = paperust_ui::draw_centered_text(renderer, &theme, y, words);
+        let lines = paperust_ui::draw_centered_text(renderer, theme, y, words);
         y += (lines.max(1) * line).max(30) + 10;
     };
     if !screen.link {
@@ -1614,9 +1607,9 @@ fn draw_localsend(renderer: &mut Renderer, language: Language, screen: &LocalSen
         text(renderer, if name.is_empty() { t(Text::Receiving) } else { name });
         // The bar counts in thousandths, which any size of file fits.
         let done = (*received).min(*total).saturating_mul(1000).checked_div(*total).unwrap_or(0) as i32;
-        paperust_ui::draw_progress(renderer, &theme, y, done, 1000);
+        paperust_ui::draw_progress(renderer, theme, y, done, 1000);
         let size = format!("{} / {} {}", received / 1024, total / 1024, t(Text::Kilobytes));
-        paperust_ui::draw_centered_text(renderer, &theme, y + 50, &size);
+        paperust_ui::draw_centered_text(renderer, theme, y + 50, &size);
     } else {
         if screen.files == 0 {
             text(renderer, t(Text::WaitingForFiles));
@@ -1642,9 +1635,8 @@ fn draw_localsend(renderer: &mut Renderer, language: Language, screen: &LocalSen
 /// The Calibre screen (`render` of `CalibreView`): the title, then the state of the session
 /// centred, the network and its address while Calibre is looked for, with how to make
 /// Calibre visible; the bar of the book being received.
-fn draw_calibre(renderer: &mut Renderer, language: Language, screen: &CalibreScreen) {
+fn draw_calibre(renderer: &mut Renderer, theme: &Theme, language: Language, screen: &CalibreScreen) {
     let t = |text: Text| text.get(language);
-    let theme = Theme::light();
     renderer.set_orientation(Orientation::Portrait);
     renderer.clear_screen(Color::White);
     let (width, height) = (renderer.screen_width(), renderer.screen_height());
@@ -1656,7 +1648,7 @@ fn draw_calibre(renderer: &mut Renderer, language: Language, screen: &CalibreScr
     // Lines centred, each block below the last, at most two lines each.
     let mut y = height / 2 - 60;
     let mut text = |renderer: &mut Renderer, words: &str| {
-        let lines = paperust_ui::draw_centered_text(renderer, &theme, y, words);
+        let lines = paperust_ui::draw_centered_text(renderer, theme, y, words);
         y += (lines.max(1) * line).max(30) + 10;
     };
     let books = format!("{} {}", t(Text::BooksReceived), screen.books);
@@ -1682,9 +1674,9 @@ fn draw_calibre(renderer: &mut Renderer, language: Language, screen: &CalibreScr
                 text(renderer, if title.is_empty() { t(Text::Receiving) } else { title });
                 // The bar counts in thousandths, which any size of book fits.
                 let done = (*received).min(*total).saturating_mul(1000).checked_div(*total).unwrap_or(0) as i32;
-                paperust_ui::draw_progress(renderer, &theme, y, done, 1000);
+                paperust_ui::draw_progress(renderer, theme, y, done, 1000);
                 let size = format!("{} / {} {}", received / 1024, total / 1024, t(Text::Kilobytes));
-                paperust_ui::draw_centered_text(renderer, &theme, y + 50, &size);
+                paperust_ui::draw_centered_text(renderer, theme, y + 50, &size);
             }
             Sync::NotFound => {
                 text(renderer, t(Text::CalibreNotFound));
@@ -1708,7 +1700,7 @@ fn draw_calibre(renderer: &mut Renderer, language: Language, screen: &CalibreScr
 /// (`WIFI:T:WPA;S:<ssid>;P:<password>;;`) and the hotspot's name and password come first since
 /// the phone must join it before opening the address; otherwise the code opens the address with
 /// the access code in it, so that a scan needs no typing.
-fn draw_server(renderer: &mut Renderer, language: Language, serving: &Serving, access_code: &str) {
+fn draw_server(renderer: &mut Renderer, theme: &Theme, language: Language, serving: &Serving, access_code: &str) {
     let t = |text: Text| text.get(language);
     renderer.set_orientation(Orientation::Portrait);
     renderer.clear_screen(Color::White);
@@ -1742,13 +1734,7 @@ fn draw_server(renderer: &mut Renderer, language: Language, serving: &Serving, a
             (_, false) => format!("{url}#code={access_code}"),
         };
         // Text too long for the code leaves its place blank.
-        paperust_ui::draw_qr_code(
-            renderer,
-            (width - QR_SIZE) / 2 + QR_PADDING,
-            qr_y + QR_PADDING,
-            code.as_bytes(),
-            true,
-        );
+        paperust_ui::draw_qr_code(renderer, theme, (width - QR_SIZE) / 2 + QR_PADDING, qr_y + QR_PADDING, &code);
         let y = qr_y + QR_SIZE + 15;
         let y = if serving.hotspot {
             let y = centred(renderer, y, &serving.network, false);
@@ -1793,7 +1779,7 @@ impl screens::Screen for Transfer {
         let transition = match event {
             Event::Button(event) => self.handle(event, language),
             Event::Back => self.back(),
-            Event::Tap { x, y } => self.tap(renderer, x, y, language),
+            Event::Tap { x, y } => self.tap(renderer, &ctx.theme, x, y, language),
             Event::Net(event) => {
                 // The code of the web server is drawn when the link is up, as the radio's being
                 // on makes the device's generator truly random; it holds for the rest of the
@@ -1818,7 +1804,7 @@ impl screens::Screen for Transfer {
     }
 
     fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        Transfer::draw(self, renderer, ctx.shown_settings().language());
+        Transfer::draw(self, renderer, &ctx.theme, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }
 

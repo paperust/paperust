@@ -1,8 +1,8 @@
 //! UI elements of the reader: free functions `draw_*(renderer, theme, ...)` ported from
 //! `src/ui/Elements.cpp` of the C++ firmware, and its themes (`Theme.h`).
 //!
-//! Not ported yet: `bookCard` (with covers) and the logos of the network screens. Texts the
-//! C++ elements take from `I18n` are parameters here; text is bytes, as in C++.
+//! Texts the C++ elements take from `I18n` are parameters here, as `&str`: a caller with bytes
+//! of unknown encoding (a network name) makes them text first.
 
 mod clock;
 mod game2048;
@@ -15,144 +15,126 @@ mod tests;
 pub use clock::{ClockView, draw_clock, format_date};
 pub use game2048::{Game2048Layout, draw_game2048, game2048_arrow_at, game2048_layout};
 pub use home::{CardDimensions, HomeHit, HomeView, MAX_AUTHOR_BYTES, MAX_TITLE_BYTES, copy_utf8_safe, draw_home};
-pub use keyboard::{CTRL_BACKSPACE, CTRL_CONFIRM, KeyboardHit, KeyboardState, KeyboardView, draw_keyboard_view};
+pub use keyboard::{Key, KeyboardHit, KeyboardState, KeyboardView, draw_keyboard_view};
 use paperust_builtin_fonts as builtin;
 use paperust_fonts::Style;
 use paperust_gfx::Renderer;
 use paperust_platform::Color;
 pub use qr::{QR_PADDING, QR_SIZE, draw_qr_code};
 
-/// Colours, layout and fonts of the interface (`Theme`). Colours are true for black, as in C++.
+/// Colours and metrics of the interface (`Theme` of C++). The app draws in the light theme;
+/// the dark one is the platform's inversion of the frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Theme {
-    pub inverted_mode: bool,
-    pub selection_fill_black: bool,
-    pub selection_text_black: bool,
-    pub primary_text_black: bool,
-    pub secondary_text_black: bool,
-    /// Colour the screen is cleared with: 0x00 black, 0xFF white.
-    pub background_color: u8,
-    pub screen_margin_top: u8,
-    pub screen_margin_side: u8,
-    pub item_height: u8,
-    pub item_spacing: u8,
-    pub item_padding_x: u8,
-    pub item_value_padding: u8,
-    pub ui_font_id: i32,
-    pub small_font_id: i32,
-    pub reader_font_id: i32,
-    pub reader_font_id_xsmall: i32,
-    pub reader_font_id_medium: i32,
-    pub reader_font_id_large: i32,
+    /// Text, frames and the fill of a selected row.
+    pub ink: Color,
+    /// The background, and the text of a selected row.
+    pub paper: Color,
+    pub metrics: Metrics,
+}
+
+/// Margins, row sizes and fonts of the interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Metrics {
+    pub margin_top: i32,
+    pub margin_side: i32,
+    pub item_height: i32,
+    pub item_padding_x: i32,
+    /// Room right of the value of a row.
+    pub item_value_padding: i32,
+    pub ui_font: i32,
+    pub small_font: i32,
+    /// Font of titles.
+    pub title_font: i32,
 }
 
 impl Theme {
-    /// `getBuiltinLightTheme`.
-    pub fn light() -> Self {
+    /// `getBuiltinLightTheme`: black on white.
+    pub const fn light() -> Self {
         Self {
-            inverted_mode: false,
-            selection_fill_black: true,
-            selection_text_black: false,
-            primary_text_black: true,
-            secondary_text_black: true,
-            background_color: 0xFF,
-            screen_margin_top: 9,
-            screen_margin_side: 3,
-            item_height: 30,
-            item_spacing: 0,
-            item_padding_x: 8,
-            item_value_padding: 20,
-            ui_font_id: builtin::UI,
-            small_font_id: builtin::SMALL,
-            reader_font_id: builtin::READER_SMALL,
-            reader_font_id_xsmall: builtin::READER_XSMALL,
-            reader_font_id_medium: builtin::READER_MEDIUM,
-            reader_font_id_large: builtin::READER_LARGE,
+            ink: Color::Black,
+            paper: Color::White,
+            metrics: Metrics {
+                margin_top: 9,
+                margin_side: 3,
+                item_height: 30,
+                item_padding_x: 8,
+                item_value_padding: 20,
+                ui_font: builtin::UI,
+                small_font: builtin::SMALL,
+                title_font: builtin::READER_SMALL,
+            },
         }
     }
 
-    /// `getBuiltinDarkTheme`.
-    pub fn dark() -> Self {
-        Self {
-            inverted_mode: true,
-            selection_fill_black: false,
-            selection_text_black: true,
-            primary_text_black: false,
-            secondary_text_black: false,
-            background_color: 0x00,
-            ..Self::light()
-        }
+    /// `getBuiltinDarkTheme`: white on black.
+    pub const fn dark() -> Self {
+        Self { ink: Color::White, paper: Color::Black, metrics: Self::light().metrics }
     }
 
-    /// The colour the screen is cleared with.
-    pub fn background(&self) -> Color {
-        if self.background_color == 0x00 { Color::Black } else { Color::White }
+    /// Whether the ink is black, as the renderer takes the colour of text.
+    pub(crate) fn ink_black(&self) -> bool {
+        self.ink == Color::Black
     }
-}
 
-fn ink(black: bool) -> Color {
-    if black { Color::Black } else { Color::White }
+    /// Whether the paper is black: the colour of the text of a selected row.
+    pub(crate) fn paper_black(&self) -> bool {
+        self.paper == Color::Black
+    }
+
+    /// The paper as a byte of the frame buffer, for `clear_area`.
+    pub(crate) fn paper_byte(&self) -> u8 {
+        if self.paper_black() { 0x00 } else { 0xFF }
+    }
 }
 
 /// `title`: bold reader text centred across the screen.
-pub fn draw_title(r: &mut Renderer, t: &Theme, y: i32, text: impl AsRef<[u8]>) {
-    let text = text.as_ref();
-    r.draw_centered_text(t.reader_font_id, y, text, t.primary_text_black, Style::Bold);
+pub fn draw_title(r: &mut Renderer, t: &Theme, y: i32, text: &str) {
+    r.draw_centered_text(t.metrics.title_font, y, text, t.ink_black(), Style::Bold);
 }
 
 /// `brandTitle`.
-pub(crate) fn draw_brand_title(r: &mut Renderer, t: &Theme, y: i32, text: impl AsRef<[u8]>) {
-    let text = text.as_ref();
-    r.draw_text(t.reader_font_id, 10, y, text, t.primary_text_black, Style::Bold);
+pub(crate) fn draw_brand_title(r: &mut Renderer, t: &Theme, y: i32, text: &str) {
+    r.draw_text(t.metrics.title_font, 10, y, text, t.ink_black(), Style::Bold);
 }
 
 /// The row box of list elements: x, width and the top of the text.
 fn row(r: &Renderer, t: &Theme, y: i32, height: i32, font_id: i32) -> (i32, i32, i32) {
-    let x = i32::from(t.screen_margin_side);
-    let w = r.screen_width() - 2 * i32::from(t.screen_margin_side);
+    let x = t.metrics.margin_side;
+    let w = r.screen_width() - 2 * t.metrics.margin_side;
     (x, w, y + (height - r.line_height(font_id)) / 2)
 }
 
 /// `enumValue`: a label with its value on the right.
-pub fn draw_enum_value(
-    r: &mut Renderer,
-    t: &Theme,
-    y: i32,
-    label: impl AsRef<[u8]>,
-    value: impl AsRef<[u8]>,
-    selected: bool,
-    height: i32,
-) {
-    let label = label.as_ref();
-    let value = value.as_ref();
-    let (x, w, text_y) = row(r, t, y, height, t.ui_font_id);
-    let value_width = r.text_width(t.ui_font_id, value, Style::Regular);
-    let value_x = r.screen_width() - i32::from(t.screen_margin_side) - value_width - i32::from(t.item_value_padding);
+pub fn draw_enum_value(r: &mut Renderer, t: &Theme, y: i32, label: &str, value: &str, selected: bool, height: i32) {
+    let (x, w, text_y) = row(r, t, y, height, t.metrics.ui_font);
+    let value_width = r.text_width(t.metrics.ui_font, value, Style::Regular);
+    let value_x = r.screen_width() - t.metrics.margin_side - value_width - t.metrics.item_value_padding;
     let (label_black, value_black) = if selected {
-        r.fill_rect(x, y, w, height, ink(t.selection_fill_black));
-        (t.selection_text_black, t.selection_text_black)
+        r.fill_rect(x, y, w, height, t.ink);
+        (t.paper_black(), t.paper_black())
     } else {
-        (t.primary_text_black, t.secondary_text_black)
+        (t.ink_black(), t.ink_black())
     };
-    r.draw_text(t.ui_font_id, x + i32::from(t.item_padding_x), text_y, label, label_black, Style::Regular);
-    r.draw_text(t.ui_font_id, value_x, text_y, value, value_black, Style::Regular);
+    r.draw_text(t.metrics.ui_font, x + t.metrics.item_padding_x, text_y, label, label_black, Style::Regular);
+    r.draw_text(t.metrics.ui_font, value_x, text_y, value, value_black, Style::Regular);
 }
 
 /// `progress`: a bar with the percentage below it.
 pub fn draw_progress(r: &mut Renderer, t: &Theme, y: i32, current: i32, total: i32) {
-    let x = i32::from(t.screen_margin_side) + 20;
-    let w = r.screen_width() - 2 * (i32::from(t.screen_margin_side) + 20);
+    let x = t.metrics.margin_side + 20;
+    let w = r.screen_width() - 2 * (t.metrics.margin_side + 20);
     let h = 16;
     let bar_y = y + 2;
-    r.draw_rect(x, bar_y, w, h, ink(t.primary_text_black));
+    r.draw_rect(x, bar_y, w, h, t.ink);
     if total > 0 {
         let fill = (w - 4).saturating_mul(current) / total;
         if fill > 0 {
-            r.fill_rect(x + 2, bar_y + 2, fill, h - 4, ink(t.primary_text_black));
+            r.fill_rect(x + 2, bar_y + 2, fill, h - 4, t.ink);
         }
     }
     let text = if total > 0 { format!("{}%", current.saturating_mul(100) / total) } else { "0%".to_string() };
-    r.draw_centered_text(t.small_font_id, y + h + 5, &text, t.primary_text_black, Style::Regular);
+    r.draw_centered_text(t.metrics.small_font, y + h + 5, &text, t.ink_black(), Style::Regular);
 }
 
 /// `drawBatteryBody`: a 30 × 14 battery filled to `percent`, with a bolt when charging.
@@ -161,7 +143,7 @@ fn draw_battery_body(r: &mut Renderer, t: &Theme, x: i32, y: i32, percent: i32, 
     const BATT_H: i32 = 14;
     const TIP_W: i32 = 3;
     const TIP_H: i32 = 6;
-    let primary = ink(t.primary_text_black);
+    let primary = t.ink;
     r.draw_rect(x, y, BATT_W, BATT_H, primary);
     r.fill_rect(x + BATT_W, y + (BATT_H - TIP_H) / 2, TIP_W, TIP_H, primary);
     let bounded = percent.min(100);
@@ -174,7 +156,7 @@ fn draw_battery_body(r: &mut Renderer, t: &Theme, x: i32, y: i32, percent: i32, 
         let top = y + 2;
         let bottom = y + BATT_H - 3;
         let middle = (top + bottom) / 2;
-        r.fill_rect(cx - 3, top - 1, 7, bottom - top + 3, ink(t.background_color == 0x00));
+        r.fill_rect(cx - 3, top - 1, 7, bottom - top + 3, t.paper);
         r.draw_line(cx + 2, top, cx - 1, middle, primary);
         r.draw_line(cx - 1, middle, cx + 1, middle, primary);
         r.draw_line(cx + 1, middle, cx - 2, bottom, primary);
@@ -192,7 +174,7 @@ pub(crate) fn draw_battery_icon(r: &mut Renderer, t: &Theme, x: i32, y: i32, per
 pub(crate) fn draw_battery(r: &mut Renderer, t: &Theme, x: i32, y: i32, percent: i32, charging: bool) {
     draw_battery_body(r, t, x, y + 3, percent, charging);
     let text = if percent < 0 { "--%".to_string() } else { format!("{percent}%") };
-    r.draw_text(t.small_font_id, x + 30 + 3 + 5, y, text, t.primary_text_black, Style::Regular);
+    r.draw_text(t.metrics.small_font, x + 30 + 3 + 5, y, text, t.ink_black(), Style::Regular);
 }
 
 /// `bookPlaceholder`: a drawn book with `no_cover` on it (`NO_COVER` in C++).
@@ -203,14 +185,13 @@ pub(crate) fn draw_book_placeholder(
     y: i32,
     width: i32,
     height: i32,
-    no_cover: impl AsRef<[u8]>,
+    no_cover: &str,
 ) {
-    let no_cover = no_cover.as_ref();
     if width <= 0 || height <= 0 {
         return;
     }
-    let fg = ink(t.primary_text_black);
-    r.fill_rect(x, y, width, height, ink(!t.primary_text_black));
+    let fg = t.ink;
+    r.fill_rect(x, y, width, height, t.paper);
     if width < 50 || height < 50 {
         return;
     }
@@ -250,9 +231,9 @@ pub(crate) fn draw_book_placeholder(
     }
     let center_x = sx(35) + sw(295) / 2;
     let center_y = sy(35) + sw(430) / 2;
-    let text_x = center_x - r.text_width(t.ui_font_id, no_cover, Style::Regular) / 2;
-    let text_y = center_y - r.line_height(t.ui_font_id) / 2;
-    r.draw_text(t.ui_font_id, text_x, text_y, no_cover, t.primary_text_black, Style::Regular);
+    let text_x = center_x - r.text_width(t.metrics.ui_font, no_cover, Style::Regular) / 2;
+    let text_y = center_y - r.line_height(t.metrics.ui_font) / 2;
+    r.draw_text(t.metrics.ui_font, text_x, text_y, no_cover, t.ink_black(), Style::Regular);
 }
 
 /// `centeredTextWrapped`: text wrapped to `max_width`, each line centred; returns the lines.
@@ -261,14 +242,13 @@ pub(crate) fn draw_centered_text_wrapped(
     r: &mut Renderer,
     font_id: i32,
     y: i32,
-    text: impl AsRef<[u8]>,
+    text: &str,
     max_width: i32,
     max_lines: i32,
     black: bool,
     style: Style,
 ) -> i32 {
-    let text = text.as_ref();
-    if text.first().is_none_or(|byte| *byte == 0) || max_width <= 0 || max_lines <= 0 {
+    if text.as_bytes().first().is_none_or(|byte| *byte == 0) || max_width <= 0 || max_lines <= 0 {
         return 0;
     }
     let lines = r.wrap_text_with_hyphenation(font_id, text, max_width, max_lines as usize, style);
@@ -282,9 +262,9 @@ pub(crate) fn draw_centered_text_wrapped(
 }
 
 /// `centeredText`: UI text in at most two centred lines.
-pub fn draw_centered_text(r: &mut Renderer, t: &Theme, y: i32, text: impl AsRef<[u8]>) -> i32 {
-    let max_width = r.screen_width() - 2 * (i32::from(t.screen_margin_side) + i32::from(t.item_padding_x));
-    draw_centered_text_wrapped(r, t.ui_font_id, y, text, max_width, 2, t.primary_text_black, Style::Regular)
+pub fn draw_centered_text(r: &mut Renderer, t: &Theme, y: i32, text: &str) -> i32 {
+    let max_width = r.screen_width() - 2 * (t.metrics.margin_side + t.metrics.item_padding_x);
+    draw_centered_text_wrapped(r, t.metrics.ui_font, y, text, max_width, 2, t.ink_black(), Style::Regular)
 }
 
 /// `CoverHelpers::calculateCenteredRect`: where an image goes in a viewport. A smaller image
@@ -352,54 +332,45 @@ fn confirmation_dialog_layout(screen_width: i32, screen_height: i32, dialog_heig
 }
 
 /// `confirmationDialogBounds`: one line taller when the message wraps.
-pub fn confirmation_dialog_bounds(r: &Renderer, t: &Theme, message: impl AsRef<[u8]>) -> DialogLayout {
+pub fn confirmation_dialog_bounds(r: &Renderer, t: &Theme, message: &str) -> DialogLayout {
     let dialog_width = r.screen_width() - 60;
-    let wraps = r.text_width(t.ui_font_id, message, Style::Regular) > dialog_width - 40;
-    let height = 160 + if wraps { r.line_height(t.ui_font_id) } else { 0 };
+    let wraps = r.text_width(t.metrics.ui_font, message, Style::Regular) > dialog_width - 40;
+    let height = 160 + if wraps { r.line_height(t.metrics.ui_font) } else { 0 };
     confirmation_dialog_layout(r.screen_width(), r.screen_height(), height)
 }
 
 /// `dialog`: a title, a message and two buttons, `yes` and `no` (`YES` and `NO` in C++);
 /// `selected` 0 or 1 marks one.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_dialog(
-    r: &mut Renderer,
-    t: &Theme,
-    title: impl AsRef<[u8]>,
-    message: impl AsRef<[u8]>,
-    selected: i32,
-    yes: impl AsRef<[u8]>,
-    no: impl AsRef<[u8]>,
-) {
-    let (message, yes, no) = (message.as_ref(), yes.as_ref(), no.as_ref());
+pub fn draw_dialog(r: &mut Renderer, t: &Theme, title: &str, message: &str, selected: i32, yes: &str, no: &str) {
     let layout = confirmation_dialog_bounds(r, t, message);
     let Rect { x, y, width, height } = layout.bounds;
-    r.clear_area(x, y, width, height, t.background_color);
-    r.draw_rect(x, y, width, height, ink(t.primary_text_black));
-    r.draw_centered_text(t.reader_font_id, y + 20, title, t.primary_text_black, Style::Bold);
-    draw_centered_text_wrapped(r, t.ui_font_id, y + 60, message, width - 40, 2, t.primary_text_black, Style::Regular);
+    r.clear_area(x, y, width, height, t.paper_byte());
+    r.draw_rect(x, y, width, height, t.ink);
+    r.draw_centered_text(t.metrics.title_font, y + 20, title, t.ink_black(), Style::Bold);
+    draw_centered_text_wrapped(r, t.metrics.ui_font, y + 60, message, width - 40, 2, t.ink_black(), Style::Regular);
 
     let [yes_box, no_box] = layout.choices;
-    let text_y = yes_box.y + (yes_box.height - r.line_height(t.ui_font_id)) / 2;
+    let text_y = yes_box.y + (yes_box.height - r.line_height(t.metrics.ui_font)) / 2;
     if selected == 0 {
-        r.fill_rect(yes_box.x, yes_box.y, yes_box.width, yes_box.height, ink(t.selection_fill_black));
+        r.fill_rect(yes_box.x, yes_box.y, yes_box.width, yes_box.height, t.ink);
         // C++ also draws the word across the whole screen here.
-        r.draw_centered_text(t.ui_font_id, text_y, yes, t.selection_text_black, Style::Regular);
+        r.draw_centered_text(t.metrics.ui_font, text_y, yes, t.paper_black(), Style::Regular);
     } else {
-        r.draw_rect(yes_box.x, yes_box.y, yes_box.width, yes_box.height, ink(t.primary_text_black));
+        r.draw_rect(yes_box.x, yes_box.y, yes_box.width, yes_box.height, t.ink);
     }
-    let yes_x = yes_box.x + (yes_box.width - r.text_width(t.ui_font_id, yes, Style::Regular)) / 2;
-    let yes_black = if selected == 0 { t.selection_text_black } else { t.primary_text_black };
-    r.draw_text(t.ui_font_id, yes_x, text_y, yes, yes_black, Style::Regular);
+    let yes_x = yes_box.x + (yes_box.width - r.text_width(t.metrics.ui_font, yes, Style::Regular)) / 2;
+    let yes_black = if selected == 0 { t.paper_black() } else { t.ink_black() };
+    r.draw_text(t.metrics.ui_font, yes_x, text_y, yes, yes_black, Style::Regular);
 
     if selected == 1 {
-        r.fill_rect(no_box.x, no_box.y, no_box.width, no_box.height, ink(t.selection_fill_black));
+        r.fill_rect(no_box.x, no_box.y, no_box.width, no_box.height, t.ink);
     } else {
-        r.draw_rect(no_box.x, no_box.y, no_box.width, no_box.height, ink(t.primary_text_black));
+        r.draw_rect(no_box.x, no_box.y, no_box.width, no_box.height, t.ink);
     }
-    let no_x = no_box.x + (no_box.width - r.text_width(t.ui_font_id, no, Style::Regular)) / 2;
-    let no_black = if selected == 1 { t.selection_text_black } else { t.primary_text_black };
-    r.draw_text(t.ui_font_id, no_x, text_y, no, no_black, Style::Regular);
+    let no_x = no_box.x + (no_box.width - r.text_width(t.metrics.ui_font, no, Style::Regular)) / 2;
+    let no_black = if selected == 1 { t.paper_black() } else { t.ink_black() };
+    r.draw_text(t.metrics.ui_font, no_x, text_y, no, no_black, Style::Regular);
 }
 
 /// Width of a button of the button bar (`GfxRenderer::BUTTON_HINT_WIDTH`).
@@ -424,15 +395,15 @@ pub fn button_bar_index(x: i32, y: i32, screen_width: i32, screen_height: i32) -
 }
 
 /// `buttonBar`: four framed labels; an empty one is left out.
-pub fn draw_button_bar(r: &mut Renderer, t: &Theme, labels: [&[u8]; 4]) {
+pub fn draw_button_bar(r: &mut Renderer, t: &Theme, labels: [&str; 4]) {
     for (index, label) in (0..).zip(labels) {
-        if label.first().is_none_or(|byte| *byte == 0) {
+        if label.as_bytes().first().is_none_or(|byte| *byte == 0) {
             continue;
         }
         let bounds = button_bar_button_rect(index, r.screen_width(), r.screen_height(), BUTTON_HINT_WIDTH);
-        r.draw_rect(bounds.x, bounds.y, bounds.width, bounds.height, ink(t.primary_text_black));
-        let label = r.truncated_text(t.ui_font_id, label, BUTTON_HINT_MAX_TEXT_WIDTH, Style::Regular);
-        let text_x = bounds.x + (bounds.width - 1 - r.text_width(t.ui_font_id, &label, Style::Regular)) / 2;
-        r.draw_text(t.ui_font_id, text_x, bounds.y + 10, label, t.primary_text_black, Style::Regular);
+        r.draw_rect(bounds.x, bounds.y, bounds.width, bounds.height, t.ink);
+        let label = r.truncated_text(t.metrics.ui_font, label, BUTTON_HINT_MAX_TEXT_WIDTH, Style::Regular);
+        let text_x = bounds.x + (bounds.width - 1 - r.text_width(t.metrics.ui_font, &label, Style::Regular)) / 2;
+        r.draw_text(t.metrics.ui_font, text_x, bounds.y + 10, label, t.ink_black(), Style::Regular);
     }
 }

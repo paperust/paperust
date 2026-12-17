@@ -41,9 +41,8 @@ impl Screen for ImportQuestion {
             }
             Event::Back => ImportQuestion::answer(ctx, false),
             Event::Tap { x, y } => {
-                let theme = paperust_ui::Theme::light();
                 let message = Text::ErasePapyrixFiles.get(ctx.settings.language());
-                let layout = paperust_ui::confirmation_dialog_bounds(renderer, &theme, message);
+                let layout = paperust_ui::confirmation_dialog_bounds(renderer, &ctx.theme, message);
                 match layout.choices.iter().position(|choice| choice.contains(x, y)) {
                     Some(choice) => ImportQuestion::answer(ctx, choice == 0),
                     None => Transition::Stay,
@@ -58,7 +57,7 @@ impl Screen for ImportQuestion {
         renderer.clear_screen(Color::White);
         paperust_ui::draw_dialog(
             renderer,
-            &paperust_ui::Theme::light(),
+            &ctx.theme,
             t(Text::ImportedFromPapyrix),
             t(Text::ErasePapyrixFiles),
             if self.yes { 0 } else { 1 },

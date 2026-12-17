@@ -22,7 +22,7 @@ use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::{Storage, backup_path};
 use paperust_platform::{Button, InputEvent};
-use paperust_ui::KeyboardView;
+use paperust_ui::{KeyboardView, Theme};
 
 use crate::ctx::Ctx;
 use crate::error::AppError;
@@ -210,7 +210,7 @@ impl PasswordScreen {
     }
 
     /// A tap at a point of the screen, in screen coordinates.
-    pub fn tap(&mut self, renderer: &Renderer, x: i32, y: i32, language: Language) -> Transition {
+    pub fn tap(&mut self, renderer: &Renderer, theme: &Theme, x: i32, y: i32, language: Language) -> Transition {
         match &mut self.screen {
             Screen::Menu(list) => match list.row_at(y) {
                 Some(row) => {
@@ -219,7 +219,7 @@ impl PasswordScreen {
                 }
                 None => Transition::Stay,
             },
-            Screen::Keyboard(view) => match keyboard_tap(view, renderer, x, y) {
+            Screen::Keyboard(view) => match keyboard_tap(view, renderer, theme, x, y) {
                 KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
                 KeyboardInput::Press => self.press_key(language),
                 KeyboardInput::Back => self.back(),
@@ -265,7 +265,7 @@ impl PasswordScreen {
         Transition::Redraw(RefreshMode::Fast)
     }
 
-    pub fn draw(&mut self, renderer: &mut Renderer, language: Language) {
+    pub fn draw(&mut self, renderer: &mut Renderer, theme: &Theme, language: Language) {
         let t = |text: Text| text.get(language);
         let set = self.password.is_set();
         match &mut self.screen {
@@ -278,7 +278,7 @@ impl PasswordScreen {
                 let title = self.notice.map_or(t(Text::CalibrePassword), t);
                 list.draw(renderer, title, &rows, "", t(Text::HintOpen));
             }
-            Screen::Keyboard(view) => draw_keyboard(renderer, view, language),
+            Screen::Keyboard(view) => draw_keyboard(renderer, theme, view, language),
         }
     }
 }
@@ -293,7 +293,7 @@ impl screens::Screen for PasswordScreen {
         let transition = match event {
             Event::Button(event) => self.handle(event, language),
             Event::Back => self.back(),
-            Event::Tap { x, y } => self.tap(renderer, x, y, language),
+            Event::Tap { x, y } => self.tap(renderer, &ctx.theme, x, y, language),
             _ => return Transition::Stay,
         };
         // Every change of the password passes here, so the platform never misses one.
@@ -302,7 +302,7 @@ impl screens::Screen for PasswordScreen {
     }
 
     fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        PasswordScreen::draw(self, renderer, ctx.shown_settings().language());
+        PasswordScreen::draw(self, renderer, &ctx.theme, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }
 }
@@ -363,7 +363,7 @@ mod tests {
         screen.keyboard().unwrap().append_char(b'x');
         type_confirm(&mut screen);
         let Screen::Keyboard(view) = &screen.screen else { panic!("refused, still typing") };
-        assert_eq!(view.title, Text::SaveFailed.get(EN).as_bytes());
+        assert_eq!(view.title, Text::SaveFailed.get(EN));
         assert_eq!(screen.password().as_bytes(), b"old");
         assert_eq!(CalibrePassword::load(&StdStorage, &root).as_bytes(), b"old");
         std::fs::remove_dir_all(root.join("calibre.txt.tmp")).unwrap();

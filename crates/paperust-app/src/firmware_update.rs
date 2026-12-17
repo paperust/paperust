@@ -144,9 +144,8 @@ impl UpdateScreen {
         self.phase = Phase::Ended(result);
     }
 
-    pub fn draw(&self, renderer: &mut Renderer, language: Language) {
+    pub fn draw(&self, renderer: &mut Renderer, theme: &Theme, language: Language) {
         let t = |text: Text| text.get(language);
-        let theme = Theme::light();
         renderer.clear_screen(Color::White);
         let (width, height) = (renderer.screen_width(), renderer.screen_height());
         renderer.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::FirmwareUpdate), true, Style::Bold);
@@ -156,7 +155,7 @@ impl UpdateScreen {
         let line = renderer.line_height(builtin::UI);
         let mut y = line_y + 2 * line;
         let mut text = |renderer: &mut Renderer, words: &str| {
-            let lines = paperust_ui::draw_centered_text(renderer, &theme, y, words);
+            let lines = paperust_ui::draw_centered_text(renderer, theme, y, words);
             y += (lines.max(1) * line).max(30) + 10;
         };
         text(renderer, t(Text::FirmwareWarning));
@@ -177,7 +176,7 @@ impl UpdateScreen {
             Phase::Updating { done, total, .. } => {
                 text(renderer, t(Text::FlashingUpdate));
                 let done = done.min(total).saturating_mul(1000).checked_div(total).unwrap_or(0) as i32;
-                paperust_ui::draw_progress(renderer, &theme, y, done, 1000);
+                paperust_ui::draw_progress(renderer, theme, y, done, 1000);
                 None
             }
             Phase::Ended(FirmwareResult::Updated) => {
@@ -254,7 +253,7 @@ impl screens::Screen for UpdateScreen {
     }
 
     fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        UpdateScreen::draw(self, renderer, ctx.shown_settings().language());
+        UpdateScreen::draw(self, renderer, &ctx.theme, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }
 }
@@ -263,6 +262,7 @@ impl screens::Screen for UpdateScreen {
 /// platform writes, with no progress.
 pub fn draw_notice(renderer: &mut Renderer, language: Language) {
     let t = |text: Text| text.get(language);
+    // Drawn by the platform before the shell starts, in the light theme.
     let theme = Theme::light();
     renderer.clear_screen(Color::White);
     let center = renderer.screen_height() / 2;
