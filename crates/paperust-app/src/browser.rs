@@ -6,6 +6,7 @@
 //!
 //! The top of the library (the books folder, or the card) starts with `Recent`, the books opened last, when there are any.
 
+use std::fmt::Write;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -13,9 +14,9 @@ use std::rc::Rc;
 use paperust_formats::{BookSource, FileKind, Format, ZipArchive, single_book};
 use paperust_gfx::Renderer;
 use paperust_hal::storage::{Kind, Storage};
+use paperust_ui::{ListState, Row, RowSource, Theme};
 
 use crate::library::{RecentBook, RecentBooks};
-use crate::list::{ListState, Row};
 use crate::strings::{Language, Text};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -183,7 +184,8 @@ impl Browser {
         if !at_root && self.location != Location::Recent {
             return;
         }
-        let (list, selected) = (self.list, self.entries.get(self.list.selected).cloned());
+        let selected = self.entries.get(self.list.selected).cloned();
+        let list = std::mem::take(&mut self.list);
         self.reload();
         if let Some(index) = selected.and_then(|selected| self.entries.iter().position(|entry| *entry == selected)) {
             self.list = list;
@@ -356,28 +358,58 @@ impl Browser {
         }
     }
 
-    pub fn draw(&mut self, renderer: &mut Renderer, footer: &str, language: Language) {
-        let mut recent = self.recent.iter();
-        let rows: Vec<Row> = self
-            .entries
-            .iter()
-            .map(|entry| match entry.kind {
-                EntryKind::Recent => Row::new(format!("{}/", Text::Recent.get(language))),
-                EntryKind::Folder | EntryKind::Archive => Row::new(format!("{}/", entry.name)),
-                EntryKind::Book if self.location == Location::Recent => match recent.next() {
-                    // The page the book was left on, of how many once that is known.
-                    Some(book) if book.total > 0 => {
-                        Row::with_note(entry.name.clone(), format!("{} / {}", book.page, book.total))
-                    }
-                    Some(book) => Row::with_note(entry.name.clone(), book.page.to_string()),
-                    None => Row::new(entry.name.clone()),
-                },
-                EntryKind::Parent | EntryKind::Book => Row::new(entry.name.clone()),
-            })
-            .collect();
+    pub fn draw(&mut self, renderer: &mut Renderer, theme: &Theme, footer: &str, language: Language) {
         let hint = format!("{footer}    {}", Text::HintOpen.get(language));
         let title = self.title(language);
-        self.list.draw(renderer, &title, &rows, Text::EmptyFolder.get(language), &hint);
+        let rows =
+            EntryRows { entries: &self.entries, recent: self.shows_recent().then_some(&self.recent[..]), language };
+        self.list.draw(renderer, theme, &title, &rows, Text::EmptyFolder.get(language), &hint);
+    }
+
+    fn shows_recent(&self) -> bool {
+        self.location == Location::Recent
+    }
+}
+
+/// The rows of the browser: the entries of its location, a folder with `/` after its name, a
+/// recent book with the page it was left on.
+struct EntryRows<'a> {
+    entries: &'a [Entry],
+    /// The recent books when they are listed, in the order of the rows after `..`.
+    recent: Option<&'a [RecentBook]>,
+    language: Language,
+}
+
+impl RowSource for EntryRows<'_> {
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn row(&self, index: usize, row: &mut Row) {
+        let Some(entry) = self.entries.get(index) else { return };
+        let (label, note) = (&mut row.label, &mut row.note);
+        match entry.kind {
+            EntryKind::Recent => {
+                label.push_str(Text::Recent.get(self.language));
+                label.push('/');
+            }
+            EntryKind::Folder | EntryKind::Archive => {
+                label.push_str(&entry.name);
+                label.push('/');
+            }
+            EntryKind::Parent | EntryKind::Book => {
+                label.push_str(&entry.name);
+                // The page the book was left on, of how many once that is known.
+                let book = self.recent.and_then(|recent| recent.get(index.checked_sub(1)?));
+                if let (EntryKind::Book, Some(book)) = (entry.kind, book) {
+                    let _ = if book.total > 0 {
+                        write!(note, "{} / {}", book.page, book.total)
+                    } else {
+                        write!(note, "{}", book.page)
+                    };
+                }
+            }
+        }
     }
 }
 

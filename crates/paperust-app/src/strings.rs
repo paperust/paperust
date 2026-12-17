@@ -447,7 +447,7 @@ mod tests {
         for (id, family) in builtin::families() {
             renderer.insert_font(*id, family.clone());
         }
-        let room = renderer.screen_width() - 2 * crate::list::MARGIN;
+        let room = renderer.screen_width() - 2 * paperust_ui::list::MARGIN;
         let width = |text: &str| renderer.text_width(builtin::SMALL, text, Style::Regular);
         for language in [Language::English, Language::Russian] {
             for hint in [

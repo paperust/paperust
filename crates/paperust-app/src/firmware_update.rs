@@ -21,9 +21,9 @@ use paperust_ui::Theme;
 
 use crate::ctx::Ctx;
 use crate::error::AppError;
-use crate::list::MARGIN;
 use crate::screens::{self, Drawn, Event, Kind, Transition};
 use crate::strings::{Language, Text};
+use paperust_ui::list::MARGIN;
 
 /// The image the settings update from, at the root of the card (`PAPYRIX_FIRMWARE_FILE`).
 pub const FILE: &str = "firmware.bin";

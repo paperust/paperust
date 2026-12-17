@@ -123,7 +123,8 @@ Key extension points:
   changes, raise `CACHE_VERSION` in `crates/paperust-app/src/library.rs`.
 - **A new screen**: a module in `crates/paperust-app/src/screens/` with a type that implements
   `Screen` (`event` returns a `Transition`, `draw` draws it), opened from the screen under it with
-  `Transition::Push`; a list goes through `ListState` and `Row`. Afterwards update
+  `Transition::Push`; a list is a `ListState` of paperust-ui drawn from a `RowSource`, which
+  writes only the rows on the screen. Afterwards update
   `docs/NAVIGATION.md` and `docs/navigation.html`.
 - **A new reading setting**: a row in `CHOICES` in `settings.rs` and a getter method; if it affects
   layout, a `RenderConfig` field (then the page cache is rebuilt by itself, by fingerprint).

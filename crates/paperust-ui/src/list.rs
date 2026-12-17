@@ -1,32 +1,63 @@
-//! A full-screen list with a title, a selected row and a footer line.
-
-use paperust_builtin_fonts as builtin;
+//! A full-screen list with a title, a selected row and a footer line. Its rows come from a
+//! [`RowSource`] one at a time, and only the rows on the screen are asked for, into a buffer
+//! the list keeps: a step through a long list makes no text for the rows out of sight.
 
 use paperust_fonts::Style;
 use paperust_gfx::Renderer;
-use paperust_platform::Color;
 
-pub(crate) const MARGIN: i32 = 12;
+use crate::Theme;
+
+/// Margin of the list at the sides and above the title; screens laid out like a list use it.
+pub const MARGIN: i32 = 12;
 const ROW_PADDING: i32 = 6;
 
-/// One row: a label on the left and an optional note at the right edge.
+/// The text of a row: a label on the left and an optional note at the right edge. A
+/// [`RowSource`] writes into it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Row {
     pub label: String,
     pub note: String,
 }
 
-impl Row {
-    pub fn new(label: impl Into<String>) -> Self {
-        Self { label: label.into(), note: String::new() }
+/// The rows of a list.
+pub trait RowSource {
+    /// How many rows there are.
+    fn len(&self) -> usize;
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
-    pub fn with_note(label: impl Into<String>, note: impl Into<String>) -> Self {
-        Self { label: label.into(), note: note.into() }
+    /// Writes the row `index`, below [`RowSource::len`], into `row`, which comes empty.
+    fn row(&self, index: usize, row: &mut Row);
+}
+
+/// Rows that are labels alone.
+impl RowSource for &[&str] {
+    fn len(&self) -> usize {
+        <[&str]>::len(self)
+    }
+
+    fn row(&self, index: usize, row: &mut Row) {
+        if let Some(label) = self.get(index) {
+            row.label.push_str(label);
+        }
     }
 }
 
-/// Selection and scroll position of a list.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// Rows that are labels alone.
+impl<const N: usize> RowSource for [&str; N] {
+    fn len(&self) -> usize {
+        N
+    }
+
+    fn row(&self, index: usize, row: &mut Row) {
+        self.as_slice().row(index, row);
+    }
+}
+
+/// Selection and scroll position of a list, and the buffer its rows are written into.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ListState {
     pub selected: usize,
     /// First visible row.
@@ -39,6 +70,8 @@ pub struct ListState {
     row_height: i32,
     visible: usize,
     count: usize,
+    /// The row being drawn, kept so that its text is allocated once.
+    row: Row,
 }
 
 impl ListState {
@@ -98,45 +131,61 @@ impl ListState {
         true
     }
 
-    /// Draws the list. `empty` is shown when there are no rows.
-    pub fn draw(&mut self, renderer: &mut Renderer, title: &str, rows: &[Row], empty: &str, footer: &str) {
-        renderer.clear_screen(Color::White);
+    /// Draws the list: the rows on the screen, or `empty` when there are none.
+    pub fn draw(
+        &mut self,
+        renderer: &mut Renderer,
+        theme: &Theme,
+        title: &str,
+        rows: &dyn RowSource,
+        empty: &str,
+        footer: &str,
+    ) {
+        let (ui, small) = (theme.metrics.ui_font, theme.metrics.small_font);
+        renderer.clear_screen(theme.paper);
         let (width, height) = (renderer.screen_width(), renderer.screen_height());
 
         let mut y = MARGIN;
-        renderer.draw_text(builtin::UI, MARGIN, y, title, true, Style::Bold);
-        y += renderer.line_height(builtin::UI) + 4;
-        renderer.fill_rect(MARGIN, y, width - 2 * MARGIN, 1, Color::Black);
+        renderer.draw_text(ui, MARGIN, y, title, theme.ink_black(), Style::Bold);
+        y += renderer.line_height(ui) + 4;
+        renderer.fill_rect(MARGIN, y, width - 2 * MARGIN, 1, theme.ink);
         y += 8;
 
-        let footer_height = renderer.line_height(builtin::SMALL) + MARGIN;
-        let row_height = renderer.line_height(builtin::UI) + ROW_PADDING;
+        let footer_height = renderer.line_height(small) + MARGIN;
+        let row_height = renderer.line_height(ui) + ROW_PADDING;
         let visible = (((height - footer_height - y) / row_height).max(1)) as usize;
-        let top = self.scroll(rows.len(), visible);
-        (self.rows_y, self.row_height, self.visible, self.count) = (y, row_height, visible, rows.len());
+        let count = rows.len();
+        let top = self.scroll(count, visible);
+        (self.rows_y, self.row_height, self.visible, self.count) = (y, row_height, visible, count);
 
-        if rows.is_empty() {
-            renderer.draw_text(builtin::UI, MARGIN, y, empty, true, Style::Regular);
+        if count == 0 {
+            renderer.draw_text(ui, MARGIN, y, empty, theme.ink_black(), Style::Regular);
         }
-        for (index, row) in rows.iter().enumerate().skip(top).take(visible) {
+        let mut row = std::mem::take(&mut self.row);
+        for index in top..count.min(top + visible) {
+            row.label.clear();
+            row.note.clear();
+            rows.row(index, &mut row);
             let selected = index == self.selected;
-            let (paper, ink_is_black) = if selected { (Color::Black, false) } else { (Color::White, true) };
+            let (paper, ink_black) =
+                if selected { (theme.ink, theme.paper_black()) } else { (theme.paper, theme.ink_black()) };
             if selected {
-                renderer.fill_rect(MARGIN / 2, y, width - MARGIN, row_height, Color::Black);
+                renderer.fill_rect(MARGIN / 2, y, width - MARGIN, row_height, theme.ink);
             }
             let text_y = y + ROW_PADDING / 2;
-            renderer.draw_text(builtin::UI, MARGIN, text_y, &row.label, ink_is_black, Style::Regular);
+            renderer.draw_text(ui, MARGIN, text_y, &row.label, ink_black, Style::Regular);
             if !row.note.is_empty() {
                 // The note sits at the right edge on a cleared patch, over a long label.
-                let note_width = renderer.text_width(builtin::UI, &row.note, Style::Regular);
+                let note_width = renderer.text_width(ui, &row.note, Style::Regular);
                 let note_x = width - MARGIN - note_width;
                 renderer.fill_rect(note_x - 8, y, note_width + 8 + MARGIN / 2, row_height, paper);
-                renderer.draw_text(builtin::UI, note_x, text_y, &row.note, ink_is_black, Style::Regular);
+                renderer.draw_text(ui, note_x, text_y, &row.note, ink_black, Style::Regular);
             }
             y += row_height;
         }
+        self.row = row;
 
-        renderer.draw_text(builtin::SMALL, MARGIN, height - footer_height, footer, true, Style::Regular);
+        renderer.draw_text(small, MARGIN, height - footer_height, footer, theme.ink_black(), Style::Regular);
     }
 }
 
@@ -176,8 +225,15 @@ mod tests {
     #[test]
     fn rows_are_found_by_height_and_paged() {
         // As drawn: 37 rows of 30 pixels from y = 50, 19 on screen, scrolled to row 16.
-        let mut list =
-            ListState { selected: 25, top: 16, rows_y: 50, row_height: 30, visible: 19, count: 37, centre: false };
+        let mut list = ListState {
+            selected: 25,
+            top: 16,
+            rows_y: 50,
+            row_height: 30,
+            visible: 19,
+            count: 37,
+            ..ListState::default()
+        };
         assert_eq!(list.row_at(49), None, "above the rows");
         assert_eq!(list.row_at(50), Some(16));
         assert_eq!(list.row_at(50 + 30 * 18 + 29), Some(34));
@@ -198,6 +254,34 @@ mod tests {
         assert!(!short.page(true));
         // A list that was never drawn has no rows to touch.
         assert_eq!(ListState::default().row_at(100), None);
+    }
+
+    #[test]
+    fn only_the_rows_on_screen_are_asked_for() {
+        use std::cell::Cell;
+        use std::fmt::Write;
+
+        struct Numbers(Cell<usize>);
+        impl RowSource for Numbers {
+            fn len(&self) -> usize {
+                1000
+            }
+            fn row(&self, index: usize, row: &mut Row) {
+                self.0.set(self.0.get() + 1);
+                let _ = write!(row.label, "Row {index}");
+            }
+        }
+
+        let mut renderer = Renderer::new(paperust_platform::Framebuffer::new(800, 480));
+        for (id, family) in paperust_builtin_fonts::families() {
+            renderer.insert_font(*id, family.clone());
+        }
+        let numbers = Numbers(Cell::new(0));
+        let mut list = ListState::at(500);
+        list.draw(&mut renderer, &Theme::light(), "Numbers", &numbers, "", "");
+        assert!(list.visible > 10 && list.visible < 40, "{} rows fit", list.visible);
+        assert_eq!(numbers.0.get(), list.visible, "one call a row on the screen");
+        assert_eq!(list.row_at(list.rows_y + list.row_height / 2), Some(500 - list.visible / 2));
     }
 
     #[test]

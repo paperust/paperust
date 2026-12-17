@@ -2,13 +2,15 @@
 //! to", the statistics, the front light on a board with one, a bookmark here, the bookmarks and
 //! the chapters of the table of contents.
 
+use std::fmt::Write;
+
 use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
 use paperust_platform::Button;
+use paperust_ui::{ListState, Row, RowSource};
 
 use crate::ctx::{Ctx, note_progress};
 use crate::error::AppError;
-use crate::list::{ListState, Row};
 use crate::reader::Reader;
 use crate::screens::go_to::GoTo;
 use crate::screens::settings::SettingsScreen;
@@ -183,52 +185,61 @@ impl BookMenu {
         }
         Transition::Pop
     }
+}
 
-    /// The row of an action: its label and value.
-    fn item(reader: &Reader, ctx: &Ctx, action: BookAction) -> Row {
-        let language = ctx.settings.language();
-        let t = |text: Text| text.get(language).to_string();
-        let (label, value) = match action {
-            BookAction::Continue => (t(Text::ContinueReading), format!("{}", reader.page_index() + 1)),
-            BookAction::Library => (t(Text::Library), String::new()),
-            BookAction::Settings => (t(Text::Settings), String::new()),
-            BookAction::GoTo => (t(Text::GoToRow), String::new()),
-            BookAction::Statistics => (t(Text::Statistics), String::new()),
-            BookAction::Light(row) => {
-                let (label, value) = ctx.settings.light_row(row, language);
-                (label.to_string(), value)
+/// The rows of the menu of the open book, each written from its action.
+struct MenuRows<'a> {
+    reader: &'a Reader,
+    ctx: &'a Ctx,
+}
+
+impl RowSource for MenuRows<'_> {
+    fn len(&self) -> usize {
+        rows(self.reader, self.ctx.has_front_light)
+    }
+
+    fn row(&self, index: usize, row: &mut Row) {
+        let Some(action) = action_at(Some(self.reader), self.ctx.has_front_light, index) else { return };
+        let (reader, language) = (self.reader, self.ctx.settings.language());
+        let t = |text: Text| text.get(language);
+        let (label, note) = (&mut row.label, &mut row.note);
+        let _ = match action {
+            BookAction::Continue => {
+                label.push_str(t(Text::ContinueReading));
+                write!(note, "{}", reader.page_index() + 1)
             }
-            BookAction::Bookmark => {
-                let label = if reader.bookmark_here().is_some() {
-                    Text::RemoveBookmark
-                } else if reader.bookmarks_full() {
-                    Text::BookmarksFull
-                } else {
-                    Text::AddBookmark
-                };
-                (t(label), String::new())
-            }
+            BookAction::Library => label.write_str(t(Text::Library)),
+            BookAction::Settings => label.write_str(t(Text::Settings)),
+            BookAction::GoTo => label.write_str(t(Text::GoToRow)),
+            BookAction::Statistics => label.write_str(t(Text::Statistics)),
+            BookAction::Light(light) => label.write_str(self.ctx.settings.light_row(light, language, note)),
+            BookAction::Bookmark => label.write_str(t(if reader.bookmark_here().is_some() {
+                Text::RemoveBookmark
+            } else if reader.bookmarks_full() {
+                Text::BookmarksFull
+            } else {
+                Text::AddBookmark
+            })),
             BookAction::GoToBookmark(index) => match reader.bookmarks().get(index) {
                 // A page counted in another layout is only known once the bookmark is used.
-                Some(bookmark) => (
-                    format!("* {}", bookmark.label),
-                    if bookmark.exact { format!("{}", bookmark.page + 1) } else { String::new() },
-                ),
-                None => (String::new(), String::new()),
+                Some(bookmark) => {
+                    let _ = write!(label, "* {}", bookmark.label);
+                    if bookmark.exact { write!(note, "{}", bookmark.page + 1) } else { Ok(()) }
+                }
+                None => Ok(()),
             },
             BookAction::Chapter(index) => match reader.sections().get(index) {
                 Some(section) => {
-                    let title = if section.title.is_empty() {
-                        format!("{} {}", t(Text::Section), index + 1)
+                    let _ = if section.title.is_empty() {
+                        write!(label, "{} {}", t(Text::Section), index + 1)
                     } else {
-                        section.title.clone()
+                        label.write_str(&section.title)
                     };
-                    (title, format!("{}", section.page + 1))
+                    write!(note, "{}", section.page + 1)
                 }
-                None => (String::new(), String::new()),
+                None => Ok(()),
             },
         };
-        Row::with_note(label, value)
     }
 }
 
@@ -266,16 +277,13 @@ impl Screen for BookMenu {
         let Some(reader) = ctx.book.as_deref() else { return Ok(Drawn::Frame) };
         let language = ctx.settings.language();
         let t = |text: Text| text.get(language);
-        let rows: Vec<Row> = (0..rows(reader, ctx.has_front_light))
-            .filter_map(|row| action_at(Some(reader), ctx.has_front_light, row))
-            .map(|action| Self::item(reader, ctx, action))
-            .collect();
         let footer = if reader.is_complete() {
             t(Text::HintOpen).to_string()
         } else {
             format!("{}    {}", t(Text::HintOpen), t(Text::ChaptersStillFound))
         };
-        self.list.draw(renderer, &reader.source().name(), &rows, "", &footer);
+        let rows = MenuRows { reader, ctx };
+        self.list.draw(renderer, &ctx.theme, &reader.source().name(), &rows, "", &footer);
         Ok(Drawn::Frame)
     }
 

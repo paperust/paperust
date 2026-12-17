@@ -59,7 +59,7 @@ impl Screen for Library {
     }
 
     fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        ctx.browser.draw(renderer, &ctx.footer, ctx.settings.language());
+        ctx.browser.draw(renderer, &ctx.theme, &ctx.footer, ctx.settings.language());
         Ok(Drawn::Frame)
     }
 }

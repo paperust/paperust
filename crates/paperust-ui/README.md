@@ -4,9 +4,9 @@ UI elements, themes, the on-screen keyboard, the home and clock views, the 2048 
 
 The interface layer of [Paperust](https://github.com/paperust/paperust), an independent firmware
 for Xteink e-paper readers: free functions `draw_*(renderer, theme, ...)` that draw plain view
-structures into a `paperust_gfx::Renderer`, and hit tests that use the same geometry. It holds
-no state of the application and touches no hardware; texts are parameters (`&str`), so the
-caller chooses the language. [paperust-app](../paperust-app) builds
+structures into a `paperust_gfx::Renderer`, widgets that keep their own state (the list, the
+keyboard), and hit tests that use the same geometry. It holds no state of the application and
+touches no hardware; texts are parameters (`&str`), so the caller chooses the language. [paperust-app](../paperust-app) builds
 every screen from these elements.
 
 ## Features
@@ -15,6 +15,10 @@ every screen from these elements.
   of the background and of selected text, and `Metrics` (margins, row sizes, the UI, small and
   title fonts); `Theme::light()` and `Theme::dark()`. The app keeps one in its context and
   draws in the light theme; its dark theme is the platform's inversion of the frame.
+- The list (`list`): `ListState` keeps the selected row and the scroll, and draws a full-screen
+  list with a title and a footer from a `RowSource` (`len()` and `row(index, &mut Row)`), asking
+  only for the rows on the screen and writing them into one `Row` buffer it keeps; the row under
+  a tap, paging by a screenful. Arrays and slices of `&str` are row sources of labels alone.
 - Elements the screens of the app draw: `draw_title`, `draw_enum_value` (a label with its value
   on the right), `draw_centered_text` (at most two centred lines), `draw_progress`, and
   `centered_rect` to fit a cover into a viewport.

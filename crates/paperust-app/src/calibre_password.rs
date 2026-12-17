@@ -22,11 +22,10 @@ use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::{Storage, backup_path};
 use paperust_platform::{Button, InputEvent};
-use paperust_ui::{KeyboardView, Theme};
+use paperust_ui::{KeyboardView, ListState, Theme};
 
 use crate::ctx::Ctx;
 use crate::error::AppError;
-use crate::list::{ListState, Row};
 use crate::networks::{KeyboardInput, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
 use crate::screens::{self, Drawn, Event, Kind, Transition};
 use crate::strings::{Language, Text};
@@ -270,13 +269,14 @@ impl PasswordScreen {
         let set = self.password.is_set();
         match &mut self.screen {
             Screen::Menu(list) => {
-                let mut rows = vec![Row::new(t(Text::Back))];
-                rows.push(Row::new(t(if set { Text::ChangePassword } else { Text::SetPassword })));
-                if set {
-                    rows.push(Row::new(t(Text::ClearPassword)));
-                }
+                let rows = [
+                    t(Text::Back),
+                    t(if set { Text::ChangePassword } else { Text::SetPassword }),
+                    t(Text::ClearPassword),
+                ];
+                let rows = &rows[..if set { 3 } else { 2 }];
                 let title = self.notice.map_or(t(Text::CalibrePassword), t);
-                list.draw(renderer, title, &rows, "", t(Text::HintOpen));
+                list.draw(renderer, theme, title, &rows, "", t(Text::HintOpen));
             }
             Screen::Keyboard(view) => draw_keyboard(renderer, theme, view, language),
         }

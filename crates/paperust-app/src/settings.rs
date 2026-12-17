@@ -6,6 +6,7 @@
 //! first line, `v=1`, gives the version of the format; a reader that does not know a key or a
 //! value ignores it, so the release before the line reads the file as well.
 
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use paperust_builtin_fonts as builtin;
@@ -431,12 +432,12 @@ pub fn valid_books_folder(folder: &str) -> bool {
 }
 
 /// `UTC+3`, `UTC-5`, `UTC`.
-pub fn utc_offset_text(hours: i8) -> String {
-    match hours {
-        0 => "UTC".to_string(),
-        hours if hours > 0 => format!("UTC+{hours}"),
-        hours => format!("UTC{hours}"),
-    }
+fn write_utc_offset(hours: i8, text: &mut String) {
+    let _ = match hours {
+        0 => write!(text, "UTC"),
+        hours if hours > 0 => write!(text, "UTC+{hours}"),
+        hours => write!(text, "UTC{hours}"),
+    };
 }
 
 /// The chosen value of every setting.
@@ -594,11 +595,12 @@ impl Settings {
         self.language
     }
 
-    /// The font row of the settings screen: its label and the family of the current font size.
-    pub fn font_row(&self, language: Language) -> (&'static str, String) {
+    /// The font row of the settings screen: its label; the family of the current font size is
+    /// written into `value`.
+    pub fn font_row(&self, language: Language, value: &mut String) -> &'static str {
         let name = self.font_family();
-        let value = if name.is_empty() { Text::BuiltInFont.get(language).to_string() } else { name.to_string() };
-        (Text::Font.get(language), value)
+        value.push_str(if name.is_empty() { Text::BuiltInFont.get(language) } else { name });
+        Text::Font.get(language)
     }
 
     /// Reader font family from the card for the current font size; empty for the built-in one.
@@ -624,14 +626,18 @@ impl Settings {
         &self.books_folder
     }
 
-    /// The books folder row of the settings screen.
-    pub fn books_row(&self) -> (Text, String) {
-        (Text::BooksFolder, format!("/{}", self.books_folder))
+    /// The books folder row of the settings screen: its label; the folder is written into
+    /// `value`.
+    pub fn books_row(&self, value: &mut String) -> Text {
+        value.push('/');
+        value.push_str(&self.books_folder);
+        Text::BooksFolder
     }
 
-    /// The time zone row of the settings screen.
-    pub fn time_zone_row(&self) -> (Text, String) {
-        (Text::TimeZone, utc_offset_text(self.utc_offset))
+    /// The time zone row of the settings screen: its label; the zone is written into `value`.
+    pub fn time_zone_row(&self, value: &mut String) -> Text {
+        write_utc_offset(self.utc_offset, value);
+        Text::TimeZone
     }
 
     /// Moves the time zone an hour east, from the last one back to the first.
@@ -639,18 +645,28 @@ impl Settings {
         self.utc_offset = if self.utc_offset >= MAX_UTC_OFFSET { MIN_UTC_OFFSET } else { self.utc_offset + 1 };
     }
 
-    /// Label and value of a front light row.
-    pub fn light_row(&self, row: LightRow, language: Language) -> (&'static str, String) {
+    /// The label of a front light row; its value is written into `value`.
+    pub fn light_row(&self, row: LightRow, language: Language, value: &mut String) -> &'static str {
         let light = self.light;
-        let (label, value) = match row {
-            LightRow::Brightness => (Text::Brightness, format!("{} %", light.brightness)),
-            LightRow::Warmth => (Text::Warmth, format!("{} %", light.warmth)),
-            LightRow::Timer => (Text::LightTimer, entry(light.timer).2.get(language).to_string()),
+        let label = match row {
+            LightRow::Brightness => {
+                let _ = write!(value, "{} %", light.brightness);
+                Text::Brightness
+            }
+            LightRow::Warmth => {
+                let _ = write!(value, "{} %", light.warmth);
+                Text::Warmth
+            }
+            LightRow::Timer => {
+                value.push_str(entry(light.timer).2.get(language));
+                Text::LightTimer
+            }
             LightRow::Smooth => {
-                (Text::SmoothLight, (if light.smooth { Text::On } else { Text::Off }).get(language).to_string())
+                value.push_str((if light.smooth { Text::On } else { Text::Off }).get(language));
+                Text::SmoothLight
             }
         };
-        (label.get(language), value)
+        label.get(language)
     }
 
     /// Steps a front light row: a level by [`LIGHT_STEP`] percent, from 100 back to 0; the
@@ -810,6 +826,13 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The value a row writes.
+    fn value_of<T>(row: impl FnOnce(&mut String) -> T) -> String {
+        let mut value = String::new();
+        row(&mut value);
+        value
+    }
     use paperust_hal::storage::StdStorage;
 
     #[test]
@@ -827,8 +850,12 @@ mod tests {
         settings.step_light(LightRow::Smooth);
         assert_eq!((settings.brightness(), settings.warmth()), (10, 70));
         assert_eq!((settings.light_timer_ms(), settings.smooth_light()), (Some(120_000), true));
-        assert_eq!(settings.light_row(LightRow::Brightness, Language::English), ("Brightness", "10 %".to_string()));
-        assert_eq!(settings.light_row(LightRow::Timer, Language::Russian).1, "2 мин");
+        let mut value = String::new();
+        assert_eq!(settings.light_row(LightRow::Brightness, Language::English, &mut value), "Brightness");
+        assert_eq!(value, "10 %");
+        value.clear();
+        settings.light_row(LightRow::Timer, Language::Russian, &mut value);
+        assert_eq!(value, "2 мин");
         assert!(!settings.changes_layout(&before));
         assert_eq!(Settings::parse(&settings.text()), settings);
         // From 100 back to 0; a value off the steps goes on to the next.
@@ -893,7 +920,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let mut settings = Settings::default();
         assert_eq!(settings.books_folder(), "books");
-        assert_eq!(settings.books_row().1, "/books");
+        assert_eq!(value_of(|value| settings.books_row(value)), "/books");
         let available = ["books".to_string(), "Комиксы".to_string()];
         settings.cycle_books_folder(&available);
         assert_eq!(settings.books_folder(), "Комиксы");
@@ -902,7 +929,7 @@ mod tests {
         assert_eq!(upper.books_folder(), "Комиксы", "the folder is found whatever its case");
         let before = settings.clone();
         settings.cycle_books_folder(&available);
-        assert_eq!(settings.books_row().1, "/", "the whole card");
+        assert_eq!(value_of(|value| settings.books_row(value)), "/", "the whole card");
         assert!(!settings.changes_layout(&before));
         settings.save(&StdStorage, &root).unwrap();
         assert_eq!(Settings::load(&StdStorage, &root).books_folder(), "");
@@ -925,7 +952,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let available = ["Noto".to_string(), "Serif".to_string()];
         let mut settings = Settings::default();
-        assert_eq!(settings.font_row(Language::English), ("Font", "Built-in".to_string()));
+        let mut value = String::new();
+        assert_eq!(settings.font_row(Language::English, &mut value), "Font");
+        assert_eq!(value, "Built-in");
         settings.cycle_font(&available);
         assert_eq!(settings.font_family(), "Noto");
         let before = settings.clone();
@@ -975,7 +1004,7 @@ mod tests {
             renderer.insert_font(*id, family.clone());
         }
         // The list's margins and the gap the value keeps from the label.
-        let room = renderer.screen_width() - 2 * crate::list::MARGIN - 8;
+        let room = renderer.screen_width() - 2 * paperust_ui::list::MARGIN - 8;
         let width = |text: &str| renderer.text_width(builtin::UI, text, Style::Regular);
         for language in [Language::English, Language::Russian] {
             for setting in Setting::ALL {
@@ -1131,7 +1160,7 @@ mod tests {
     fn the_clock_settings_read_as_the_cpp_clock_does() {
         let settings = Settings::default();
         assert_eq!((settings.utc_offset(), settings.use_24h(), settings.date_format()), (0, true, 0));
-        assert_eq!(settings.time_zone_row().1, "UTC");
+        assert_eq!(value_of(|value| settings.time_zone_row(value)), "UTC");
         let settings = Settings::parse("utc_offset=3\nclock=12h\ndate_format=DD.MM.YYYY\n");
         assert_eq!((settings.utc_offset(), settings.use_24h(), settings.date_format()), (3, false, 3));
         assert_eq!(Settings::parse(&settings.text()), settings);
@@ -1145,9 +1174,9 @@ mod tests {
 
         let mut settings = Settings::parse("utc_offset=13");
         settings.cycle_time_zone();
-        assert_eq!(settings.time_zone_row().1, "UTC+14");
+        assert_eq!(value_of(|value| settings.time_zone_row(value)), "UTC+14");
         settings.cycle_time_zone();
-        assert_eq!(settings.time_zone_row().1, "UTC-12");
+        assert_eq!(value_of(|value| settings.time_zone_row(value)), "UTC-12");
         // The clock does not change the pages.
         let mut changed = settings.clone();
         changed.cycle(Setting::Clock);

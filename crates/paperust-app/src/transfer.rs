@@ -16,6 +16,7 @@
 //! [`NetEvent::Printer`].
 
 use std::collections::HashSet;
+use std::fmt::Write;
 use std::rc::Rc;
 
 use paperust_builtin_fonts as builtin;
@@ -25,11 +26,11 @@ use paperust_gfx::{Orientation, Renderer};
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::Storage;
 use paperust_platform::{Button, Color, InputEvent};
-use paperust_ui::{KeyboardView, QR_PADDING, QR_SIZE, Theme};
+use paperust_ui::list::MARGIN;
+use paperust_ui::{KeyboardView, ListState, QR_PADDING, QR_SIZE, Row, RowSource, Theme};
 
 use crate::ctx::Ctx;
 use crate::error::AppError;
-use crate::list::{ListState, MARGIN, Row};
 use crate::networks::{KeyboardInput, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
 use crate::screens::{self, Drawn, Event, Kind, Transition, draw_message};
 use crate::strings::{Language, Text};
@@ -284,6 +285,32 @@ enum ScanStatus {
     /// An empty scan is asked again: "Initializing WiFi...".
     Retrying,
     Done,
+}
+
+/// The rows of the networks found: "Back", each network with its signal, "Scan".
+struct ScannedRows<'a> {
+    back: &'a str,
+    found: &'a [ScannedNetwork],
+    scan: &'a str,
+}
+
+impl RowSource for ScannedRows<'_> {
+    fn len(&self) -> usize {
+        self.found.len() + 2
+    }
+
+    fn row(&self, index: usize, row: &mut Row) {
+        match index.checked_sub(1).map(|index| self.found.get(index)) {
+            None => row.label.push_str(self.back),
+            Some(Some(network)) => {
+                row.label.push_str(&String::from_utf8_lossy(&network.ssid));
+                // The lock of `wifiEntry` is a "*" after the signal.
+                let lock = if network.secured { " *" } else { "" };
+                let _ = write!(row.note, "{}%{lock}", signal_percent(network.rssi));
+            }
+            Some(None) => row.label.push_str(self.scan),
+        }
+    }
 }
 
 /// The networks found and the scan that finds them (`wifiListView_`).
@@ -1299,18 +1326,16 @@ impl Transfer {
         let modes = self.modes();
         match &mut self.phase {
             Phase::Modes(list) => {
-                let rows: Vec<Row> = modes
-                    .iter()
-                    .map(|mode| {
-                        Row::new(t(match mode {
-                            Mode::Back => Text::Back,
-                            Mode::Saved => Text::RecentNetwork,
-                            Mode::Join => Text::JoinNetwork,
-                            Mode::Hotspot => Text::CreateHotspot,
-                        }))
+                let labels = modes.iter().map(|mode| {
+                    t(match mode {
+                        Mode::Back => Text::Back,
+                        Mode::Saved => Text::RecentNetwork,
+                        Mode::Join => Text::JoinNetwork,
+                        Mode::Hotspot => Text::CreateHotspot,
                     })
-                    .collect();
-                list.draw(renderer, t(Text::NetworkMode), &rows, "", t(Text::HintOpen));
+                });
+                let labels: Vec<&str> = labels.collect();
+                list.draw(renderer, theme, t(Text::NetworkMode), &labels.as_slice(), "", t(Text::HintOpen));
             }
             Phase::Networks(_) if self.scan.status == ScanStatus::Scanning => {
                 draw_message(renderer, t(Text::Scanning), t(Text::HintReturn))
@@ -1319,18 +1344,9 @@ impl Transfer {
                 draw_message(renderer, t(Text::InitializingWifi), t(Text::HintReturn))
             }
             Phase::Networks(list) => {
-                let mut rows = vec![Row::new(t(Text::Back))];
-                rows.extend(self.scan.networks.iter().map(|network| {
-                    // The lock of `wifiEntry` is a "*" after the signal.
-                    let lock = if network.secured { " *" } else { "" };
-                    Row::with_note(
-                        String::from_utf8_lossy(&network.ssid),
-                        format!("{}%{lock}", signal_percent(network.rssi)),
-                    )
-                }));
-                rows.push(Row::new(t(Text::Scan)));
+                let rows = ScannedRows { back: t(Text::Back), found: &self.scan.networks, scan: t(Text::Scan) };
                 let title = if self.scan.networks.is_empty() { Text::NoNetworksFound } else { Text::SelectNetwork };
-                list.draw(renderer, t(title), &rows, "", t(Text::HintOpen));
+                list.draw(renderer, theme, t(title), &rows, "", t(Text::HintOpen));
             }
             Phase::Password { entry, .. } => draw_keyboard(renderer, theme, &entry.0, language),
             Phase::Connecting { ssid, .. } => {

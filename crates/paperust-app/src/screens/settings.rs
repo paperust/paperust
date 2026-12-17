@@ -4,18 +4,19 @@
 //! light. A row switches its setting to the next value or opens a screen over the settings. The
 //! settings being edited are [`Ctx::edited`]; they apply when the screen is left.
 
+use std::fmt::Write;
 use std::rc::Rc;
 
 use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
 use paperust_platform::Button;
+use paperust_ui::{ListState, Row, RowSource};
 
 use crate::browser::Browser;
 use crate::calibre_password::PasswordScreen;
 use crate::ctx::{Ctx, library_root};
 use crate::error::AppError;
 use crate::firmware_update::UpdateScreen;
-use crate::list::{ListState, Row};
 use crate::networks::Networks;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 use crate::settings::{LightRow, Setting};
@@ -81,6 +82,9 @@ fn rows(light: bool) -> usize {
 #[derive(Debug)]
 pub(crate) struct SettingsScreen {
     list: ListState,
+    /// Networks saved in `wifi.txt`: read when the screen opens and when it is on top again
+    /// after a page over it, which may have changed them, not at every draw.
+    saved_networks: usize,
 }
 
 impl SettingsScreen {
@@ -89,7 +93,8 @@ impl SettingsScreen {
     pub(crate) fn open(ctx: &mut Ctx) -> Self {
         ctx.prepare_settings();
         ctx.edited = Some(ctx.settings.clone());
-        Self { list: ListState::at(1) }
+        let saved_networks = crate::wifi::saved_count(Rc::clone(&ctx.storage), &ctx.data_root);
+        Self { list: ListState::at(1), saved_networks }
     }
 
     /// Acts on a row.
@@ -144,50 +149,6 @@ impl SettingsScreen {
         Transition::Redraw(mode)
     }
 
-    /// The row of an action: its label and value, in the language being chosen.
-    fn item(ctx: &Ctx, action: SettingsAction) -> Row {
-        let edited = ctx.shown_settings();
-        let language = edited.language();
-        let t = |text: Text| text.get(language).to_string();
-        let (label, value) = match action {
-            SettingsAction::Leave => {
-                let apply = if ctx.book.is_some() { Text::ApplyAndReturn } else { Text::ApplyAndReturnHome };
-                (t(if *edited != ctx.settings { apply } else { Text::Back }), String::new())
-            }
-            SettingsAction::Cycle(setting) => {
-                let (label, value) = edited.row(setting, language);
-                (label.to_string(), value.to_string())
-            }
-            SettingsAction::Font => {
-                let (label, value) = edited.font_row(language);
-                (label.to_string(), value)
-            }
-            SettingsAction::BooksFolder => {
-                let (label, value) = edited.books_row();
-                (t(label), value)
-            }
-            SettingsAction::TimeZone => {
-                let (label, value) = edited.time_zone_row();
-                (t(label), value)
-            }
-            SettingsAction::SyncTime => (t(Text::SyncTime), String::new()),
-            SettingsAction::Networks => {
-                let saved = crate::wifi::saved_count(Rc::clone(&ctx.storage), &ctx.data_root);
-                (t(Text::WifiNetworks), format!("{saved}"))
-            }
-            SettingsAction::CalibrePassword => {
-                let set = if ctx.calibre_password.is_set() { Text::PasswordSet } else { Text::PasswordNotSet };
-                (t(Text::CalibrePassword), t(set))
-            }
-            SettingsAction::FirmwareUpdate => (t(Text::FirmwareUpdate), String::new()),
-            SettingsAction::Light(row) => {
-                let (label, value) = edited.light_row(row, language);
-                (label.to_string(), value)
-            }
-        };
-        Row::with_note(label, value)
-    }
-
     /// Leaves the settings screen. Changed settings are saved; from a book they apply to it:
     /// laid out again on the same place when the layout changed, and the book menu again when
     /// nothing did.
@@ -233,6 +194,54 @@ impl SettingsScreen {
     }
 }
 
+/// The rows of the settings screen, each written from its action, in the language being
+/// chosen.
+struct SettingsRows<'a> {
+    ctx: &'a Ctx,
+    saved_networks: usize,
+}
+
+impl RowSource for SettingsRows<'_> {
+    fn len(&self) -> usize {
+        rows(self.ctx.has_front_light)
+    }
+
+    fn row(&self, index: usize, row: &mut Row) {
+        let Some(action) = action_at(index, self.ctx.has_front_light) else { return };
+        let ctx = self.ctx;
+        let edited = ctx.shown_settings();
+        let language = edited.language();
+        let t = |text: Text| text.get(language);
+        let (label, value) = (&mut row.label, &mut row.note);
+        let shown = match action {
+            SettingsAction::Leave => {
+                let apply = if ctx.book.is_some() { Text::ApplyAndReturn } else { Text::ApplyAndReturnHome };
+                t(if *edited != ctx.settings { apply } else { Text::Back })
+            }
+            SettingsAction::Cycle(setting) => {
+                let (label, shown) = edited.row(setting, language);
+                value.push_str(shown);
+                label
+            }
+            SettingsAction::Font => edited.font_row(language, value),
+            SettingsAction::BooksFolder => t(edited.books_row(value)),
+            SettingsAction::TimeZone => t(edited.time_zone_row(value)),
+            SettingsAction::SyncTime => t(Text::SyncTime),
+            SettingsAction::Networks => {
+                let _ = write!(value, "{}", self.saved_networks);
+                t(Text::WifiNetworks)
+            }
+            SettingsAction::CalibrePassword => {
+                value.push_str(t(if ctx.calibre_password.is_set() { Text::PasswordSet } else { Text::PasswordNotSet }));
+                t(Text::CalibrePassword)
+            }
+            SettingsAction::FirmwareUpdate => t(Text::FirmwareUpdate),
+            SettingsAction::Light(row) => edited.light_row(row, language, value),
+        };
+        label.push_str(shown);
+    }
+}
+
 impl Screen for SettingsScreen {
     fn kind(&self) -> Kind {
         Kind::Settings
@@ -261,18 +270,17 @@ impl Screen for SettingsScreen {
     }
 
     fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        let rows: Vec<Row> = (0..rows(ctx.has_front_light))
-            .filter_map(|row| action_at(row, ctx.has_front_light))
-            .map(|action| Self::item(ctx, action))
-            .collect();
         let t = |text: Text| text.get(ctx.shown_settings().language());
-        self.list.draw(renderer, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
+        let rows = SettingsRows { ctx, saved_networks: self.saved_networks };
+        self.list.draw(renderer, &ctx.theme, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
         Ok(Drawn::Frame)
     }
 
-    /// Back from a page of the settings, on its row, with the settings as they were edited.
-    fn resume(&mut self, _: &mut Ctx) {
+    /// Back from a page of the settings, on its row, with the settings as they were edited
+    /// and the networks as the page left them.
+    fn resume(&mut self, ctx: &mut Ctx) {
         self.list = ListState::at(self.list.selected);
+        self.saved_networks = crate::wifi::saved_count(Rc::clone(&ctx.storage), &ctx.data_root);
     }
 
     #[cfg(test)]

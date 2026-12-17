@@ -6,10 +6,10 @@ use std::rc::Rc;
 use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
+use paperust_ui::{ListState, Row, RowSource};
 
 use crate::ctx::Ctx;
 use crate::error::AppError;
-use crate::list::{ListState, Row};
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 use crate::strings::Text;
 use crate::transfer::{Service, Transfer};
@@ -25,6 +25,32 @@ pub(crate) const LOCALSEND_ROW: usize = CALIBRE_ROW + 1;
 pub(crate) const PRINTER_ROW: usize = LOCALSEND_ROW + 1;
 /// Rows of the list of applications.
 pub(crate) const APPS_ROWS: usize = PRINTER_ROW + 1;
+
+/// The network services after the applications, in their rows.
+const SERVICES: [Text; 4] = [Text::FileTransfer, Text::CalibreSync, Text::LocalSend, Text::Printer];
+
+/// The rows of the list: "Back", the applications by name, the services.
+struct AppRows<'a> {
+    back: &'a str,
+    services: [&'a str; 4],
+}
+
+impl RowSource for AppRows<'_> {
+    fn len(&self) -> usize {
+        APPS_ROWS
+    }
+
+    fn row(&self, index: usize, row: &mut Row) {
+        let label = match index.checked_sub(1) {
+            None => self.back,
+            Some(app) => match crate::apps::APPS.get(app) {
+                Some(name) => name,
+                None => self.services.get(index - TRANSFER_ROW).copied().unwrap_or_default(),
+            },
+        };
+        row.label.push_str(label);
+    }
+}
 
 /// The list of applications, over home.
 #[derive(Debug)]
@@ -92,13 +118,8 @@ impl Screen for Apps {
 
     fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let t = |text: Text| text.get(ctx.settings.language());
-        let mut rows = vec![Row::new(t(Text::Back))];
-        rows.extend(crate::apps::APPS.iter().map(|name| Row::new(*name)));
-        rows.push(Row::new(t(Text::FileTransfer)));
-        rows.push(Row::new(t(Text::CalibreSync)));
-        rows.push(Row::new(t(Text::LocalSend)));
-        rows.push(Row::new(t(Text::Printer)));
-        self.list.draw(renderer, t(Text::Apps), &rows, "", t(Text::HintOpen));
+        let rows = AppRows { back: t(Text::Back), services: SERVICES.map(t) };
+        self.list.draw(renderer, &ctx.theme, t(Text::Apps), &rows, "", t(Text::HintOpen));
         Ok(Drawn::Frame)
     }
 

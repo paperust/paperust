@@ -30,7 +30,11 @@ of the paperust repository drive the same `Shell`.
   long work (`shell/opening.rs`), sleep, the clock and the front light (`shell/power.rs`, one
   `Power` state: awake, the clock instead of sleep, or asleep), the refresh count of page turns
   and the gray planes of a page. The rows of the book menu and of the settings are typed actions
-  (`BookAction`, `SettingsAction`) found from the row in one place. What goes wrong with a book
+  (`BookAction`, `SettingsAction`) found from the row in one place. Every list (the library,
+  the menus, the settings and the network pages) is the list widget of paperust-ui, drawn from
+  a `RowSource` that writes only the rows on the screen into one buffer the list keeps, so a
+  step through a list makes no text for the rows out of sight; the settings screen reads the
+  number of saved networks when it opens and when a page over it closes, not at every key. What goes wrong with a book
   is an `AppError` (the book gone, unreadable or empty, the layout stuck, a page cache that does
   not read back, a working file not written), which the message screen words in the language of
   the interface and draws again at every redraw; it returns home if the book was chosen there,

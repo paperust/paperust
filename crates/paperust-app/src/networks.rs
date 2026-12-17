@@ -11,14 +11,13 @@
 use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
-use paperust_ui::{KeyboardHit, KeyboardState, KeyboardView, Theme};
+use paperust_ui::{KeyboardHit, KeyboardState, KeyboardView, ListState, Row, RowSource, Theme};
 
 use crate::ctx::Ctx;
 use crate::error::AppError;
-use crate::list::{ListState, Row};
 use crate::screens::{self, Drawn, Event, Kind, Transition};
 use crate::strings::{Language, Text, shown_text};
-use crate::wifi::{MAX_NETWORKS, MAX_SSID_BYTES, WifiStore};
+use crate::wifi::{Credential, MAX_NETWORKS, MAX_SSID_BYTES, WifiStore};
 
 /// Rows of the actions of a network, after "Back".
 const ACTION_EDIT: usize = 1;
@@ -50,6 +49,27 @@ enum Screen {
         ssid: Vec<u8>,
         yes: bool,
     },
+}
+
+/// The rows of the saved networks: "Back", the networks by name, "Add".
+struct SavedRows<'a> {
+    back: &'a str,
+    saved: &'a [Credential],
+    add: &'a str,
+}
+
+impl RowSource for SavedRows<'_> {
+    fn len(&self) -> usize {
+        self.saved.len() + 2
+    }
+
+    fn row(&self, index: usize, row: &mut Row) {
+        match index.checked_sub(1).map(|index| self.saved.get(index)) {
+            None => row.label.push_str(self.back),
+            Some(Some(credential)) => row.label.push_str(&String::from_utf8_lossy(&credential.ssid)),
+            Some(None) => row.label.push_str(self.add),
+        }
+    }
 }
 
 /// The screen and the store it changes.
@@ -410,23 +430,13 @@ impl Networks {
         let notice = self.notice.map(t);
         match &mut self.screen {
             Screen::Saved(list) => {
-                let mut rows = vec![Row::new(t(Text::Back))];
-                rows.extend(
-                    self.store
-                        .credentials()
-                        .iter()
-                        .map(|credential| Row::new(String::from_utf8_lossy(&credential.ssid))),
-                );
-                rows.push(Row::new(t(Text::AddNetwork)));
-                list.draw(renderer, notice.unwrap_or(t(Text::WifiNetworks)), &rows, "", t(Text::HintOpen));
+                let rows = SavedRows { back: t(Text::Back), saved: self.store.credentials(), add: t(Text::AddNetwork) };
+                list.draw(renderer, theme, notice.unwrap_or(t(Text::WifiNetworks)), &rows, "", t(Text::HintOpen));
             }
             Screen::Actions { ssid, list } => {
-                let rows: Vec<Row> = [Text::Back, Text::EditNetwork, Text::MoveUp, Text::MoveDown, Text::ForgetNetwork]
-                    .into_iter()
-                    .map(|text| Row::new(t(text)))
-                    .collect();
-                let title = String::from_utf8_lossy(ssid).into_owned();
-                list.draw(renderer, notice.unwrap_or(&title), &rows, "", t(Text::HintOpen));
+                let rows = [Text::Back, Text::EditNetwork, Text::MoveUp, Text::MoveDown, Text::ForgetNetwork].map(t);
+                let title = String::from_utf8_lossy(ssid);
+                list.draw(renderer, theme, notice.unwrap_or(&title), &rows, "", t(Text::HintOpen));
             }
             Screen::Name { view, .. } | Screen::Password { view, .. } => draw_keyboard(renderer, theme, view, language),
             Screen::Forget { ssid, yes } => {

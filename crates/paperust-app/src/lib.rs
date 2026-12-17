@@ -14,7 +14,6 @@ mod firmware_update;
 mod fonts;
 mod import;
 mod library;
-mod list;
 mod networks;
 mod page_store;
 mod reader;

@@ -2,19 +2,37 @@
 //! steps of [`GO_TO_STEP_PERCENT`]. The percents need all the pages, so the book is laid out to
 //! its end first.
 
+use std::fmt::Write;
+
 use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
 use paperust_platform::Button;
+use paperust_ui::{ListState, Row, RowSource};
 
 use crate::ctx::{Ctx, note_progress};
 use crate::error::AppError;
-use crate::list::{ListState, Row};
+use crate::reader::Reader;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 use crate::strings::Text;
 
 /// Rows of the "Go to" screen: 0 % to 100 % in steps of this many percent.
 const GO_TO_STEP_PERCENT: usize = 5;
 pub(crate) const GO_TO_ROWS: usize = 100 / GO_TO_STEP_PERCENT + 1;
+
+/// The rows: a percent and the page it goes to.
+struct Percents<'a>(&'a Reader);
+
+impl RowSource for Percents<'_> {
+    fn len(&self) -> usize {
+        GO_TO_ROWS
+    }
+
+    fn row(&self, index: usize, row: &mut Row) {
+        let percent = index * GO_TO_STEP_PERCENT;
+        let _ = write!(row.label, "{percent} %");
+        let _ = write!(row.note, "{}", self.0.page_at_percent(percent) + 1);
+    }
+}
 
 /// The "Go to" screen, over the book menu.
 #[derive(Debug)]
@@ -85,13 +103,7 @@ impl Screen for GoTo {
     fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let Some(reader) = ctx.book.as_deref() else { return Ok(Drawn::Frame) };
         let t = |text: Text| text.get(ctx.settings.language());
-        let rows: Vec<Row> = (0..GO_TO_ROWS)
-            .map(|row| {
-                let percent = row * GO_TO_STEP_PERCENT;
-                Row::with_note(format!("{percent} %"), format!("{}", reader.page_at_percent(percent) + 1))
-            })
-            .collect();
-        self.list.draw(renderer, t(Text::GoTo), &rows, "", t(Text::HintGo));
+        self.list.draw(renderer, &ctx.theme, t(Text::GoTo), &Percents(reader), "", t(Text::HintGo));
         Ok(Drawn::Frame)
     }
 
