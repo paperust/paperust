@@ -1,4 +1,10 @@
 //! Reading settings, shared by all books and kept in `/.config/paperust/settings.txt`.
+//!
+//! The file is `key=value` lines. Every setting is a typed field of [`Settings`]; the keys, in
+//! the order they are written, are one table ([`Key::ALL`]) with how each is read and written.
+//! A value is stored under its English name and shown in the language of the interface. The
+//! first line, `v=1`, gives the version of the format; a reader that does not know a key or a
+//! value ignores it, so the release before the line reads the file as well.
 
 use std::path::{Path, PathBuf};
 
@@ -9,187 +15,365 @@ use paperust_layout::BlockStyle;
 
 use crate::strings::{Language, Text};
 
-/// One setting with a fixed list of values. A value is stored in the file under its English
-/// name and shown in the language of the interface.
-struct Choice {
-    key: &'static str,
-    label: Text,
-    values: &'static [(&'static str, Text)],
-    default: usize,
+/// A setting with a fixed list of values.
+trait Choice: Copy + PartialEq + 'static {
+    /// Every value in the order the settings screen goes through them: the value, its name in
+    /// the file and its text on the screen.
+    const VALUES: &'static [(Self, &'static str, Text)];
 }
 
-const CHOICES: [Choice; 15] = [
-    Choice {
-        key: "font_size",
-        label: Text::FontSize,
-        values: &[
-            ("Extra small", Text::ExtraSmall),
-            ("Small", Text::Small),
-            ("Medium", Text::Medium),
-            ("Large", Text::Large),
-        ],
-        default: 1,
-    },
-    Choice {
-        key: "alignment",
-        label: Text::Alignment,
-        values: &[("Justified", Text::Justified), ("Left", Text::Left)],
-        default: 0,
-    },
-    Choice {
-        key: "line_spacing",
-        label: Text::LineSpacing,
-        values: &[("Tight", Text::Tight), ("Normal", Text::Normal), ("Wide", Text::Wide)],
-        default: 1,
-    },
-    Choice {
-        key: "indent",
-        label: Text::Indent,
-        values: &[
-            ("None", Text::NoIndent),
-            ("Small", Text::SmallIndent),
-            ("Normal", Text::NormalIndent),
-            ("Large", Text::LargeIndent),
-        ],
-        default: 0,
-    },
-    Choice {
-        key: "hyphenation",
-        label: Text::Hyphenation,
-        values: &[("On", Text::On), ("Off", Text::Off)],
-        default: 0,
-    },
-    Choice {
-        key: "margins",
-        label: Text::Margins,
-        values: &[("Narrow", Text::Narrow), ("Normal", Text::NormalMargins), ("Wide", Text::WideMargins)],
-        default: 1,
-    },
-    // Off by default, as in the C++ firmware.
-    Choice {
-        key: "text_smoothing",
-        label: Text::Smoothing,
-        values: &[("Off", Text::Off), ("On", Text::On)],
-        default: 0,
-    },
-    // The values and their order of `Settings::Orientation` in the C++ firmware.
-    Choice {
-        key: "orientation",
-        label: Text::Orientation,
-        values: &[
-            ("Portrait", Text::Portrait),
-            ("Landscape CW", Text::LandscapeClockwise),
-            ("Inverted", Text::Inverted),
-            ("Landscape CCW", Text::LandscapeCounterClockwise),
-        ],
-        default: 0,
-    },
-    Choice {
-        key: "language",
-        label: Text::LanguageSetting,
-        values: &[("English", Text::English), ("Russian", Text::Russian)],
-        default: 0,
-    },
-    // [`SleepScreen`], in its order.
-    Choice {
-        key: "sleep_screen",
-        label: Text::SleepScreen,
-        values: &[("Cover", Text::SleepCover), ("Text", Text::SleepMessage), ("Custom image", Text::SleepCustomImage)],
-        default: 0,
-    },
-    // The clock shown asleep on external power, as `use24h` and `dateFmt` of the C++ clock.
-    Choice {
-        key: "clock",
-        label: Text::ClockFormat,
-        values: &[("24h", Text::Hours24), ("12h", Text::Hours12)],
-        default: 0,
-    },
-    Choice {
-        key: "date_format",
-        label: Text::DateFormat,
-        values: &[
-            ("YYYY/MM/DD", Text::DateYmd),
-            ("DD/MM/YYYY", Text::DateDmy),
-            ("MM/DD/YYYY", Text::DateMdy),
-            ("DD.MM.YYYY", Text::DateDmyDots),
-        ],
-        default: 0,
-    },
-    // Sleep after this long without input, as `autoSleepMinutes` of C++ with its values and
-    // its default.
-    Choice {
-        key: "auto_sleep",
-        label: Text::AutoSleep,
-        values: &[
-            ("5 min", Text::Minutes5),
-            ("10 min", Text::Minutes10),
-            ("15 min", Text::Minutes15),
-            ("30 min", Text::Minutes30),
-            ("Never", Text::Never),
-        ],
-        default: 1,
-    },
-    // The clock asleep on battery, `powerMode` of the C++ clock with its values: "Normal" shows
-    // the sleep screen, "Power saving" the clock, woken by a timer every minute.
-    Choice {
-        key: "clock_on_battery",
-        label: Text::ClockOnBattery,
-        values: &[("Normal", Text::Off), ("Power saving", Text::PowerSaving)],
-        default: 0,
-    },
-    // Dark shows every screen but the sleep screen inverted: white on black.
-    Choice {
-        key: "theme",
-        label: Text::Theme,
-        values: &[("Light", Text::ThemeLight), ("Dark", Text::ThemeDark)],
-        default: 0,
-    },
-];
+/// The name and the text of a value.
+fn entry<C: Choice>(value: C) -> &'static (C, &'static str, Text) {
+    // Every value is listed (`every_value_is_listed`): the first entry is never the fallback.
+    C::VALUES.iter().find(|(listed, ..)| *listed == value).unwrap_or(&C::VALUES[0])
+}
 
-const FONT_SIZE: usize = 0;
-const ALIGNMENT: usize = 1;
-const LINE_SPACING: usize = 2;
-const INDENT: usize = 3;
-const HYPHENATION: usize = 4;
-const MARGINS: usize = 5;
-const TEXT_SMOOTHING: usize = 6;
-const ORIENTATION: usize = 7;
-const LANGUAGE: usize = 8;
-const SLEEP_SCREEN: usize = 9;
-const CLOCK: usize = 10;
-const DATE_FORMAT: usize = 11;
-const AUTO_SLEEP: usize = 12;
-const CLOCK_ON_BATTERY: usize = 13;
-const THEME: usize = 14;
-/// Minutes of each value of the auto-sleep setting; `None` for "Never".
-const AUTO_SLEEP_MINUTES: [Option<u64>; 5] = [Some(5), Some(10), Some(15), Some(30), None];
+/// The value after `value`, from the last one back to the first.
+fn next<C: Choice>(value: C) -> C {
+    let index = C::VALUES.iter().position(|(listed, ..)| *listed == value).unwrap_or(0);
+    C::VALUES[(index + 1) % C::VALUES.len()].0
+}
 
-/// Keys of the reader font family of each font size, as the `[fonts]` section of a C++ theme.
-const FAMILY_KEYS: [&str; 4] = ["reader_font_xsmall", "reader_font_small", "reader_font_medium", "reader_font_large"];
+/// The value stored under a name, whatever its case.
+fn from_name<C: Choice>(name: &str) -> Option<C> {
+    C::VALUES.iter().find(|(_, listed, _)| listed.eq_ignore_ascii_case(name)).map(|(value, ..)| *value)
+}
 
-/// What the sleep screen shows (`sleep_screen` in the file).
+/// Defines a [`Choice`]: an enum and its values with their names and texts, in screen order.
+macro_rules! choice {
+    ($(#[$meta:meta])* $name:ident { $($(#[$doc:meta])* $variant:ident = $stored:literal, $text:ident;)* }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum $name {
+            $($(#[$doc])* $variant,)*
+        }
+
+        impl Choice for $name {
+            const VALUES: &'static [(Self, &'static str, Text)] = &[$((Self::$variant, $stored, Text::$text),)*];
+        }
+    };
+}
+
+choice! {
+    /// The size of the reader font.
+    FontSize {
+        ExtraSmall = "Extra small", ExtraSmall;
+        Small = "Small", Small;
+        Medium = "Medium", Medium;
+        Large = "Large", Large;
+    }
+}
+
+choice! {
+    /// How the lines of a paragraph are aligned.
+    Alignment {
+        Justified = "Justified", Justified;
+        Left = "Left", Left;
+    }
+}
+
+choice! {
+    /// The space between lines.
+    LineSpacing {
+        Tight = "Tight", Tight;
+        Normal = "Normal", Normal;
+        Wide = "Wide", Wide;
+    }
+}
+
+choice! {
+    /// The indent of the first line of a paragraph.
+    Indent {
+        None = "None", NoIndent;
+        Small = "Small", SmallIndent;
+        Normal = "Normal", NormalIndent;
+        Large = "Large", LargeIndent;
+    }
+}
+
+choice! {
+    /// The left and right margins of the page.
+    Margins {
+        Narrow = "Narrow", Narrow;
+        Normal = "Normal", NormalMargins;
+        Wide = "Wide", WideMargins;
+    }
+}
+
+choice! {
+    /// What the sleep screen shows (`sleep_screen` in the file).
+    SleepScreen {
+        /// The cover of the last book, or the "Sleeping" text without one (`SleepCover`).
+        Cover = "Cover", SleepCover;
+        /// The "Sleeping" text.
+        Text = "Text", SleepMessage;
+        /// The picture uploaded through the web file manager ([`crate::sleep_image`]); without
+        /// a usable one, what [`SleepScreen::Cover`] shows.
+        CustomImage = "Custom image", SleepCustomImage;
+    }
+}
+
+choice! {
+    /// The clock shown asleep, as `use24h` of the C++ clock.
+    ClockHours {
+        H24 = "24h", Hours24;
+        H12 = "12h", Hours12;
+    }
+}
+
+choice! {
+    /// The date of the clock, `dateFmt` of the C++ clock in its order.
+    DateFormat {
+        Ymd = "YYYY/MM/DD", DateYmd;
+        Dmy = "DD/MM/YYYY", DateDmy;
+        Mdy = "MM/DD/YYYY", DateMdy;
+        DmyDots = "DD.MM.YYYY", DateDmyDots;
+    }
+}
+
+choice! {
+    /// Sleep after this long without input, as `autoSleepMinutes` of C++ with its values.
+    AutoSleep {
+        Minutes5 = "5 min", Minutes5;
+        Minutes10 = "10 min", Minutes10;
+        Minutes15 = "15 min", Minutes15;
+        Minutes30 = "30 min", Minutes30;
+        Never = "Never", Never;
+    }
+}
+
+choice! {
+    /// The clock asleep on battery, `powerMode` of the C++ clock with its values: "Normal" shows
+    /// the sleep screen, "Power saving" the clock, woken by a timer every minute.
+    BatteryClock {
+        Normal = "Normal", Off;
+        PowerSaving = "Power saving", PowerSaving;
+    }
+}
+
+choice! {
+    /// Dark shows every screen but the sleep screen inverted: white on black.
+    Theme {
+        Light = "Light", ThemeLight;
+        Dark = "Dark", ThemeDark;
+    }
+}
+
+choice! {
+    /// The light timer (`getFrontLightTimeoutMs`): the light goes off after this long without
+    /// input.
+    LightTimer {
+        Off = "Off", Off;
+        Seconds30 = "30 s", Seconds30;
+        Minute1 = "1 min", Minutes1;
+        Minutes2 = "2 min", Minutes2;
+        Minutes5 = "5 min", Minutes5;
+    }
+}
+
+/// A setting that is on or off.
+impl Choice for bool {
+    const VALUES: &'static [(Self, &'static str, Text)] = &[(false, "Off", Text::Off), (true, "On", Text::On)];
+}
+
+/// The values and their order of `Settings::Orientation` in the C++ firmware.
+impl Choice for Orientation {
+    const VALUES: &'static [(Self, &'static str, Text)] = &[
+        (Orientation::Portrait, "Portrait", Text::Portrait),
+        (Orientation::LandscapeClockwise, "Landscape CW", Text::LandscapeClockwise),
+        (Orientation::PortraitInverted, "Inverted", Text::Inverted),
+        (Orientation::LandscapeCounterClockwise, "Landscape CCW", Text::LandscapeCounterClockwise),
+    ];
+}
+
+impl Choice for Language {
+    const VALUES: &'static [(Self, &'static str, Text)] =
+        &[(Language::English, "English", Text::English), (Language::Russian, "Russian", Text::Russian)];
+}
+
+impl FontSize {
+    /// The keys of the reader font family of each size, as the `[fonts]` section of a C++
+    /// theme.
+    const FAMILY_KEYS: [&'static str; 4] =
+        ["reader_font_xsmall", "reader_font_small", "reader_font_medium", "reader_font_large"];
+
+    fn index(self) -> usize {
+        self as usize
+    }
+}
+
+impl AutoSleep {
+    /// Minutes without input before sleep; `None` for never.
+    fn minutes(self) -> Option<u64> {
+        match self {
+            AutoSleep::Minutes5 => Some(5),
+            AutoSleep::Minutes10 => Some(10),
+            AutoSleep::Minutes15 => Some(15),
+            AutoSleep::Minutes30 => Some(30),
+            AutoSleep::Never => None,
+        }
+    }
+}
+
+impl LightTimer {
+    /// Seconds without input before the light goes off; 0 for never.
+    fn seconds(self) -> u64 {
+        match self {
+            LightTimer::Off => 0,
+            LightTimer::Seconds30 => 30,
+            LightTimer::Minute1 => 60,
+            LightTimer::Minutes2 => 120,
+            LightTimer::Minutes5 => 300,
+        }
+    }
+}
+
+/// Defines [`Setting`], the settings of the screen with a fixed list of values: each with its
+/// field of [`Settings`], its key in the file and its label, in the order of the screen.
+macro_rules! settings_of_the_screen {
+    ($($setting:ident: $field:ident, $key:literal, $label:ident;)*) => {
+        /// A setting of the settings screen with a fixed list of values.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        pub enum Setting {
+            $($setting,)*
+        }
+
+        impl Setting {
+            /// Every one, in the order of the screen and of the file.
+            pub const ALL: &'static [Setting] = &[$(Setting::$setting,)*];
+
+            /// Its key in the file.
+            fn key(self) -> &'static str {
+                match self {
+                    $(Setting::$setting => $key,)*
+                }
+            }
+
+            fn label(self) -> Text {
+                match self {
+                    $(Setting::$setting => Text::$label,)*
+                }
+            }
+        }
+
+        impl Settings {
+            /// The name in the file and the text of the value of a setting.
+            fn value_of(&self, setting: Setting) -> (&'static str, Text) {
+                match setting {
+                    $(Setting::$setting => {
+                        let (_, name, text) = entry(self.$field);
+                        (name, *text)
+                    })*
+                }
+            }
+
+            /// Sets a setting to the value stored under `name`; a name it does not have keeps
+            /// the value.
+            fn set_named(&mut self, setting: Setting, name: &str) {
+                match setting {
+                    $(Setting::$setting => {
+                        if let Some(value) = from_name(name) {
+                            self.$field = value;
+                        }
+                    })*
+                }
+            }
+
+            /// Switches a setting to its next value, wrapping around.
+            pub fn cycle(&mut self, setting: Setting) {
+                match setting {
+                    $(Setting::$setting => self.$field = next(self.$field),)*
+                }
+            }
+        }
+    };
+}
+
+settings_of_the_screen! {
+    FontSize: font_size, "font_size", FontSize;
+    Alignment: alignment, "alignment", Alignment;
+    LineSpacing: line_spacing, "line_spacing", LineSpacing;
+    Indent: indent, "indent", Indent;
+    Hyphenation: hyphenation, "hyphenation", Hyphenation;
+    Margins: margins, "margins", Margins;
+    TextSmoothing: text_smoothing, "text_smoothing", Smoothing;
+    Orientation: orientation, "orientation", Orientation;
+    Language: language, "language", LanguageSetting;
+    SleepScreen: sleep_screen, "sleep_screen", SleepScreen;
+    Clock: clock, "clock", ClockFormat;
+    DateFormat: date_format, "date_format", DateFormat;
+    AutoSleep: auto_sleep, "auto_sleep", AutoSleep;
+    BatteryClock: battery_clock, "clock_on_battery", ClockOnBattery;
+    Theme: theme, "theme", Theme;
+}
+
+/// A key of `settings.txt`: what it reads into the settings and writes from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SleepScreen {
-    /// The cover of the last book, or the "Sleeping" text without one (`SleepCover`).
-    Cover,
-    /// The "Sleeping" text.
-    Text,
-    /// The picture uploaded through the web file manager ([`crate::sleep_image`]); without a
-    /// usable one, what [`SleepScreen::Cover`] shows.
-    CustomImage,
+enum Key {
+    /// `v`, the version of the format: written first, read as nothing.
+    Version,
+    Setting(Setting),
+    /// `books_folder`, from the card's root: `/` for the whole card.
+    BooksFolder,
+    /// `utc_offset`, hours east of UTC: an integer without a plus sign, clamped.
+    UtcOffset,
+    /// `light_brightness` and `light_warmth`, percents.
+    Brightness,
+    Warmth,
+    LightTimer,
+    /// `smooth_light`: `On` or `Off`, in that case only.
+    SmoothLight,
+    /// `reader_font_<size>`: a family from the card; left out for the built-in font.
+    Family(FontSize),
 }
 
-/// The chosen value of every setting.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Settings {
-    chosen: [usize; CHOICES.len()],
-    /// Reader font family from the card for each font size; empty for the built-in font.
-    families: [String; 4],
-    /// Folder of the books, relative to the card; empty for the whole card.
-    books_folder: String,
-    /// Hours east of UTC of the clock, from [`MIN_UTC_OFFSET`] to [`MAX_UTC_OFFSET`].
-    utc_offset: i8,
-    light: Light,
+/// The version of the format the `v=` line gives.
+const VERSION: u32 = 1;
+
+impl Key {
+    /// Every key, in the order of the file.
+    const ALL: [Key; 26] = [
+        Key::Version,
+        Key::Setting(Setting::FontSize),
+        Key::Setting(Setting::Alignment),
+        Key::Setting(Setting::LineSpacing),
+        Key::Setting(Setting::Indent),
+        Key::Setting(Setting::Hyphenation),
+        Key::Setting(Setting::Margins),
+        Key::Setting(Setting::TextSmoothing),
+        Key::Setting(Setting::Orientation),
+        Key::Setting(Setting::Language),
+        Key::Setting(Setting::SleepScreen),
+        Key::Setting(Setting::Clock),
+        Key::Setting(Setting::DateFormat),
+        Key::Setting(Setting::AutoSleep),
+        Key::Setting(Setting::BatteryClock),
+        Key::Setting(Setting::Theme),
+        Key::BooksFolder,
+        Key::UtcOffset,
+        Key::Brightness,
+        Key::Warmth,
+        Key::LightTimer,
+        Key::SmoothLight,
+        Key::Family(FontSize::ExtraSmall),
+        Key::Family(FontSize::Small),
+        Key::Family(FontSize::Medium),
+        Key::Family(FontSize::Large),
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Key::Version => "v",
+            Key::Setting(setting) => setting.key(),
+            Key::BooksFolder => "books_folder",
+            Key::UtcOffset => "utc_offset",
+            Key::Brightness => "light_brightness",
+            Key::Warmth => "light_warmth",
+            Key::LightTimer => "light_timer",
+            Key::SmoothLight => "smooth_light",
+            Key::Family(size) => FontSize::FAMILY_KEYS[size.index()],
+        }
+    }
 }
 
 /// The front light (`FrontLight` and `frontLightTimeout`, `smoothFrontLight` of C++).
@@ -201,8 +385,7 @@ struct Light {
     brightness: u8,
     /// Percent of warm light.
     warmth: u8,
-    /// Index of [`LIGHT_TIMERS`].
-    timer: usize,
+    timer: LightTimer,
     /// Fades on and off.
     smooth: bool,
 }
@@ -210,35 +393,30 @@ struct Light {
 impl Default for Light {
     /// The defaults of C++: off, half warm, no timer, no fading.
     fn default() -> Self {
-        Self { brightness: 0, warmth: 50, timer: 0, smooth: false }
+        Self { brightness: 0, warmth: 50, timer: LightTimer::Off, smooth: false }
     }
 }
 
-const LIGHT_BRIGHTNESS_KEY: &str = "light_brightness";
-const LIGHT_WARMTH_KEY: &str = "light_warmth";
-const LIGHT_TIMER_KEY: &str = "light_timer";
-const SMOOTH_LIGHT_KEY: &str = "smooth_light";
-/// The values of the light timer (`getFrontLightTimeoutMs`): its name in the file, its text
-/// and the seconds without input after which the light goes off; 0 for never.
-const LIGHT_TIMERS: [(&str, Text, u64); 5] = [
-    ("Off", Text::Off, 0),
-    ("30 s", Text::Seconds30, 30),
-    ("1 min", Text::Minutes1, 60),
-    ("2 min", Text::Minutes2, 120),
-    ("5 min", Text::Minutes5, 300),
-];
+/// A row of the front light, on the settings screen and (the first two) in the book menu: in
+/// the order of C++'s screen settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LightRow {
+    Brightness,
+    Warmth,
+    Timer,
+    Smooth,
+}
+
+impl LightRow {
+    pub const ALL: [LightRow; 4] = [LightRow::Brightness, LightRow::Warmth, LightRow::Timer, LightRow::Smooth];
+}
+
 /// A press on a light level row adds this many percent, from 100 back to 0.
 const LIGHT_STEP: u8 = 10;
-/// The rows of the front light on the settings screen.
-pub const LIGHT_ROWS: usize = 4;
 
-/// Key of the time zone of the clock, `utcOffset` of the C++ clock.
-const UTC_OFFSET_KEY: &str = "utc_offset";
 pub const MIN_UTC_OFFSET: i8 = -12;
 pub const MAX_UTC_OFFSET: i8 = 14;
 
-/// Key of the books folder in the file; `/` stands for the whole card.
-const BOOKS_FOLDER_KEY: &str = "books_folder";
 /// The books folder of a new card.
 const DEFAULT_BOOKS_FOLDER: &str = "books";
 const MAX_BOOKS_FOLDER_BYTES: usize = 255;
@@ -261,10 +439,53 @@ pub fn utc_offset_text(hours: i8) -> String {
     }
 }
 
+/// The chosen value of every setting.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Settings {
+    font_size: FontSize,
+    alignment: Alignment,
+    line_spacing: LineSpacing,
+    indent: Indent,
+    hyphenation: bool,
+    margins: Margins,
+    text_smoothing: bool,
+    orientation: Orientation,
+    language: Language,
+    sleep_screen: SleepScreen,
+    clock: ClockHours,
+    date_format: DateFormat,
+    auto_sleep: AutoSleep,
+    battery_clock: BatteryClock,
+    theme: Theme,
+    /// Reader font family from the card for each font size; empty for the built-in font.
+    families: [String; 4],
+    /// Folder of the books, relative to the card; empty for the whole card.
+    books_folder: String,
+    /// Hours east of UTC of the clock, from [`MIN_UTC_OFFSET`] to [`MAX_UTC_OFFSET`].
+    utc_offset: i8,
+    light: Light,
+}
+
 impl Default for Settings {
+    /// The defaults of the first release; text smoothing is off, as in the C++ firmware, and the
+    /// auto-sleep is the default of C++.
     fn default() -> Self {
         Self {
-            chosen: CHOICES.each_ref().map(|choice| choice.default),
+            font_size: FontSize::Small,
+            alignment: Alignment::Justified,
+            line_spacing: LineSpacing::Normal,
+            indent: Indent::None,
+            hyphenation: true,
+            margins: Margins::Normal,
+            text_smoothing: false,
+            orientation: Orientation::Portrait,
+            language: Language::English,
+            sleep_screen: SleepScreen::Cover,
+            clock: ClockHours::H24,
+            date_format: DateFormat::Ymd,
+            auto_sleep: AutoSleep::Minutes10,
+            battery_clock: BatteryClock::Normal,
+            theme: Theme::Light,
             families: Default::default(),
             books_folder: DEFAULT_BOOKS_FOLDER.to_string(),
             utc_offset: 0,
@@ -283,118 +504,94 @@ impl Settings {
         Self::parse(&storage.read_durable_to_string(&Self::path(data_root)).unwrap_or_default())
     }
 
-    /// The settings of the text of `settings.txt`.
+    /// The settings of the text of `settings.txt`: a line without `=`, an unknown key and a
+    /// value a key does not have are ignored; of a key given twice, the last value counts.
     pub fn parse(text: &str) -> Self {
         let mut settings = Self::default();
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
-            if key.trim() == BOOKS_FOLDER_KEY {
-                let folder = value.trim().trim_matches('/');
-                if valid_books_folder(folder) {
-                    // `a//b` and `a/./b` are kept as `a/b`.
-                    let parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty() && *part != ".").collect();
-                    settings.books_folder = parts.join("/");
-                }
-                continue;
-            }
-            if key.trim() == UTC_OFFSET_KEY {
-                // Clamped, as the C++ clock reads it: an `int` without a plus sign.
-                let value = value.trim();
-                if let Ok(hours) = value.parse::<i32>()
-                    && !value.starts_with('+')
-                {
-                    settings.utc_offset = hours.clamp(MIN_UTC_OFFSET.into(), MAX_UTC_OFFSET.into()) as i8;
-                }
-                continue;
-            }
-            let percent = || value.trim().parse::<u8>().ok().filter(|percent| *percent <= 100);
-            match key.trim() {
-                LIGHT_BRIGHTNESS_KEY => {
-                    settings.light.brightness = percent().unwrap_or(settings.light.brightness);
-                    continue;
-                }
-                LIGHT_WARMTH_KEY => {
-                    settings.light.warmth = percent().unwrap_or(settings.light.warmth);
-                    continue;
-                }
-                LIGHT_TIMER_KEY => {
-                    let found = LIGHT_TIMERS.iter().position(|(name, ..)| name.eq_ignore_ascii_case(value.trim()));
-                    settings.light.timer = found.unwrap_or(settings.light.timer);
-                    continue;
-                }
-                SMOOTH_LIGHT_KEY => {
-                    match value.trim() {
-                        "On" => settings.light.smooth = true,
-                        "Off" => settings.light.smooth = false,
-                        _ => {}
-                    }
-                    continue;
-                }
-                _ => {}
-            }
-            if let Some(size) = FAMILY_KEYS.iter().position(|family| *family == key.trim()) {
-                let name = value.trim();
-                if crate::fonts::valid_name(name) {
-                    settings.families[size] = name.to_string();
-                }
-                continue;
-            }
-            let found = CHOICES.iter().position(|choice| choice.key == key.trim()).and_then(|index| {
-                let value =
-                    CHOICES[index].values.iter().position(|(name, _)| name.eq_ignore_ascii_case(value.trim()))?;
-                Some((index, value))
-            });
-            if let Some((index, value)) = found {
-                settings.chosen[index] = value;
+            if let Some(key) = Key::ALL.into_iter().find(|known| known.name() == key.trim()) {
+                settings.read(key, value.trim());
             }
         }
         settings
     }
 
-    /// The text of `settings.txt`.
-    pub fn text(&self) -> String {
-        let mut content: String = CHOICES
-            .iter()
-            .zip(self.chosen)
-            .map(|(choice, value)| format!("{}={}\n", choice.key, choice.values[value].0))
-            .collect();
-        content.push_str(&format!("{BOOKS_FOLDER_KEY}=/{}\n", self.books_folder));
-        content.push_str(&format!("{UTC_OFFSET_KEY}={}\n", self.utc_offset));
-        let light = self.light;
-        content.push_str(&format!("{LIGHT_BRIGHTNESS_KEY}={}\n", light.brightness));
-        content.push_str(&format!("{LIGHT_WARMTH_KEY}={}\n", light.warmth));
-        content.push_str(&format!("{LIGHT_TIMER_KEY}={}\n", LIGHT_TIMERS[light.timer].0));
-        content.push_str(&format!("{SMOOTH_LIGHT_KEY}={}\n", if light.smooth { "On" } else { "Off" }));
-        for (key, name) in FAMILY_KEYS.iter().zip(&self.families) {
-            if !name.is_empty() {
-                content.push_str(&format!("{key}={name}\n"));
+    /// Reads the value of a key, trimmed.
+    fn read(&mut self, key: Key, value: &str) {
+        let percent = || value.parse::<u8>().ok().filter(|percent| *percent <= 100);
+        match key {
+            // Every version so far reads the same keys.
+            Key::Version => {}
+            Key::Setting(setting) => self.set_named(setting, value),
+            Key::BooksFolder => {
+                let folder = value.trim_matches('/');
+                if valid_books_folder(folder) {
+                    // `a//b` and `a/./b` are kept as `a/b`.
+                    let parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty() && *part != ".").collect();
+                    self.books_folder = parts.join("/");
+                }
+            }
+            Key::UtcOffset => {
+                // Clamped, as the C++ clock reads it: an `int` without a plus sign.
+                if let Ok(hours) = value.parse::<i32>()
+                    && !value.starts_with('+')
+                {
+                    self.utc_offset = hours.clamp(MIN_UTC_OFFSET.into(), MAX_UTC_OFFSET.into()) as i8;
+                }
+            }
+            Key::Brightness => self.light.brightness = percent().unwrap_or(self.light.brightness),
+            Key::Warmth => self.light.warmth = percent().unwrap_or(self.light.warmth),
+            Key::LightTimer => self.light.timer = from_name(value).unwrap_or(self.light.timer),
+            Key::SmoothLight => match value {
+                "On" => self.light.smooth = true,
+                "Off" => self.light.smooth = false,
+                _ => {}
+            },
+            Key::Family(size) => {
+                if crate::fonts::valid_name(value) {
+                    self.families[size.index()] = value.to_string();
+                }
             }
         }
-        content
+    }
+
+    /// The value of a key in the file; `None` leaves its line out.
+    fn write(&self, key: Key) -> Option<String> {
+        let on_off = |on: bool| if on { "On" } else { "Off" };
+        Some(match key {
+            Key::Version => VERSION.to_string(),
+            Key::Setting(setting) => self.value_of(setting).0.to_string(),
+            Key::BooksFolder => format!("/{}", self.books_folder),
+            Key::UtcOffset => self.utc_offset.to_string(),
+            Key::Brightness => self.light.brightness.to_string(),
+            Key::Warmth => self.light.warmth.to_string(),
+            Key::LightTimer => entry(self.light.timer).1.to_string(),
+            Key::SmoothLight => on_off(self.light.smooth).to_string(),
+            Key::Family(size) => {
+                let name = &self.families[size.index()];
+                return (!name.is_empty()).then(|| name.clone());
+            }
+        })
+    }
+
+    /// The text of `settings.txt`.
+    pub fn text(&self) -> String {
+        Key::ALL.into_iter().filter_map(|key| Some(format!("{}={}\n", key.name(), self.write(key)?))).collect()
     }
 
     pub fn save(&self, storage: &dyn Storage, data_root: &Path) -> std::io::Result<()> {
         storage.write_durable(&Self::path(data_root), self.text().as_bytes())
     }
 
-    /// Number of settings.
-    pub fn len(&self) -> usize {
-        CHOICES.len()
-    }
-
     /// Label and current value of a setting, for the settings screen.
-    pub fn row(&self, index: usize, language: Language) -> (&'static str, &'static str) {
-        (CHOICES[index].label.get(language), CHOICES[index].values[self.chosen[index]].1.get(language))
+    pub fn row(&self, setting: Setting, language: Language) -> (&'static str, &'static str) {
+        (setting.label().get(language), self.value_of(setting).1.get(language))
     }
 
     /// Language of the interface.
     pub fn language(&self) -> Language {
-        [Language::English, Language::Russian][self.chosen[LANGUAGE]]
-    }
-
-    /// Switches a setting to its next value, wrapping around.
-    pub fn cycle(&mut self, index: usize) {
-        self.chosen[index] = (self.chosen[index] + 1) % CHOICES[index].values.len();
+        self.language
     }
 
     /// The font row of the settings screen: its label and the family of the current font size.
@@ -406,7 +603,7 @@ impl Settings {
 
     /// Reader font family from the card for the current font size; empty for the built-in one.
     pub fn font_family(&self) -> &str {
-        &self.families[self.chosen[FONT_SIZE]]
+        &self.families[self.font_size.index()]
     }
 
     /// Switches the family of the current font size to the next one of `available`, after them
@@ -419,7 +616,7 @@ impl Settings {
             // A family that is gone: back to the built-in font.
             None => String::new(),
         };
-        self.families[self.chosen[FONT_SIZE]] = next;
+        self.families[self.font_size.index()] = next;
     }
 
     /// Folder of the books relative to the card; empty for the whole card.
@@ -442,29 +639,30 @@ impl Settings {
         self.utc_offset = if self.utc_offset >= MAX_UTC_OFFSET { MIN_UTC_OFFSET } else { self.utc_offset + 1 };
     }
 
-    /// Label and value of the front light row `row` (0 to [`LIGHT_ROWS`]): brightness,
-    /// warmth, the light timer and smoothing, in the order of C++'s screen settings.
-    pub fn light_row(&self, row: usize, language: Language) -> (&'static str, String) {
+    /// Label and value of a front light row.
+    pub fn light_row(&self, row: LightRow, language: Language) -> (&'static str, String) {
         let light = self.light;
         let (label, value) = match row {
-            0 => (Text::Brightness, format!("{} %", light.brightness)),
-            1 => (Text::Warmth, format!("{} %", light.warmth)),
-            2 => (Text::LightTimer, LIGHT_TIMERS[light.timer].1.get(language).to_string()),
-            _ => (Text::SmoothLight, (if light.smooth { Text::On } else { Text::Off }).get(language).to_string()),
+            LightRow::Brightness => (Text::Brightness, format!("{} %", light.brightness)),
+            LightRow::Warmth => (Text::Warmth, format!("{} %", light.warmth)),
+            LightRow::Timer => (Text::LightTimer, entry(light.timer).2.get(language).to_string()),
+            LightRow::Smooth => {
+                (Text::SmoothLight, (if light.smooth { Text::On } else { Text::Off }).get(language).to_string())
+            }
         };
         (label.get(language), value)
     }
 
-    /// Steps the front light row `row`: a level by [`LIGHT_STEP`] percent, from 100 back to
-    /// 0; the timer to its next value; smoothing on or off.
-    pub fn step_light(&mut self, row: usize) {
+    /// Steps a front light row: a level by [`LIGHT_STEP`] percent, from 100 back to 0; the
+    /// timer to its next value; smoothing on or off.
+    pub fn step_light(&mut self, row: LightRow) {
         let step = |percent: u8| if percent >= 100 { 0 } else { (percent + LIGHT_STEP).min(100) };
         let light = &mut self.light;
         match row {
-            0 => light.brightness = step(light.brightness),
-            1 => light.warmth = step(light.warmth),
-            2 => light.timer = (light.timer + 1) % LIGHT_TIMERS.len(),
-            _ => light.smooth = !light.smooth,
+            LightRow::Brightness => light.brightness = step(light.brightness),
+            LightRow::Warmth => light.warmth = step(light.warmth),
+            LightRow::Timer => light.timer = next(light.timer),
+            LightRow::Smooth => light.smooth = !light.smooth,
         }
     }
 
@@ -480,7 +678,7 @@ impl Settings {
 
     /// How long without input the light goes off (`getFrontLightTimeoutMs`); `None`: never.
     pub fn light_timer_ms(&self) -> Option<u64> {
-        Some(LIGHT_TIMERS[self.light.timer].2 * 1000).filter(|ms| *ms > 0)
+        Some(self.light.timer.seconds() * 1000).filter(|ms| *ms > 0)
     }
 
     /// The light fades on and off (`smoothFrontLight`).
@@ -495,18 +693,18 @@ impl Settings {
 
     /// The clock shows 24 hours rather than AM and PM.
     pub fn use_24h(&self) -> bool {
-        self.chosen[CLOCK] == 0
+        self.clock == ClockHours::H24
     }
 
     /// Asleep on battery, the clock shows and a timer wakes the device every minute to move it
     /// on (`PowerMode::PowerSaving` of the C++ clock).
     pub fn clock_on_battery(&self) -> bool {
-        self.chosen[CLOCK_ON_BATTERY] == 1
+        self.battery_clock == BatteryClock::PowerSaving
     }
 
     /// `dateFmt` of the C++ clock: 0 `YYYY/MM/DD`, 1 `DD/MM/YYYY`, 2 `MM/DD/YYYY`, 3 `DD.MM.YYYY`.
     pub fn date_format(&self) -> u8 {
-        self.chosen[DATE_FORMAT] as u8
+        self.date_format as u8
     }
 
     /// Switches the books folder to the next of `available` (folders at the top of the card),
@@ -523,86 +721,89 @@ impl Settings {
 
     /// Identifier of the built-in reader font of the current size.
     pub fn font_id(&self) -> i32 {
-        [builtin::READER_XSMALL, builtin::READER_SMALL, builtin::READER_MEDIUM, builtin::READER_LARGE]
-            [self.chosen[FONT_SIZE]]
+        match self.font_size {
+            FontSize::ExtraSmall => builtin::READER_XSMALL,
+            FontSize::Small => builtin::READER_SMALL,
+            FontSize::Medium => builtin::READER_MEDIUM,
+            FontSize::Large => builtin::READER_LARGE,
+        }
     }
 
     pub fn alignment(&self) -> BlockStyle {
-        [BlockStyle::Justified, BlockStyle::Left][self.chosen[ALIGNMENT]]
+        match self.alignment {
+            Alignment::Justified => BlockStyle::Justified,
+            Alignment::Left => BlockStyle::Left,
+        }
     }
 
     /// Factor applied to the font's line height.
     pub fn line_compression(&self) -> f32 {
-        [0.9, 1.0, 1.15][self.chosen[LINE_SPACING]]
+        match self.line_spacing {
+            LineSpacing::Tight => 0.9,
+            LineSpacing::Normal => 1.0,
+            LineSpacing::Wide => 1.15,
+        }
     }
 
     /// Indent level of the layout: 0 none to 3 large.
     pub fn indent_level(&self) -> u8 {
-        self.chosen[INDENT] as u8
+        self.indent as u8
     }
 
     pub fn hyphenation(&self) -> bool {
-        self.chosen[HYPHENATION] == 0
+        self.hyphenation
     }
 
     /// Whether the text of the book is drawn with gray edges.
     pub fn text_smoothing(&self) -> bool {
-        self.chosen[TEXT_SMOOTHING] == 1
+        self.text_smoothing
     }
 
     /// How the device is held while reading; lists and messages stay in portrait, as in the
     /// C++ firmware.
     pub fn orientation(&self) -> Orientation {
-        [
-            Orientation::Portrait,
-            Orientation::LandscapeClockwise,
-            Orientation::PortraitInverted,
-            Orientation::LandscapeCounterClockwise,
-        ][self.chosen[ORIENTATION]]
+        self.orientation
     }
 
     /// How long without input the device goes to sleep (`getAutoSleepTimeoutMs`); `None`:
     /// never.
     pub fn auto_sleep_ms(&self) -> Option<u64> {
-        AUTO_SLEEP_MINUTES.get(self.chosen[AUTO_SLEEP]).copied().flatten().map(|minutes| minutes * 60_000)
+        self.auto_sleep.minutes().map(|minutes| minutes * 60_000)
     }
 
     /// Whether the two differ in a setting that changes the layout of the pages. Turning the
     /// page by 180 degrees keeps its size.
     pub fn changes_layout(&self, other: &Settings) -> bool {
-        let landscape = |settings: &Settings| settings.chosen[ORIENTATION] % 2 == 1;
+        let landscape = |settings: &Settings| {
+            matches!(settings.orientation, Orientation::LandscapeClockwise | Orientation::LandscapeCounterClockwise)
+        };
         landscape(self) != landscape(other)
             || self.font_family() != other.font_family()
-            || (0..CHOICES.len()).any(|index| {
-                ![
-                    TEXT_SMOOTHING,
-                    ORIENTATION,
-                    LANGUAGE,
-                    SLEEP_SCREEN,
-                    CLOCK,
-                    DATE_FORMAT,
-                    AUTO_SLEEP,
-                    CLOCK_ON_BATTERY,
-                    THEME,
-                ]
-                .contains(&index)
-                    && self.chosen[index] != other.chosen[index]
-            })
+            || self.font_size != other.font_size
+            || self.alignment != other.alignment
+            || self.line_spacing != other.line_spacing
+            || self.indent != other.indent
+            || self.hyphenation != other.hyphenation
+            || self.margins != other.margins
     }
 
     /// What the sleep screen shows.
     pub fn sleep_screen(&self) -> SleepScreen {
-        [SleepScreen::Cover, SleepScreen::Text, SleepScreen::CustomImage][self.chosen[SLEEP_SCREEN]]
+        self.sleep_screen
     }
 
     /// The dark theme: the screens go to the panel inverted, white on black.
     pub fn dark(&self) -> bool {
-        self.chosen[THEME] == 1
+        self.theme == Theme::Dark
     }
 
     /// Left and right margin of the page in pixels; the top and bottom ones do not change.
     pub fn side_margin(&self) -> i32 {
-        [4, 8, 16][self.chosen[MARGINS]]
+        match self.margins {
+            Margins::Narrow => 4,
+            Margins::Normal => 8,
+            Margins::Wide => 16,
+        }
     }
 }
 
@@ -617,31 +818,31 @@ mod tests {
         assert_eq!((settings.brightness(), settings.warmth()), (0, 50));
         assert_eq!((settings.light_timer_ms(), settings.smooth_light()), (None, false));
         let before = settings.clone();
-        settings.step_light(0);
-        settings.step_light(1);
-        settings.step_light(1);
+        settings.step_light(LightRow::Brightness);
+        settings.step_light(LightRow::Warmth);
+        settings.step_light(LightRow::Warmth);
         for _ in 0..3 {
-            settings.step_light(2);
+            settings.step_light(LightRow::Timer);
         }
-        settings.step_light(3);
+        settings.step_light(LightRow::Smooth);
         assert_eq!((settings.brightness(), settings.warmth()), (10, 70));
         assert_eq!((settings.light_timer_ms(), settings.smooth_light()), (Some(120_000), true));
-        assert_eq!(settings.light_row(0, Language::English), ("Brightness", "10 %".to_string()));
-        assert_eq!(settings.light_row(2, Language::Russian).1, "2 мин");
+        assert_eq!(settings.light_row(LightRow::Brightness, Language::English), ("Brightness", "10 %".to_string()));
+        assert_eq!(settings.light_row(LightRow::Timer, Language::Russian).1, "2 мин");
         assert!(!settings.changes_layout(&before));
         assert_eq!(Settings::parse(&settings.text()), settings);
         // From 100 back to 0; a value off the steps goes on to the next.
         let mut levels = Settings::parse("light_brightness=95\nlight_warmth=101\nlight_timer=7 min\n");
         assert_eq!((levels.brightness(), levels.warmth(), levels.light_timer_ms()), (95, 50, None));
-        levels.step_light(0);
+        levels.step_light(LightRow::Brightness);
         assert_eq!(levels.brightness(), 100);
-        levels.step_light(0);
+        levels.step_light(LightRow::Brightness);
         assert_eq!(levels.brightness(), 0);
-        levels.step_light(2);
-        levels.step_light(2);
-        levels.step_light(2);
-        levels.step_light(2);
-        levels.step_light(2);
+        levels.step_light(LightRow::Timer);
+        levels.step_light(LightRow::Timer);
+        levels.step_light(LightRow::Timer);
+        levels.step_light(LightRow::Timer);
+        levels.step_light(LightRow::Timer);
         assert_eq!(levels.light_timer_ms(), None, "back to off");
     }
 
@@ -652,13 +853,13 @@ mod tests {
         let before = settings.clone();
         let mut seen = Vec::new();
         for _ in 0..5 {
-            settings.cycle(AUTO_SLEEP);
+            settings.cycle(Setting::AutoSleep);
             seen.push(settings.auto_sleep_ms());
         }
         assert_eq!(seen, [Some(900_000), Some(1_800_000), None, Some(300_000), Some(600_000)]);
-        settings.cycle(AUTO_SLEEP);
+        settings.cycle(Setting::AutoSleep);
         assert!(!settings.changes_layout(&before));
-        settings.cycle(CLOCK_ON_BATTERY);
+        settings.cycle(Setting::BatteryClock);
         assert!(!settings.changes_layout(&before), "the clock on battery does not lay pages out again");
         assert_eq!(
             Settings::parse(
@@ -734,7 +935,7 @@ mod tests {
         assert_eq!(settings.font_family(), "", "after the last family, the built-in font");
         settings.cycle_font(&available);
         // Another size has its own family.
-        settings.cycle(FONT_SIZE);
+        settings.cycle(Setting::FontSize);
         assert_eq!(settings.font_family(), "");
         assert!(settings.changes_layout(&before));
         settings.cycle_font(&available[1..]);
@@ -777,10 +978,13 @@ mod tests {
         let room = renderer.screen_width() - 2 * crate::list::MARGIN - 8;
         let width = |text: &str| renderer.text_width(builtin::UI, text, Style::Regular);
         for language in [Language::English, Language::Russian] {
-            for choice in &CHOICES {
-                for (_, value) in choice.values {
-                    let (label, value) = (choice.label.get(language), value.get(language));
+            for setting in Setting::ALL {
+                // Every value: none has more than five.
+                let mut settings = Settings::default();
+                for _ in 0..5 {
+                    let (label, value) = settings.row(*setting, language);
                     assert!(width(label) + width(value) <= room, "{label} {value}");
+                    settings.cycle(*setting);
                 }
             }
         }
@@ -789,10 +993,10 @@ mod tests {
     #[test]
     fn the_language_is_shown_and_stored() {
         let mut settings = Settings::default();
-        settings.cycle(LANGUAGE);
+        settings.cycle(Setting::Language);
         assert_eq!(settings.language(), Language::Russian);
-        assert_eq!(settings.row(LANGUAGE, Language::English), ("Language", "Русский"));
-        assert_eq!(settings.row(FONT_SIZE, Language::Russian), ("Размер шрифта", "Мелкий"));
+        assert_eq!(settings.row(Setting::Language, Language::English), ("Language", "Русский"));
+        assert_eq!(settings.row(Setting::FontSize, Language::Russian), ("Размер шрифта", "Мелкий"));
         assert!(!settings.changes_layout(&Settings::default()));
         let dir = std::env::temp_dir().join(format!("paperust-settings-language-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -808,8 +1012,8 @@ mod tests {
         let mut settings = Settings::default();
         let mut seen = Vec::new();
         for _ in 0..4 {
-            seen.push((settings.row(ORIENTATION, Language::English).1, settings.orientation()));
-            settings.cycle(ORIENTATION);
+            seen.push((settings.row(Setting::Orientation, Language::English).1, settings.orientation()));
+            settings.cycle(Setting::Orientation);
         }
         assert_eq!(
             seen,
@@ -822,7 +1026,7 @@ mod tests {
         );
         let turned = |times: usize| {
             let mut other = Settings::default();
-            (0..times).for_each(|_| other.cycle(ORIENTATION));
+            (0..times).for_each(|_| other.cycle(Setting::Orientation));
             other
         };
         assert!(turned(1).changes_layout(&Settings::default()));
@@ -833,22 +1037,22 @@ mod tests {
     #[test]
     fn text_smoothing_does_not_change_the_layout() {
         let mut settings = Settings::default();
-        settings.cycle(TEXT_SMOOTHING);
-        assert_eq!(settings.row(TEXT_SMOOTHING, Language::English), ("Text smoothing", "On"));
+        settings.cycle(Setting::TextSmoothing);
+        assert_eq!(settings.row(Setting::TextSmoothing, Language::English), ("Text smoothing", "On"));
         assert!(settings.text_smoothing());
         assert!(!settings.changes_layout(&Settings::default()));
-        settings.cycle(MARGINS);
+        settings.cycle(Setting::Margins);
         assert!(settings.changes_layout(&Settings::default()));
     }
 
     #[test]
     fn margins_are_narrow_normal_or_wide() {
         let mut settings = Settings::default();
-        assert_eq!(settings.row(MARGINS, Language::English), ("Page margins", "Normal"));
-        settings.cycle(MARGINS);
-        assert_eq!((settings.row(MARGINS, Language::English).1, settings.side_margin()), ("Wide", 16));
-        settings.cycle(MARGINS);
-        assert_eq!((settings.row(MARGINS, Language::English).1, settings.side_margin()), ("Narrow", 4));
+        assert_eq!(settings.row(Setting::Margins, Language::English), ("Page margins", "Normal"));
+        settings.cycle(Setting::Margins);
+        assert_eq!((settings.row(Setting::Margins, Language::English).1, settings.side_margin()), ("Wide", 16));
+        settings.cycle(Setting::Margins);
+        assert_eq!((settings.row(Setting::Margins, Language::English).1, settings.side_margin()), ("Narrow", 4));
         let dir = std::env::temp_dir().join(format!("paperust-settings-margins-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         settings.save(&StdStorage, &dir).unwrap();
@@ -863,18 +1067,18 @@ mod tests {
         assert_eq!(Settings::load(&StdStorage, &dir), Settings::default(), "no file gives the defaults");
 
         let mut settings = Settings::default();
-        settings.cycle(FONT_SIZE);
-        settings.cycle(FONT_SIZE);
-        settings.cycle(ALIGNMENT);
-        settings.cycle(HYPHENATION);
-        assert_eq!(settings.row(FONT_SIZE, Language::English), ("Font size", "Large"));
+        settings.cycle(Setting::FontSize);
+        settings.cycle(Setting::FontSize);
+        settings.cycle(Setting::Alignment);
+        settings.cycle(Setting::Hyphenation);
+        assert_eq!(settings.row(Setting::FontSize, Language::English), ("Font size", "Large"));
         assert_eq!(settings.font_id(), builtin::READER_LARGE);
         settings.save(&StdStorage, &dir).unwrap();
         assert_eq!(Settings::load(&StdStorage, &dir), settings);
 
         // The last value wraps to the first.
-        settings.cycle(FONT_SIZE);
-        assert_eq!(settings.row(FONT_SIZE, Language::English).1, "Extra small");
+        settings.cycle(Setting::FontSize);
+        assert_eq!(settings.row(Setting::FontSize, Language::English).1, "Extra small");
 
         // Unknown keys and values are ignored, case does not matter.
         std::fs::write(dir.join("settings.txt"), "font_size=MEDIUM\nalignment=diagonal\ncolour=red\nnonsense\n")
@@ -890,8 +1094,8 @@ mod tests {
         let mut settings = Settings::default();
         let mut seen = Vec::new();
         for _ in 0..3 {
-            seen.push((settings.row(SLEEP_SCREEN, Language::English).1, settings.sleep_screen()));
-            settings.cycle(SLEEP_SCREEN);
+            seen.push((settings.row(Setting::SleepScreen, Language::English).1, settings.sleep_screen()));
+            settings.cycle(Setting::SleepScreen);
         }
         assert_eq!(
             seen,
@@ -903,23 +1107,23 @@ mod tests {
         assert!(custom.text().contains("sleep_screen=Custom image\n"));
         assert_eq!(Settings::parse(&custom.text()), custom);
         assert!(!custom.changes_layout(&Settings::default()));
-        assert_eq!(custom.row(SLEEP_SCREEN, Language::Russian).1, "Своя картинка");
+        assert_eq!(custom.row(Setting::SleepScreen, Language::Russian).1, "Своя картинка");
     }
 
     #[test]
     fn the_theme_is_light_or_dark_and_keeps_the_pages() {
         let mut settings = Settings::default();
         assert!(!settings.dark(), "light by default");
-        assert_eq!(settings.row(THEME, Language::English), ("Theme", "Light"));
-        settings.cycle(THEME);
+        assert_eq!(settings.row(Setting::Theme, Language::English), ("Theme", "Light"));
+        settings.cycle(Setting::Theme);
         assert!(settings.dark());
-        assert_eq!(settings.row(THEME, Language::Russian), ("Тема", "Тёмная"));
+        assert_eq!(settings.row(Setting::Theme, Language::Russian), ("Тема", "Тёмная"));
         assert!(!settings.changes_layout(&Settings::default()), "the same pages, inverted");
         assert!(settings.text().contains("theme=Dark\n"));
         assert_eq!(Settings::parse(&settings.text()), settings);
         assert!(Settings::parse("theme=dark\n").dark());
         assert!(!Settings::parse("theme=Sepia\n").dark());
-        settings.cycle(THEME);
+        settings.cycle(Setting::Theme);
         assert!(!settings.dark());
     }
 
@@ -946,9 +1150,89 @@ mod tests {
         assert_eq!(settings.time_zone_row().1, "UTC-12");
         // The clock does not change the pages.
         let mut changed = settings.clone();
-        changed.cycle(CLOCK);
-        changed.cycle(DATE_FORMAT);
+        changed.cycle(Setting::Clock);
+        changed.cycle(Setting::DateFormat);
         changed.cycle_time_zone();
         assert!(!changed.changes_layout(&settings));
+    }
+
+    /// The samples of `testdata/settings`: files written by hand or by a release.
+    fn samples() -> (PathBuf, Vec<String>) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/settings");
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.ends_with(".txt"))
+            .collect();
+        names.sort();
+        (dir, names)
+    }
+
+    /// Every sample loads as the release before the typed settings and the `v=` line loaded it:
+    /// `unversioned/` holds what that release (dd92e4a) wrote back for it. The same values, so
+    /// the text is the same after the version line.
+    #[test]
+    fn files_load_as_the_release_before_loaded_them() {
+        let (dir, names) = samples();
+        assert_eq!(names.len(), 6, "{names:?}");
+        let card = std::env::temp_dir().join(format!("paperust-settings-samples-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&card);
+        std::fs::create_dir_all(&card).unwrap();
+        for name in &names {
+            std::fs::copy(dir.join(name), card.join("settings.txt")).unwrap();
+            let loaded = Settings::load(&StdStorage, &card);
+            let before = std::fs::read_to_string(dir.join("unversioned").join(name)).unwrap();
+            assert_eq!(loaded.text(), format!("v=1\n{before}"), "{name}");
+            assert_eq!(Settings::parse(&before), loaded, "{name}: what that release wrote reads the same");
+        }
+        std::fs::remove_dir_all(&card).unwrap();
+    }
+
+    #[test]
+    fn the_version_line_comes_first_and_reads_as_nothing() {
+        let text = Settings::default().text();
+        assert!(text.starts_with("v=1\nfont_size=Small\n"), "{text}");
+        assert_eq!(Settings::parse("v=2\nfont_size=Large\n"), Settings::parse("font_size=Large\n"));
+        assert_eq!(Settings::parse("v=x\n"), Settings::default());
+    }
+
+    /// Every value of every setting has its own name, and the file has every setting of the
+    /// screen once, in the order of the screen.
+    #[test]
+    fn every_value_is_listed() {
+        fn check<C: Choice + std::fmt::Debug>() {
+            for (index, (value, name, _)) in C::VALUES.iter().enumerate() {
+                assert_eq!(entry(*value).1, *name);
+                assert_eq!(from_name::<C>(name), Some(*value));
+                assert_eq!(next(*value), C::VALUES[(index + 1) % C::VALUES.len()].0);
+            }
+        }
+        check::<FontSize>();
+        check::<Alignment>();
+        check::<LineSpacing>();
+        check::<Indent>();
+        check::<bool>();
+        check::<Margins>();
+        check::<Orientation>();
+        check::<Language>();
+        check::<SleepScreen>();
+        check::<ClockHours>();
+        check::<DateFormat>();
+        check::<AutoSleep>();
+        check::<BatteryClock>();
+        check::<Theme>();
+        check::<LightTimer>();
+        let in_file: Vec<Setting> = Key::ALL
+            .into_iter()
+            .filter_map(|key| match key {
+                Key::Setting(setting) => Some(setting),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(in_file, Setting::ALL);
+        let mut names: Vec<&str> = Key::ALL.into_iter().map(Key::name).collect();
+        names.sort();
+        names.dedup();
+        assert_eq!(names.len(), Key::ALL.len(), "no key twice");
     }
 }

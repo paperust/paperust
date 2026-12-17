@@ -1,0 +1,13 @@
+theme=Dark
+utc_offset=99999999999999999999
+light_warmth=-1
+books_folder=/.config
+light_timer=
+smooth_light=On
+smooth_light=Off 
+=
+==
+language==Russian
+font_size=Large=
+	margins	=	Wide	
+language=Russian

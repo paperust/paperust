@@ -1,0 +1,9 @@
+font_size=Medium
+alignment=Left
+line_spacing=Wide
+indent=Normal
+hyphenation=Off
+margins=Narrow
+text_smoothing=On
+orientation=Inverted
+language=Russian

@@ -1,0 +1,2 @@
+language=Russian
+ÿþ=garbage

@@ -13,6 +13,7 @@ use crate::screens::go_to::GoTo;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::statistics::Statistics;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
+use crate::settings::LightRow;
 use crate::shell::Work;
 use crate::strings::Text;
 
@@ -84,7 +85,7 @@ impl BookMenu {
         let light = ctx.has_front_light;
         if light && (selected == MENU_BRIGHTNESS || selected == MENU_WARMTH) {
             // Applied and kept at once, as the light controls of C++'s reader menu.
-            ctx.settings.step_light(selected - MENU_BRIGHTNESS);
+            ctx.settings.step_light(LightRow::ALL[selected - MENU_BRIGHTNESS]);
             let _ = ctx.settings.save(&*ctx.storage, &ctx.data_root);
             return Transition::Redraw(RefreshMode::Fast);
         }
@@ -166,8 +167,8 @@ impl Screen for BookMenu {
             Row::new(t(Text::Statistics)),
         ];
         if ctx.has_front_light {
-            for row in 0..MENU_LIGHT_ROWS {
-                let (label, value) = ctx.settings.light_row(row, language);
+            for row in &LightRow::ALL[..MENU_LIGHT_ROWS] {
+                let (label, value) = ctx.settings.light_row(*row, language);
                 rows.push(Row::with_note(label, value));
             }
         }

@@ -73,7 +73,10 @@ of the paperust repository drive the same `Shell`.
   format, time zone, auto-sleep, clock on battery, theme (light or dark; a switch is a full
   refresh), books folder, reader fonts, front light (brightness, warmth, timer, fades;
   `Shell::front_light` gives the level to set), Wi-Fi networks, the Calibre password, firmware
-  update. Kept in `/.config/paperust/settings.txt`.
+  update. Kept in `/.config/paperust/settings.txt`: `key=value` lines after a version line
+  `v=1`, which the release before it ignores as it ignores any key it does not know. Every
+  setting is a typed field (`FontSize`, `Orientation`, `SleepScreen`, `Theme`, …), and one table
+  of keys says how each is read and written.
 - **Strings**: every text of the interface in English and Russian.
 - **Apps**: the 2048 game (`apps::game2048`, a screen like any other), and the entries File transfer, Calibre
   Sync, LocalSend and Printer.
@@ -247,6 +250,8 @@ the test images of paperust-image (`PAPERUST_IMAGE_DIR`). They also load the fac
 | --- | --- | --- |
 | `testdata/papyrix/settings.bin` | the serialization code of the PapyriX settings, built against the mocks of its unit tests: a version 19 file | the tests of `src/import.rs` |
 | `testdata/papyrix/settings-v7.bin` | the same program: a version 7 settings file, written field by field | the tests of `src/import.rs` |
+| `testdata/settings/*.txt` | by hand: settings files as a release writes them, as an early release wrote them, edited by hand with unknown keys and garbage values, and not UTF-8 | the tests of `src/settings.rs` |
+| `testdata/settings/unversioned/*.txt` | the release before the typed settings (dd92e4a): what it wrote back for each sample above, and for the PapyriX import of `testdata/papyrix` | the tests of `src/settings.rs` and `src/import.rs`: the same values, written after `v=1` |
 
 The import tests put the settings file and hand-built `wifi.bin` files on a card in a temporary
 folder, run the import and check what it wrote; a scripted shell test answers the erase question

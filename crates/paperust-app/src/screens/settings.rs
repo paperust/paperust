@@ -17,7 +17,7 @@ use crate::firmware_update::UpdateScreen;
 use crate::list::{ListState, Row};
 use crate::networks::Networks;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
-use crate::settings::Settings;
+use crate::settings::{LightRow, Setting, Settings};
 use crate::shell::Work;
 use crate::strings::Text;
 use crate::transfer::{ClockFormat, Service, Transfer};
@@ -26,8 +26,8 @@ use crate::transfer::{ClockFormat, Service, Transfer};
 pub(crate) const SETTINGS_BACK: usize = 0;
 
 /// Row of the font family on the settings screen, the last one.
-pub(crate) fn settings_font_row(settings: &Settings) -> usize {
-    settings.len() + 1
+pub(crate) fn settings_font_row(_: &Settings) -> usize {
+    Setting::ALL.len() + 1
 }
 
 /// Row of the books folder on the settings screen, after the font family.
@@ -53,7 +53,7 @@ pub(crate) fn settings_wifi_row(settings: &Settings) -> usize {
 
 /// Rows of the settings screen.
 fn settings_rows(settings: &Settings, light: bool) -> usize {
-    settings_light_row(settings) + if light { crate::settings::LIGHT_ROWS } else { 0 }
+    settings_light_row(settings) + if light { LightRow::ALL.len() } else { 0 }
 }
 
 /// Row of the Calibre password, after the saved networks.
@@ -96,8 +96,8 @@ impl SettingsScreen {
         }
         let Some(edited) = ctx.edited.as_mut() else { return Transition::Stay };
         let dark = edited.dark();
-        if selected <= edited.len() {
-            edited.cycle(selected - 1);
+        if let Some(setting) = selected.checked_sub(1).and_then(|index| Setting::ALL.get(index)) {
+            edited.cycle(*setting);
         } else if selected == settings_font_row(edited) {
             edited.cycle_font(&ctx.fonts_available);
         } else if selected == settings_books_row(edited) {
@@ -124,7 +124,7 @@ impl SettingsScreen {
             let screen = UpdateScreen::new(Rc::clone(&ctx.storage), &ctx.sd_root);
             return Transition::Push(Box::new(screen), RefreshMode::Half);
         } else if ctx.has_front_light && (settings_light_row(edited)..settings_rows(edited, true)).contains(&selected) {
-            edited.step_light(selected - settings_light_row(edited));
+            edited.step_light(LightRow::ALL[selected - settings_light_row(edited)]);
         } else {
             return Transition::Stay;
         }
@@ -213,8 +213,8 @@ impl Screen for SettingsScreen {
         let t = |text: Text| text.get(language);
         let apply = if ctx.book.is_some() { Text::ApplyAndReturn } else { Text::ApplyAndReturnHome };
         let mut rows = vec![Row::new(t(if changed { apply } else { Text::Back }))];
-        rows.extend((0..edited.len()).map(|index| {
-            let (label, value) = edited.row(index, language);
+        rows.extend(Setting::ALL.iter().map(|setting| {
+            let (label, value) = edited.row(*setting, language);
             Row::with_note(label, value)
         }));
         let (label, value) = edited.font_row(language);
@@ -230,7 +230,7 @@ impl Screen for SettingsScreen {
         rows.push(Row::with_note(t(Text::CalibrePassword), t(calibre)));
         rows.push(Row::new(t(Text::FirmwareUpdate)));
         if ctx.has_front_light {
-            for row in 0..crate::settings::LIGHT_ROWS {
+            for row in LightRow::ALL {
                 let (label, value) = edited.light_row(row, language);
                 rows.push(Row::with_note(label, value));
             }

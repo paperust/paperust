@@ -592,4 +592,22 @@ mod tests {
         many[5] = 35;
         assert!(parse_settings(&many).is_none());
     }
+
+    /// The import writes the settings the release before the typed settings wrote for the
+    /// same PapyriX files (`testdata/settings/unversioned/papyrix-*.txt`), with the version line.
+    #[test]
+    fn the_import_writes_what_the_release_before_wrote() {
+        for name in ["settings.bin", "settings-v7.bin"] {
+            let root = card(&format!("before-{name}"));
+            std::fs::write(root.join(SETTINGS_FILE), golden(name)).unwrap();
+            assert!(import(&storage(), &root));
+            let written = std::fs::read_to_string(root.join(crate::DATA_DIR).join("settings.txt")).unwrap();
+            let before = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("testdata/settings/unversioned")
+                .join(format!("papyrix-{}.txt", name.trim_end_matches(".bin")));
+            let before = std::fs::read_to_string(before).unwrap();
+            assert_eq!(written, format!("v=1\n{before}"), "{name}");
+            std::fs::remove_dir_all(root).unwrap();
+        }
+    }
 }

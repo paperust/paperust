@@ -15,7 +15,7 @@ use crate::screens::settings::{
     SETTINGS_BACK, SettingsScreen, settings_books_row, settings_calibre_row, settings_font_row, settings_light_row,
     settings_sync_time_row, settings_time_zone_row, settings_update_row, settings_wifi_row,
 };
-use crate::settings::{Settings, SleepScreen};
+use crate::settings::{Setting, Settings, SleepScreen};
 use crate::stats;
 use crate::transfer::Transfer;
 
@@ -237,7 +237,7 @@ fn the_touch_screen_turns_pages_and_opens_rows() {
     // "Apply" lays the book out again and returns to it.
     assert_eq!(tap_row(&mut shell, &mut renderer, SETTINGS_BACK), Action::Refresh(RefreshMode::Half));
     assert!(!shell.in_book_menu());
-    assert_eq!(shell.ctx.settings.row(0, crate::strings::Language::English).1, "Medium");
+    assert_eq!(shell.ctx.settings.row(Setting::FontSize, crate::strings::Language::English).1, "Medium");
 
     // Menu again, "Library": back in the browser.
     tap(&mut shell, &mut renderer, width / 2, height / 2);
@@ -297,7 +297,7 @@ fn the_back_key_opens_the_menu_and_returns() {
     tap_row(&mut shell, &mut renderer, 1);
     assert_eq!(back(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half));
     assert!(!shell.in_book_menu());
-    assert_eq!(shell.ctx.settings.row(0, crate::strings::Language::English).1, "Medium");
+    assert_eq!(shell.ctx.settings.row(Setting::FontSize, crate::strings::Language::English).1, "Medium");
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -875,11 +875,11 @@ fn the_sleep_screen_shows_the_cover() {
     shell.go_home(&mut renderer);
     assert!(sleep(&mut shell, &mut renderer) == cover);
     // A book without a cover, or the setting on Text: the text.
-    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
+    shell.ctx.settings.cycle(Setting::SleepScreen);
     assert_eq!(shell.ctx.settings.sleep_screen(), SleepScreen::Text);
     assert!(sleep(&mut shell, &mut renderer) == text);
-    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
-    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
+    shell.ctx.settings.cycle(Setting::SleepScreen);
+    shell.ctx.settings.cycle(Setting::SleepScreen);
     shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("novel.fb2")));
     assert!(sleep(&mut shell, &mut renderer) == text);
     std::fs::remove_dir_all(&root).unwrap();
@@ -903,8 +903,8 @@ fn the_sleep_screen_shows_the_custom_image_or_falls_back() {
     let text = sleep(&mut shell, &mut renderer);
     shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")));
     let cover = sleep(&mut shell, &mut renderer);
-    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
-    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
+    shell.ctx.settings.cycle(Setting::SleepScreen);
+    shell.ctx.settings.cycle(Setting::SleepScreen);
     assert_eq!(shell.ctx.settings.sleep_screen(), SleepScreen::CustomImage);
     // No picture yet: the cover, and the text without a book.
     assert!(sleep(&mut shell, &mut renderer) == cover);
@@ -951,8 +951,8 @@ fn the_custom_image_is_converted_only_with_the_radio_off_and_memory_to_spare() {
     start(&mut shell, &mut renderer);
     let text = sleep(&mut shell, &mut renderer);
     wake(&mut shell, &mut renderer);
-    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
-    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
+    shell.ctx.settings.cycle(Setting::SleepScreen);
+    shell.ctx.settings.cycle(Setting::SleepScreen);
     std::fs::copy(images.join("png_fixed.png"), folder.join(crate::SLEEP_IMAGE_FILE)).unwrap();
     let frame = folder.join(crate::SLEEP_FRAME_FILE);
 
@@ -2328,11 +2328,11 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
     shell.nav.push(Box::new(SettingsScreen::open(&mut shell.ctx)));
     let mut edited = shell.ctx.settings.clone();
     for _ in 0..4 {
-        edited.step_light(2);
+        edited.step_light(crate::settings::LightRow::Timer);
     }
     assert_eq!(edited.light_timer_ms(), None);
     let mut half_minute = edited.clone();
-    half_minute.step_light(2);
+    half_minute.step_light(crate::settings::LightRow::Timer);
     shell.ctx.edited = Some(edited);
     let typed = now();
     assert_eq!(shell.idle_sleep(&mut renderer, typed + 600_000), Action::None);

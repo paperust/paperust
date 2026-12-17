@@ -1,0 +1,33 @@
+# edited by hand
+  font_size = extra SMALL  
+alignment=centre
+line_spacing=
+indent
+=Small
+hyphenation=on
+margins=Wide
+margins=narrow
+text_smoothing=yes
+orientation=landscape cw
+language=Deutsch
+sleep_screen=TEXT
+clock=24H
+date_format=dd/mm/yyyy
+auto_sleep=7 min
+clock_on_battery=power saving
+theme=Sepia
+colour=red
+books_folder=../outside
+books_folder=//comics//./manga/
+utc_offset=+3
+utc_offset=-30
+light_brightness=101
+light_warmth=35
+light_timer=30 S
+smooth_light=on
+reader_font_small=../escape
+reader_font_medium=.hidden
+reader_font_large=Good Font
+reader_font_huge=Other
+v=7
+FONT_SIZE=Large
