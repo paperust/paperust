@@ -541,7 +541,8 @@ mod tests {
 
     #[test]
     fn a_frame_kept_in_packbits_goes_out_raw_or_packed_without_a_copy() {
-        use crate::mirror::{Mirror, Profile};
+        use crate::mirror::Mirror;
+        use paperust_platform::Profile;
         let mut renderer = Renderer::new(Framebuffer::new(800, 480));
         renderer.fill_rect(10, 20, 300, 40, Color::Black);
         let raw = renderer.framebuffer().as_bytes().to_vec();

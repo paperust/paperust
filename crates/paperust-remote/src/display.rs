@@ -24,11 +24,10 @@ use paperust_fonts::Style;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_hal::RefreshMode;
 use paperust_net::http::{Method, Request, Response, UploadSink};
-use paperust_platform::{Button, Color, Framebuffer, InputEvent};
+use paperust_platform::{Button, Color, Framebuffer, InputEvent, Profile};
 use paperust_runtime::{Host, Screen};
 
 use crate::api::{self, json, method_not_allowed};
-use crate::mirror::Profile;
 use crate::remote::{Pending, State};
 use crate::rle;
 use crate::server::{Api, Server};

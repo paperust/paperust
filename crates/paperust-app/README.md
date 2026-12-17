@@ -35,7 +35,9 @@ of the paperust repository drive the same `Shell`.
   board, makes the frame again. The conversion runs at a sleep with the radio off: not at the
   sleep that leaves the file transfer screen (Wi-Fi and lwIP still hold their memory in that
   step), and not when the platform's probe (`Shell::set_largest_free_block`, set on the C3)
-  finds no free block of 112 KiB; that sleep shows the frame made before, if it is the
+  finds no free block of `Limits::sleep_image_block` of the board's memory profile
+  (`Shell::set_profile`: 112 KiB on `Profile::Lite`, no limit on `Profile::Full`, the default);
+  that sleep shows the frame made before, if it is the
   picture's, or else the fallback, and a later one converts. Without a frame of the picture the
   sleep screen is the cover of the last book or the text. The conversion holds one row (or band
   of rows) of the picture at a time; measured with `just heap` at 2048 × 3072 on the X3: 57 KiB

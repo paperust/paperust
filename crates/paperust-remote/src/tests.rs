@@ -12,10 +12,10 @@ use paperust_epd::{FrameRef, PanelError};
 use paperust_gfx::{Orientation, Renderer};
 use paperust_hal::storage::StdStorage;
 use paperust_hal::{Clock, RefreshMode};
-use paperust_platform::{Board, Button, Framebuffer, InputEvent};
+use paperust_platform::{Board, Button, Framebuffer, InputEvent, Profile};
 use paperust_runtime::{Host, Power, Runtime, Screen};
 
-use crate::{Facts, Heap, InputError, Link, LinkKind, Profile, Remote, State};
+use crate::{Facts, Heap, InputError, Link, LinkKind, Remote, State};
 
 /// What the remote layer did on the board.
 #[derive(Debug, Clone, PartialEq)]

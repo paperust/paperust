@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::{StdStorage, Storage};
-use paperust_platform::{Board, Button, InputEvent};
+use paperust_platform::{Board, Button, InputEvent, Profile};
 
 use crate::api_tests::{Answer, CODE, read, request};
 use crate::config::ConfigFile;
 use crate::display::{CardPlanes, Display, MemoryPlanes, PlaneStore, STATUS_MS, event_name};
 use crate::tests::{Call, Card, Fake, facts};
-use crate::{Link, LinkKind, Mode, Profile, Server, State, rle};
+use crate::{Link, LinkKind, Mode, Server, State, rle};
 
 /// 800 × 480: 100 bytes a row.
 const PLANE: usize = 48_000;

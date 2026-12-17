@@ -20,9 +20,7 @@ use paperust_platform::firmware::ImageRules;
 use paperust_platform::{Board, InputEvent};
 use paperust_remote::config::{self, Config, ConfigFile, Hotspot};
 use paperust_remote::display::draw_status;
-use paperust_remote::{
-    Display, Facts, Heap, Link, LinkKind, Mode, PlaneStore, Profile, REMOTE_PORT, Remote, Server, State,
-};
+use paperust_remote::{Display, Facts, Heap, Link, LinkKind, Mode, PlaneStore, REMOTE_PORT, Remote, Server, State};
 use paperust_runtime::{Host, Runtime};
 
 use crate::{SD_ROOT, app_desc, net, update};
@@ -45,16 +43,14 @@ pub trait RemoteBoard: Host {
     fn first_screen(&self);
 }
 
-/// What differs between the boards.
+/// What differs between the boards, besides what the board's memory profile sets (the mirror,
+/// and the requests of the API that may wait at once).
 pub struct Options {
     pub board: Board,
     /// The `project_name` of the image.
     pub image: &'static str,
-    pub profile: Profile,
     /// False on the C3: display mode only (docs/REMOTE.md, section 10, decision 3).
     pub remote_mode: bool,
-    /// Requests of the API that may wait at once.
-    pub max_parked: usize,
     /// Where display mode keeps a grayscale frame.
     pub planes: Box<dyn PlaneStore>,
     pub card_mounted: bool,
@@ -88,7 +84,8 @@ pub fn run<H: RemoteBoard>(
     options: Options,
     radio: impl FnOnce() -> Option<net::Radio>,
 ) -> ! {
-    let Options { board, image, profile, remote_mode, max_parked, planes, card_mounted } = options;
+    let Options { board, image, remote_mode, planes, card_mounted } = options;
+    let profile = board.profile();
     let facts = Facts {
         board,
         image: image.into(),
@@ -143,7 +140,7 @@ pub fn run<H: RemoteBoard>(
     let name = format!("{}-{}", image.replace('_', "-"), mac_suffix(radio.mac()));
     radio.hold_link(state.mode == Mode::Display, service(&name, board, state.mode));
     *host.radio_slot() = Some(radio);
-    let server = serve(&link, &name, &code, max_parked);
+    let server = serve(&link, &name, &code, profile.limits().remote_parked);
     log::info!(
         "remote: http://{}:{REMOTE_PORT}/ and http://{name}.local:{REMOTE_PORT}/ on {:?} {}",
         link.ip,

@@ -26,7 +26,7 @@ pub mod script;
 pub mod server;
 
 pub use display::{CardPlanes, Display, MemoryPlanes, PlaneStore};
-pub use mirror::{Mirror, Profile};
+pub use mirror::Mirror;
 pub use remote::{CRITICAL_BATTERY, Facts, Heap, InputError, Link, LinkKind, MAX_QUEUED, Mode, Remote, State};
 pub use server::{REMOTE_PORT, Server};
 

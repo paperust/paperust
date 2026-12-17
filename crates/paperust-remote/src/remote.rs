@@ -10,12 +10,12 @@ use paperust_app::{ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, Scan
 use paperust_epd::{FrameRef, PanelError};
 use paperust_gfx::Orientation;
 use paperust_hal::{Clock, RefreshMode};
-use paperust_platform::{Board, Button, InputEvent};
+use paperust_platform::{Board, Button, InputEvent, Profile};
 use paperust_runtime::{Host, Power, Screen};
 
 use crate::api::RemoteApi;
 use crate::config::ConfigFile;
-use crate::mirror::{Mirror, Profile};
+use crate::mirror::Mirror;
 use crate::script::{self, Step};
 use crate::server::Server;
 

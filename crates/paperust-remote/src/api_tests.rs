@@ -6,12 +6,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use paperust_hal::storage::{StdStorage, Storage};
-use paperust_platform::Board;
+use paperust_platform::{Board, Profile};
 use paperust_runtime::Runtime;
 
 use crate::config::ConfigFile;
 use crate::tests::{Card, Fake, fake, pass};
-use crate::{Mode, Profile, Remote, Server, rle};
+use crate::{Mode, Remote, Server, rle};
 
 pub(crate) const CODE: &str = "TESTCODE";
 

@@ -297,6 +297,7 @@ pub(crate) fn parts(board: Board, sd_root: &Path, now_ms: u64) -> (SimBoard, She
     let mut app = Shell::new(Rc::new(StdStorage), sd_root, format!("simulator, {}", board.name()));
     app.set_touch_screen(board.has_touch());
     app.set_front_light(board.has_front_light());
+    app.set_profile(board.profile());
     (host, app, new_renderer())
 }
 

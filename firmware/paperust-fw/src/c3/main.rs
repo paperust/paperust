@@ -283,8 +283,9 @@ fn main() -> Result<(), sys::EspError> {
     let mut app = Shell::new(std::rc::Rc::new(StdStorage), SD_ROOT, footer);
     app.set_touch_screen(false);
     app.set_front_light(false);
+    app.set_profile(board.profile());
     app.set_random(net::hardware_random);
-    // No PSRAM: the custom sleep image is converted only with a large enough block.
+    // No PSRAM: the custom sleep image is converted only with a block of the profile's limit.
     app.set_largest_free_block(|| heap().2);
     if sd.is_some() {
         let swept = paperust_net::card::sweep(std::path::Path::new(SD_ROOT));
@@ -340,9 +341,7 @@ fn main() -> Result<(), sys::EspError> {
         let options = remote::Options {
             board,
             image: APP_NAME,
-            profile: paperust_remote::Profile::Lite,
             remote_mode: false,
-            max_parked: 2,
             planes: Box::new(paperust_remote::CardPlanes::new(planes)),
             card_mounted,
         };

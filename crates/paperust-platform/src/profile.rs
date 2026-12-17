@@ -1,0 +1,65 @@
+//! The memory profile a board gives, and the limits it sets (D8 of
+//! `docs/ARCHITECTURE_REVIEW.md`): one code base for every board, the same features, with the
+//! limits and the quality set by the profile at run time.
+
+/// How much memory a board has to spend.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Profile {
+    /// The ESP32-C3 boards (X3, X4): about 380 KB of heap and no PSRAM, so large blocks may not
+    /// be there when they are needed.
+    Lite,
+    /// The ESP32-S3 with 8 MB of PSRAM (X4 Pro), and the PC.
+    Full,
+}
+
+impl Profile {
+    /// The limits of this profile.
+    pub const fn limits(self) -> Limits {
+        match self {
+            Profile::Lite => Limits { sleep_image_block: Some(SLEEP_IMAGE_BLOCK), remote_parked: 2 },
+            Profile::Full => Limits { sleep_image_block: None, remote_parked: 4 },
+        }
+    }
+}
+
+/// The largest free block the conversion of the custom sleep image needs on [`Profile::Lite`]:
+/// its peak, measured with `just heap` at 2048 × 3072 (103 KiB for a progressive JPEG), with room
+/// to spare, so that its allocations cannot fail on a fragmented heap.
+const SLEEP_IMAGE_BLOCK: usize = 112 * 1024;
+
+/// The limits a [`Profile`] sets: the values of the product that differ between the boards.
+/// The libraries of their own repositories keep their own limits, or take them as parameters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// The largest free block the allocator must be able to give before the custom sleep image
+    /// is converted; `None`: the conversion is not held back for memory.
+    pub sleep_image_block: Option<usize>,
+    /// Requests of the remote image's API that may wait at once (`paperust-remote`).
+    pub remote_parked: usize,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Board;
+
+    /// The values each board had before they were gathered here: the custom sleep image waited
+    /// for a block of 112 KiB on the C3 only, and the remote API let 2 requests wait on the C3,
+    /// 4 on the X4 Pro.
+    #[test]
+    fn the_limits_of_each_board_are_the_values_it_had() {
+        for board in Board::ALL {
+            let limits = board.profile().limits();
+            match board {
+                Board::X4Pro => {
+                    assert_eq!(board.profile(), Profile::Full);
+                    assert_eq!(limits, Limits { sleep_image_block: None, remote_parked: 4 });
+                }
+                Board::X4 | Board::X3 => {
+                    assert_eq!(board.profile(), Profile::Lite);
+                    assert_eq!(limits, Limits { sleep_image_block: Some(114_688), remote_parked: 2 });
+                }
+            }
+        }
+    }
+}

@@ -1,5 +1,7 @@
 //! Supported boards and their panel geometry.
 
+use crate::Profile;
+
 /// Boards Paperust runs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Board {
@@ -22,6 +24,15 @@ impl Board {
     /// The board has a front light (`hasFrontLight` of the C++ profile).
     pub const fn has_front_light(self) -> bool {
         matches!(self, Board::X4Pro)
+    }
+
+    /// The memory profile of the board: [`Profile::Lite`] on the ESP32-C3 boards, without
+    /// PSRAM.
+    pub const fn profile(self) -> Profile {
+        match self {
+            Board::X4Pro => Profile::Full,
+            Board::X4 | Board::X3 => Profile::Lite,
+        }
     }
 
     /// Name used on the command line and in the firmware board tag.

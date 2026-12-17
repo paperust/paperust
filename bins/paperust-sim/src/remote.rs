@@ -12,14 +12,15 @@ use paperust_app::ScannedNetwork;
 use paperust_hal::storage::StdStorage;
 use paperust_platform::Board;
 use paperust_remote::config::{ConfigFile, Hotspot};
-use paperust_remote::{Display, Facts, Heap, Link, LinkKind, MemoryPlanes, Mode, Profile, Remote, Server, State};
+use paperust_remote::{Display, Facts, Heap, Link, LinkKind, MemoryPlanes, Mode, Remote, Server, State};
 use paperust_runtime::Runtime;
 
 use crate::device::{SimBoard, parts};
 
 /// How long the loop waits when it rested: the panel of the device is not faster.
 const REST: Duration = Duration::from_millis(10);
-/// Requests that may wait at once: a page and a few scripts.
+/// Requests that may wait at once: a page and a few scripts. More than the board's limit
+/// (`Limits::remote_parked`): the PC has the memory, and tests drive it harder.
 const MAX_PARKED: usize = 8;
 
 /// What `--remote` is given.
@@ -88,7 +89,7 @@ pub fn run(options: &Options) -> Result<(), String> {
     let now = || started.elapsed().as_millis() as u64;
     loop {
         let config = open()?;
-        let mut state = State::new(facts(options.board), Profile::Full);
+        let mut state = State::new(facts(options.board), options.board.profile());
         state.link = Some(link(config.config().hotspot));
         state.config = Some(config);
         let (mut board, app, renderer) = parts(options.board, options.sd, now());

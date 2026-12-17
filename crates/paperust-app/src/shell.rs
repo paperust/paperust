@@ -27,7 +27,7 @@ use std::rc::Rc;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::{Kind, Storage};
-use paperust_platform::{Button, InputEvent};
+use paperust_platform::{Button, InputEvent, Limits, Profile};
 
 use crate::browser::{Browser, Opened};
 use crate::fonts::{self, ReaderFont};
@@ -68,11 +68,6 @@ fn menu_light_rows(light: bool) -> usize {
 /// Rows of the "Go to" screen: 0 % to 100 % in steps of this many percent.
 const GO_TO_STEP_PERCENT: usize = 5;
 const GO_TO_ROWS: usize = 100 / GO_TO_STEP_PERCENT + 1;
-
-/// The largest free block the conversion of the custom sleep image needs: its peak, measured
-/// with `just heap` at 2048 × 3072 (103 KiB for a progressive JPEG), with room to spare, so that
-/// its allocations cannot fail on a fragmented heap.
-const SLEEP_IMAGE_BLOCK: usize = 112 * 1024;
 
 /// A picture converted for the sleep screen (a cover or the custom image), centred on white
 /// over the whole portrait screen; false, drawing nothing, if it cannot be read.
@@ -367,6 +362,8 @@ pub struct Shell {
     /// The largest block the platform's allocator can give now; `None` where a shortage is not
     /// a concern (a PC, PSRAM).
     largest_free_block: Option<Box<dyn Fn() -> usize>>,
+    /// The limits of the board's memory profile.
+    limits: Limits,
     sd_root: PathBuf,
     data_root: PathBuf,
     last_book: LastBook,
@@ -481,6 +478,7 @@ impl Shell {
             has_front_light: false,
             random: Box::new(crate::secrets::system_random),
             largest_free_block: None,
+            limits: Profile::Full.limits(),
             input_ms: 0,
             light_timed_out: false,
             sleeping: false,
@@ -501,9 +499,15 @@ impl Shell {
         self.random = Box::new(source);
     }
 
+    /// Gives the memory profile of the board, whose [`Limits`] the shell keeps to; without it,
+    /// [`Profile::Full`].
+    pub fn set_profile(&mut self, profile: Profile) {
+        self.limits = profile.limits();
+    }
+
     /// Gives the size of the largest block the allocator can give now, which the custom sleep
-    /// image needs before it is converted ([`SLEEP_IMAGE_BLOCK`]). Without it the conversion is
-    /// never held back for memory.
+    /// image needs before it is converted ([`Limits::sleep_image_block`]). Without it the
+    /// conversion is never held back for memory.
     pub fn set_largest_free_block(&mut self, probe: impl Fn() -> usize + 'static) {
         self.largest_free_block = Some(Box::new(probe));
     }
@@ -1903,13 +1907,27 @@ impl Shell {
     /// The sleep screen of "Custom image": the picture from the web file manager on the whole
     /// screen, converted for it at a sleep with memory to spare ([`crate::sleep_image`]): not
     /// while the radio is up (`radio_off` false), and not without a block of
-    /// [`SLEEP_IMAGE_BLOCK`]. False, drawing nothing, without a frame of the picture.
+    /// [`Limits::sleep_image_block`]. False, drawing nothing, without a frame of the picture.
     fn draw_sleep_image(&self, renderer: &mut Renderer, radio_off: bool) -> bool {
         renderer.set_orientation(Orientation::Portrait);
         let (width, height) = (renderer.screen_width(), renderer.screen_height());
-        let memory = self.largest_free_block.as_ref().is_none_or(|probe| probe() >= SLEEP_IMAGE_BLOCK);
-        crate::sleep_image::frame(&*self.storage, &self.data_root, width, height, radio_off && memory)
-            .is_some_and(|path| draw_sleep_picture(&*self.storage, renderer, &path))
+        crate::sleep_image::frame(
+            &*self.storage,
+            &self.data_root,
+            width,
+            height,
+            radio_off && self.sleep_image_memory(),
+        )
+        .is_some_and(|path| draw_sleep_picture(&*self.storage, renderer, &path))
+    }
+
+    /// Whether the allocator can give the block the custom sleep image needs for its conversion:
+    /// always without a probe of the allocator or a limit of the profile.
+    fn sleep_image_memory(&self) -> bool {
+        match (&self.largest_free_block, self.limits.sleep_image_block) {
+            (Some(probe), Some(block)) => probe() >= block,
+            _ => true,
+        }
     }
 
     /// Lists the fonts and folders the settings screen offers.
@@ -3348,6 +3366,8 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let mut renderer = renderer();
         let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+        shell.set_profile(Profile::Lite);
+        let block = Profile::Lite.limits().sleep_image_block.unwrap();
         let sleep = |shell: &mut Shell, renderer: &mut Renderer| {
             assert_eq!(shell.handle(renderer, InputEvent::LongPress(POWER), clock()), Action::Sleep);
             renderer.framebuffer().clone()
@@ -3372,12 +3392,12 @@ mod tests {
         assert!(!frame.exists());
         // Too little memory: not now either.
         wake(&mut shell, &mut renderer);
-        shell.set_largest_free_block(|| SLEEP_IMAGE_BLOCK - 1);
+        shell.set_largest_free_block(move || block - 1);
         assert!(sleep(&mut shell, &mut renderer) == text);
         assert!(!frame.exists());
         // A later sleep with the radio off and memory: converted.
         wake(&mut shell, &mut renderer);
-        shell.set_largest_free_block(|| SLEEP_IMAGE_BLOCK);
+        shell.set_largest_free_block(move || block);
         let custom = sleep(&mut shell, &mut renderer);
         assert!(custom != text && frame.exists());
         // A frame made before is shown whatever the radio and the memory.
@@ -3385,6 +3405,24 @@ mod tests {
         shell.set_largest_free_block(|| 0);
         open_transfer(&mut shell, &mut renderer);
         assert!(sleep(&mut shell, &mut renderer) == custom);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn only_the_lite_profile_waits_for_a_block_for_the_custom_image() {
+        let root = card("sleep-custom-profile");
+        let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+        assert!(shell.sleep_image_memory(), "no probe");
+        shell.set_largest_free_block(|| 0);
+        assert!(shell.sleep_image_memory(), "the full profile, the default, has no limit");
+        shell.set_profile(Profile::Lite);
+        assert!(!shell.sleep_image_memory());
+        shell.set_largest_free_block(|| 112 * 1024);
+        assert!(shell.sleep_image_memory(), "112 KiB, as before the profile");
+        shell.set_largest_free_block(|| 112 * 1024 - 1);
+        assert!(!shell.sleep_image_memory());
+        shell.set_profile(Profile::Full);
+        assert!(shell.sleep_image_memory());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

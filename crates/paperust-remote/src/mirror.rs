@@ -10,20 +10,10 @@ use paperust_epd::gray::{Plane, PlaneSource};
 use paperust_epd::{FrameRef, PanelError};
 use paperust_gfx::Orientation;
 use paperust_hal::RefreshMode;
+use paperust_platform::Profile;
 use paperust_runtime::Screen;
 
 use crate::rle;
-
-/// How much memory the mirror may take.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Profile {
-    /// Every frame as it is, with its grayscale planes (the X4 Pro, where frame-sized blocks go
-    /// to PSRAM, and the PC).
-    Full,
-    /// The ESP32-C3: frames kept in PackBits, at most the size of one plane, and only while a
-    /// client watches ([`Mirror::watch`]); grayscale planes that do not fit are dropped.
-    Lite,
-}
 
 /// How long a client counts as watching after its last request for a frame, on [`Profile::Lite`].
 pub const WATCH_MS: u64 = 10 * 60 * 1000;
@@ -102,7 +92,11 @@ impl Frame {
     }
 }
 
-/// The frames shown, the last one kept.
+/// The frames shown, the last one kept. How much memory it may take is set by the board's
+/// [`Profile`]: on [`Profile::Full`] (the X4 Pro, where frame-sized blocks go to PSRAM, and the
+/// PC) every frame as it is, with its grayscale planes; on [`Profile::Lite`] (the ESP32-C3) frames
+/// kept in PackBits, at most the size of one plane, and only while a client watches
+/// ([`Mirror::watch`]), grayscale planes that do not fit dropped.
 #[derive(Debug)]
 pub struct Mirror {
     profile: Profile,

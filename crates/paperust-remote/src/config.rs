@@ -188,7 +188,8 @@ mod tests {
         assert_eq!(Config::parse("code=ab cd"), (None, Mode::Remote, Hotspot::Auto));
         let config = Config { mode: Mode::Display, code: "ABCD".into(), hotspot: Hotspot::Never };
         assert_eq!(Config::parse(&config.to_text()), (Some("ABCD".into()), Mode::Display, Hotspot::Never));
-        let mut state = crate::State::new(crate::tests::facts(paperust_platform::Board::X4Pro), crate::Profile::Full);
+        let mut state =
+            crate::State::new(crate::tests::facts(paperust_platform::Board::X4Pro), paperust_platform::Profile::Full);
         let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::new());
         state.config = Some(ConfigFile::open(storage, Path::new("/card"), &mut |bytes| bytes.fill(b'Q')).unwrap());
         let code = state.config.as_ref().unwrap().config().code.clone();

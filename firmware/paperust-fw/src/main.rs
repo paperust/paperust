@@ -356,6 +356,7 @@ fn main() -> Result<(), sys::EspError> {
     let mut app = Shell::new(std::rc::Rc::new(StdStorage), SD_ROOT, footer);
     app.set_touch_screen(has_touch);
     app.set_front_light(BOARD.has_front_light());
+    app.set_profile(BOARD.profile());
     app.set_random(net::hardware_random);
     // After `Shell::new`, which moves the data folder of earlier versions.
     if sd.is_some() {
@@ -402,9 +403,7 @@ fn main() -> Result<(), sys::EspError> {
         let options = remote::Options {
             board: BOARD,
             image: APP_NAME,
-            profile: paperust_remote::Profile::Full,
             remote_mode: true,
-            max_parked: 4,
             planes: Box::new(paperust_remote::MemoryPlanes::default()),
             card_mounted,
         };

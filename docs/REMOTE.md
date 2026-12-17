@@ -230,7 +230,8 @@ gets only general changes (2.1). The server runs on the main loop, as the web se
   2 s plus a second per 64 KiB (`Connection::write_within`), so a client that reads slowly is
   dropped too. The loop is held by one client for at most its budget.
 - A wait request (`after=`, `/api/idle`) is parked: socket, deadline and condition. At most 4 on
-  the X4 Pro, 2 on the C3; one more gets 503. Each poll answers the parked ones whose condition
+  the X4 Pro, 2 on the C3 (`Limits::remote_parked` of the board's profile; 8 in the simulator);
+  one more gets 503. Each poll answers the parked ones whose condition
   holds or whose deadline passed (204).
 
 ### 3.3 Transport choice

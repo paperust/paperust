@@ -13,8 +13,18 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
 
 ## Features
 
-- `Board` (`X4Pro`, `X4`, `X3`): panel size, touch and front light, the name on the command line,
-  and the firmware tag (`x4pro`, or `xteink_c3` for the one image of the X3 and X4).
+- `Board` (`X4Pro`, `X4`, `X3`): panel size, touch and front light, the memory profile, the name
+  on the command line, and the firmware tag (`x4pro`, or `xteink_c3` for the one image of the X3
+  and X4).
+- `Profile` (`Lite`, `Full`): the memory profile a board gives (D8 of
+  `docs/ARCHITECTURE_REVIEW.md`), `Lite` on the ESP32-C3 boards (X3, X4: about 380 KB of heap, no
+  PSRAM), `Full` on the X4 Pro and the PC; the firmware and the simulator take it from
+  `Board::profile`, so `--board x3` and `--board x4` run `Lite`. The features are the same; the
+  profile sets `Limits`, the values of the product that differ between the boards:
+  `sleep_image_block`, the free block the conversion of the custom sleep image waits for (112 KiB
+  on `Lite`, none on `Full`), and `remote_parked`, the requests of the remote API that may wait
+  at once (2 on `Lite`, 4 on `Full`). The libraries of their own repositories keep their own
+  limits or take them as parameters.
 - `Framebuffer`: one bit per pixel in the panel's native layout, most significant bit first, rows
   padded to whole bytes, a cleared bit black; `set`, `get`, `clear`, `invert` and `to_pgm`.
   A bring-up test card (`testcard::draw`).
