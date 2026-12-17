@@ -55,34 +55,34 @@ const SCENES: &[(&str, bool, Draw)] = &[
             draw_book_placeholder(r, t, x, y, w, h, "No Cover");
         }
     }),
-    ("dialog", false, |r, t| draw_dialog(r, t, "Delete book?", "Remove it?", 0, "Yes", "No")),
-    ("dialog_long", false, |r, t| {
-        draw_dialog(
-            r,
-            t,
-            "Delete book?",
-            "The book and its page cache will be removed from the card, and this cannot be undone at all",
-            1,
-            "Yes",
-            "No",
-        )
+    ("dialog", false, |r, t| {
+        Dialog { title: "Delete book?", message: "Remove it?", yes: "Yes", no: "No" }.draw(r, t, true)
     }),
-    ("dialog_dark", true, |r, t| draw_dialog(r, t, "Delete book?", "Remove it?", 1, "Yes", "No")),
+    ("dialog_long", false, |r, t| {
+        Dialog {
+            title: "Delete book?",
+            message: "The book and its page cache will be removed from the card, and this cannot be undone at all",
+            yes: "Yes",
+            no: "No",
+        }
+        .draw(r, t, false)
+    }),
+    ("dialog_dark", true, |r, t| {
+        Dialog { title: "Delete book?", message: "Remove it?", yes: "Yes", no: "No" }.draw(r, t, false)
+    }),
     ("buttons", false, |r, t| draw_button_bar(r, t, ["Back", "Open", "Up", "Down"])),
     // The labels of the C++ scene in the order of its front buttons left, right, back, confirm.
     ("buttons_cut", false, |r, t| draw_button_bar(r, t, ["Previous page of the book", "Down", "Back", ""])),
     ("landscape_buttons", false, |r, t| draw_button_bar(r, t, ["Back", "Open", "", "Down"])),
     ("dialog_over", false, |r, t| {
         r.fill_rect(0, 0, r.screen_width(), r.screen_height(), Color::Black);
-        draw_dialog(
-            r,
-            t,
-            "Delete book?",
-            "The book and its page cache will be removed from the card, and this cannot be undone at all",
-            0,
-            "Yes",
-            "No",
-        );
+        Dialog {
+            title: "Delete book?",
+            message: "The book and its page cache will be removed from the card, and this cannot be undone at all",
+            yes: "Yes",
+            no: "No",
+        }
+        .draw(r, t, true);
     }),
     ("home", false, |r, t| {
         draw_home(r, t, &home_view("Lorem Ipsum Dolor", "Amet Consectetur Adipisci", true, 87, true))

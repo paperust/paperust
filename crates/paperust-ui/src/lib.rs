@@ -5,15 +5,18 @@
 //! of unknown encoding (a network name) makes them text first.
 
 mod clock;
+mod dialog;
 mod game2048;
 mod home;
 mod keyboard;
 pub mod list;
 mod qr;
+mod status_bar;
 #[cfg(test)]
 mod tests;
 
 pub use clock::{ClockView, draw_clock, format_date};
+pub use dialog::Dialog;
 pub use game2048::{Game2048Layout, draw_game2048, game2048_arrow_at, game2048_layout};
 pub use home::{CardDimensions, HomeHit, HomeView, MAX_AUTHOR_BYTES, MAX_TITLE_BYTES, copy_utf8_safe, draw_home};
 pub use keyboard::{Key, KeyboardHit, KeyboardState, KeyboardView, draw_keyboard_view};
@@ -23,6 +26,7 @@ use paperust_fonts::Style;
 use paperust_gfx::Renderer;
 use paperust_platform::Color;
 pub use qr::{QR_PADDING, QR_SIZE, draw_qr_code};
+pub use status_bar::{Status, StatusBar};
 
 /// Colours and metrics of the interface (`Theme` of C++). The app draws in the light theme;
 /// the dark one is the platform's inversion of the frame.
@@ -310,69 +314,6 @@ impl Rect {
             && x < self.x + self.width
             && y < self.y + self.height
     }
-}
-
-/// The box of a confirmation dialog and its two buttons (`touch::DialogLayout`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DialogLayout {
-    pub bounds: Rect,
-    pub choices: [Rect; 2],
-}
-
-/// `confirmationDialogLayout`, with the `int16_t` arithmetic of C++.
-fn confirmation_dialog_layout(screen_width: i32, screen_height: i32, dialog_height: i32) -> DialogLayout {
-    let width = (screen_width - 60) as i16 as i32;
-    let y = ((screen_height - dialog_height) / 2) as i16 as i32;
-    let button_y = (y + dialog_height - 50) as i16 as i32;
-    DialogLayout {
-        bounds: Rect { x: 30, y, width, height: dialog_height },
-        choices: [
-            Rect { x: (30 + width / 2 - 100) as i16 as i32, y: button_y, width: 80, height: 30 },
-            Rect { x: (30 + width / 2 + 20) as i16 as i32, y: button_y, width: 80, height: 30 },
-        ],
-    }
-}
-
-/// `confirmationDialogBounds`: one line taller when the message wraps.
-pub fn confirmation_dialog_bounds(r: &Renderer, t: &Theme, message: &str) -> DialogLayout {
-    let dialog_width = r.screen_width() - 60;
-    let wraps = r.text_width(t.metrics.ui_font, message, Style::Regular) > dialog_width - 40;
-    let height = 160 + if wraps { r.line_height(t.metrics.ui_font) } else { 0 };
-    confirmation_dialog_layout(r.screen_width(), r.screen_height(), height)
-}
-
-/// `dialog`: a title, a message and two buttons, `yes` and `no` (`YES` and `NO` in C++);
-/// `selected` 0 or 1 marks one.
-#[allow(clippy::too_many_arguments)]
-pub fn draw_dialog(r: &mut Renderer, t: &Theme, title: &str, message: &str, selected: i32, yes: &str, no: &str) {
-    let layout = confirmation_dialog_bounds(r, t, message);
-    let Rect { x, y, width, height } = layout.bounds;
-    r.clear_area(x, y, width, height, t.paper_byte());
-    r.draw_rect(x, y, width, height, t.ink);
-    r.draw_centered_text(t.metrics.title_font, y + 20, title, t.ink_black(), Style::Bold);
-    draw_centered_text_wrapped(r, t.metrics.ui_font, y + 60, message, width - 40, 2, t.ink_black(), Style::Regular);
-
-    let [yes_box, no_box] = layout.choices;
-    let text_y = yes_box.y + (yes_box.height - r.line_height(t.metrics.ui_font)) / 2;
-    if selected == 0 {
-        r.fill_rect(yes_box.x, yes_box.y, yes_box.width, yes_box.height, t.ink);
-        // C++ also draws the word across the whole screen here.
-        r.draw_centered_text(t.metrics.ui_font, text_y, yes, t.paper_black(), Style::Regular);
-    } else {
-        r.draw_rect(yes_box.x, yes_box.y, yes_box.width, yes_box.height, t.ink);
-    }
-    let yes_x = yes_box.x + (yes_box.width - r.text_width(t.metrics.ui_font, yes, Style::Regular)) / 2;
-    let yes_black = if selected == 0 { t.paper_black() } else { t.ink_black() };
-    r.draw_text(t.metrics.ui_font, yes_x, text_y, yes, yes_black, Style::Regular);
-
-    if selected == 1 {
-        r.fill_rect(no_box.x, no_box.y, no_box.width, no_box.height, t.ink);
-    } else {
-        r.draw_rect(no_box.x, no_box.y, no_box.width, no_box.height, t.ink);
-    }
-    let no_x = no_box.x + (no_box.width - r.text_width(t.metrics.ui_font, no, Style::Regular)) / 2;
-    let no_black = if selected == 1 { t.paper_black() } else { t.ink_black() };
-    r.draw_text(t.metrics.ui_font, no_x, text_y, no, no_black, Style::Regular);
 }
 
 /// Width of a button of the button bar (`GfxRenderer::BUTTON_HINT_WIDTH`).

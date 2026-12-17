@@ -5,7 +5,7 @@ UI elements, themes, the on-screen keyboard, the home and clock views, the 2048 
 The interface layer of [Paperust](https://github.com/paperust/paperust), an independent firmware
 for Xteink e-paper readers: free functions `draw_*(renderer, theme, ...)` that draw plain view
 structures into a `paperust_gfx::Renderer`, widgets that keep their own state (the list, the
-keyboard), and hit tests that use the same geometry. It holds no state of the application and
+keyboard, the status line of a book), and hit tests that use the same geometry. It holds no state of the application and
 touches no hardware; texts are parameters (`&str`), so the caller chooses the language. [paperust-app](../paperust-app) builds
 every screen from these elements.
 
@@ -22,7 +22,12 @@ every screen from these elements.
 - Elements the screens of the app draw: `draw_title`, `draw_enum_value` (a label with its value
   on the right), `draw_centered_text` (at most two centred lines), `draw_progress`, and
   `centered_rect` to fit a cover into a viewport.
-- Dialogs: `draw_dialog` with `confirmation_dialog_bounds` for its two buttons.
+- Dialogs: a `Dialog` (a title, the question and the words of its two answers) draws itself
+  over the screen with one answer marked, and gives its two `buttons` and the `answer_at` a
+  point, laid out lower when the question takes two lines.
+- The status line of a book: `StatusBar` draws the page of how many (a `+` while pages are
+  still laid out) and the battery charge on the left, the name of the book on the right when
+  it fits; it keeps the name and the text of the line, so a page turn allocates nothing.
 - The button bar: `draw_button_bar`, `button_bar_button_rect` and `button_bar_index`.
 - Home screen: `HomeView` with `draw_home`, `HomeView::hit_test` and `CardDimensions`; the
   caller draws the cover into `CardDimensions::cover_area` first. Without a cover the card

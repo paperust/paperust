@@ -5,11 +5,23 @@
 use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
 use paperust_platform::{Button, Color, InputEvent};
+use paperust_ui::Dialog;
 
 use crate::ctx::Ctx;
 use crate::error::AppError;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
-use crate::strings::Text;
+use crate::strings::{Language, Text};
+
+/// What the question says.
+pub(crate) fn question(language: Language) -> Dialog<'static> {
+    let t = |text: Text| text.get(language);
+    Dialog {
+        title: t(Text::ImportedFromPapyrix),
+        message: t(Text::ErasePapyrixFiles),
+        yes: t(Text::Yes),
+        no: t(Text::No),
+    }
+}
 
 /// The question, with "Yes" selected or not.
 #[derive(Debug)]
@@ -40,30 +52,17 @@ impl Screen for ImportQuestion {
                 ImportQuestion::answer(ctx, self.yes)
             }
             Event::Back => ImportQuestion::answer(ctx, false),
-            Event::Tap { x, y } => {
-                let message = Text::ErasePapyrixFiles.get(ctx.settings.language());
-                let layout = paperust_ui::confirmation_dialog_bounds(renderer, &ctx.theme, message);
-                match layout.choices.iter().position(|choice| choice.contains(x, y)) {
-                    Some(choice) => ImportQuestion::answer(ctx, choice == 0),
-                    None => Transition::Stay,
-                }
-            }
+            Event::Tap { x, y } => match question(ctx.settings.language()).answer_at(renderer, &ctx.theme, x, y) {
+                Some(erase) => ImportQuestion::answer(ctx, erase),
+                None => Transition::Stay,
+            },
             _ => Transition::Stay,
         }
     }
 
     fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        let t = |text: Text| text.get(ctx.settings.language());
         renderer.clear_screen(Color::White);
-        paperust_ui::draw_dialog(
-            renderer,
-            &ctx.theme,
-            t(Text::ImportedFromPapyrix),
-            t(Text::ErasePapyrixFiles),
-            if self.yes { 0 } else { 1 },
-            t(Text::Yes),
-            t(Text::No),
-        );
+        question(ctx.settings.language()).draw(renderer, &ctx.theme, self.yes);
         Ok(Drawn::Frame)
     }
 }

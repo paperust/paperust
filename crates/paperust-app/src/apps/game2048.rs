@@ -10,12 +10,13 @@ use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::{Storage, backup_path};
 use paperust_platform::Color;
+use paperust_ui::Dialog;
 
 use super::{AppDirection, AppInput, Context, Random};
 use crate::ctx::Ctx;
 use crate::error::AppError;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
-use crate::strings::Text;
+use crate::strings::{Language, Text};
 
 /// The board and the score (`game2048::Game`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -252,6 +253,12 @@ pub struct Game2048App {
 }
 
 const ROWS_TOP: i32 = 60;
+
+/// "Start a new game?", yes first.
+fn restart_question(language: Language) -> Dialog<'static> {
+    let t = |text: Text| text.get(language);
+    Dialog { title: "2048", message: t(Text::GameRestart), yes: t(Text::Yes), no: t(Text::No) }
+}
 
 fn row_height(context: &Context) -> i32 {
     context.theme.metrics.item_height.max(if context.has_touch { 46 } else { 30 })
@@ -495,12 +502,8 @@ impl Game2048App {
         let input = match input {
             AppInput::Tap { x, y } => {
                 let choice = if self.prompt == Prompt::Restart {
-                    let layout = paperust_ui::confirmation_dialog_bounds(
-                        renderer,
-                        context.theme,
-                        Text::GameRestart.get(context.language),
-                    );
-                    layout.choices.iter().position(|choice| choice.contains(x, y))
+                    let answer = restart_question(context.language).answer_at(renderer, context.theme, x, y);
+                    answer.map(|yes| if yes { 0 } else { 1 })
                 } else if modal || self.menu_open {
                     self.row_at(renderer, x, y, context)
                 } else {
@@ -607,17 +610,7 @@ impl Game2048App {
     }
 
     fn draw_restart(&self, renderer: &mut Renderer, context: &Context) {
-        let t = |text: Text| text.get(context.language);
-        let selected = self.selected as i32;
-        paperust_ui::draw_dialog(
-            renderer,
-            context.theme,
-            "2048",
-            t(Text::GameRestart),
-            selected,
-            t(Text::Yes),
-            t(Text::No),
-        );
+        restart_question(context.language).draw(renderer, context.theme, self.selected == 0);
     }
 }
 
@@ -857,7 +850,7 @@ mod tests {
         assert_eq!(app.prompt, Prompt::Restart);
         assert_eq!(app.selected, 1, "No is marked");
         app.render(&mut renderer, &context);
-        let yes = paperust_ui::confirmation_dialog_bounds(&renderer, &Theme::light(), "Start a new game?").choices[0];
+        let [yes, _] = restart_question(Language::English).buttons(&renderer, &Theme::light());
         app.handle_input(AppInput::Tap { x: yes.x + 1, y: yes.y + 1 }, &renderer, &context);
         assert_eq!(app.prompt, Prompt::None);
         assert!(!app.menu_open);

@@ -9,8 +9,6 @@ use std::io::BufReader;
 use std::path::Path;
 use std::rc::Rc;
 
-use paperust_builtin_fonts as builtin;
-
 use paperust_fonts::{FontFamily, Style};
 use paperust_formats::BookSource;
 use paperust_gfx::{Orientation, RenderMode, Renderer};
@@ -18,6 +16,7 @@ use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
 use paperust_layout::{ContentParser, FontMeasure, PageElement, RenderConfig, Section};
 use paperust_platform::Color;
+use paperust_ui::{Status, StatusBar, Theme};
 
 use crate::Plane;
 use crate::error::{AppError, WorkFile};
@@ -31,6 +30,9 @@ use crate::strings::{Language, Text};
 /// viewable inset plus padding, and room for the status bar at the bottom.
 const MARGIN_TOP: i32 = 9;
 const MARGIN_BOTTOM: i32 = 3 + 23;
+/// The page is drawn black on white in every plane; the platform inverts the frame for the
+/// dark theme.
+const PAGE_THEME: Theme = Theme::light();
 /// Layout steps a chapter jump may take while it looks for the next chapter in a book that is
 /// not laid out to its end yet. The search blocks the device, so it is short.
 const CHAPTER_SEARCH_STEPS: u32 = 12;
@@ -88,6 +90,8 @@ pub struct Reader {
     pictures: Option<(i32, i32, i32, i32)>,
     /// The work left before the book is open: `None` once it is.
     opening: Option<Opening>,
+    /// The line under the page.
+    status: StatusBar,
 }
 
 /// What opening a book still has to do: find its place, which can mean laying out much of it.
@@ -172,6 +176,7 @@ impl Reader {
             bookmarks: Vec::new(),
             pictures: None,
             opening: None,
+            status: StatusBar::new(source.name()),
         };
         reader.bookmarks = reader.files.bookmarks();
         let mut opening = Opening { target: None };
@@ -702,24 +707,10 @@ impl Reader {
             }
         }
 
-        // Status bar: page number and battery charge on the left, file name on the right when
-        // it fits. A plus marks a page count that is still growing; the charge reads `--%`
-        // while the gauge has none, as in the C++ status bar.
         let status_y = renderer.screen_height() - MARGIN_BOTTOM + 4;
-        let more = if self.complete { "" } else { "+" };
-        let mut position = format!("{} / {}{more}", self.current + 1, self.store.len());
-        match self.battery {
-            Some(Some(percentage)) => position.push_str(&format!("    {percentage}%")),
-            Some(None) => position.push_str("    --%"),
-            None => {}
-        }
-        renderer.draw_text(builtin::SMALL, self.margin_side, status_y, &position, true, Style::Regular);
-        let name = self.source.name();
-        let name_width = renderer.text_width(builtin::SMALL, &name, Style::Regular);
-        let name_x = renderer.screen_width() - self.margin_side - name_width;
-        if name_x > self.margin_side + renderer.text_width(builtin::SMALL, &position, Style::Regular) + 16 {
-            renderer.draw_text(builtin::SMALL, name_x, status_y, &name, true, Style::Regular);
-        }
+        let status =
+            Status { page: self.current + 1, pages: self.store.len(), growing: !self.complete, battery: self.battery };
+        self.status.draw(renderer, &PAGE_THEME, self.margin_side, status_y, status);
         Ok(())
     }
 }

@@ -11,7 +11,7 @@
 use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
-use paperust_ui::{KeyboardHit, KeyboardState, KeyboardView, ListState, Row, RowSource, Theme};
+use paperust_ui::{Dialog, KeyboardHit, KeyboardState, KeyboardView, ListState, Row, RowSource, Theme};
 
 use crate::ctx::Ctx;
 use crate::error::AppError;
@@ -49,6 +49,11 @@ enum Screen {
         ssid: Vec<u8>,
         yes: bool,
     },
+}
+
+/// The question before forgetting the network `ssid`.
+fn forget_question<'a>(ssid: &'a str, title: &'a str, language: Language) -> Dialog<'a> {
+    Dialog { title, message: ssid, yes: Text::Yes.get(language), no: Text::No.get(language) }
 }
 
 /// The rows of the saved networks: "Back", the networks by name, "Add".
@@ -289,18 +294,15 @@ impl Networks {
                 }
             }
             Screen::Forget { ssid, yes } => {
-                let layout = paperust_ui::confirmation_dialog_bounds(renderer, theme, &shown_text(ssid));
-                let inside = |rect: paperust_ui::Rect| {
-                    x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height
-                };
-                if inside(layout.choices[0]) {
-                    *yes = true;
-                    self.answer_forget(language)
-                } else if inside(layout.choices[1]) {
-                    *yes = false;
-                    self.answer_forget(language)
-                } else {
-                    Transition::Stay
+                let ssid = shown_text(ssid);
+                match forget_question(&ssid, Text::ForgetNetwork.get(language), language)
+                    .answer_at(renderer, theme, x, y)
+                {
+                    Some(answer) => {
+                        *yes = answer;
+                        self.answer_forget(language)
+                    }
+                    None => Transition::Stay,
                 }
             }
         }
@@ -442,15 +444,7 @@ impl Networks {
             Screen::Forget { ssid, yes } => {
                 renderer.clear_screen(paperust_platform::Color::White);
                 let title = notice.unwrap_or(t(Text::ForgetNetwork));
-                paperust_ui::draw_dialog(
-                    renderer,
-                    theme,
-                    title,
-                    &shown_text(ssid),
-                    if *yes { 0 } else { 1 },
-                    t(Text::Yes),
-                    t(Text::No),
-                );
+                forget_question(&shown_text(ssid), title, language).draw(renderer, theme, *yes);
             }
         }
     }
@@ -626,8 +620,8 @@ mod tests {
         }
         short(&mut networks, Button::Power);
         networks.draw(&mut renderer, &Theme::light(), EN);
-        let layout = paperust_ui::confirmation_dialog_bounds(&renderer, &Theme::light(), "n7");
-        networks.tap(&renderer, &Theme::light(), layout.choices[0].x + 1, layout.choices[0].y + 1, EN);
+        let [yes, _] = forget_question("n7", "", EN).buttons(&renderer, &Theme::light());
+        networks.tap(&renderer, &Theme::light(), yes.x + 1, yes.y + 1, EN);
         assert!(networks.store().find(b"n7").is_none());
     }
 }

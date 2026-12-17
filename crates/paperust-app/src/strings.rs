@@ -476,7 +476,7 @@ mod tests {
         for (id, family) in builtin::families() {
             renderer.insert_font(*id, family.clone());
         }
-        // `draw_dialog` wraps the message at the dialog's width less its margins.
+        // `Dialog::draw` wraps the message at the dialog's width less its margins.
         let line = renderer.screen_width() - 60 - 40;
         for language in [Language::English, Language::Russian] {
             let message = Text::ErasePapyrixFiles.get(language);

@@ -10,7 +10,6 @@ use crate::screens::message::{Return, Working};
 use crate::screens::settings::SettingsScreen;
 use crate::settings::{Setting, Settings, SleepScreen};
 use crate::stats;
-use crate::strings::Text;
 use crate::transfer::Transfer;
 
 use crate::library::RecentBook;
@@ -832,8 +831,8 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     let mut shell = Shell::new(Rc::new(StdStorage), &tapped, "test");
     shell.start(&mut renderer, clock());
     let theme = paperust_ui::Theme::light();
-    let message = Text::ErasePapyrixFiles.get(shell.ctx.settings.language());
-    let yes = paperust_ui::confirmation_dialog_bounds(&renderer, &theme, message).choices[0];
+    let question = crate::screens::import_question::question(shell.ctx.settings.language());
+    let [yes, _] = question.buttons(&renderer, &theme);
     tap(&mut shell, &mut renderer, yes.x + yes.width / 2, yes.y + yes.height / 2);
     assert!(shell.top() == Kind::Home);
     assert_eq!(papyrix_files(&tapped), ["state.bin"]);

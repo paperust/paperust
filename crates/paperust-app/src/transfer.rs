@@ -27,7 +27,7 @@ use paperust_hal::RefreshMode;
 use paperust_hal::storage::Storage;
 use paperust_platform::{Button, Color, InputEvent};
 use paperust_ui::list::MARGIN;
-use paperust_ui::{KeyboardView, ListState, QR_PADDING, QR_SIZE, Row, RowSource, Theme};
+use paperust_ui::{Dialog, KeyboardView, ListState, QR_PADDING, QR_SIZE, Row, RowSource, Theme};
 
 use crate::ctx::Ctx;
 use crate::error::AppError;
@@ -285,6 +285,17 @@ enum ScanStatus {
     /// An empty scan is asked again: "Initializing WiFi...".
     Retrying,
     Done,
+}
+
+/// "Save Password?" after joining a network with a typed password.
+fn save_question(language: Language) -> Dialog<'static> {
+    let t = |text: Text| text.get(language);
+    Dialog {
+        title: t(Text::SavePasswordQuestion),
+        message: t(Text::SavePasswordMsg),
+        yes: t(Text::Yes),
+        no: t(Text::No),
+    }
 }
 
 /// The rows of the networks found: "Back", each network with its signal, "Scan".
@@ -1069,20 +1080,10 @@ impl Transfer {
                 KeyboardInput::Back => self.back(),
                 KeyboardInput::Nothing => Transition::Stay,
             },
-            Phase::SavePrompt { .. } => {
-                let layout =
-                    paperust_ui::confirmation_dialog_bounds(renderer, theme, Text::SavePasswordMsg.get(language));
-                let inside = |rect: paperust_ui::Rect| {
-                    x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height
-                };
-                if inside(layout.choices[0]) {
-                    self.answer_save(true)
-                } else if inside(layout.choices[1]) {
-                    self.answer_save(false)
-                } else {
-                    Transition::Stay
-                }
-            }
+            Phase::SavePrompt { .. } => match save_question(language).answer_at(renderer, theme, x, y) {
+                Some(save) => self.answer_save(save),
+                None => Transition::Stay,
+            },
             // A tap anywhere does what Power does.
             Phase::Calibre(_) => self.calibre_power(),
             Phase::LocalSend(_) => self.localsend_power(),
@@ -1356,15 +1357,7 @@ impl Transfer {
             Phase::SavePrompt { yes, .. } => {
                 renderer.set_orientation(Orientation::Portrait);
                 renderer.clear_screen(Color::White);
-                paperust_ui::draw_dialog(
-                    renderer,
-                    theme,
-                    t(Text::SavePasswordQuestion),
-                    t(Text::SavePasswordMsg),
-                    if *yes { 0 } else { 1 },
-                    t(Text::Yes),
-                    t(Text::No),
-                );
+                save_question(language).draw(renderer, theme, *yes);
             }
             Phase::StartingHotspot => draw_message(renderer, t(Text::Connecting), HOTSPOT_SSID),
             Phase::HotspotFailed => draw_message(renderer, t(Text::HotspotFailed), t(Text::HintReturn)),
