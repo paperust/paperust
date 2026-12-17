@@ -266,9 +266,13 @@ fn bring_up<H: Host>(
             let stored = secrets::load_hotspot_password(&*storage, &data);
             let mut made = None;
             let make = || {
-                // Without a card the password lives for this start only; the screen shows it.
-                let password = secrets::hotspot_password(&*storage, &data, &mut net::hardware_random)
-                    .unwrap_or_else(|_| secrets::session_hotspot_password(&mut net::hardware_random));
+                // Without a card the password lives for this start only (two access codes, 16
+                // characters of 32); the screen shows it.
+                let password =
+                    secrets::hotspot_password(&*storage, &data, &mut net::hardware_random).unwrap_or_else(|_| {
+                        let mut random = net::hardware_random;
+                        format!("{}{}", secrets::access_code(&mut random), secrets::access_code(&mut random))
+                    });
                 made = Some(password.clone());
                 Some(password)
             };

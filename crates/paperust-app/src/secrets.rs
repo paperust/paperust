@@ -49,13 +49,6 @@ pub fn load_hotspot_password(storage: &dyn Storage, data_root: &Path) -> Option<
     (value("version") == Some(VERSION) && valid_password(password)).then(|| password.to_string())
 }
 
-/// A hotspot password for this start only, when none can be kept (no card): the screen shows it.
-pub fn session_hotspot_password(random: &mut dyn FnMut(&mut [u8])) -> String {
-    let mut bytes = [0; PASSWORD_LEN];
-    random(&mut bytes);
-    secret(&bytes)
-}
-
 /// The hotspot password: the one kept in `data_root`, or a new one, kept there for the next
 /// time so that a phone that joined once joins again.
 pub fn hotspot_password(

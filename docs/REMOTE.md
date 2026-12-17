@@ -184,7 +184,7 @@ without a code ("No network yet"), then the bring-up. Steps 1 and 2 repeat every
 link is up (with `hotspot=always` the saved networks are not tried; with `hotspot=never` the
 saved networks not heard are tried too, after the heard ones, for hidden networks). A hotspot
 password that cannot be kept (no card, a failed write) is made for this start only
-(`secrets::session_hotspot_password`) and shown. The buttons are read during the bring-up
+(two access codes, 16 characters) and shown. The buttons are read during the bring-up
 (scans and joins stop for them): in remote mode a button, or 12 rounds without a network, gives
 up and starts the reader without the API (its radio as on the normal image, the image confirmed
 as usual, so Settings can install another one); in display mode a button shows the status
