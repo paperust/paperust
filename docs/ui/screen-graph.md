@@ -5,8 +5,8 @@ of the code on 2026-12-15 (branch `images-on-page`). Source of truth:
 
 | What | Where in the code |
 |---|---|
-| State machine of the shell | `crates/paperust-app/src/shell.rs`: `enum State`, `Shell::handle`, `Shell::tap`, `Shell::back`, `Shell::swipe` |
-| Screens behind settings rows | `shell.rs`: `enum Page`; `networks.rs`, `calibre_password.rs`, `firmware_update.rs` |
+| Screens and the stack of the shell | `crates/paperust-app/src/screens/`: a module per screen, `Screen::event` and the `Transition` it returns; `shell/mod.rs`: `Shell::handle`, `Shell::apply` |
+| Screens behind settings rows | `screens/settings.rs`: `SettingsScreen::choose`; `networks.rs`, `calibre_password.rs`, `firmware_update.rs` |
 | Network and services | `transfer.rs`: `enum Phase`, `Transfer::handle`, `Transfer::back` |
 | Settings rows | `settings.rs`: `CHOICES`, `LIGHT_ROWS` |
 | Buttons and gestures | `crates/paperust-platform/src/input.rs`: `Button`, `InputEvent` |

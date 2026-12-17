@@ -557,6 +557,33 @@ both images.
 ### Stage 2. The app (L)
 
 1. The `Screen` trait and the navigation stack; `Shell` taken apart into screen modules (A1, A2).
+   Done 2026-12-17. One trait, `Screen` (`screens/mod.rs`): `event(Event, &Renderer, &mut Ctx)
+   -> Transition` and `draw(&mut Renderer, &mut Ctx) -> Result<Drawn, String>`, with defaults
+   for the rest (`kind`, `orientation`, `resume` when the screen is on top again,
+   `prepare_sleep`, `service`, `web_access_code`, `keeps_awake`). `Event` is a button, Back, a
+   tap, a swipe, news from the radio or the update; `Transition` is `Stay`, `Redraw(mode)`,
+   `Push(screen, mode)`, `Pop`, `PopToRoot` and the moves the shell does itself: `Turned` (the
+   count of turns between clean refreshes), `Home`, `Library`, `OpenBook`, `Error`, `Work`,
+   `Sleep`, `Start`. `MiniApp`/`AppAction` and the `Outcome`s of `networks`, `transfer` (also
+   used by the Calibre and update pages) are gone, and so is their glue: the 2048 game and the
+   pages implement `Screen` like the screens of the shell. A screen module each in `screens/`:
+   home, library, reading, book menu, "Go to", statistics, settings, apps, the message and the
+   long-work screen, the import question. What the screens share is `Ctx` (`ctx.rs`: storage,
+   settings and the settings being edited, the stores, the browser, the reading session, the
+   board facts, the requests to the platform). The open book is `Ctx::book`, outside the stack
+   (`Nav`, never empty), so a menu over it never moves it and the reader is allocated once; a
+   navigation allocates one small `Box<dyn Screen>`, a page turn nothing new. `Shell` keeps the
+   stack and what is not a screen's: long work and opening a book (`shell/opening.rs`), sleep,
+   the clock and the light (`shell/power.rs`, whose loose flags are A7), the refresh count and
+   the gray planes. `Replace` was not needed: the screens that replace all others (a message,
+   long work, the page of a book just opened) are put alone on the stack by the shell. The menu
+   rows stay integer codes until A3. `shell.rs` was 5,815 lines; `shell/mod.rs` is 597 lines,
+   with 225 in `opening.rs`, 273 in `power.rs` and the tests in `shell/tests.rs`. No behaviour
+   changed: every snapshot and test passes as it was, and the simulator's frames, refreshes and
+   radio requests over 465 scripted and random sessions on the three boards are the same as
+   before. An error message still draws nothing when redrawn (it is drawn once, as it comes), so
+   a redraw over it, such as the one at a wake, shows whatever the framebuffer holds; that is
+   as before, left for A4.
 2. Typed `Settings` and `MenuItem` (A3); `AppError` (A4); `Power` (A7).
 3. ui: list, dialog and status bar widgets; dead code removed (A5, A8).
 4. gfx: `Canvas` with dirty rectangles (A9). Partial refresh of a region in the panel

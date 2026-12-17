@@ -1,8 +1,9 @@
 # Paperust: screens and navigation
 
 This document describes every screen of the application, every kind of input and every transition
-between screens. The source of truth is `crates/paperust-app/src/shell.rs` (the state machine),
-`browser.rs`, `reader.rs`, `list.rs`, `settings.rs`. Interactive version:
+between screens. The source of truth is `crates/paperust-app/src/screens/` (a module per
+screen: what it does with each input and which screen it opens), `shell/mod.rs` (the stack of
+screens and what each transition does), `browser.rs`, `reader.rs`, `list.rs`, `settings.rs`. Interactive version:
 [`navigation.html`](navigation.html) (opens in a browser without a network). The graph of all
 screens in one picture, including the network, services, the update and the clock, and the
 interface variants for boards with and without touch are in [`ui/`](ui/README.md).

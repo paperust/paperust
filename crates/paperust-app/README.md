@@ -3,7 +3,7 @@
 The application: screens, reader, library, settings, apps, network screens and the one-time import of the PapyriX settings and Wi-Fi networks.
 
 The application of [Paperust](https://github.com/paperust/paperust), an independent firmware for
-Xteink e-paper readers, without any platform code. `Shell` is a state machine of screens: the
+Xteink e-paper readers, without any platform code. `Shell` keeps the screens on a stack: the
 platform gives it each `Step` (an input event with the current time, the auto-sleep, a clock
 tick, news from the radio) through `Shell::step`, and carries out the `Effect`s it returns, in
 order: a request to the radio (`Effect::Radio`), the frame it drew (`Effect::Show` of an
@@ -17,7 +17,18 @@ of the paperust repository drive the same `Shell`.
 ## Features
 
 - **Shell** (`Shell`): home, library, reader, book menu, settings, apps and network screens,
-  driven by buttons (`InputEvent` of paperust-platform), taps and swipes. Long work (opening a
+  driven by buttons (`InputEvent` of paperust-platform), taps and swipes. Each screen is a
+  module of `screens/` (the network and settings pages and the 2048 game have modules of their
+  own) and implements one trait, `Screen`: it gets an `Event` (a button, Back, a tap, a swipe,
+  news from the radio or the firmware update) with the `Ctx` the screens share, and returns a
+  `Transition` (stay, redraw, push a screen, pop back, open a book, an error, long work, sleep);
+  it draws itself, and may save before sleep, name the network service to run, keep the device
+  awake or re-centre its list when it is on top again. The shell keeps the stack (home or the
+  page of the open book at the bottom), gives each event to the screen on top and carries out
+  the transition; the open book is in the `Ctx`, outside the stack, so the screens over it never
+  move it, and it is laid out once. What is no screen's stays in the shell: opening a book and
+  long work (`shell/opening.rs`), sleep, the clock and the front light (`shell/power.rs`), the
+  refresh count of page turns and the gray planes of a page. Long work (opening a
   book, applying settings, laying out to the end) runs in steps through `Step::Settle`, which
   returns a progress frame now and then; `Shell::idle` lays out more of the open book while
   there is no input, and `Step::IdleSleep` handles the auto-sleep.
