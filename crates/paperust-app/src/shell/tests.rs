@@ -1,6 +1,7 @@
 use super::*;
 use std::rc::Rc;
 
+use crate::library::RecentBook;
 use crate::transfer::TimeStatus;
 use paperust_hal::storage::StdStorage;
 
@@ -157,7 +158,7 @@ fn the_touch_screen_turns_pages_and_opens_rows() {
     // "Apply" lays the book out again and returns to it.
     assert_eq!(tap_row(&mut shell, &mut renderer, SETTINGS_BACK), Action::Refresh(RefreshMode::Half));
     assert!(!shell.in_book_menu());
-    assert_eq!(shell.settings.row(0, crate::strings::Language::English).1, "Medium");
+    assert_eq!(shell.ctx.settings.row(0, crate::strings::Language::English).1, "Medium");
 
     // Menu again, "Library": back in the browser.
     tap(&mut shell, &mut renderer, width / 2, height / 2);
@@ -217,7 +218,7 @@ fn the_back_key_opens_the_menu_and_returns() {
     tap_row(&mut shell, &mut renderer, 1);
     assert_eq!(back(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half));
     assert!(!shell.in_book_menu());
-    assert_eq!(shell.settings.row(0, crate::strings::Language::English).1, "Medium");
+    assert_eq!(shell.ctx.settings.row(0, crate::strings::Language::English).1, "Medium");
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -259,7 +260,7 @@ fn recent_books_are_listed_first_newest_first() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     // No book was opened yet: no recent row.
-    assert_eq!(shell.browser.row_names(), ["book.txt", "empty.txt", "novel.fb2"]);
+    assert_eq!(shell.ctx.browser.row_names(), ["book.txt", "empty.txt", "novel.fb2"]);
 
     // book.txt, three pages on; then novel.fb2.
     press(&mut shell, &mut renderer, POWER);
@@ -267,47 +268,47 @@ fn recent_books_are_listed_first_newest_first() {
         press(&mut shell, &mut renderer, DOWN);
     }
     leave_book(&mut shell, &mut renderer);
-    assert_eq!(shell.browser.row_names()[0], "", "the recent row comes first");
-    while shell.browser.row_names()[shell.browser.selected()] != "novel.fb2" {
+    assert_eq!(shell.ctx.browser.row_names()[0], "", "the recent row comes first");
+    while shell.ctx.browser.row_names()[shell.ctx.browser.selected()] != "novel.fb2" {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
     leave_book(&mut shell, &mut renderer);
 
-    let books = shell.recent.load();
+    let books = shell.ctx.recent.load();
     let shown: Vec<(&str, usize)> = books.iter().map(|book| (book.title.as_str(), book.page)).collect();
     assert_eq!(shown, [("novel.fb2", 1), ("book.txt", 4)]);
     // The short book was laid out to its end: its length is known.
     assert!(books[0].total > 0);
 
     // The list, newest first, with the newest selected; Back returns to the root.
-    while shell.browser.selected() != 0 {
+    while shell.ctx.browser.selected() != 0 {
         press(&mut shell, &mut renderer, UP);
     }
     press(&mut shell, &mut renderer, POWER);
-    assert_eq!(shell.browser.row_names(), ["..", "novel.fb2", "book.txt"]);
-    assert_eq!(shell.browser.selected(), 1);
+    assert_eq!(shell.ctx.browser.row_names(), ["..", "novel.fb2", "book.txt"]);
+    assert_eq!(shell.ctx.browser.selected(), 1);
     // Opening book.txt from it returns to its page and moves it to the top.
     press(&mut shell, &mut renderer, DOWN);
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.reading_position().unwrap().0, 3);
     leave_book(&mut shell, &mut renderer);
-    assert_eq!(shell.browser.row_names(), ["..", "book.txt", "novel.fb2"]);
-    assert_eq!(shell.browser.selected(), 1, "the book stays selected");
+    assert_eq!(shell.ctx.browser.row_names(), ["..", "book.txt", "novel.fb2"]);
+    assert_eq!(shell.ctx.browser.selected(), 1, "the book stays selected");
 
     // A book removed from the card is dropped when the list is shown.
     std::fs::remove_file(root.join("novel.fb2")).unwrap();
     press(&mut shell, &mut renderer, Button::Back);
-    assert_eq!(shell.browser.selected(), 0);
+    assert_eq!(shell.ctx.browser.selected(), 0);
     press(&mut shell, &mut renderer, POWER);
-    assert_eq!(shell.browser.row_names(), ["..", "book.txt"]);
-    assert_eq!(shell.recent.load().len(), 1);
+    assert_eq!(shell.ctx.browser.row_names(), ["..", "book.txt"]);
+    assert_eq!(shell.ctx.recent.load().len(), 1);
     // One that no longer opens is dropped when it fails.
     std::fs::write(root.join("book.txt"), "").unwrap();
-    assert_eq!(shell.browser.selected(), 1);
+    assert_eq!(shell.ctx.browser.selected(), 1);
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.reading_position(), None);
-    assert!(shell.recent.load().is_empty());
+    assert!(shell.ctx.recent.load().is_empty());
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -319,8 +320,8 @@ fn statistics(shell: &mut Shell, renderer: &mut Renderer) -> stats::Record {
     }
     press(shell, renderer, POWER);
     let State::Statistics(reader, _) = &shell.state else { panic!("the statistics are not shown") };
-    let live = shell.session.snapshot(shell.now_ms);
-    let record = shell.stats.find(reader.source()).unwrap_or_default().with_live(&live);
+    let live = shell.ctx.session.snapshot(shell.ctx.now_ms);
+    let record = shell.ctx.stats.find(reader.source()).unwrap_or_default().with_live(&live);
     // Any key returns to the menu, on the statistics row.
     press(shell, renderer, Button::Back);
     assert_eq!(shell.menu_selection(), Some(MENU_STATISTICS));
@@ -353,7 +354,7 @@ fn reading_time_and_pages_are_counted() {
     // Sleep ends the session; it is saved with how far the reader got.
     while shell.idle() {}
     hold(&mut shell, &mut renderer, POWER);
-    let saved = shell.stats.load();
+    let saved = shell.ctx.stats.load();
     assert_eq!(saved.len(), 1);
     let (_, record) = &saved[0];
     assert_eq!((record.sessions, record.pages), (1, 3));
@@ -372,11 +373,11 @@ fn reading_time_and_pages_are_counted() {
     // without the time asleep.
     press(&mut shell, &mut renderer, POWER);
     hold(&mut shell, &mut renderer, POWER);
-    assert!(!shell.session.is_active());
+    assert!(!shell.ctx.session.is_active());
     wait(3_600_000);
     start(&mut shell, &mut renderer);
-    assert!(shell.session.is_active());
-    assert_eq!(shell.session.snapshot(shell.now_ms).seconds, 0);
+    assert!(shell.ctx.session.is_active());
+    assert_eq!(shell.ctx.session.snapshot(shell.ctx.now_ms).seconds, 0);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -402,7 +403,7 @@ fn games_open_from_home_and_keep_the_device_awake_until_saved() {
     assert!(matches!(shell.state, State::App(..)));
     // Sleep saves the game.
     assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock()), Action::Sleep);
-    let saved = crate::apps::game2048::save_path(&shell.data_root);
+    let saved = crate::apps::game2048::save_path(&shell.ctx.data_root);
     assert!(saved.exists());
     // Back leaves for the list, and the list for home.
     press(&mut shell, &mut renderer, Button::Back);
@@ -416,8 +417,8 @@ fn games_open_from_home_and_keep_the_device_awake_until_saved() {
     assert!(matches!(shell.state, State::App(..)));
     press(&mut shell, &mut renderer, UP);
     press(&mut shell, &mut renderer, DOWN);
-    std::fs::remove_dir_all(shell.data_root.join("apps")).unwrap();
-    std::fs::write(shell.data_root.join("apps"), "").unwrap();
+    std::fs::remove_dir_all(shell.ctx.data_root.join("apps")).unwrap();
+    std::fs::write(shell.ctx.data_root.join("apps"), "").unwrap();
     let action = shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock());
     assert_eq!(action, Action::Refresh(RefreshMode::Fast));
 }
@@ -561,7 +562,7 @@ fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
     press(&mut shell, &mut renderer, DOWN);
     press(&mut shell, &mut renderer, POWER);
     // Kept on the card, and given to Calibre at once, before the page is left.
-    assert_eq!(crate::CalibrePassword::load(&StdStorage, &shell.data_root).as_bytes(), b"ab");
+    assert_eq!(crate::CalibrePassword::load(&StdStorage, &shell.ctx.data_root).as_bytes(), b"ab");
     assert_eq!(shell.calibre_password().as_bytes(), b"ab");
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
     assert!(matches!(shell.state, State::Settings(None, ..)));
@@ -598,7 +599,7 @@ fn home_comes_first_and_leads_everywhere() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     assert_eq!(shell.start(&mut renderer, clock()), Action::Refresh(RefreshMode::Full));
     assert!(matches!(shell.state, State::Home));
-    assert!(shell.home.is_none(), "nothing read yet");
+    assert!(shell.ctx.home.is_none(), "nothing read yet");
     let empty = renderer.framebuffer().clone();
     // Back reads nothing without a book; Power opens the library, Back returns.
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::None);
@@ -627,7 +628,7 @@ fn home_comes_first_and_leads_everywhere() {
     assert!(matches!(shell.state, State::Browser));
     press(&mut shell, &mut renderer, Button::Back);
     assert!(matches!(shell.state, State::Home));
-    assert_eq!(shell.home.as_ref().map(|book| book.title.as_str()), Some("book"));
+    assert_eq!(shell.ctx.home.as_ref().map(|book| book.title.as_str()), Some("book"));
     assert!(renderer.framebuffer() != &empty);
     press(&mut shell, &mut renderer, POWER);
     assert!(shell.reading_position().is_some());
@@ -636,7 +637,7 @@ fn home_comes_first_and_leads_everywhere() {
     let card = paperust_ui::CardDimensions::calculate(480, 800);
     let home = |shell: &mut Shell, renderer: &mut Renderer| {
         shell.handle(renderer, InputEvent::LongPress(POWER), clock());
-        shell.last_book.clear();
+        shell.ctx.last_book.clear();
         shell.state = State::Home;
         shell.go_home(renderer);
     };
@@ -657,7 +658,7 @@ fn home_comes_first_and_leads_everywhere() {
     assert!(matches!(shell.state, State::Message { home: true }));
     press(&mut shell, &mut renderer, POWER);
     assert!(matches!(shell.state, State::Home));
-    assert!(shell.home.is_none(), "forgotten among the recent books");
+    assert!(shell.ctx.home.is_none(), "forgotten among the recent books");
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -692,11 +693,11 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     // The networks come over with the settings, and the question shows first.
     let root = papyrix_card("papyrix-yes");
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
-    assert_eq!(crate::wifi::saved_count(Rc::new(StdStorage), &shell.data_root), 1);
-    let mut store = crate::wifi::WifiStore::new(Rc::new(StdStorage), &shell.data_root);
+    assert_eq!(crate::wifi::saved_count(Rc::new(StdStorage), &shell.ctx.data_root), 1);
+    let mut store = crate::wifi::WifiStore::new(Rc::new(StdStorage), &shell.ctx.data_root);
     assert!(store.load());
     assert_eq!(store.find(b"Home").unwrap().password, b"pw");
-    assert_eq!(shell.settings.orientation(), Orientation::LandscapeCounterClockwise);
+    assert_eq!(shell.ctx.settings.orientation(), Orientation::LandscapeCounterClockwise);
     assert_eq!(shell.start(&mut renderer, clock()), Action::Refresh(RefreshMode::Full));
     assert!(matches!(shell.state, State::ImportQuestion { yes: false }), "\"No\" comes selected");
     assert_eq!(papyrix_files(&root), ["settings.bin", "state.bin", "wifi.bin"], "nothing erased unasked");
@@ -713,7 +714,7 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     press(&mut shell, &mut renderer, POWER);
     assert!(matches!(shell.state, State::Home));
     assert_eq!(papyrix_files(&root), ["state.bin"]);
-    assert_eq!(crate::wifi::saved_count(Rc::new(StdStorage), &shell.data_root), 1, "the imported networks stay");
+    assert_eq!(crate::wifi::saved_count(Rc::new(StdStorage), &shell.ctx.data_root), 1, "the imported networks stay");
 
     // Not asked twice.
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
@@ -736,7 +737,7 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     let mut shell = Shell::new(Rc::new(StdStorage), &tapped, "test");
     shell.start(&mut renderer, clock());
     let theme = paperust_ui::Theme::light();
-    let message = Text::ErasePapyrixFiles.get(shell.settings.language());
+    let message = Text::ErasePapyrixFiles.get(shell.ctx.settings.language());
     let yes = paperust_ui::confirmation_dialog_bounds(&renderer, &theme, message).choices[0];
     tap(&mut shell, &mut renderer, yes.x + yes.width / 2, yes.y + yes.height / 2);
     assert!(matches!(shell.state, State::Home));
@@ -746,7 +747,7 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     // removed or emptied) is not asked about again before the next start.
     let stuck = papyrix_card("papyrix-stuck");
     let mut shell = Shell::new(Rc::new(StdStorage), &stuck, "test");
-    let mark = shell.data_root.join("papyrix-import.txt");
+    let mark = shell.ctx.data_root.join("papyrix-import.txt");
     std::fs::create_dir_all(paperust_hal::storage::backup_path(&mark).join("x")).unwrap();
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, POWER);
@@ -767,7 +768,7 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     let mut shell = Shell::new(Rc::new(StdStorage), &used, "test");
     shell.start(&mut renderer, clock());
     assert!(matches!(shell.state, State::Home));
-    assert_eq!(crate::wifi::saved_count(Rc::new(StdStorage), &shell.data_root), 0);
+    assert_eq!(crate::wifi::saved_count(Rc::new(StdStorage), &shell.ctx.data_root), 0);
     assert_eq!(papyrix_files(&used), ["settings.bin", "state.bin", "wifi.bin"]);
     for root in [root, kept, tapped, stuck, plain, used] {
         std::fs::remove_dir_all(root).unwrap();
@@ -792,15 +793,15 @@ fn the_sleep_screen_shows_the_cover() {
     shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")));
     let cover = sleep(&mut shell, &mut renderer);
     assert!(cover != text);
-    shell.last_book.clear();
+    shell.ctx.last_book.clear();
     shell.go_home(&mut renderer);
     assert!(sleep(&mut shell, &mut renderer) == cover);
     // A book without a cover, or the setting on Text: the text.
-    shell.settings.cycle(SLEEP_SCREEN_ROW);
-    assert_eq!(shell.settings.sleep_screen(), SleepScreen::Text);
+    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
+    assert_eq!(shell.ctx.settings.sleep_screen(), SleepScreen::Text);
     assert!(sleep(&mut shell, &mut renderer) == text);
-    shell.settings.cycle(SLEEP_SCREEN_ROW);
-    shell.settings.cycle(SLEEP_SCREEN_ROW);
+    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
+    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
     shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("novel.fb2")));
     assert!(sleep(&mut shell, &mut renderer) == text);
     std::fs::remove_dir_all(&root).unwrap();
@@ -824,9 +825,9 @@ fn the_sleep_screen_shows_the_custom_image_or_falls_back() {
     let text = sleep(&mut shell, &mut renderer);
     shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")));
     let cover = sleep(&mut shell, &mut renderer);
-    shell.settings.cycle(SLEEP_SCREEN_ROW);
-    shell.settings.cycle(SLEEP_SCREEN_ROW);
-    assert_eq!(shell.settings.sleep_screen(), SleepScreen::CustomImage);
+    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
+    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
+    assert_eq!(shell.ctx.settings.sleep_screen(), SleepScreen::CustomImage);
     // No picture yet: the cover, and the text without a book.
     assert!(sleep(&mut shell, &mut renderer) == cover);
     // A picture: converted once to fit the portrait screen, shown centred.
@@ -844,9 +845,9 @@ fn the_sleep_screen_shows_the_custom_image_or_falls_back() {
     std::fs::remove_file(&frame).unwrap();
     assert!(sleep(&mut shell, &mut renderer) == cover);
     assert!(!frame.exists());
-    shell.last_book.clear();
+    shell.ctx.last_book.clear();
     shell.go_home(&mut renderer);
-    shell.home = None;
+    shell.ctx.home = None;
     assert!(sleep(&mut shell, &mut renderer) == text, "no book: the text");
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -872,8 +873,8 @@ fn the_custom_image_is_converted_only_with_the_radio_off_and_memory_to_spare() {
     start(&mut shell, &mut renderer);
     let text = sleep(&mut shell, &mut renderer);
     wake(&mut shell, &mut renderer);
-    shell.settings.cycle(SLEEP_SCREEN_ROW);
-    shell.settings.cycle(SLEEP_SCREEN_ROW);
+    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
+    shell.ctx.settings.cycle(SLEEP_SCREEN_ROW);
     std::fs::copy(images.join("png_fixed.png"), folder.join(crate::SLEEP_IMAGE_FILE)).unwrap();
     let frame = folder.join(crate::SLEEP_FRAME_FILE);
 
@@ -927,11 +928,11 @@ fn the_dark_theme_inverts_the_screens_and_switches_with_a_full_refresh() {
     start(&mut shell, &mut renderer);
     assert!(!shell.inverted(), "light by default");
     shell.go_home(&mut renderer);
-    shell.state = State::Settings(None, ListState::at(0), shell.settings.clone());
+    shell.state = State::Settings(None, ListState::at(0), shell.ctx.settings.clone());
     // The theme row: a full refresh at each switch, shown at once while being edited.
     assert_eq!(shell.choose_in_settings(&mut renderer, THEME_ROW + 1), Action::Refresh(RefreshMode::Full));
     assert!(shell.inverted());
-    assert!(!shell.settings.dark(), "not applied yet");
+    assert!(!shell.ctx.settings.dark(), "not applied yet");
     assert_eq!(shell.choose_in_settings(&mut renderer, THEME_ROW + 1), Action::Refresh(RefreshMode::Full));
     assert!(!shell.inverted());
     // Another row: fast, as before.
@@ -939,8 +940,8 @@ fn the_dark_theme_inverts_the_screens_and_switches_with_a_full_refresh() {
     assert_eq!(shell.choose_in_settings(&mut renderer, THEME_ROW + 1), Action::Refresh(RefreshMode::Full));
     // Applied and saved; the screens stay inverted, asleep they are not.
     shell.choose_in_settings(&mut renderer, SETTINGS_BACK);
-    assert!(shell.settings.dark() && shell.inverted());
-    assert!(Settings::load(&StdStorage, &shell.data_root).dark());
+    assert!(shell.ctx.settings.dark() && shell.inverted());
+    assert!(Settings::load(&StdStorage, &shell.ctx.data_root).dark());
     assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock()), Action::Sleep);
     assert!(!shell.inverted());
     let mut woken = Shell::new(Rc::new(StdStorage), &root, "test");
@@ -964,30 +965,30 @@ fn home_shows_the_cover_of_the_last_book() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")));
-    shell.last_book.clear();
+    shell.ctx.last_book.clear();
     shell.go_home(&mut renderer);
-    assert!(shell.home.as_ref().unwrap().thumbnail.is_none(), "made in idle time, not by home");
+    assert!(shell.ctx.home.as_ref().unwrap().thumbnail.is_none(), "made in idle time, not by home");
     shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")));
     while shell.idle() {}
     assert!(!shell.idle(), "made once");
-    shell.last_book.clear();
+    shell.ctx.last_book.clear();
     shell.go_home(&mut renderer);
     let with_cover = renderer.framebuffer().clone();
-    let book = shell.home.as_ref().unwrap();
+    let book = shell.ctx.home.as_ref().unwrap();
     let thumbnail = book.thumbnail.clone().expect("the book has a cover");
     assert!(thumbnail.starts_with(root.join(crate::DATA_DIR)));
 
     // Without the cover the placeholder shows instead.
-    shell.home.as_mut().unwrap().thumbnail = None;
+    shell.ctx.home.as_mut().unwrap().thumbnail = None;
     shell.redraw(&mut renderer, RefreshMode::Half);
     assert!(renderer.framebuffer() != &with_cover);
     // A broken thumbnail falls back to the placeholder too, and is not tried again.
     std::fs::write(&thumbnail, b"BM broken").unwrap();
-    shell.home.as_mut().unwrap().thumbnail = Some(thumbnail);
+    shell.ctx.home.as_mut().unwrap().thumbnail = Some(thumbnail);
     let placeholder = renderer.framebuffer().clone();
     shell.redraw(&mut renderer, RefreshMode::Half);
     assert!(renderer.framebuffer() == &placeholder);
-    assert!(shell.home.as_ref().unwrap().thumbnail.is_none());
+    assert!(shell.ctx.home.as_ref().unwrap().thumbnail.is_none());
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1020,16 +1021,16 @@ fn the_library_starts_at_the_books_folder() {
     let mut renderer = renderer();
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
-    assert_eq!(shell.browser.row_names(), ["Фантастика", "note.txt"], "/books, not the whole card");
+    assert_eq!(shell.ctx.browser.row_names(), ["Фантастика", "note.txt"], "/books, not the whole card");
     // Back at the top goes home; the library opens at its folder again.
     press(&mut shell, &mut renderer, Button::Back);
     assert!(matches!(shell.state, State::Home));
     press(&mut shell, &mut renderer, DOWN);
-    assert_eq!(shell.browser.row_names(), ["Фантастика", "note.txt"]);
+    assert_eq!(shell.ctx.browser.row_names(), ["Фантастика", "note.txt"]);
 
     // In the settings of a book: the books folder row, from /books to the next folder of
     // the card, then to the whole card.
-    while shell.browser.row_names()[shell.browser.selected()] != "note.txt" {
+    while shell.ctx.browser.row_names()[shell.ctx.browser.selected()] != "note.txt" {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
@@ -1038,16 +1039,16 @@ fn the_library_starts_at_the_books_folder() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    while shell.menu_selection() != Some(settings_books_row(&shell.settings)) {
+    while shell.menu_selection() != Some(settings_books_row(&shell.ctx.settings)) {
         press(&mut shell, &mut renderer, UP);
     }
-    assert_eq!(shell.folders_available, ["books"], "hidden folders are not offered");
+    assert_eq!(shell.ctx.folders_available, ["books"], "hidden folders are not offered");
     press(&mut shell, &mut renderer, POWER);
     let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
     assert_eq!(edited.books_folder(), "", "after the last folder, the whole card");
     press(&mut shell, &mut renderer, Button::Back);
     leave_book(&mut shell, &mut renderer);
-    let names = shell.browser.row_names();
+    let names = shell.ctx.browser.row_names();
     assert!(names.contains(&"books".to_string()) && names.contains(&"book.txt".to_string()), "{names:?}");
     let saved = std::fs::read_to_string(root.join(crate::DATA_DIR).join("settings.txt")).unwrap();
     assert!(saved.contains("books_folder=/\n"), "{saved}");
@@ -1055,7 +1056,7 @@ fn the_library_starts_at_the_books_folder() {
     // A books folder the card does not have: the whole card.
     std::fs::write(root.join(crate::DATA_DIR).join("settings.txt"), "books_folder=/missing\n").unwrap();
     let shell = Shell::new(Rc::new(StdStorage), &root, "test");
-    assert!(shell.browser.row_names().contains(&"book.txt".to_string()));
+    assert!(shell.ctx.browser.row_names().contains(&"book.txt".to_string()));
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1084,8 +1085,8 @@ fn a_font_family_from_the_card_lays_the_book_out() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    assert_eq!(shell.fonts_available, ["Big", "Broken"]);
-    while shell.menu_selection() != Some(settings_font_row(&shell.settings)) {
+    assert_eq!(shell.ctx.fonts_available, ["Big", "Broken"]);
+    while shell.menu_selection() != Some(settings_font_row(&shell.ctx.settings)) {
         press(&mut shell, &mut renderer, UP);
     }
     press(&mut shell, &mut renderer, POWER);
@@ -1098,7 +1099,7 @@ fn a_font_family_from_the_card_lays_the_book_out() {
     while shell.idle() {}
     let big_pages = shell.reading_position().unwrap().1;
     assert!(big_pages > builtin_pages, "{big_pages} pages in the large font, {builtin_pages} before");
-    assert!(matches!(&shell.card_font, Some((name, Some(_))) if name == "Big"));
+    assert!(matches!(&shell.ctx.card_font, Some((name, Some(_))) if name == "Big"));
     let saved = std::fs::read_to_string(root.join(crate::DATA_DIR).join("settings.txt")).unwrap();
     assert!(saved.contains("reader_font_small=Big"), "{saved}");
 
@@ -1113,7 +1114,7 @@ fn a_font_family_from_the_card_lays_the_book_out() {
     start(&mut shell, &mut renderer);
     while shell.idle() {}
     assert_eq!(shell.reading_position().unwrap().1, builtin_pages);
-    assert!(matches!(&shell.card_font, Some((name, None)) if name == "Broken"), "the failure is remembered");
+    assert!(matches!(&shell.ctx.card_font, Some((name, None)) if name == "Broken"), "the failure is remembered");
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1132,18 +1133,18 @@ fn holding_an_arrow_scrolls_lists_but_not_the_book() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     // The card lists book.txt, empty.txt and novel.fb2; the first is selected.
-    let start = shell.browser.selected();
+    let start = shell.ctx.browser.selected();
     shell.handle(&mut renderer, InputEvent::Press(DOWN), clock());
     assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(DOWN), clock()), Action::None);
-    assert_eq!(shell.browser.selected(), start + 1, "the long press itself does not step");
+    assert_eq!(shell.ctx.browser.selected(), start + 1, "the long press itself does not step");
     assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(DOWN), clock()), Action::Refresh(RefreshMode::Fast));
-    assert_eq!(shell.browser.selected(), start + 2);
+    assert_eq!(shell.ctx.browser.selected(), start + 2);
     shell.handle(&mut renderer, InputEvent::Release { button: DOWN, long: true }, clock());
     assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(UP), clock()), Action::Refresh(RefreshMode::Fast));
-    assert_eq!(shell.browser.selected(), start + 1);
+    assert_eq!(shell.ctx.browser.selected(), start + 1);
 
     // In a book a repeat turns no page: holding is the chapter jump, once.
-    while shell.browser.selected() != start {
+    while shell.ctx.browser.selected() != start {
         press(&mut shell, &mut renderer, UP);
     }
     press(&mut shell, &mut renderer, POWER);
@@ -1284,7 +1285,7 @@ fn an_error_found_during_long_work_is_shown() {
     assert!(matches!(shell.state, State::Working(_)), "the place is looked for as long work");
     settle(&mut shell, &mut renderer, shown);
     assert!(matches!(shell.state, State::Message { home: false }));
-    assert!(shell.last_book.load().is_none(), "an empty book is not the last one");
+    assert!(shell.ctx.last_book.load().is_none(), "an empty book is not the last one");
 }
 
 #[test]
@@ -1900,13 +1901,16 @@ fn russian_is_chosen_without_a_new_layout() {
     assert_eq!(change_settings(&mut shell, &mut renderer, &[9]), Action::Refresh(RefreshMode::Half));
     assert!(!shell.in_book_menu());
     assert_eq!(shell.reading_position().unwrap(), position);
-    assert_eq!(shell.settings.language(), crate::strings::Language::Russian);
+    assert_eq!(shell.ctx.settings.language(), crate::strings::Language::Russian);
     press(&mut shell, &mut renderer, POWER);
     assert!(renderer.framebuffer() != &english_menu, "the menu is in Russian");
     tap_row(&mut shell, &mut renderer, MENU_LIBRARY);
     assert!(renderer.framebuffer() != &english_library, "the library is in Russian");
     // The choice is kept.
-    assert_eq!(Shell::new(Rc::new(StdStorage), &root, "test").settings.language(), crate::strings::Language::Russian);
+    assert_eq!(
+        Shell::new(Rc::new(StdStorage), &root, "test").ctx.settings.language(),
+        crate::strings::Language::Russian
+    );
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1999,7 +2003,7 @@ fn asleep_on_external_power_the_clock_shows() {
     shell.set_clock(Some(1_772_892_309), true);
     assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
     assert!(shell.shows_clock());
-    assert!(!shell.session.is_active());
+    assert!(!shell.ctx.session.is_active());
     let mut expected = super::tests::renderer();
     let view = paperust_ui::ClockView {
         utc_seconds: 1_772_892_309,
@@ -2029,7 +2033,7 @@ fn asleep_on_external_power_the_clock_shows() {
     // Holding Power wakes on the book, with a new session.
     assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
     assert!(!shell.shows_clock());
-    assert!(shell.session.is_active());
+    assert!(shell.ctx.session.is_active());
     assert!(shell.reading_position().is_some());
 
     // Unplugged while the clock shows: the usual sleep.
@@ -2107,7 +2111,7 @@ fn the_time_zone_is_a_setting() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    let row = settings_time_zone_row(&shell.settings);
+    let row = settings_time_zone_row(&shell.ctx.settings);
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
     }
@@ -2118,8 +2122,8 @@ fn the_time_zone_is_a_setting() {
         press(&mut shell, &mut renderer, UP);
     }
     press(&mut shell, &mut renderer, POWER);
-    assert_eq!(shell.settings.utc_offset(), 3);
-    assert_eq!(Settings::load(&StdStorage, &shell.data_root).utc_offset(), 3);
+    assert_eq!(shell.ctx.settings.utc_offset(), 3);
+    assert_eq!(Settings::load(&StdStorage, &shell.ctx.data_root).utc_offset(), 3);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2171,7 +2175,7 @@ fn auto_sleep_comes_after_the_time_without_input() {
     assert!(!shell.shows_clock());
 
     // "Never".
-    shell.settings = Settings::parse("auto_sleep=Never\n");
+    shell.ctx.settings = Settings::parse("auto_sleep=Never\n");
     assert_eq!(shell.idle_sleep(&mut renderer, now() + 100 * TEN_MINUTES), Action::None);
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -2198,7 +2202,7 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
     press(&mut shell, &mut renderer, DOWN);
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.front_light(), crate::Light { brightness: 30, warmth: 60, smooth: false });
-    assert_eq!(Settings::load(&StdStorage, &shell.data_root).brightness(), 30);
+    assert_eq!(Settings::load(&StdStorage, &shell.ctx.data_root).brightness(), 30);
     // The bookmark row comes after them.
     press(&mut shell, &mut renderer, DOWN);
     press(&mut shell, &mut renderer, POWER);
@@ -2212,7 +2216,7 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    let first = settings_light_row(&shell.settings);
+    let first = settings_light_row(&shell.ctx.settings);
     while shell.menu_selection() != Some(first) {
         press(&mut shell, &mut renderer, DOWN);
     }
@@ -2227,8 +2231,8 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
     press(&mut shell, &mut renderer, DOWN);
     assert_eq!(shell.menu_selection(), Some(SETTINGS_BACK));
     press(&mut shell, &mut renderer, POWER);
-    assert!(shell.settings.smooth_light());
-    assert_eq!(shell.settings.light_timer_ms(), Some(30_000));
+    assert!(shell.ctx.settings.smooth_light());
+    assert_eq!(shell.ctx.settings.light_timer_ms(), Some(30_000));
     assert_eq!(shell.front_light(), crate::Light { brightness: 40, warmth: 70, smooth: true });
 
     // The timer: off 30 s after the last input, whatever keeps the device awake; input
@@ -2243,7 +2247,7 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
     assert_eq!(shell.front_light().brightness, 40);
     // The timer being edited counts too, as the light shows the edited level.
     let reader = std::mem::replace(&mut shell.state, State::Browser);
-    let mut edited = shell.settings.clone();
+    let mut edited = shell.ctx.settings.clone();
     for _ in 0..4 {
         edited.step_light(2);
     }
@@ -2279,7 +2283,7 @@ fn the_radio_keeps_the_device_awake() {
     let root = card("auto-sleep-radio");
     let mut renderer = renderer();
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
-    shell.settings = Settings::parse("auto_sleep=5 min\n");
+    shell.ctx.settings = Settings::parse("auto_sleep=5 min\n");
     open_transfer(&mut shell, &mut renderer);
     // "Create Hotspot": the radio is on, the device stays awake however long.
     press(&mut shell, &mut renderer, DOWN);
@@ -2349,7 +2353,7 @@ fn the_time_syncs_from_the_settings_over_a_station() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    let row = settings_sync_time_row(&shell.settings);
+    let row = settings_sync_time_row(&shell.ctx.settings);
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
     }
@@ -2640,7 +2644,7 @@ fn listed(shell: &mut Shell) -> (Vec<String>, usize) {
 fn join_network(shell: &mut Shell, renderer: &mut Renderer, found: Vec<crate::ScannedNetwork>) {
     open_transfer(shell, renderer);
     // With saved networks "Recent" comes first.
-    let mut store = crate::wifi::WifiStore::new(Rc::new(StdStorage), &shell.data_root);
+    let mut store = crate::wifi::WifiStore::new(Rc::new(StdStorage), &shell.ctx.data_root);
     store.load();
     if !store.credentials().is_empty() {
         press(shell, renderer, DOWN);
@@ -2862,20 +2866,20 @@ fn books_deleted_over_the_web_are_forgotten() {
         total: 0,
     };
     for path in [root.join("novel.fb2"), root.join("shelf/inner.txt"), root.join("book.txt")] {
-        shell.recent.record(recent(path)).unwrap();
+        shell.ctx.recent.record(recent(path)).unwrap();
     }
-    shell.last_book.save(&recent(root.join("book.txt")).source).unwrap();
+    shell.ctx.last_book.save(&recent(root.join("book.txt")).source).unwrap();
     std::fs::remove_file(root.join("book.txt")).unwrap();
     std::fs::remove_file(root.join("shelf/inner.txt")).unwrap();
     std::fs::remove_dir(root.join("shelf")).unwrap();
 
     // Paths the server never gives change nothing.
     shell.forget_deleted(vec!["/../book.txt".into(), "/".into()]);
-    assert_eq!(shell.recent.load().len(), 3);
+    assert_eq!(shell.ctx.recent.load().len(), 3);
     shell.forget_deleted(vec!["/book.txt".into(), "/shelf".into()]);
-    let titles: Vec<String> = shell.recent.load().into_iter().map(|book| book.title).collect();
+    let titles: Vec<String> = shell.ctx.recent.load().into_iter().map(|book| book.title).collect();
     assert_eq!(titles, ["novel.fb2"]);
-    assert_eq!(shell.last_book.stored(), None, "the last book was deleted");
+    assert_eq!(shell.ctx.last_book.stored(), None, "the last book was deleted");
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2934,7 +2938,7 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
         page: 1,
         total: 0,
     };
-    shell.recent.record(recent).unwrap();
+    shell.ctx.recent.record(recent).unwrap();
     open_calibre(&mut shell, &mut renderer);
     assert_eq!(shell.books_folder(), "/books");
     // Back, "Recent", "Join Network": the saved networks first.
@@ -2969,11 +2973,11 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
     std::fs::write(root.join("books/a.epub"), "epub").unwrap();
     assert_eq!(calibre_event(&mut shell, &mut renderer, Received), Action::Refresh(RefreshMode::Half));
     assert_eq!(calibre_event(&mut shell, &mut renderer, Received), Action::Refresh(RefreshMode::Half));
-    assert_eq!(shell.browser.root(), root, "listed again only when shown");
+    assert_eq!(shell.ctx.browser.root(), root, "listed again only when shown");
     // A deleted book leaves the recent list.
     std::fs::remove_file(root.join("book.txt")).unwrap();
     assert_eq!(calibre_event(&mut shell, &mut renderer, Deleted { path: "/book.txt".into() }), Action::None);
-    assert!(shell.recent.load().is_empty());
+    assert!(shell.ctx.recent.load().is_empty());
 
     // Calibre closes after a book: complete; the session is over.
     assert_eq!(calibre_event(&mut shell, &mut renderer, Disconnected), Action::Refresh(RefreshMode::Half));
@@ -2994,8 +2998,8 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
     assert!(matches!(&shell.state, State::Apps(list) if list.selected == CALIBRE_ROW));
     assert_eq!(shell.service(), None);
     shell.open_library(&mut renderer);
-    assert_eq!(shell.browser.root(), root.join("books"));
-    assert_eq!(shell.browser.row_names(), ["a.epub"]);
+    assert_eq!(shell.ctx.browser.root(), root.join("books"));
+    assert_eq!(shell.ctx.browser.row_names(), ["a.epub"]);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3063,7 +3067,7 @@ fn calibre_news_elsewhere_only_keeps_the_library_current() {
     start(&mut shell, &mut renderer);
     std::fs::create_dir_all(root.join("books")).unwrap();
     assert_eq!(calibre_event(&mut shell, &mut renderer, crate::CalibreStatus::Received), Action::None);
-    assert_eq!(shell.browser.root(), root.join("books"));
+    assert_eq!(shell.ctx.browser.root(), root.join("books"));
     assert_eq!(calibre_event(&mut shell, &mut renderer, crate::CalibreStatus::NotFound), Action::None);
     assert_eq!(shell.service(), None);
     std::fs::remove_dir_all(&root).unwrap();
@@ -3108,7 +3112,7 @@ fn localsend_receives_files_on_a_saved_network() {
     transfer(&mut shell).draw(&mut renderer, crate::strings::Language::English);
     let received = Received { path: "/received/a.epub".into(), name: "a.epub".into() };
     assert_eq!(localsend(&mut shell, &mut renderer, received), Action::Refresh(RefreshMode::Half));
-    assert!(shell.library_stale, "the library lists it when shown");
+    assert!(shell.ctx.library_stale, "the library lists it when shown");
     assert_eq!(localsend(&mut shell, &mut renderer, Dropped), Action::Refresh(RefreshMode::Half));
     transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
     assert_eq!(shell.service(), Some(Service::LocalSend), "a broken file does not stop the receiver");
@@ -3238,7 +3242,7 @@ fn the_printer_shows_its_pages_and_pages_through_them() {
     let printed = Printed { paths: vec!["/printouts/print-000011.bmp".into()] };
     assert_eq!(printer(&mut shell, &mut renderer, printed), Action::Refresh(RefreshMode::Full));
     assert_eq!(transfer(&mut shell).printer_view(), Some((1, Some("print-000011.bmp".into()))));
-    assert!(shell.library_stale);
+    assert!(shell.ctx.library_stale);
     transfer(&mut shell).draw(&mut renderer, crate::strings::Language::Russian);
     assert_eq!(printer(&mut shell, &mut renderer, PrintFailed), Action::None, "the page stays");
     press(&mut shell, &mut renderer, POWER);

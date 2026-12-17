@@ -20,29 +20,25 @@
 //! changes), and goes up a folder in the browser. The open book and the page are remembered, so the device wakes up where
 //! the reader stopped.
 
-use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use paperust_gfx::{Orientation, Renderer};
 use paperust_hal::RefreshMode;
-use paperust_hal::storage::{Kind, Storage};
+use paperust_hal::storage::Storage;
 use paperust_platform::{Button, InputEvent, Limits, Profile};
 
 use crate::browser::{Browser, Opened};
-use crate::fonts::{self, ReaderFont};
-use crate::library::{LastBook, RecentBook, RecentBooks, book_dir};
+use crate::ctx::{Ctx, library_root, note_progress};
+use crate::library::book_dir;
 use crate::list::{ListState, Row};
 use crate::reader::Reader;
 use crate::screens::{draw_message, draw_working};
 use crate::settings::{Settings, SleepScreen};
-use crate::stats::{self, Session};
+use crate::stats;
 use crate::strings::Text;
 use crate::transfer::{CalibreStatus, LocalSendStatus, NetEvent, NetRequest, PrinterStatus, Service, Transfer};
 use crate::{Action, Plane};
-
-/// Identifier of a reader font from the card in the renderer; the built-in ones are hashes.
-const CARD_READER_FONT: i32 = 1;
 
 /// A half refresh replaces the fast one after this many page turns, to clear ghosting.
 const TURNS_PER_CLEAN_REFRESH: u32 = 10;
@@ -161,44 +157,6 @@ fn settings_light_row(settings: &Settings) -> usize {
     settings_update_row(settings) + 1
 }
 
-/// The top of the library: the books folder of the settings if the card has it, otherwise
-/// the whole card.
-fn library_root(storage: &dyn Storage, sd_root: &std::path::Path, settings: &Settings) -> PathBuf {
-    let folder = sd_root.join(settings.books_folder());
-    if storage.is_dir(&folder) { folder } else { sd_root.to_path_buf() }
-}
-
-/// Folders at the top of the card that can hold the books, by name.
-fn card_folders(storage: &dyn Storage, sd_root: &std::path::Path) -> Vec<String> {
-    // A card with more folders offers the first ones read; the entries are read with a bound.
-    const MAX_FOLDERS: usize = 64;
-    const MAX_ENTRIES: usize = 1024;
-    let mut names: Vec<String> = Vec::new();
-    let mut entries = 0;
-    let _ = storage.list(sd_root, &mut |name, kind| {
-        entries += 1;
-        let name = name.to_str().filter(|name| crate::settings::valid_books_folder(name));
-        if let Some(name) = name.filter(|_| kind == Kind::Dir) {
-            names.push(name.to_string());
-        }
-        if entries < MAX_ENTRIES && names.len() < MAX_FOLDERS {
-            ControlFlow::Continue(())
-        } else {
-            ControlFlow::Break(())
-        }
-    });
-    names.sort_by_key(|name| name.to_lowercase());
-    names
-}
-
-/// Notes how far into the book the reader is, once its length is known.
-fn note_progress(session: &mut Session, reader: &Reader) {
-    if reader.is_complete() && reader.pages_known() > 0 {
-        let percent = (reader.page_index() + 1) * 100 / reader.pages_known();
-        session.update_progress(u8::try_from(percent.min(100)).unwrap_or(100));
-    }
-}
-
 /// Long work that a message on screen announces.
 enum Work {
     /// Lay out the book again after the settings changed, and open it on the same place.
@@ -244,20 +202,6 @@ impl Work {
 const PROGRESS_STEP: u64 = 50;
 /// Most batches of layout between two refreshes of the progress bar.
 const PROGRESS_BATCHES: usize = 64;
-
-/// The book on the home screen: the last one read.
-struct HomeBook {
-    source: paperust_formats::BookSource,
-    title: String,
-    author: String,
-    /// Size and change time of the book file the title and author were read from.
-    stamp: Option<(u64, std::time::SystemTime)>,
-    /// The thumbnail of its cover, if it has one.
-    thumbnail: Option<PathBuf>,
-}
-
-/// Name at the top of the home screen.
-const BRAND: &str = "Paperust";
 
 /// A screen of its own behind a row of the settings.
 #[derive(Debug)]
@@ -355,24 +299,13 @@ enum State {
 }
 
 pub struct Shell {
-    /// The card, with the reader's data folder on it.
-    storage: Rc<dyn Storage>,
-    /// Random bytes of the platform, for the hotspot password and the access codes.
-    random: crate::secrets::Random,
+    /// What the screens share.
+    ctx: Ctx,
     /// The largest block the platform's allocator can give now; `None` where a shortage is not
     /// a concern (a PC, PSRAM).
     largest_free_block: Option<Box<dyn Fn() -> usize>>,
     /// The limits of the board's memory profile.
     limits: Limits,
-    sd_root: PathBuf,
-    data_root: PathBuf,
-    last_book: LastBook,
-    recent: RecentBooks,
-    stats: stats::Store,
-    /// Time read in the open book.
-    session: Session,
-    /// The platform's clock at the event being handled, in milliseconds.
-    now_ms: u64,
     /// The platform's clock at the last input or background work, for the auto-sleep
     /// (`lastActivityMs_` of C++).
     active_ms: u64,
@@ -380,26 +313,12 @@ pub struct Shell {
     worked: bool,
     /// A book is being opened from the home screen: an error about it returns there.
     home_opening: bool,
-    settings: Settings,
-    /// The reader font family from the card by name: in the renderer, or `None` if it did not
-    /// load, so that it is not read again until the settings screen lists the fonts.
-    card_font: Option<(String, Option<ReaderFont>)>,
-    /// Families on the card, listed when the settings screen opens.
-    fonts_available: Vec<String>,
-    /// Folders at the top of the card, listed when the settings screen opens.
-    folders_available: Vec<String>,
-    footer: String,
-    /// Battery charge from the platform: `None` without a gauge, `Some(None)` while unknown.
-    battery: Option<Option<u16>>,
     /// UTC seconds of the platform's clock, `None` without one, and whether external power is
     /// connected: with both, the clock shows instead of the sleep screen.
     wall_clock: Option<i64>,
     external_power: bool,
     /// The clock is on the screen, showing this minute (UTC seconds / 60); the device stays awake.
     standby: Option<i64>,
-    browser: Browser,
-    /// The book of the home screen, read when it is entered.
-    home: Option<HomeBook>,
     /// The book whose thumbnail was last made or looked for in idle time.
     thumbnail_tried: Option<paperust_formats::BookSource>,
     /// Size of the screen in portrait, which bounds the cover.
@@ -408,10 +327,6 @@ pub struct Shell {
     turns: u32,
     /// The framebuffer holds the black-and-white frame of the open page, as drawn last.
     bw_drawn: bool,
-    /// The board has a touch screen: games show their touch arrows.
-    has_touch: bool,
-    /// The board has a front light: its settings show, and so do its rows in the book menu.
-    has_front_light: bool,
     /// The platform's clock at the last input (`lastUserActivityMs_` of C++), for the light
     /// timer.
     input_ms: u64,
@@ -419,20 +334,8 @@ pub struct Shell {
     light_timed_out: bool,
     /// [`Action::Sleep`] was given: the light is off until [`Shell::start`].
     sleeping: bool,
-    /// A request to the radio, for [`Shell::take_net_request`].
-    net_request: Option<NetRequest>,
-    /// Calibre changed the books folder since the library was last listed: it is listed
-    /// again when shown, once however many books came.
-    library_stale: bool,
-    /// The password Calibre asks for, read at start and kept in step with its page.
-    calibre_password: crate::CalibrePassword,
-    /// The firmware image to update from, for [`Shell::take_firmware_update`].
-    firmware_request: Option<PathBuf>,
     /// The clock drawn for the sleep last asked for, on battery: see [`Shell::sleep_clock`].
     sleep_clock: Option<crate::ClockFrame>,
-    /// The question about the imported PapyriX files was answered since `new`: it is not asked
-    /// again, even when its list could not be removed from the card.
-    import_answered: bool,
 }
 
 impl Shell {
@@ -442,52 +345,25 @@ impl Shell {
         let sd_root = sd_root.into();
         crate::migrate_old_data(&*storage, &sd_root);
         crate::import::import(&storage, &sd_root);
-        let data_root = sd_root.join(crate::DATA_DIR);
-        let settings = Settings::load(&*storage, &data_root);
-        let calibre_password = crate::CalibrePassword::load(&*storage, &data_root);
-        let library = library_root(&*storage, &sd_root, &settings);
         Self {
-            last_book: LastBook::new(Rc::clone(&storage), &data_root, &sd_root),
-            browser: Browser::with_library(Rc::clone(&storage), &sd_root, &library, &data_root),
-            settings,
-            recent: RecentBooks::new(Rc::clone(&storage), &data_root, &sd_root),
-            stats: stats::Store::new(Rc::clone(&storage), &data_root, &sd_root),
-            storage,
-            session: Session::default(),
-            now_ms: 0,
+            ctx: Ctx::new(storage, sd_root, footer.into()),
             active_ms: 0,
             worked: false,
             home_opening: false,
-            card_font: None,
-            fonts_available: Vec::new(),
-            folders_available: Vec::new(),
-            sd_root,
-            data_root,
-            footer: footer.into(),
-            battery: None,
             wall_clock: None,
             external_power: false,
             standby: None,
-            home: None,
             thumbnail_tried: None,
             screen: (480, 800),
             state: State::Home,
             turns: 0,
             bw_drawn: false,
-            has_touch: false,
-            has_front_light: false,
-            random: Box::new(crate::secrets::system_random),
             largest_free_block: None,
             limits: Profile::Full.limits(),
             input_ms: 0,
             light_timed_out: false,
             sleeping: false,
-            net_request: None,
-            library_stale: false,
-            calibre_password,
-            firmware_request: None,
             sleep_clock: None,
-            import_answered: false,
         }
     }
 
@@ -496,7 +372,7 @@ impl Shell {
     /// and the access code of the web server. Without one they come from the standard library's
     /// hasher, keyed from the system's generator (`secrets::system_random`).
     pub fn set_random(&mut self, source: impl FnMut(&mut [u8]) + 'static) {
-        self.random = Box::new(source);
+        self.ctx.random = Box::new(source);
     }
 
     /// Gives the memory profile of the board, whose [`Limits`] the shell keeps to; without it,
@@ -514,14 +390,14 @@ impl Shell {
 
     /// The hotspot password kept on the card, if there is one.
     pub fn stored_hotspot_password(&self) -> Option<String> {
-        crate::secrets::load_hotspot_password(&*self.storage, &self.data_root)
+        crate::secrets::load_hotspot_password(&*self.ctx.storage, &self.ctx.data_root)
     }
 
     /// The password of the hotspot, made once and kept on the card; `None` when it cannot be
     /// kept (the platform then does not start the hotspot). The platform asks for it with the
     /// radio on, if [`Self::stored_hotspot_password`] has none, so that a new one is random.
     pub fn hotspot_password(&mut self) -> Option<String> {
-        crate::secrets::hotspot_password(&*self.storage, &self.data_root, &mut *self.random).ok()
+        crate::secrets::hotspot_password(&*self.ctx.storage, &self.ctx.data_root, &mut *self.ctx.random).ok()
     }
 
     /// The access code the web server requires while the file transfer screen serves; made
@@ -536,12 +412,12 @@ impl Shell {
     }
 
     pub fn set_touch_screen(&mut self, present: bool) {
-        self.has_touch = present;
+        self.ctx.has_touch = present;
     }
 
     /// Tells whether the board has a front light.
     pub fn set_front_light(&mut self, present: bool) {
-        self.has_front_light = present;
+        self.ctx.has_front_light = present;
     }
 
     /// The level the platform should give the front light now, as `FrontLight` of C++ drives
@@ -552,7 +428,7 @@ impl Shell {
     /// out the action, so that the light is off before the device sleeps.
     pub fn front_light(&self) -> crate::Light {
         let settings = self.light_settings();
-        let off = !self.has_front_light || self.light_timed_out || self.sleeping || self.standby.is_some();
+        let off = !self.ctx.has_front_light || self.light_timed_out || self.sleeping || self.standby.is_some();
         crate::Light {
             brightness: if off { 0 } else { settings.brightness() },
             warmth: settings.warmth(),
@@ -577,16 +453,7 @@ impl Shell {
         match &self.state {
             State::Settings(_, _, edited) | State::Page(_, _, edited) => edited,
             State::Transfer(_, _, Some(edited)) => edited,
-            _ => &self.settings,
-        }
-    }
-
-    fn app_context(&self) -> crate::apps::Context<'_> {
-        crate::apps::Context {
-            storage: &*self.storage,
-            data_root: &self.data_root,
-            language: self.settings.language(),
-            has_touch: self.has_touch,
+            _ => &self.ctx.settings,
         }
     }
 
@@ -623,7 +490,7 @@ impl Shell {
     /// Draws the first screen, also after waking from sleep: the book that was open, on its
     /// page, or the home screen.
     pub(crate) fn start(&mut self, renderer: &mut Renderer, now_ms: u64) -> Action {
-        self.now_ms = now_ms;
+        self.ctx.now_ms = now_ms;
         self.active_ms = now_ms;
         self.input_ms = now_ms;
         self.light_timed_out = false;
@@ -634,27 +501,27 @@ impl Shell {
         // The question about the imported PapyriX files comes before anything else, until it is
         // answered.
         if matches!(self.state, State::Home)
-            && !self.import_answered
-            && !crate::import::pending(&*self.storage, &self.data_root).is_empty()
+            && !self.ctx.import_answered
+            && !crate::import::pending(&*self.ctx.storage, &self.ctx.data_root).is_empty()
         {
             self.state = State::ImportQuestion { yes: false };
         }
         if matches!(self.state, State::Home) {
-            if let Some(source) = self.last_book.load() {
-                match self.begin_reader(&source, renderer) {
+            if let Some(source) = self.ctx.last_book.load() {
+                match self.ctx.begin_reader(&source, renderer) {
                     Ok(reader) if reader.is_opening() => {
                         return self.show_work(renderer, Work::Open(Box::new(reader), Opening::Start));
                     }
                     Ok(mut reader) => match reader.open_step() {
                         Ok(_) => self.state = State::Reader(Box::new(reader)),
-                        Err(_) => self.last_book.clear(),
+                        Err(_) => self.ctx.last_book.clear(),
                     },
                     // A book that no longer opens is forgotten; home shows instead.
-                    Err(_) => self.last_book.clear(),
+                    Err(_) => self.ctx.last_book.clear(),
                 }
             }
             if matches!(self.state, State::Home) {
-                self.load_home();
+                self.ctx.load_home();
             }
         }
         // Waking on a book left open: a new session.
@@ -665,9 +532,9 @@ impl Shell {
         | State::Transfer(_, Some(reader), _)
         | State::GoTo(reader, _)
         | State::Statistics(reader, _) = &self.state
-            && !self.session.is_active()
+            && !self.ctx.session.is_active()
         {
-            self.session.begin(reader.source(), now_ms);
+            self.ctx.session.begin(reader.source(), now_ms);
         }
         self.redraw(renderer, RefreshMode::Full)
     }
@@ -697,7 +564,7 @@ impl Shell {
         if self.thumbnail_tried.as_ref() != Some(&source) {
             let (max_width, max_height) = self.screen;
             let request = paperust_formats::cover::CoverRequest { max_width, max_height };
-            let dir = book_dir(&self.data_root, &source);
+            let dir = book_dir(&self.ctx.data_root, &source);
             let _ = paperust_formats::cover::book_thumbnail(&source, &dir, request, &mut || false);
             self.thumbnail_tried = Some(source);
         }
@@ -706,33 +573,33 @@ impl Shell {
 
     fn redraw(&mut self, renderer: &mut Renderer, mode: RefreshMode) -> Action {
         self.bw_drawn = false;
-        if self.library_stale && matches!(self.state, State::Browser) {
-            self.library_changed();
+        if self.ctx.library_stale && matches!(self.state, State::Browser) {
+            self.ctx.library_changed();
         }
         // The page of a book turns with the reading orientation; lists stay in portrait. Touch
         // points are mapped with the orientation of the screen drawn last.
         let orientation = match self.state {
-            State::Reader(_) => self.settings.orientation(),
+            State::Reader(_) => self.ctx.settings.orientation(),
             _ => Orientation::Portrait,
         };
         renderer.set_orientation(orientation);
-        let language = self.settings.language();
+        let language = self.ctx.settings.language();
         let t = |text: Text| text.get(language);
-        let battery = self.battery;
+        let battery = self.ctx.battery;
         let mut mode = mode;
         let context = crate::apps::Context {
-            storage: &*self.storage,
-            data_root: &self.data_root,
+            storage: &*self.ctx.storage,
+            data_root: &self.ctx.data_root,
             language,
-            has_touch: self.has_touch,
+            has_touch: self.ctx.has_touch,
         };
         let drawn = match &mut self.state {
             State::Home => {
-                self.draw_home(renderer);
+                self.ctx.draw_home(renderer);
                 Ok(())
             }
             State::Browser => {
-                self.browser.draw(renderer, &self.footer, language);
+                self.ctx.browser.draw(renderer, &self.ctx.footer, language);
                 Ok(())
             }
             State::Reader(reader) => {
@@ -747,9 +614,9 @@ impl Shell {
                     Row::new(t(Text::GoToRow)),
                     Row::new(t(Text::Statistics)),
                 ];
-                if self.has_front_light {
+                if self.ctx.has_front_light {
                     for row in 0..MENU_LIGHT_ROWS {
-                        let (label, value) = self.settings.light_row(row, language);
+                        let (label, value) = self.ctx.settings.light_row(row, language);
                         rows.push(Row::with_note(label, value));
                     }
                 }
@@ -782,7 +649,7 @@ impl Shell {
                 Ok(())
             }
             State::Settings(from_book, list, edited) => {
-                let changed = *edited != self.settings;
+                let changed = *edited != self.ctx.settings;
                 // In the language being chosen, so that the choice shows at once.
                 let language = edited.language();
                 let t = |text: Text| text.get(language);
@@ -799,12 +666,12 @@ impl Shell {
                 let (label, value) = edited.time_zone_row();
                 rows.push(Row::with_note(t(label), value));
                 rows.push(Row::new(t(Text::SyncTime)));
-                let saved = crate::wifi::saved_count(Rc::clone(&self.storage), &self.data_root);
+                let saved = crate::wifi::saved_count(Rc::clone(&self.ctx.storage), &self.ctx.data_root);
                 rows.push(Row::with_note(t(Text::WifiNetworks), format!("{saved}")));
-                let calibre = if self.calibre_password.is_set() { Text::PasswordSet } else { Text::PasswordNotSet };
+                let calibre = if self.ctx.calibre_password.is_set() { Text::PasswordSet } else { Text::PasswordNotSet };
                 rows.push(Row::with_note(t(Text::CalibrePassword), t(calibre)));
                 rows.push(Row::new(t(Text::FirmwareUpdate)));
-                if self.has_front_light {
+                if self.ctx.has_front_light {
                     for row in 0..crate::settings::LIGHT_ROWS {
                         let (label, value) = edited.light_row(row, language);
                         rows.push(Row::with_note(label, value));
@@ -828,8 +695,8 @@ impl Shell {
                 Ok(())
             }
             State::Statistics(reader, list) => {
-                let live = self.session.snapshot(self.now_ms);
-                let record = self.stats.find(reader.source()).unwrap_or_default().with_live(&live);
+                let live = self.ctx.session.snapshot(self.ctx.now_ms);
+                let record = self.ctx.stats.find(reader.source()).unwrap_or_default().with_live(&live);
                 let units = [t(Text::SecondsUnit), t(Text::MinutesUnit), t(Text::HoursUnit)];
                 let rows = [
                     Row::new(t(Text::Back)),
@@ -866,7 +733,7 @@ impl Shell {
                 Ok(())
             }
             State::Transfer(transfer, _, edited) => {
-                transfer.draw(renderer, edited.as_ref().unwrap_or(&self.settings).language());
+                transfer.draw(renderer, edited.as_ref().unwrap_or(&self.ctx.settings).language());
                 Ok(())
             }
             State::ImportQuestion { yes } => {
@@ -886,7 +753,7 @@ impl Shell {
         };
         match drawn {
             Ok(()) => match &self.state {
-                State::Reader(reader) if self.settings.text_smoothing() && reader.font_is_antialiased() => {
+                State::Reader(reader) if self.ctx.settings.text_smoothing() && reader.font_is_antialiased() => {
                     // The framebuffer holds the black-and-white plane the panel asks for first.
                     self.bw_drawn = true;
                     Action::RefreshGray { mode, pictures: reader.page_has_pictures() }
@@ -897,83 +764,18 @@ impl Shell {
         }
     }
 
-    /// The reader font of the settings: the family from the card chosen for the font size, put
-    /// into the renderer, or the built-in font when there is none or it does not load.
-    fn reader_font(&mut self, renderer: &mut Renderer) -> ReaderFont {
-        // Called only with no book open: no reader draws with the family being replaced, and
-        // the old and the new one are never in memory together.
-        let name = self.settings.font_family().to_string();
-        if self.card_font.as_ref().is_some_and(|(loaded, _)| *loaded != name) {
-            // The family no longer chosen leaves memory.
-            self.card_font = None;
-            renderer.remove_font(CARD_READER_FONT);
-        }
-        if !name.is_empty() {
-            if self.card_font.is_none() {
-                let font = fonts::load(&*self.storage, &self.data_root, &name).ok().map(|loaded| {
-                    let font = ReaderFont { id: CARD_READER_FONT, key: loaded.key, family: loaded.family };
-                    renderer.insert_font(CARD_READER_FONT, font.family.clone());
-                    font
-                });
-                self.card_font = Some((name, font));
-            }
-            if let Some((_, Some(font))) = &self.card_font {
-                return font.clone();
-            }
-        }
-        let id = self.settings.font_id();
-        let family = paperust_builtin_fonts::families()
-            .iter()
-            .find(|(builtin, _)| *builtin == id)
-            .map(|(_, family)| family.clone())
-            .unwrap_or_else(|| paperust_builtin_fonts::families()[0].1.clone());
-        ReaderFont { id, key: String::new(), family }
-    }
-
-    /// Starts opening a book; the rest is [`Reader::open_step`].
-    fn begin_reader(
-        &mut self,
-        source: &paperust_formats::BookSource,
-        renderer: &mut Renderer,
-    ) -> Result<Reader, String> {
-        let font = self.reader_font(renderer);
-        Reader::begin(Rc::clone(&self.storage), source, &self.data_root, renderer, &self.settings, &font)
-    }
-
     /// Shows the screen of long work, which [`Shell::settle`] then does.
     fn show_work(&mut self, renderer: &mut Renderer, work: Work) -> Action {
         let (title, hint) = work.texts();
-        let language = self.settings.language();
+        let language = self.ctx.settings.language();
         draw_working(renderer, title.get(language), hint.get(language), work.progress());
         self.state = State::Working(work);
         Action::Refresh(RefreshMode::Fast)
     }
 
-    /// Puts the book first in the recent list, with the page it is on.
-    fn record_recent(&self, reader: &Reader) {
-        let total = if reader.is_complete() { reader.pages_known() } else { 0 };
-        let book = RecentBook {
-            source: reader.source().clone(),
-            title: reader.source().name(),
-            page: reader.page_index() + 1,
-            total,
-        };
-        let _ = self.recent.record(book);
-    }
-
-    /// Ends the reading session of the open book and saves what was read.
-    fn end_session(&mut self, reader: Option<&Reader>) {
-        if let Some(reader) = reader {
-            note_progress(&mut self.session, reader);
-        }
-        if let Some((book, session)) = self.session.end(self.now_ms) {
-            let _ = self.stats.record(&book, &session);
-        }
-    }
-
     fn show_error(&mut self, renderer: &mut Renderer, message: &str) -> Action {
-        self.end_session(None);
-        draw_message(renderer, Text::CannotRead.get(self.settings.language()), message);
+        self.ctx.end_session(None);
+        draw_message(renderer, Text::CannotRead.get(self.ctx.settings.language()), message);
         self.state = State::Message { home: self.home_opening };
         Action::Refresh(RefreshMode::Half)
     }
@@ -988,7 +790,7 @@ impl Shell {
     }
 
     fn open_selected(&mut self, renderer: &mut Renderer) -> Action {
-        match self.browser.open_selected() {
+        match self.ctx.browser.open_selected() {
             Opened::Nothing => Action::None,
             Opened::Folder => self.redraw(renderer, RefreshMode::Fast),
             Opened::Failed(message) => self.show_error(renderer, &message),
@@ -998,7 +800,7 @@ impl Shell {
 
     /// Opens a book chosen in the library or at home.
     fn open_book(&mut self, renderer: &mut Renderer, source: paperust_formats::BookSource) -> Action {
-        match self.begin_reader(&source, renderer) {
+        match self.ctx.begin_reader(&source, renderer) {
             Ok(reader) if reader.is_opening() => {
                 let opening = Opening::Book { from_home: self.home_opening };
                 self.show_work(renderer, Work::Open(Box::new(reader), opening))
@@ -1013,8 +815,8 @@ impl Shell {
 
     /// A book that does not open is not offered again among the recent ones.
     fn not_opened(&mut self, renderer: &mut Renderer, source: &paperust_formats::BookSource, message: &str) -> Action {
-        let _ = self.recent.forget(source);
-        self.browser.refresh();
+        let _ = self.ctx.recent.forget(source);
+        self.ctx.browser.refresh();
         self.show_error(renderer, message)
     }
 
@@ -1045,8 +847,8 @@ impl Shell {
             }
             // A book that no longer opens is forgotten; home shows instead.
             Opening::Start => {
-                self.last_book.clear();
-                self.load_home();
+                self.ctx.last_book.clear();
+                self.ctx.load_home();
                 self.state = State::Home;
                 self.redraw(renderer, RefreshMode::Full)
             }
@@ -1060,14 +862,14 @@ impl Shell {
         match opening {
             Opening::Book { .. } => {
                 // Remember the book first, so that even a power loss returns to it.
-                let _ = self.last_book.save(reader.source());
-                self.record_recent(&reader);
-                self.session.begin(reader.source(), self.now_ms);
+                let _ = self.ctx.last_book.save(reader.source());
+                self.ctx.record_recent(&reader);
+                self.ctx.session.begin(reader.source(), self.ctx.now_ms);
                 self.turns = 0;
             }
             Opening::Start => {
-                if !self.session.is_active() {
-                    self.session.begin(reader.source(), self.now_ms);
+                if !self.ctx.session.is_active() {
+                    self.ctx.session.begin(reader.source(), self.ctx.now_ms);
                 }
                 // As every start: a clean panel.
                 mode = RefreshMode::Full;
@@ -1085,8 +887,8 @@ impl Shell {
         match moved {
             Ok(false) => Action::None,
             Ok(true) => {
-                self.session.on_activity(self.now_ms, !chapter);
-                note_progress(&mut self.session, reader);
+                self.ctx.session.on_activity(self.ctx.now_ms, !chapter);
+                note_progress(&mut self.ctx.session, reader);
                 self.turns += 1;
                 // Saved on every turn, so that even a power loss keeps the place.
                 reader.save_position();
@@ -1107,7 +909,7 @@ impl Shell {
     /// Acts on an input event; `now_ms` is the platform's clock, in milliseconds from any
     /// start, which times the reading.
     pub(crate) fn handle(&mut self, renderer: &mut Renderer, event: InputEvent, now_ms: u64) -> Action {
-        self.now_ms = now_ms;
+        self.ctx.now_ms = now_ms;
         self.active_ms = now_ms;
         self.input_ms = now_ms;
         // Any input brings the light back (`FrontLight::update`).
@@ -1162,7 +964,7 @@ impl Shell {
             State::Home => match event {
                 _ if short_power => {
                     let hit =
-                        if self.home.is_some() { paperust_ui::HomeHit::Read } else { paperust_ui::HomeHit::Browse };
+                        if self.ctx.home.is_some() { paperust_ui::HomeHit::Read } else { paperust_ui::HomeHit::Browse };
                     self.home_choice(renderer, hit)
                 }
                 InputEvent::Release { button: Button::Down, long: false } => {
@@ -1206,7 +1008,7 @@ impl Shell {
             State::Browser => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    if self.browser.step(button == Button::Down) {
+                    if self.ctx.browser.step(button == Button::Down) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
                         Action::None
@@ -1227,7 +1029,7 @@ impl Shell {
             State::BookMenu(reader, list) => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    let rows = first_chapter_row(reader, self.has_front_light) + reader.sections().len();
+                    let rows = first_chapter_row(reader, self.ctx.has_front_light) + reader.sections().len();
                     if list.step(button == Button::Down, rows) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
@@ -1243,7 +1045,7 @@ impl Shell {
             State::Settings(_, list, edited) => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    if list.step(button == Button::Down, settings_rows(edited, self.has_front_light)) {
+                    if list.step(button == Button::Down, settings_rows(edited, self.ctx.has_front_light)) {
                         self.redraw(renderer, RefreshMode::Fast)
                     } else {
                         Action::None
@@ -1260,7 +1062,7 @@ impl Shell {
                 self.after_networks(renderer, outcome)
             }
             State::Transfer(transfer, _, edited) => {
-                let language = edited.as_ref().unwrap_or(&self.settings).language();
+                let language = edited.as_ref().unwrap_or(&self.ctx.settings).language();
                 let outcome = transfer.handle(event, language);
                 self.after_transfer(renderer, outcome)
             }
@@ -1309,11 +1111,11 @@ impl Shell {
         match &mut self.state {
             State::Home => {
                 let (width, height) = (renderer.screen_width(), renderer.screen_height());
-                let hit = self.home_view(self.settings.language()).hit_test(x, y, width, height);
+                let hit = self.ctx.home_view(self.ctx.settings.language()).hit_test(x, y, width, height);
                 self.home_choice(renderer, hit)
             }
             State::Browser => {
-                if self.browser.select_at(y) {
+                if self.ctx.browser.select_at(y) {
                     self.open_selected(renderer)
                 } else {
                     Action::None
@@ -1364,14 +1166,14 @@ impl Shell {
             },
             State::App(..) => self.app_input(renderer, crate::apps::AppInput::Tap { x, y }),
             State::Transfer(transfer, _, edited) => {
-                let language = edited.as_ref().unwrap_or(&self.settings).language();
+                let language = edited.as_ref().unwrap_or(&self.ctx.settings).language();
                 let outcome = transfer.tap(renderer, x, y, language);
                 self.after_transfer(renderer, outcome)
             }
             State::Message { .. } => self.leave_message(renderer),
             State::ImportQuestion { .. } => {
                 let theme = paperust_ui::Theme::light();
-                let message = Text::ErasePapyrixFiles.get(self.settings.language());
+                let message = Text::ErasePapyrixFiles.get(self.ctx.settings.language());
                 let layout = paperust_ui::confirmation_dialog_bounds(renderer, &theme, message);
                 match layout.choices.iter().position(|choice| choice.contains(x, y)) {
                     Some(choice) => self.answer_import(renderer, choice == 0),
@@ -1385,10 +1187,10 @@ impl Shell {
     /// The answer to the question about the imported PapyriX files; either answer is final.
     /// The start the question held up goes on: the book left open, or home.
     fn answer_import(&mut self, renderer: &mut Renderer, erase: bool) -> Action {
-        crate::import::answer(&*self.storage, &self.sd_root, &self.data_root, erase);
-        self.import_answered = true;
+        crate::import::answer(&*self.ctx.storage, &self.ctx.sd_root, &self.ctx.data_root, erase);
+        self.ctx.import_answered = true;
         self.state = State::Home;
-        self.start(renderer, self.now_ms)
+        self.start(renderer, self.ctx.now_ms)
     }
 
     /// A row of the list of applications: Back goes home, the others start.
@@ -1405,14 +1207,14 @@ impl Shell {
         };
         if let Some(service) = service {
             self.state = State::Transfer(
-                Box::new(Transfer::new(Rc::clone(&self.storage), &self.sd_root, &self.data_root, service)),
+                Box::new(Transfer::new(Rc::clone(&self.ctx.storage), &self.ctx.sd_root, &self.ctx.data_root, service)),
                 None,
                 None,
             );
             return self.redraw(renderer, RefreshMode::Half);
         }
-        let seed = self.now_ms;
-        match crate::apps::start(row - 1, &self.app_context(), seed) {
+        let seed = self.ctx.now_ms;
+        match crate::apps::start(row - 1, &self.ctx.app_context(), seed) {
             Some(app) => {
                 self.state = State::App(app, row);
                 self.redraw(renderer, RefreshMode::Full)
@@ -1425,10 +1227,10 @@ impl Shell {
     /// it cannot, it asks what to do and the device stays awake (`requestSleep` in C++).
     fn go_to_sleep(&mut self, renderer: &mut Renderer) -> Action {
         let context = crate::apps::Context {
-            storage: &*self.storage,
-            data_root: &self.data_root,
-            language: self.settings.language(),
-            has_touch: self.has_touch,
+            storage: &*self.ctx.storage,
+            data_root: &self.ctx.data_root,
+            language: self.ctx.settings.language(),
+            has_touch: self.ctx.has_touch,
         };
         if let State::App(app, _) = &mut self.state
             && !app.prepare_sleep(&context)
@@ -1466,7 +1268,7 @@ impl Shell {
             self.active_ms = now_ms;
             return Action::None;
         }
-        let Some(timeout) = self.settings.auto_sleep_ms() else { return Action::None };
+        let Some(timeout) = self.ctx.settings.auto_sleep_ms() else { return Action::None };
         if now_ms.saturating_sub(self.active_ms) < timeout {
             return Action::None;
         }
@@ -1479,7 +1281,7 @@ impl Shell {
     fn fall_asleep(&mut self, renderer: &mut Renderer) -> Action {
         // The radio is still up in this step: it goes off only after it, so its memory (the
         // Wi-Fi driver and lwIP on the C3) is not back while the sleep screen is drawn.
-        let radio_up = matches!(self.state, State::Transfer(..)) || self.net_request.is_some();
+        let radio_up = matches!(self.state, State::Transfer(..)) || self.ctx.net_request.is_some();
         // The radio goes off before the device sleeps; it wakes in the list of applications.
         if matches!(self.state, State::Transfer(..)) {
             self.leave_transfer();
@@ -1494,7 +1296,7 @@ impl Shell {
         | State::Statistics(reader, _) = &mut state
         {
             reader.save_position();
-            self.end_session(Some(reader));
+            self.ctx.end_session(Some(reader));
         }
         let sleeping_book = match &state {
             State::Reader(reader)
@@ -1504,7 +1306,7 @@ impl Shell {
             | State::Transfer(_, Some(reader), _)
             | State::GoTo(reader, _)
             | State::Statistics(reader, _) => Some(reader.source().clone()),
-            _ => self.home.as_ref().map(|book| book.source.clone()),
+            _ => self.ctx.home.as_ref().map(|book| book.source.clone()),
         };
         self.state = state;
         let time = self.wall_clock.filter(|utc| *utc >= paperust_platform::rtc::EARLIEST_VALID_UTC);
@@ -1517,7 +1319,7 @@ impl Shell {
         }
         // On battery in the "Power saving" mode the clock is the sleep screen, and the platform
         // sleeps with a timer for the next minute (`enterStandby`).
-        if self.settings.clock_on_battery()
+        if self.ctx.settings.clock_on_battery()
             && let Some(utc) = time
         {
             let frame = self.clock_frame(utc);
@@ -1528,12 +1330,12 @@ impl Shell {
         }
         self.sleep_clock = None;
         // The custom image, without one the cover, without one the text.
-        let screen = self.settings.sleep_screen();
+        let screen = self.ctx.settings.sleep_screen();
         let drawn = (screen == SleepScreen::CustomImage && self.draw_sleep_image(renderer, !radio_up))
             || (screen != SleepScreen::Text
                 && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book)));
         if !drawn {
-            let language = self.settings.language();
+            let language = self.ctx.settings.language();
             draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
         }
         self.sleeping = true;
@@ -1543,10 +1345,10 @@ impl Shell {
     /// Gives an input to the application on the screen.
     fn app_input(&mut self, renderer: &mut Renderer, input: crate::apps::AppInput) -> Action {
         let context = crate::apps::Context {
-            storage: &*self.storage,
-            data_root: &self.data_root,
-            language: self.settings.language(),
-            has_touch: self.has_touch,
+            storage: &*self.ctx.storage,
+            data_root: &self.ctx.data_root,
+            language: self.ctx.settings.language(),
+            has_touch: self.ctx.has_touch,
         };
         let State::App(app, row) = &mut self.state else { return Action::None };
         match app.handle(input, renderer, &context) {
@@ -1563,7 +1365,7 @@ impl Shell {
 
     /// Opens the saved Wi-Fi networks from the settings.
     fn open_networks(&mut self, renderer: &mut Renderer) -> Action {
-        let networks = crate::networks::Networks::new(Rc::clone(&self.storage), &self.data_root);
+        let networks = crate::networks::Networks::new(Rc::clone(&self.ctx.storage), &self.ctx.data_root);
         self.open_page(renderer, Page::Networks(networks))
     }
 
@@ -1582,10 +1384,10 @@ impl Shell {
         // page is never left with them unseen, however it is left.
         if let State::Page(page, ..) = &mut self.state {
             match &mut **page {
-                Page::CalibrePassword(screen) => self.calibre_password = screen.password().clone(),
+                Page::CalibrePassword(screen) => self.ctx.calibre_password = screen.password().clone(),
                 Page::FirmwareUpdate(screen) => {
                     if let Some(file) = screen.take_request() {
-                        self.firmware_request = Some(file);
+                        self.ctx.firmware_request = Some(file);
                     }
                 }
                 Page::Networks(_) => {}
@@ -1612,7 +1414,7 @@ impl Shell {
         if let State::Transfer(transfer, ..) = &mut self.state
             && let Some(request) = transfer.take_request()
         {
-            self.net_request = Some(request);
+            self.ctx.net_request = Some(request);
         }
         match outcome {
             crate::transfer::Outcome::Nothing => Action::None,
@@ -1627,7 +1429,7 @@ impl Shell {
     /// Leaves the file transfer screen for where it was opened, on its row, turning the radio
     /// off.
     fn leave_transfer(&mut self) {
-        self.net_request = Some(NetRequest::Stop);
+        self.ctx.net_request = Some(NetRequest::Stop);
         self.state = match std::mem::replace(&mut self.state, State::Browser) {
             State::Transfer(_, reader, Some(edited)) => {
                 let row = settings_sync_time_row(&edited);
@@ -1652,8 +1454,9 @@ impl Shell {
                     use_24h: edited.use_24h(),
                     date_format: edited.date_format(),
                 };
-                let transfer = Transfer::new(Rc::clone(&self.storage), &self.sd_root, &self.data_root, Service::Time)
-                    .with_clock_format(format);
+                let transfer =
+                    Transfer::new(Rc::clone(&self.ctx.storage), &self.ctx.sd_root, &self.ctx.data_root, Service::Time)
+                        .with_clock_format(format);
                 State::Transfer(Box::new(transfer), reader, Some(edited))
             }
             other => other,
@@ -1665,13 +1468,13 @@ impl Shell {
     /// [`Shell::step`], which puts it before the step's frame, so that [`NetRequest::Stop`]
     /// comes before [`Action::Sleep`]. A newer request replaces one not taken yet.
     pub(crate) fn take_net_request(&mut self) -> Option<NetRequest> {
-        self.net_request.take()
+        self.ctx.net_request.take()
     }
 
     /// True if a request other than [`NetRequest::Stop`] waits for [`Shell::take_net_request`].
     #[cfg(test)]
     fn wants_radio(&self) -> bool {
-        self.net_request.as_ref().is_some_and(|request| !matches!(request, NetRequest::Stop))
+        self.ctx.net_request.as_ref().is_some_and(|request| !matches!(request, NetRequest::Stop))
     }
 
     /// News from the radio, for the file transfer screen; ignored elsewhere. Books Calibre
@@ -1681,15 +1484,15 @@ impl Shell {
         match &event {
             NetEvent::Calibre(CalibreStatus::Received)
             | NetEvent::LocalSend(LocalSendStatus::Received { .. })
-            | NetEvent::Printer(PrinterStatus::Printed { .. }) => self.library_stale = true,
+            | NetEvent::Printer(PrinterStatus::Printed { .. }) => self.ctx.library_stale = true,
             NetEvent::Calibre(CalibreStatus::Deleted { path }) => {
-                self.forget(std::slice::from_ref(path));
-                self.library_stale = true;
+                self.ctx.forget(std::slice::from_ref(path));
+                self.ctx.library_stale = true;
             }
             _ => {}
         }
-        if self.library_stale && matches!(self.state, State::Browser) {
-            self.library_changed();
+        if self.ctx.library_stale && matches!(self.state, State::Browser) {
+            self.ctx.library_changed();
         }
         let State::Transfer(transfer, ..) = &mut self.state else { return Action::None };
         // The code of the web server is drawn when the link is up, as the radio's being on
@@ -1697,7 +1500,7 @@ impl Shell {
         if transfer.access_code().is_empty()
             && matches!(event, NetEvent::Connected { .. } | NetEvent::HotspotStarted { .. })
         {
-            transfer.set_access_code(crate::secrets::access_code(&mut *self.random));
+            transfer.set_access_code(crate::secrets::access_code(&mut *self.ctx.random));
         }
         let outcome = transfer.event(event);
         self.after_transfer(renderer, outcome)
@@ -1719,12 +1522,12 @@ impl Shell {
     /// The books folder as a path from the card's root (`/books`; `/` for the card itself):
     /// Calibre's books go there.
     pub fn books_folder(&self) -> String {
-        format!("/{}", self.settings.books_folder())
+        format!("/{}", self.ctx.settings.books_folder())
     }
 
     /// The password Calibre asks of wireless devices, set in the settings; empty for none.
     pub fn calibre_password(&self) -> &crate::CalibrePassword {
-        &self.calibre_password
+        &self.ctx.calibre_password
     }
 
     /// The firmware image the settings asked to update from: [`crate::Effect::Update`]. The
@@ -1732,7 +1535,7 @@ impl Shell {
     /// [`crate::Step::FirmwareProgress`] and [`crate::Step::FirmwareFinished`], and restarts
     /// after [`crate::FirmwareResult::Updated`].
     pub(crate) fn take_firmware_update(&mut self) -> Option<PathBuf> {
-        self.firmware_request.take()
+        self.ctx.firmware_request.take()
     }
 
     fn update_screen(&mut self) -> Option<&mut crate::firmware_update::UpdateScreen> {
@@ -1767,60 +1570,23 @@ impl Shell {
     /// Draws the notice of the update at start from [`crate::FORCED_FIRMWARE_FILE`], which
     /// the platform does before anything else (`showEmergencyUpdateNotice`).
     pub(crate) fn draw_firmware_notice(&self, renderer: &mut Renderer) -> Action {
-        crate::firmware_update::draw_notice(renderer, self.settings.language());
+        crate::firmware_update::draw_notice(renderer, self.ctx.settings.language());
         Action::Refresh(RefreshMode::Full)
     }
 
     /// Draws the message of [`crate::ForcedEnd::FileKept`], before [`Shell::start`].
     pub(crate) fn draw_firmware_file_kept(&self, renderer: &mut Renderer) -> Action {
-        crate::firmware_update::draw_file_kept(renderer, self.settings.language());
+        crate::firmware_update::draw_file_kept(renderer, self.ctx.settings.language());
         Action::Refresh(RefreshMode::Full)
-    }
-
-    /// Books came or went in the books folder: the library lists them, from the books folder
-    /// if the folder has just been made.
-    fn library_changed(&mut self) {
-        self.library_stale = false;
-        let root = library_root(&*self.storage, &self.sd_root, &self.settings);
-        if root == self.browser.root() {
-            self.browser.refresh();
-        } else {
-            self.browser = Browser::with_library(Rc::clone(&self.storage), &self.sd_root, &root, &self.data_root);
-        }
     }
 
     /// Forgets books deleted through the web server (`RecentBooksStore::remove` in C++):
     /// `paths` are web paths from the card's root, as `Server::take_deleted` gives them. They
     /// leave the recent list, and the last book is cleared if it was one of them.
     pub fn forget_deleted(&mut self, paths: Vec<String>) {
-        if self.forget(&paths) {
-            self.browser.refresh();
+        if self.ctx.forget(&paths) {
+            self.ctx.browser.refresh();
         }
-    }
-
-    /// The recent list, the last book and the home book without the deleted `paths`; false
-    /// when no path is on the card.
-    fn forget(&mut self, paths: &[String]) -> bool {
-        let deleted: Vec<PathBuf> = paths
-            .iter()
-            .filter_map(|path| crate::library::on_card(&self.sd_root, path.trim_start_matches('/')))
-            .collect();
-        if deleted.is_empty() {
-            return false;
-        }
-        let gone = |path: &std::path::Path| deleted.iter().any(|deleted| path.starts_with(deleted));
-        let books = self.recent.load();
-        let kept: Vec<RecentBook> = books.iter().filter(|book| !gone(&book.source.path)).cloned().collect();
-        if kept.len() != books.len() {
-            let _ = self.recent.save(&kept);
-        }
-        if self.last_book.stored().is_some_and(|path| gone(&path)) {
-            self.last_book.clear();
-        }
-        if self.home.as_ref().is_some_and(|book| gone(&book.source.path)) {
-            self.home = None;
-        }
-        true
     }
 
     /// Returns from the statistics to the book menu.
@@ -1837,7 +1603,7 @@ impl Shell {
         match &self.state {
             State::Home => self.home_choice(renderer, paperust_ui::HomeHit::Read),
             State::Browser => {
-                if self.browser.go_up() {
+                if self.ctx.browser.go_up() {
                     self.redraw(renderer, RefreshMode::Fast)
                 } else {
                     self.go_home(renderer)
@@ -1880,7 +1646,7 @@ impl Shell {
             // Sliding the page to the left brings the next one.
             State::Reader(_) if horizontal => return self.turn_page(renderer, dx < 0, false),
             // Sliding a list up brings the rows below.
-            State::Browser if !horizontal => self.browser.page(dy < 0),
+            State::Browser if !horizontal => self.ctx.browser.page(dy < 0),
             State::BookMenu(_, list) | State::Settings(_, list, _) | State::GoTo(_, list) if !horizontal => {
                 list.page(dy < 0)
             }
@@ -1895,13 +1661,13 @@ impl Shell {
         renderer.set_orientation(Orientation::Portrait);
         let (width, height) = (renderer.screen_width(), renderer.screen_height());
         let request = paperust_formats::cover::CoverRequest { max_width: width, max_height: height };
-        let dir = book_dir(&self.data_root, book);
+        let dir = book_dir(&self.ctx.data_root, book);
         let paperust_formats::cover::CoverOutcome::Ready(path) =
             paperust_formats::cover::book_cover(book, &dir, request, &mut || false)
         else {
             return false;
         };
-        draw_sleep_picture(&*self.storage, renderer, &path)
+        draw_sleep_picture(&*self.ctx.storage, renderer, &path)
     }
 
     /// The sleep screen of "Custom image": the picture from the web file manager on the whole
@@ -1912,13 +1678,13 @@ impl Shell {
         renderer.set_orientation(Orientation::Portrait);
         let (width, height) = (renderer.screen_width(), renderer.screen_height());
         crate::sleep_image::frame(
-            &*self.storage,
-            &self.data_root,
+            &*self.ctx.storage,
+            &self.ctx.data_root,
             width,
             height,
             radio_off && self.sleep_image_memory(),
         )
-        .is_some_and(|path| draw_sleep_picture(&*self.storage, renderer, &path))
+        .is_some_and(|path| draw_sleep_picture(&*self.ctx.storage, renderer, &path))
     }
 
     /// Whether the allocator can give the block the custom sleep image needs for its conversion:
@@ -1930,109 +1696,9 @@ impl Shell {
         }
     }
 
-    /// Lists the fonts and folders the settings screen offers.
-    fn prepare_settings(&mut self) {
-        self.fonts_available = fonts::list(&*self.storage, &self.data_root);
-        self.folders_available = card_folders(&*self.storage, &self.sd_root);
-        // A family that did not load may have been fixed on the card: try it again.
-        if self.card_font.as_ref().is_some_and(|(_, font)| font.is_none()) {
-            self.card_font = None;
-        }
-    }
-
-    /// Reads the book of the home screen: the newest recent one still on the card, with the
-    /// thumbnail of its cover if one was made while the book was read (as `HomeState` only
-    /// picks a thumbnail; [`Self::idle`] makes it).
-    fn load_home(&mut self) {
-        let previous = self.home.take();
-        self.home = self.recent.first_present().map(|book| {
-            let thumbnail = book_dir(&self.data_root, &book.source).join(paperust_formats::cover::THUMBNAIL_FILE);
-            // The title and author are read from the book again only when it changed, as the C++
-            // metadata cache is checked against the file.
-            let stamp = self.storage.metadata(&book.source.path).ok().and_then(|meta| Some((meta.len, meta.modified?)));
-            let (title, author) = match previous {
-                Some(home) if home.source == book.source && home.stamp.is_some() && home.stamp == stamp => {
-                    (home.title, home.author)
-                }
-                _ => {
-                    let metadata = paperust_formats::cover::book_metadata(&book.source);
-                    (metadata.title, metadata.author)
-                }
-            };
-            HomeBook {
-                source: book.source,
-                title,
-                author,
-                stamp,
-                thumbnail: self.storage.is_file(&thumbnail).then_some(thumbnail),
-            }
-        });
-    }
-
-    /// The home screen as drawn now.
-    fn home_view(&self, language: crate::strings::Language) -> paperust_ui::HomeView<'static> {
-        let t = |text: Text| text.get(language).as_bytes();
-        let book = self.home.as_ref();
-        paperust_ui::HomeView {
-            brand: BRAND.as_bytes(),
-            title: book.map_or_else(Vec::new, |book| {
-                paperust_ui::copy_utf8_safe(book.title.as_bytes(), paperust_ui::MAX_TITLE_BYTES)
-            }),
-            author: book.map_or_else(Vec::new, |book| {
-                paperust_ui::copy_utf8_safe(book.author.as_bytes(), paperust_ui::MAX_AUTHOR_BYTES)
-            }),
-            has_book: book.is_some(),
-            has_cover: false,
-            title_font_id: None,
-            // Unknown or without a gauge: "--%", as C++ shows an unknown charge.
-            battery_percent: self.battery.flatten().map_or(-1, i32::from),
-            battery_charging: false,
-            labels: [t(Text::Read), t(Text::Library), t(Text::Apps), t(Text::Settings)],
-            no_book: t(Text::NoBookOpen),
-            no_cover: t(Text::NoCover),
-            hint: t(Text::PressLibraryToExplore),
-            front_lrbc: false,
-        }
-    }
-
-    /// Draws the home screen: the cover into the card first, as `HomeState` does.
-    fn draw_home(&mut self, renderer: &mut Renderer) {
-        let theme = paperust_ui::Theme::light();
-        let mut view = self.home_view(self.settings.language());
-        if let Some(path) = self.home.as_ref().and_then(|book| book.thumbnail.clone()) {
-            let card = paperust_ui::CardDimensions::calculate(renderer.screen_width(), renderer.screen_height());
-            let area = card.cover_area();
-            renderer.clear_screen(theme.background());
-            renderer.clear_area(area.x, area.y, area.width, area.height, 0xFF);
-            let bitmap = self
-                .storage
-                .open(&path)
-                .ok()
-                .and_then(|file| paperust_image::BmpReader::new(std::io::BufReader::new(file), false).ok())
-                .filter(|bitmap| {
-                    bitmap.bpp() == 1
-                        && bitmap.is_top_down()
-                        && bitmap.has_complete_pixel_data()
-                        && bitmap.width() <= area.width
-                        && bitmap.height() <= area.height
-                });
-            if let Some(mut bitmap) = bitmap {
-                let (width, height) = (bitmap.width(), bitmap.height());
-                let x = area.x + (area.width - width) / 2;
-                let y = area.y + (area.height - height) / 2;
-                renderer.draw_bitmap(&mut bitmap, x, y, width, height);
-                view.has_cover = true;
-            } else if let Some(book) = &mut self.home {
-                // A thumbnail that does not draw is not tried again until home is entered.
-                book.thumbnail = None;
-            }
-        }
-        paperust_ui::draw_home(renderer, &theme, &view);
-    }
-
     /// Shows the home screen.
     fn go_home(&mut self, renderer: &mut Renderer) -> Action {
-        self.load_home();
+        self.ctx.load_home();
         self.state = State::Home;
         self.redraw(renderer, RefreshMode::Half)
     }
@@ -2041,7 +1707,7 @@ impl Shell {
     fn home_choice(&mut self, renderer: &mut Renderer, hit: paperust_ui::HomeHit) -> Action {
         match hit {
             paperust_ui::HomeHit::Read => {
-                let Some(source) = self.home.as_ref().map(|book| book.source.clone()) else { return Action::None };
+                let Some(source) = self.ctx.home.as_ref().map(|book| book.source.clone()) else { return Action::None };
                 self.home_opening = true;
                 let action = self.open_book(renderer, source);
                 self.home_opening = false;
@@ -2053,8 +1719,8 @@ impl Shell {
                 self.redraw(renderer, RefreshMode::Half)
             }
             paperust_ui::HomeHit::Settings => {
-                self.prepare_settings();
-                self.state = State::Settings(None, ListState::at(SETTINGS_BACK + 1), self.settings.clone());
+                self.ctx.prepare_settings();
+                self.state = State::Settings(None, ListState::at(SETTINGS_BACK + 1), self.ctx.settings.clone());
                 self.redraw(renderer, RefreshMode::Half)
             }
             paperust_ui::HomeHit::None => Action::None,
@@ -2063,7 +1729,7 @@ impl Shell {
 
     /// Shows the top of the library.
     fn open_library(&mut self, renderer: &mut Renderer) -> Action {
-        self.browser.show_root();
+        self.ctx.browser.show_root();
         self.state = State::Browser;
         self.redraw(renderer, RefreshMode::Half)
     }
@@ -2074,7 +1740,7 @@ impl Shell {
         reader.save_position();
         let selected = reader
             .current_section()
-            .map_or(MENU_CONTINUE, |index| first_chapter_row(reader, self.has_front_light) + index);
+            .map_or(MENU_CONTINUE, |index| first_chapter_row(reader, self.ctx.has_front_light) + index);
         self.open_book_menu(renderer, ListState::at(selected))
     }
 
@@ -2089,9 +1755,9 @@ impl Shell {
             if selected <= edited.len() {
                 edited.cycle(selected - 1);
             } else if selected == settings_font_row(edited) {
-                edited.cycle_font(&self.fonts_available);
+                edited.cycle_font(&self.ctx.fonts_available);
             } else if selected == settings_books_row(edited) {
-                edited.cycle_books_folder(&self.folders_available);
+                edited.cycle_books_folder(&self.ctx.folders_available);
             } else if selected == settings_time_zone_row(edited) {
                 edited.cycle_time_zone();
             } else if selected == settings_sync_time_row(edited) {
@@ -2099,12 +1765,13 @@ impl Shell {
             } else if selected == settings_wifi_row(edited) {
                 return self.open_networks(renderer);
             } else if selected == settings_calibre_row(edited) {
-                let screen = crate::calibre_password::PasswordScreen::new(Rc::clone(&self.storage), &self.data_root);
+                let screen =
+                    crate::calibre_password::PasswordScreen::new(Rc::clone(&self.ctx.storage), &self.ctx.data_root);
                 return self.open_page(renderer, Page::CalibrePassword(screen));
             } else if selected == settings_update_row(edited) {
-                let screen = crate::firmware_update::UpdateScreen::new(Rc::clone(&self.storage), &self.sd_root);
+                let screen = crate::firmware_update::UpdateScreen::new(Rc::clone(&self.ctx.storage), &self.ctx.sd_root);
                 return self.open_page(renderer, Page::FirmwareUpdate(screen));
-            } else if self.has_front_light
+            } else if self.ctx.has_front_light
                 && (settings_light_row(edited)..settings_rows(edited, true)).contains(&selected)
             {
                 edited.step_light(selected - settings_light_row(edited));
@@ -2142,9 +1809,9 @@ impl Shell {
             Ok(()) => {
                 reader.save_position();
                 if reader.page_index() != before {
-                    self.session.on_activity(self.now_ms, false);
+                    self.ctx.session.on_activity(self.ctx.now_ms, false);
                 }
-                note_progress(&mut self.session, &reader);
+                note_progress(&mut self.ctx.session, &reader);
                 self.state = State::Reader(reader);
                 self.redraw(renderer, RefreshMode::Half)
             }
@@ -2167,20 +1834,20 @@ impl Shell {
         let page_before = reader.page_index();
         if selected == MENU_LIBRARY {
             reader.save_position();
-            self.last_book.clear();
-            self.record_recent(&reader);
-            self.end_session(Some(&reader));
-            self.browser.refresh();
+            self.ctx.last_book.clear();
+            self.ctx.record_recent(&reader);
+            self.ctx.end_session(Some(&reader));
+            self.ctx.browser.refresh();
             return self.redraw(renderer, RefreshMode::Half);
         }
         if selected == MENU_STATISTICS {
-            note_progress(&mut self.session, &reader);
+            note_progress(&mut self.ctx.session, &reader);
             self.state = State::Statistics(reader, ListState::at(0));
             return self.redraw(renderer, RefreshMode::Half);
         }
         if selected == MENU_SETTINGS {
-            self.prepare_settings();
-            self.state = State::Settings(Some(reader), ListState::at(SETTINGS_BACK + 1), self.settings.clone());
+            self.ctx.prepare_settings();
+            self.state = State::Settings(Some(reader), ListState::at(SETTINGS_BACK + 1), self.ctx.settings.clone());
             return self.redraw(renderer, RefreshMode::Half);
         }
         if selected == MENU_GO_TO {
@@ -2189,11 +1856,11 @@ impl Shell {
             }
             return self.open_go_to(renderer, reader);
         }
-        let light = self.has_front_light;
+        let light = self.ctx.has_front_light;
         if light && (selected == MENU_BRIGHTNESS || selected == MENU_WARMTH) {
             // Applied and kept at once, as the light controls of C++'s reader menu.
-            self.settings.step_light(selected - MENU_BRIGHTNESS);
-            let _ = self.settings.save(&*self.storage, &self.data_root);
+            self.ctx.settings.step_light(selected - MENU_BRIGHTNESS);
+            let _ = self.ctx.settings.save(&*self.ctx.storage, &self.ctx.data_root);
             self.state = State::BookMenu(reader, list);
             return self.redraw(renderer, RefreshMode::Fast);
         }
@@ -2230,8 +1897,8 @@ impl Shell {
         }
         if reader.page_index() != page_before {
             // A bookmark or a chapter moved the reader.
-            self.session.on_activity(self.now_ms, false);
-            note_progress(&mut self.session, &reader);
+            self.ctx.session.on_activity(self.ctx.now_ms, false);
+            note_progress(&mut self.ctx.session, &reader);
         }
         self.state = State::Reader(reader);
         self.redraw(renderer, RefreshMode::Half)
@@ -2245,30 +1912,35 @@ impl Shell {
         };
         let Some(reader) = reader else {
             // From home: saved if changed, and home again.
-            if edited != self.settings {
-                let root = library_root(&*self.storage, &self.sd_root, &edited);
-                if root != library_root(&*self.storage, &self.sd_root, &self.settings) {
-                    self.browser =
-                        Browser::with_library(Rc::clone(&self.storage), &self.sd_root, &root, &self.data_root);
+            if edited != self.ctx.settings {
+                let root = library_root(&*self.ctx.storage, &self.ctx.sd_root, &edited);
+                if root != library_root(&*self.ctx.storage, &self.ctx.sd_root, &self.ctx.settings) {
+                    self.ctx.browser = Browser::with_library(
+                        Rc::clone(&self.ctx.storage),
+                        &self.ctx.sd_root,
+                        &root,
+                        &self.ctx.data_root,
+                    );
                 }
-                self.settings = edited;
-                let _ = self.settings.save(&*self.storage, &self.data_root);
+                self.ctx.settings = edited;
+                let _ = self.ctx.settings.save(&*self.ctx.storage, &self.ctx.data_root);
             }
             return self.go_home(renderer);
         };
-        if edited == self.settings {
+        if edited == self.ctx.settings {
             self.state = State::BookMenu(reader, ListState::at(MENU_SETTINGS));
             return self.redraw(renderer, RefreshMode::Half);
         }
-        let root = library_root(&*self.storage, &self.sd_root, &edited);
-        if root != library_root(&*self.storage, &self.sd_root, &self.settings) {
+        let root = library_root(&*self.ctx.storage, &self.ctx.sd_root, &edited);
+        if root != library_root(&*self.ctx.storage, &self.ctx.sd_root, &self.ctx.settings) {
             // The library starts at the new folder.
-            self.browser = Browser::with_library(Rc::clone(&self.storage), &self.sd_root, &root, &self.data_root);
+            self.ctx.browser =
+                Browser::with_library(Rc::clone(&self.ctx.storage), &self.ctx.sd_root, &root, &self.ctx.data_root);
         }
-        if !edited.changes_layout(&self.settings) {
+        if !edited.changes_layout(&self.ctx.settings) {
             // Only how the page is drawn changed: the pages stay.
-            self.settings = edited;
-            let _ = self.settings.save(&*self.storage, &self.data_root);
+            self.ctx.settings = edited;
+            let _ = self.ctx.settings.save(&*self.ctx.storage, &self.ctx.data_root);
             self.state = State::Reader(reader);
             return self.redraw(renderer, RefreshMode::Half);
         }
@@ -2276,9 +1948,9 @@ impl Shell {
         reader.save_position();
         let source = reader.source().clone();
         drop(reader);
-        self.settings = edited;
+        self.ctx.settings = edited;
         // A failed write keeps the settings for this session only.
-        let _ = self.settings.save(&*self.storage, &self.data_root);
+        let _ = self.ctx.settings.save(&*self.ctx.storage, &self.ctx.data_root);
         // Finding the place again can take a minute deep in a large book: say so first.
         self.show_work(renderer, Work::Reopen(source))
     }
@@ -2298,7 +1970,7 @@ impl Shell {
         };
         if let Work::Reopen(source) = &work {
             let source = source.clone();
-            work = match self.begin_reader(&source, renderer) {
+            work = match self.ctx.begin_reader(&source, renderer) {
                 Ok(reader) => Work::Open(Box::new(reader), Opening::Settings),
                 Err(message) => return self.show_error(renderer, &message),
             };
@@ -2351,7 +2023,7 @@ impl Shell {
             renderer.clear_screen(empty_plane(plane));
             return;
         };
-        reader.battery = self.battery;
+        reader.battery = self.ctx.battery;
         if reader.draw_plane(renderer, plane).is_err() {
             // The page was just drawn from the same file and is gone now: an empty plane
             // keeps the panel readable, and the page shows the error at the next turn.
@@ -2454,13 +2126,13 @@ impl Shell {
     fn clock_frame(&self, utc: i64) -> crate::ClockFrame {
         let frame = crate::ClockFrame {
             utc_seconds: utc,
-            utc_offset: self.settings.utc_offset(),
-            use_24h: self.settings.use_24h(),
-            date_format: self.settings.date_format(),
-            russian: self.settings.language() == crate::strings::Language::Russian,
+            utc_offset: self.ctx.settings.utc_offset(),
+            use_24h: self.ctx.settings.use_24h(),
+            date_format: self.ctx.settings.date_format(),
+            russian: self.ctx.settings.language() == crate::strings::Language::Russian,
             battery_percent: -1,
         };
-        frame.at(utc, self.battery.flatten())
+        frame.at(utc, self.ctx.battery.flatten())
     }
 
     /// The clock of the C++ clock app in its standby form, in the time zone of the settings.
@@ -2480,7 +2152,7 @@ impl Shell {
     /// The battery charge the status bar of a book shows from its next drawing; `None` while
     /// the gauge has no valid value.
     pub fn set_battery(&mut self, percentage: Option<u16>) {
-        self.battery = Some(percentage.map(|percentage| percentage.min(100)));
+        self.ctx.battery = Some(percentage.map(|percentage| percentage.min(100)));
     }
 
     /// Page shown by the reader and the number of pages laid out so far; `None` in the browser.
