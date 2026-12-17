@@ -200,7 +200,8 @@ impl<Card> Host for XteinkC3<Card> {
         // ESP-IDF refuses an update from a pending image.
         self.confirmation.before_restart();
         let rules = self.update_rules;
-        update::run(image, &rules, || {}, |done, total| progress(self, done, total))
+        // Lent by reference: see `impl Screen for &mut S` of paperust-runtime.
+        update::run(image, &rules, || {}, |done, total| progress(&mut &mut *self, done, total))
     }
 
     fn restart(&mut self) {

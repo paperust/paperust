@@ -39,6 +39,24 @@ pub trait Screen {
     fn light(&mut self, light: Light);
 }
 
+/// A screen lent by reference. A host gives the progress of [`Host::ota`] `&mut &mut *self`
+/// rather than `self`: the `dyn Screen` is then made for a reference, whose drop does nothing,
+/// and the drop glue of the board (some 2 KiB on the X4 Pro) stays out of a firmware that never
+/// drops its board.
+impl<S: Screen + ?Sized> Screen for &mut S {
+    fn grayscale(&self) -> bool {
+        (**self).grayscale()
+    }
+
+    fn show(&mut self, frame: FrameRef<'_>, mode: RefreshMode, orientation: Orientation) -> Result<(), PanelError> {
+        (**self).show(frame, mode, orientation)
+    }
+
+    fn light(&mut self, light: Light) {
+        (**self).light(light);
+    }
+}
+
 /// The board under the loop: the firmware of a chip, the simulator, or a test.
 ///
 /// The methods are called from the one thread of the loop. [`Clock::now_ms`] is the clock the
@@ -154,7 +172,9 @@ impl Core {
 
     /// The light, then the panel, for a frame of the application; whether the panel took it
     /// (`Ok` when there was nothing to show).
-    fn frame(&mut self, host: &mut dyn Screen, action: Action) -> Result<(), PanelError> {
+    /// Generic, so that the frames of the loop go to the board's own methods; only the progress
+    /// of an update comes through `dyn Screen`.
+    fn frame<S: Screen + ?Sized>(&mut self, host: &mut S, action: Action) -> Result<(), PanelError> {
         // The light follows the application before the frame. The sleep screen does not set it,
         // but the shell is asleep by then and the radio's pass before the screen has already
         // given the light its level of sleep (off, or a fade to off with smooth light); the

@@ -45,7 +45,9 @@ radio rules are written once, here, and tested on the PC.
 `Screen` is the part of `Host` a frame needs (the panel and the front light): every host is
 one, and the progress of an update is drawn on the `Screen` that `Host::ota` hands back, so that a
 host that decorates another (the remote image) can stand in front of the panel during the update
-too.
+too. A host hands back `&mut &mut *self` (`Screen` is implemented for `&mut S`): the
+`dyn Screen` is then made for a reference, and the drop glue of a board the firmware never drops
+stays out of the image.
 
 `Host` is here rather than in [paperust-hal](../paperust-hal): it speaks the application's
 types (`NetRequest`, `NetEvent`, `Light`, `ClockFrame`, `FirmwareResult`), and hal sits below the

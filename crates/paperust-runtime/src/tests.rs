@@ -162,7 +162,8 @@ impl Host for Scripted {
     fn ota(&mut self, _: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
         self.calls.push(Call::Ota);
         progress(self, 50_000, 100_000);
-        progress(self, 100_000, 100_000);
+        // Lent by reference, as the firmware does: the same screen.
+        progress(&mut &mut *self, 100_000, 100_000);
         self.ota
     }
 
