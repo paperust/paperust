@@ -1,6 +1,6 @@
 # Paperust
 
-The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the heap, OTA boot-slot and web server tools, and the design notes.
+The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font, web file manager and remote crates, the ESP-IDF firmware, the PC simulator, the heap, OTA boot-slot, web server and remote API tools, and the design notes.
 
 Paperust is an independent, open-source e-reader firmware in Rust for [Xteink](https://www.xteink.com)
 e-paper readers: the X4 Pro (ESP32-S3) and the X3 / X4 (ESP32-C3). It was written with an eye on
@@ -126,7 +126,7 @@ Rust program could use have repositories of their own:
 
 | Repository | Contents |
 | --- | --- |
-| [paperust](https://github.com/paperust/paperust) | The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font and web file manager crates, the ESP-IDF firmware, the PC simulator, the heap, OTA boot-slot and web server tools, and the design notes |
+| [paperust](https://github.com/paperust/paperust) | The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font, web file manager and remote crates, the ESP-IDF firmware, the PC simulator, the heap, OTA boot-slot, web server and remote API tools, and the design notes |
 | [paperust-formats](https://github.com/paperust/paperust-formats) | Book formats: EPUB 2/3 with CSS, FB2, HTML, Markdown, ZIP, pictures, covers and metadata |
 | [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination, plain text with its encodings, and the `ContentParser` trait |
 | [paperust-hyphen](https://github.com/paperust/paperust-hyphen) | Hyphenation at explicit hyphens and by Liang patterns for seven languages |
@@ -159,6 +159,7 @@ bins/paperust-sim              PC simulator: a simulated board under the runtime
 tools/heap                     heap measurements under valgrind
 tools/otadata.py               builds and decodes the OTA boot-slot selector
 tools/web                      HTTP limit and load checks of the web server on a reader
+tools/remote                   a Python client of the remote API and an example test
 tools/siblings                 the shared Cargo [patch] and [env] configuration for side-by-side checkouts
 docs/                          plan, task list, navigation, firmware update notes, interface design
 ```
@@ -231,6 +232,15 @@ nix develop -c just sim-window x4pro   # arrows = Up/Down, P = Power, mouse = fi
 
 Script steps and all screens: [docs/NAVIGATION.md](docs/NAVIGATION.md) and
 [Simulator](https://paperust-site.paperust.workers.dev/developers/simulator/).
+
+The simulator also runs the remote image (crates/paperust-remote,
+[docs/REMOTE.md](docs/REMOTE.md)): the reader, or display mode, driven over HTTP from a browser
+or a test, on real time. The firmware images of it come with a later change.
+
+```sh
+nix develop -c just sim-remote 8080 x4pro   # the page and the API on http://127.0.0.1:8080/
+nix develop -c just remote-smoke            # tools/remote/example_test.py against it
+```
 
 ## Verification
 

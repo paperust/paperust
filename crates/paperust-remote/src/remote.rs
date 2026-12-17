@@ -231,9 +231,9 @@ impl<H: Host> Remote<H> {
         self
     }
 
-    /// The board and the server back, for a new start of the loop on the PC.
-    pub fn into_parts(self) -> (H, Option<Server>) {
-        (self.inner, self.server)
+    /// The server back, for a new start of the image on the PC: clients keep its address.
+    pub fn take_server(&mut self) -> Option<Server> {
+        self.server.take()
     }
 
     pub fn server(&self) -> Option<&Server> {

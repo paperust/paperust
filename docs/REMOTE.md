@@ -4,7 +4,10 @@ Design of a separate "remote" image of the firmware, built with the Cargo featur
 two uses: the reader as an external e-ink display, and tests on real hardware. Owner's decisions
 of 2026-12-17: a separate image, installed and left like any update; the normal image holds none
 of its code and opens none of its ports; the first version has a display mode and a remote (test)
-mode. This document is the design only; nothing here is implemented yet.
+mode. Steps 1 to 8 of the plan (section 9) are built: the crate, the routes of both modes, the
+page and the simulator's `--remote`. The firmware images (steps 9 and 10) and the C3 measurement
+(step 0) are not yet. Where the build departs from the design, the text below says how it was
+built.
 
 ## 1. Summary
 
@@ -12,7 +15,8 @@ mode. This document is the design only; nothing here is implemented yet.
   `crates/paperust-remote` wraps the board's `Host` (`host::X4Pro`, `host::XteinkC3`,
   `SimBoard`) and is itself a `Host`: it mirrors every `show`, merges injected input into
   `next_event`, keeps the radio link up and serves its HTTP API from `serve`, `pass` and `rest`.
-  The runtime gains one defaulted method (`Host::keeps_awake`); the app does not change.
+  The runtime gains one defaulted method (`Host::keeps_awake`) and splits the panel and the
+  light of `Host` into a supertrait `Screen`; the app does not change.
 - **Display mode needs no reader.** It runs a small loop of its own (`paperust_remote::display`)
   over the same board host, without `Shell` and `Runtime`, so that on the C3 the memory of the
   book is free for the uploaded frame. The mode is chosen at start; switching restarts.
@@ -106,35 +110,37 @@ Storage of the capture, per board:
 
 ### 2.5 Display mode
 
-`paperust_remote::display::run(screen, facts, link)` is the main loop of the display image. It
-needs from the board only what `Host` has without `Shell`; a blanket adapter makes every `Host` a
-`Screen` (`grayscale`, `show`, `light`, `power`, `next_event`, `rest`, `pass`, `ota`, `restart`).
-It owns one `Renderer` (one framebuffer, the builtin fonts) that draws the status screen and
-receives uploads:
+`paperust_remote::Display<H: Host>` is the main loop of the display image (`Display::run`, or
+`Display::pass` from a loop of the caller). It takes the board's `Host` and uses only what needs
+no `Shell` (`show`, `light`, `power`, `next_event`, `rest`, `pass`, `restart`, `sleep`). It owns
+one `Renderer` (one framebuffer, the builtin fonts) that draws the status screen and receives
+uploads:
 
 - Mono uploads stream through `UploadSink` straight into the framebuffer, then `show(Mono)`.
 - Gray uploads are three planes (`Bw`, `GrayLsb`, `GrayMsb`, exactly as the panel takes them). A
-  `PlaneStore` keeps them: in memory on the X4 Pro, as three files under
-  `/.config/paperust/remote/` on the C3, read back one at a time into the framebuffer when the
-  panel asks (`PlaneSource` may reuse its buffer, `paperust-epd/src/gray.rs`).
-- Optional (open question 6): a JPEG, PNG or BMP converted on the device by the converter of
-  the sleep picture (`paperust_image::convert_image`, as `crates/paperust-app/src/sleep_image.rs`
-  calls it; peak 57 to 103 KiB at 2048 × 3072 on the X3, architecture review, stage 1).
+  `PlaneStore` keeps them: in memory on the X4 Pro (`MemoryPlanes`), in one file on the card of
+  the C3 (`CardPlanes`), read back one at a time into the framebuffer when the panel asks
+  (`PlaneSource` may reuse its buffer, `paperust-epd/src/gray.rs`).
+- Pictures are not converted on the device in v1 (decided, section 10): the page scales and
+  dithers them. Later, a JPEG, PNG or BMP could go through the converter of the sleep picture
+  (`paperust_image::convert_image`; peak 57 to 103 KiB at 2048 × 3072 on the X3).
 - Power, short press: the status screen (name, URL, code, link, battery) until the next upload
   (on the X4 Pro the frame before comes back after 10 s). Power, long press: switch to remote
-  mode (a restart into the reader). Other buttons are reported to clients (`/api/events`), so a
-  display client can use them.
+  mode (a restart into the reader). Up, long press, on the status screen: a new access code,
+  kept in `remote.txt`. Every button is reported to clients (`/api/events`), so a display client
+  can use them.
 - The new image is confirmed after its first screen as today (`update::Confirmation`): the
   status screen at start is that screen.
 
 ### 2.6 The simulator
 
-`paperust-sim --remote PORT [--remote-mode mirror|display] [--remote-code CODE]` runs the same
+`paperust-sim --remote PORT [--remote-mode remote|display] [--remote-code CODE]` runs the same
 decorator over `SimBoard` (`bins/paperust-sim/src/device.rs`), with the clock following the wall
 clock and `Runtime::pass` in a loop, binding 127.0.0.1 only, like `--web` (`web.rs`). `SimBoard`
 answers the radio at once on 127.0.0.1, so the link policy is exercised as on the device; a
 `restart` rebuilds the shell as the script step `restart` does. `--remote 0` prints the port it
-got, for tests. The sim is then a test target without hardware: the Python client and the
+got, for tests. As built, a restart builds the image anew from `remote.txt` (the mode of the
+next start) and keeps the server, so clients keep the address. The sim is then a test target without hardware: the Python client and the
 integration tests run against it unchanged.
 
 The script grammar of the sim (`Step` and `parse_script` in `bins/paperust-sim/src/main.rs`:
@@ -299,48 +305,56 @@ JSON bodies; errors are `text/plain`. All routes but the first two need the code
 | --- | --- | --- |
 | `GET /` | | the page (gzip, `ETag`, 304), as paperust-web serves `app.html` |
 | `GET /?code=CODE` | | 303 to `/` with the cookie, or to `/?wrong` |
-| `GET /api/status` | | 200 `{board, image, version, mode, uptime_s, heap: {free, largest, psram_free}, battery: {percent, external}, link: {kind, ssid, ip, rssi, name}, frame: {seq, width, height, gray, refresh, orientation}, idle, asleep, light, touch}` |
-| `GET /api/frame` | `format=png\|raw\|rle` (png), `after=SEQ`, `wait=MS` (≤ 30000) | 200 the frame; with `after`, parked until `seq > SEQ`; 204 on timeout; 304 for `If-None-Match: "<seq>"`; 404 before the first frame; 410 when the C3 dropped it (not watched) |
-| `POST /api/input` | form `events=up,down-hold,tap:240:400` (2.6 grammar, input steps only, 32 at most) | 202 `{queued, seq}`; 400 bad step; 409 in display mode or a tap without touch; 429 queue full |
-| `GET /api/idle` | `wait=MS` | 200 `{idle: true, seq}` once idle (2.2); 204 on timeout |
-| `GET /api/events` | `after=N`, `wait=MS` | display mode: the button events since `N`; 204 on timeout |
-| `POST /api/display` | multipart field `frame`; `format=raw\|rle\|image`, `gray=0\|1`, `refresh=full\|half\|fast` (full) | 200 `{seq}` after the refresh; 409 in remote mode; 413 wrong size; 415 unknown format; 503 panel error |
-| `POST /api/wake` | | 202, then a restart if asleep; 409 if awake |
-| `POST /api/mode` | form `mode=display\|remote` | 202, then a restart |
+| `GET /api/status` | | 200 `{board, image, version, mode, uptime_s, heap: {free, largest, psram_free}, battery: {percent, external}, link: {kind, ssid, ip}, frame: {seq, width, height, panel, gray, gray_dropped, refresh, orientation, kept}, idle, asleep, light: {brightness, warmth}, touch, buttons, queued}` |
+| `GET /api/frame` | `format=png\|raw\|rle\|pgm` (png), `after=SEQ`, `wait=MS` (≤ 30000) | 200 the frame with `X-Paperust-Seq`, `-Width`, `-Height` (the panel), `-Gray`, `-Refresh`, `-Orientation` and `ETag: "<seq>"`; with `after`, parked until `seq > SEQ`; 204 on timeout; 304 for `If-None-Match: "<seq>"`; 404 before the first frame; 410 when the C3 dropped it (not watched) |
+| `POST /api/input` | form `events=up,down-hold,tap:240:400` (2.6 grammar, input steps only; 64 events wait at most) | 202 `{queued, seq}`; 400 bad step; 409 in display mode, asleep, or a tap without touch; 429 queue full |
+| `GET /api/idle` | `wait=MS` | 200 `{idle: true, seq}` once idle (2.2); 204 on timeout; 409 in display mode |
+| `GET /api/events` | `after=N`, `wait=MS` | display mode: 200 `{next, events: ["press:power", "release:power", "long:up", ...]}` since the `N`th; 204 on timeout; 409 in remote mode |
+| `POST /api/display` | multipart field `frame`; `format=raw\|rle` (raw), `gray=0\|1`, `refresh=full\|half\|fast` (full), `orientation=portrait\|landscape` (portrait, for the mirror) | 200 `{seq}` after the refresh; 400 no frame or a bad parameter; 409 in remote mode; 413 wrong size; 415 unknown format; 401 before the upload is read without the code |
+| `POST /api/wake` | | 202 `{restarting}`, then a restart if asleep; 409 if awake |
+| `POST /api/mode` | form `mode=display\|remote` | 202, then a restart; 200 if already in it; 503 without `remote.txt` |
 | `POST /api/restart` | | 202, then a restart once the answer is sent |
 
-"Reset to home" is a restart with the input of the test (`back` steps); a route that opens the
-home screen directly would need the app's help and is left out (open question 5).
+Every answer has `Cache-Control: no-store` and `Connection: close`; 405 for a known path with
+another method; 404 for an unknown one.
+
+"Reset to home" is a restart (decided, section 10); a route that opens the home screen directly
+would need the app's help and is left out.
 
 **The page** (`crates/paperust-remote/assets/remote.html`, one file, gzipped at build time, the
 look and the code prompt of `crates/paperust-web/assets/app.html`): a canvas with the frame
 (long-poll `format=rle`), the board's buttons (from `/api/status`), click as tap and drag as
 swipe, arrows and Enter as keys; a Display tab (remote mode hides it) with a file picker, the
 picture scaled to the panel in its orientation, threshold or Floyd-Steinberg to mono or four
-grays split into planes in JS, the refresh mode, Upload; a status line.
+grays split into planes in JS, the refresh mode, Upload; a status line. As built, the Display
+tab stays visible in remote mode with a hint, and display mode lists the buttons pressed on the
+device; long presses are a held click or Shift.
 
 ## 8. Tests and CI
 
 - **Host tests in paperust-remote** with a `FakeHost` that records calls (as the runtime's
   `src/tests.rs` scripted host): a frame forwarded and captured; gray planes captured in the order
   the fake panel asks; physical events before injected ones; idle only after `rest`; emulated
-  sleep and wake; the link policy for each `NetRequest`; C3 mirror cap and the watch lease. Routes
-  over an in-memory `Connection` (a `Vec` in and out): the code gate, rebinding, parking and
-  timeouts, 409, 413 and 429; RLE and PNG round trips (a PNG decoded back by pngle of
-  paperust-image); a fuzz target for the upload decoder and the script parser, like
-  `crates/paperust-web/fuzz`.
+  sleep and wake; the link policy for each `NetRequest`; C3 mirror cap and the watch lease. As
+  built, the routes are tested over real sockets on 127.0.0.1 (`src/api_tests.rs`,
+  `src/display_tests.rs`), since the server owns its listener: the code gate, rebinding, parking
+  and timeouts, 409, 413 and 429, the page and its ETag; RLE and PNG round trips (the PNG
+  inflated back by miniz_oxide, not pngle). The fuzz target is not written yet.
 - **Runtime:** `keeps_awake` stops the auto-sleep.
 - **Sim integration test** (`bins/paperust-sim/tests/remote.rs`): starts the sim with
-  `--remote 0 --remote-code TEST`, injects `power,down`, waits for idle, fetches `raw`, and
-  compares it with the PGM the headless `--script` writes for the same steps; display mode:
-  uploads a frame and reads it back. Runs in `just check`.
+  `--remote 0 --remote-code TEST`, injects `down` and `down,confirm` (a restart between), waits
+  for idle, fetches `pgm`, and compares it with the PGM the headless `--script` writes for the
+  same steps; display mode: uploads a frame, reads it back, switches to remote mode. Runs in
+  `just check`.
 - **Python client** (`tools/remote/paperust_remote.py`, standard library only, like
-  `tools/web/WebServerSmoke.py`): `Device(url, code)` with `status`, `input(steps)`,
-  `wait_idle`, `frame(fmt)`, `wait_frame(after)`, `display(planes, gray, refresh)`, `restart`.
-  `example_test.py` opens a book and checks that a page turn changed the frame; `just remote-smoke`
-  runs it against the sim; the same file runs against a device by URL.
+  `tools/web/WebServerSmoke.py`; Pillow for pictures): `Device(url, code)` with `status`,
+  `input(script)`, `wait_idle`, `press`, `frame(after, wait_ms)`, `frame_bytes(fmt)`,
+  `frame_image`, `show(frame, gray, refresh, orientation, packed)`, `show_image`, `events`,
+  `set_mode`, `wake`, `restart`. `example_test.py` drives the library, checks a long poll and a
+  refused step, then shows a picture in display mode and checks its orientation; `just
+  remote-smoke` runs it against the sim; the same file runs against a device by URL.
 - **Heap:** a `tools/heap/run.sh` scenario of the sim in remote mode on the X3 profile with the
-  mirror watched, to replace the estimates of section 6 with measurements.
+  mirror watched, to replace the estimates of section 6 with measurements. Not written yet.
 - **CI:** the firmware matrix (`.github/workflows/check.yaml`, `just fw`) becomes
   `{x4pro, xteink-c3} × {normal, remote}` through `PAPERUST_FW_FEATURES=remote` and a new
   `just fw-remote BOARD` that names the file `paperust-<board>-remote.bin`; each image is checked
@@ -349,7 +363,9 @@ grays split into planes in JS, the refresh mode, Upload; a status line.
 
 ## 9. Plan
 
-Each step a reviewable commit or PR; `just check` green after each.
+Each step a reviewable commit or PR; `just check` green after each. Steps 1 to 8 are done
+(paperust-net and this repository, branch `remote-firmware`), without the heap scenario and the
+fuzz target of step 8.
 
 0. Measure the C3 heap with the radio up (D8, stage 1, step 6). Sets the C3 decision of section 6.
 1. paperust-net: public `read_request`, the reason phrases, `Budgeted` moved; tests there.
@@ -375,22 +391,19 @@ security, leaving), `developers/architecture.md` (the decorator over `Host`, the
 API), `developers/building.md` (the remote images), `features.md`, `guides/installing.md` (the
 `+remote` version).
 
-## 10. Open questions for the owner
+## 10. Decided 2026-12-17 (defaults, the owner may change)
 
-1. Port 8080 for the API, so that the file manager keeps 80 on the remote image; or 80 for the
-   API and no file manager there?
-2. An authenticated firmware upload in the remote API, to flash test builds over Wi-Fi in a
-   hardware CI: not in v1; after the signed images of D6?
-3. C3: ship display mode only until step 0, then remote mode with the RLE mirror (text books
-   only if the heap is short), as proposed in section 6?
-4. The code kept in `remote.txt` across restarts (good for test rigs, weaker than a code per
-   start shown on the screen): accepted?
-5. Is a restart enough as "reset to home", or should the app get a `Step` that returns home?
-6. Pictures converted on the device in display mode (JPEG, PNG, BMP through the sleep
-   converter, up to 103 KiB more on the C3) in v1, or raw and RLE only, the page converting?
-7. The version suffix `+remote` with an unchanged `project_name`, rather than a descriptor name
-   of its own (which needs a change of the updater and of PapyriX's view)?
-8. Station only after a network was found once, no fallback to the hotspot on a lost link: right
-   for a test rig, but a display carried to another place needs `hotspot=always`. Default?
-9. Emulated sleep with the radio on: the battery drains while "asleep". Acceptable, given the
-   real sleep at a critical battery?
+1. The API is on port 8080; the file manager keeps port 80 on the remote image.
+2. No firmware upload in the remote API in v1; after the signed images of D6.
+3. The C3 ships display mode only until step 0's measurement; then remote mode with the RLE
+   mirror if the heap allows.
+4. The access code is kept in `remote.txt` across restarts, like the kept hotspot password;
+   holding Up on the status screen of display mode makes a new one.
+5. "Reset to home" is a restart (`POST /api/restart`).
+6. Display mode v1 takes raw and RLE frames only; the page converts pictures.
+7. The image keeps its descriptor name `paperust-<board tag>`; the version has the suffix
+   `+remote`.
+8. Station link: the image keeps retrying the network, with no fallback to the hotspot by
+   default; `hotspot=always` in `remote.txt` makes it a hotspot.
+9. Sleep is emulated with the radio on; the device sleeps for real only at a critical battery
+   (3 % or less, on battery).

@@ -21,7 +21,7 @@ pub struct Device {
 }
 
 /// The simulated board under the loop: the panel, the clocks and a radio that answers at once.
-struct SimBoard {
+pub(crate) struct SimBoard {
     board: Board,
     /// What the panel shows: the framebuffer at the last refresh, seen in portrait, as the
     /// window and touch points see the device.
@@ -73,6 +73,11 @@ fn firmware_result(board: Board, path: &Path) -> (FirmwareResult, u64) {
 }
 
 impl SimBoard {
+    /// Sets the clock of the board, in milliseconds: the remote image runs on real time.
+    pub(crate) fn set_now(&mut self, now_ms: u64) {
+        self.clock_ms = now_ms;
+    }
+
     /// A time sync with [`paperust_net::sntp`], waited for: the wall clock is set to its time.
     fn sync_time(&mut self) -> TimeStatus {
         if self.ntp_servers.is_empty() {
@@ -262,6 +267,39 @@ impl Host for SimBoard {
     fn restart(&mut self) {}
 }
 
+/// The board, the application and the renderer of a device started when the clock reads
+/// `now_ms`.
+pub(crate) fn parts(board: Board, sd_root: &Path, now_ms: u64) -> (SimBoard, Shell, Renderer<'static>) {
+    let (width, height) = board.panel_size();
+    let new_renderer = || {
+        let mut renderer = Renderer::new(Framebuffer::new(width, height));
+        for (id, family) in builtin::families() {
+            renderer.insert_font(*id, family.clone());
+        }
+        renderer
+    };
+    let host = SimBoard {
+        board,
+        shown: new_renderer(),
+        shown_orientation: Orientation::Portrait,
+        gray: None,
+        last_refresh: None,
+        last_gray: false,
+        light: Light { brightness: 0, warmth: 0, smooth: false },
+        asleep: false,
+        clock_ms: now_ms,
+        changed: false,
+        passed: Vec::new(),
+        wall_clock: None,
+        ntp_servers: Vec::new(),
+        sleep_clock: None,
+    };
+    let mut app = Shell::new(Rc::new(StdStorage), sd_root, format!("simulator, {}", board.name()));
+    app.set_touch_screen(board.has_touch());
+    app.set_front_light(board.has_front_light());
+    (host, app, new_renderer())
+}
+
 impl Device {
     pub fn new(board: Board, sd_root: &Path) -> Self {
         Self::new_at(board, sd_root, 0)
@@ -269,34 +307,8 @@ impl Device {
 
     /// A device started when the clock reads `now_ms`.
     pub fn new_at(board: Board, sd_root: &Path, now_ms: u64) -> Self {
-        let (width, height) = board.panel_size();
-        let new_renderer = || {
-            let mut renderer = Renderer::new(Framebuffer::new(width, height));
-            for (id, family) in builtin::families() {
-                renderer.insert_font(*id, family.clone());
-            }
-            renderer
-        };
-        let host = SimBoard {
-            board,
-            shown: new_renderer(),
-            shown_orientation: Orientation::Portrait,
-            gray: None,
-            last_refresh: None,
-            last_gray: false,
-            light: Light { brightness: 0, warmth: 0, smooth: false },
-            asleep: false,
-            clock_ms: now_ms,
-            changed: false,
-            passed: Vec::new(),
-            wall_clock: None,
-            ntp_servers: Vec::new(),
-            sleep_clock: None,
-        };
-        let mut app = Shell::new(Rc::new(StdStorage), sd_root, format!("simulator, {}", board.name()));
-        app.set_touch_screen(board.has_touch());
-        app.set_front_light(board.has_front_light());
-        let mut device = Self { runtime: Runtime::new(host, app, new_renderer()) };
+        let (host, app, renderer) = parts(board, sd_root, now_ms);
+        let mut device = Self { runtime: Runtime::new(host, app, renderer) };
         device.runtime.start();
         device.runtime.auto_sleep();
         device

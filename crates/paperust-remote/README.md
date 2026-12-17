@@ -103,7 +103,9 @@ frame), [paperust-fonts](https://github.com/paperust/paperust-fonts) (`Style`),
 [paperust-net](https://github.com/paperust/paperust-net) (the HTTP core);
 [paperust-web](../paperust-web) (the access code gate).
 
-Used by the simulator (`bins/paperust-sim`) and, with the feature `remote`, the firmware.
+Used by the simulator (`bins/paperust-sim`, `--remote PORT`; `just sim-remote`, and `just
+remote-smoke` with the client in `tools/remote`). The firmware images (the feature `remote`)
+come with a later change.
 
 ## Documentation
 

@@ -3,9 +3,11 @@
 //!
 //! Headless by default: applies a script of button and touch events and writes every shown
 //! frame as PGM. With the `window` feature and `--window` it opens a window, maps keys to
-//! buttons and the mouse to the touch screen.
+//! buttons and the mouse to the touch screen. With `--remote` it runs the remote image, driven
+//! over HTTP.
 
 mod device;
+mod remote;
 mod web;
 #[cfg(feature = "window")]
 mod window;
@@ -14,6 +16,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use paperust_platform::Board;
+use paperust_remote::Mode;
 use paperust_remote::script::{self, Step};
 
 use crate::device::Device;
@@ -34,10 +37,15 @@ struct Args {
     plugged: Option<i64>,
     /// The NTP servers of a time sync.
     ntp: Vec<String>,
+    /// The remote image on this port instead of a script.
+    remote: Option<u16>,
+    remote_mode: Option<Mode>,
+    remote_code: Option<String>,
 }
 
 const USAGE: &str =
     "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--window] [--web PORT] [--web-code CODE]
+       paperust-sim [--board x4pro|x4|x3] [--sd DIR] --remote PORT [--remote-mode remote|display] [--remote-code CODE]
   --sd DIR         directory used as the SD card (default: out/sdcard)
   --script STEPS   comma-separated steps: up, down, power, back, confirm, left, right (short
                    presses), up-hold, power-hold... (long presses), up-repeat:N, down-repeat:N
@@ -54,7 +62,13 @@ const USAGE: &str =
                    in a book hold an arrow to jump a chapter; the mouse is the finger on the touch screen
   --web PORT       after the script, serve the card over HTTP on 127.0.0.1:PORT until stopped;
                    it asks for the access code it prints, as the reader does
-  --web-code CODE  the access code of --web instead of a random one (for scripts)";
+  --web-code CODE  the access code of --web instead of a random one (for scripts)
+  --remote PORT    run the remote image instead of a script: the remote API and its page on
+                   http://127.0.0.1:PORT/ (0: any free port), on real time, until stopped
+                   (docs/REMOTE.md); the access code is in remote.txt on the card
+  --remote-mode M  remote (the reader) or display (frames sent by a client), instead of the
+                   mode in remote.txt
+  --remote-code C  the access code of --remote instead of the one in remote.txt";
 
 fn parse_args() -> Result<Args, String> {
     let mut parsed = Args {
@@ -67,6 +81,9 @@ fn parse_args() -> Result<Args, String> {
         web_code: None,
         plugged: None,
         ntp: Vec::new(),
+        remote: None,
+        remote_mode: None,
+        remote_code: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -96,8 +113,28 @@ fn parse_args() -> Result<Args, String> {
                 }
                 parsed.web_code = Some(code);
             }
+            "--remote" => {
+                let port = value("--remote")?;
+                parsed.remote = Some(port.parse().map_err(|_| format!("not a port: {port}"))?);
+            }
+            "--remote-mode" => {
+                let mode = value("--remote-mode")?;
+                parsed.remote_mode = Some(
+                    Mode::parse(mode.as_bytes()).ok_or(format!("--remote-mode is remote or display, not {mode}"))?,
+                );
+            }
+            "--remote-code" => {
+                let code = value("--remote-code")?;
+                if !(4..=32).contains(&code.len()) || !code.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+                    return Err(format!("--remote-code needs 4 to 32 letters and digits, not {code:?}"));
+                }
+                parsed.remote_code = Some(code.to_ascii_uppercase());
+            }
             other => return Err(format!("unknown argument: {other}")),
         }
+    }
+    if parsed.remote.is_some() && (parsed.window || parsed.web.is_some() || !parsed.script.is_empty()) {
+        return Err("--remote runs alone: without --script, --web and --window".into());
     }
     Ok(parsed)
 }
@@ -184,7 +221,16 @@ fn main() -> ExitCode {
 
     // What interrupted receives left on the card goes before anything receives again.
     paperust_net::card::sweep(&args.sd);
-    let result = if args.window {
+    let result = if let Some(port) = args.remote {
+        let options = remote::Options {
+            board: args.board,
+            sd: &args.sd,
+            port,
+            mode: args.remote_mode,
+            code: args.remote_code.clone(),
+        };
+        remote::run(&options)
+    } else if args.window {
         #[cfg(feature = "window")]
         {
             let mut device = Device::new(args.board, &args.sd);

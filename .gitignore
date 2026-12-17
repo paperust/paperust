@@ -7,3 +7,4 @@
 /sdcard
 .direnv
 result
+__pycache__

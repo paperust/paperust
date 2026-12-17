@@ -214,9 +214,9 @@ impl<H: Host> Display<H> {
         self.server.as_ref()
     }
 
-    /// The board and the server back, for a new start on the PC.
-    pub fn into_parts(self) -> (H, Option<Server>) {
-        (self.host, self.server)
+    /// The server back, for a new start of the image on the PC: clients keep its address.
+    pub fn take_server(&mut self) -> Option<Server> {
+        self.server.take()
     }
 
     /// Whether the device restarted (on the PC, where [`Host::restart`] returns).

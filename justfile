@@ -88,6 +88,27 @@ sim board="x4pro" *args="":
 sim-window board="x4pro" *args="":
     cargo run -q -p paperust-sim --features window -- --board {{board}} --window {{args}}
 
+# Run the remote image in the simulator: the remote API and its page on http://127.0.0.1:PORT/
+# (docs/REMOTE.md); the access code is in remote.txt on the card, or give --remote-code.
+sim-remote port="8080" board="x4pro" *args="":
+    cargo run -q -p paperust-sim -- --board {{board}} --remote {{port}} {{args}}
+
+# The example client of the remote API (tools/remote) against the simulator's remote image.
+remote-smoke board="x4pro":
+    #!/usr/bin/env sh
+    set -e
+    cargo build -q -p paperust-sim
+    sd="$(mktemp -d)"
+    log="$sd.log"; : > "$log"
+    printf 'Lorem ipsum dolor sit amet.\n\n%.0s' $(seq 200) > "$sd/book.txt"
+    "$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug/paperust-sim" \
+      --board {{board}} --sd "$sd" --remote 0 --remote-code SMOKE123 > "$log" 2>&1 &
+    sim=$!
+    trap 'kill $sim 2>/dev/null; rm -rf "$sd" "$log"' EXIT
+    for _ in $(seq 100); do grep -q '^remote: http' "$log" && break; sleep 0.1; done
+    url="$(sed -n 's/^remote: \(http:[^ ]*\) .*/\1/p' "$log" | head -1)"
+    python3 tools/remote/example_test.py "$url" SMOKE123 --out out/remote
+
 # The sibling repositories, read-only at /paperust-*, with the shared `[patch]` at /.cargo/config.toml:
 # its paths are relative to /, so the containers resolve the git dependencies as the host does.
 sibling_mounts := replace_regex(libraries, '(\S+)', '-v "' + siblings + '/$1":/$1:ro') + ' -v "' + justfile_directory() + '/tools/siblings/config.toml":/.cargo/config.toml:ro'
