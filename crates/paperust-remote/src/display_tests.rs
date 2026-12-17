@@ -182,8 +182,43 @@ fn a_gray_frame_waits_in_memory_or_on_the_card_for_the_panel() {
         assert_eq!(device.mirrored(), planes);
         assert!(device.call("GET", "/api/status").text().contains("\"gray\":true"));
     }
-    assert!(path.is_file(), "the C3 keeps the planes on the card");
-    let _ = std::fs::remove_file(path);
+    let slots = CardPlanes::new(path).paths().clone();
+    assert!(slots[0].is_file(), "the C3 keeps the planes on the card");
+    for slot in slots {
+        let _ = std::fs::remove_file(slot);
+    }
+}
+
+#[test]
+fn a_broken_gray_frame_leaves_the_one_shown() {
+    let path = std::env::temp_dir().join(format!("paperust-remote-{}-broken.bin", std::process::id()));
+    let stores: [Box<dyn PlaneStore>; 2] = [Box::new(MemoryPlanes::default()), Box::new(CardPlanes::new(path.clone()))];
+    for (index, store) in stores.into_iter().enumerate() {
+        let mut device = Device::new(&format!("broken-{index}"), Profile::Full, store);
+        let planes = gray_planes();
+        assert_eq!(device.upload("format=rle&gray=1", &rle::encoded(&planes)).status, 200);
+        // Too short, then a bad refresh after a whole frame: neither replaces the planes.
+        let mut other = planes.clone();
+        other.iter_mut().for_each(|byte| *byte = !*byte);
+        assert_eq!(device.upload("gray=1", &other[..PLANE]).status, 413);
+        assert_eq!(device.upload("gray=1&refresh=slow", &other).status, 400);
+        // A request without a frame of its own does not show what a broken one left.
+        let no_frame = format!(
+            "POST /api/display HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Paperust-Code: {CODE}\r\nContent-Length: 0\r\n\r\n"
+        );
+        let stream = device.send(&no_frame, b"");
+        device.poll();
+        assert_eq!(read(stream).status, 400);
+        // The status screen, then the frame shown before comes back whole.
+        device.press(&[InputEvent::Press(Button::Power), InputEvent::Release { button: Button::Power, long: false }]);
+        device.fake().now_ms += STATUS_MS;
+        device.display.pass();
+        assert_eq!(device.fake().frame, planes[..PLANE], "{index}");
+        assert_eq!(device.mirrored(), planes, "{index}");
+    }
+    for slot in CardPlanes::new(path).paths() {
+        let _ = std::fs::remove_file(slot);
+    }
 }
 
 #[test]
@@ -239,7 +274,9 @@ fn the_lite_mirror_of_the_c3_keeps_what_a_client_watches() {
     device.upload("", &frame);
     assert_eq!(device.call("GET", "/api/frame?format=raw").body, frame);
     assert!(device.display.state().mirror.frame().unwrap().held() < PLANE);
-    let _ = std::fs::remove_file(path);
+    for slot in CardPlanes::new(path).paths() {
+        let _ = std::fs::remove_file(slot);
+    }
 }
 
 #[test]

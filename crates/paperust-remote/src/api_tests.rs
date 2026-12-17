@@ -60,6 +60,20 @@ impl Device {
         read(stream)
     }
 
+    /// Posts the sign-in form of the page, from a page of `origin` if given.
+    fn sign_in(&mut self, code: &str, origin: Option<&str>) -> Answer {
+        let form = format!("code={code}");
+        let origin = origin.map(|origin| format!("Origin: {origin}\r\n")).unwrap_or_default();
+        let head = format!(
+            "POST / HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n{origin}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n",
+            self.port,
+            form.len()
+        );
+        let stream = self.send(&head, form.as_bytes());
+        self.poll();
+        read(stream)
+    }
+
     /// Polls the server a few times: a connection may reach the listener's queue a moment
     /// after the client's `connect` returned.
     fn poll(&mut self) {
@@ -149,10 +163,12 @@ fn the_code_and_the_address_are_checked() {
     device.poll();
     assert_eq!(read(stream).status, 401);
 
-    let stream = device.send(&request("GET", &format!("/?code={}", CODE.to_lowercase()), &[]), b"");
+    // A code in the address is not a sign-in: the page is all it gets.
+    let stream = device.send(&request("GET", "/?code=WRONG", &[]), b"");
     device.poll();
-    let signed = read(stream);
-    assert_eq!(signed.status, 303);
+    assert_eq!(read(stream).status, 200);
+    let signed = device.sign_in(&CODE.to_lowercase(), None);
+    assert_eq!((signed.status, signed.header("Location")), (303, Some("/")));
     let cookie = signed.header("Set-Cookie").unwrap();
     assert!(cookie.starts_with("paperust_remote_code=TESTCODE;"), "{cookie}");
     // The file manager's cookie on the same address is not taken for this one.
@@ -352,4 +368,58 @@ fn the_lite_mirror_keeps_frames_once_watched() {
     let next = device.call("GET", "/api/frame?format=raw");
     assert_eq!((next.status, next.body.len()), (200, 48_000));
     assert_eq!(next.body, device.runtime.host().inner().frame);
+}
+
+#[test]
+fn pages_of_other_origins_cannot_lock_the_gate() {
+    let mut device = Device::new("lock", Board::X4Pro, Profile::Full);
+    let own = format!("http://127.0.0.1:{}", device.port);
+    for _ in 0..2 * paperust_web::MAX_WRONG_CODES {
+        // A link or a picture with the code in its address, and a form posted from elsewhere.
+        let stream = device.send(&request("GET", "/?code=WRONG", &[]), b"");
+        device.poll();
+        assert_eq!(read(stream).status, 200);
+        assert_eq!(device.sign_in("WRONG", Some("http://evil.example")).status, 403);
+    }
+    assert_eq!(device.call("GET", "/api/status").status, 200, "not locked");
+    // The page's own form counts a wrong code and says so.
+    let wrong = device.sign_in("WRONG", Some(&own));
+    assert_eq!((wrong.status, wrong.header("Location")), (303, Some("/?wrong")));
+    let right = device.sign_in(CODE, Some(&own));
+    assert!(right.header("Set-Cookie").unwrap().starts_with("paperust_remote_code=TESTCODE;"));
+}
+
+#[test]
+fn a_client_without_the_code_is_refused_before_its_body() {
+    let mut device = Device::new("body", Board::X4Pro, Profile::Full);
+    // Ten megabytes announced, none sent: the answer comes from the headers alone, at once.
+    let head = "POST /api/input HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: 10000000\r\n\r\n";
+    let stream = device.send(head, b"");
+    std::thread::sleep(Duration::from_millis(20));
+    let started = std::time::Instant::now();
+    device.poll();
+    assert!(started.elapsed() < Duration::from_millis(500), "{:?}", started.elapsed());
+    assert_eq!(read(stream).status, 401);
+
+    // With the code, a body past the cap ends the connection without an answer.
+    let head = format!(
+        "POST /api/input HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Paperust-Code: {CODE}\r\nContent-Type: multipart/form-data; boundary=b\r\nContent-Length: 200000\r\n\r\n"
+    );
+    let mut body = b"--b\r\nContent-Disposition: form-data; name=\"f\"; filename=\"f\"\r\n\r\n".to_vec();
+    body.resize(200_000, b'x');
+    let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, device.port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    stream.write_all(head.as_bytes()).unwrap();
+    let writer = {
+        let mut stream = stream.try_clone().unwrap();
+        std::thread::spawn(move || {
+            let _ = stream.write_all(&body);
+        })
+    };
+    device.poll();
+    let mut answer = Vec::new();
+    let _ = std::io::Read::read_to_end(&mut stream, &mut answer);
+    assert!(answer.is_empty(), "{}", String::from_utf8_lossy(&answer));
+    let _ = writer.join();
+    assert_eq!(device.call("GET", "/api/status").status, 200);
 }

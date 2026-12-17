@@ -40,8 +40,9 @@ and runs in the simulator as on the device.
   frames clients send with `POST /api/display` (the multipart file field `frame`, raw or
   PackBits, mono or the three planes of four grays; `refresh=full|half|fast`). A mono frame
   goes straight into the one framebuffer as it arrives; the planes of a gray frame wait in a
-  `PlaneStore` (`MemoryPlanes`, or `CardPlanes`, a file on the card of the C3) and are read
-  back one by one as the panel asks. Power shows the status screen (on the X4 Pro the frame
+  `PlaneStore` (`MemoryPlanes`, or `CardPlanes`, two files on the card of the C3 taking turns)
+  and are read back one by one as the panel asks; a frame replaces the one shown only once it
+  is complete and checked. Power shows the status screen (on the X4 Pro the frame
   comes back after 10 s), holding Power starts the reader (remote mode, after a restart),
   holding Up on the status screen makes a new access code; `GET /api/events?after=N&wait=MS`
   tells clients every button. At a critical battery it sleeps.
@@ -63,10 +64,14 @@ and runs in the simulator as on the device.
 - The API answers only requests with the access code (`paperust_web::access::Gate`, cookie
   `paperust_remote_code` or the `X-Paperust-Code` header), addressed to the device's own names
   (`Host`) and not sent from pages of other origins (`Origin`); after 10 wrong codes it refuses
-  everything until a press of Power on the device or a restart. It has no file and no firmware
-  routes. A client gets 2 s to send its request (`Budgeted`); at most 4 clients are accepted a
-  poll; a request waits at most `MAX_WAIT` (30 s), and only as many as the server was given
-  (503 beyond).
+  everything until a press of Power on the device or a restart. The address and the code are
+  checked as soon as the headers are in, so a client without them sends no body. The page signs
+  in with a form posted to `/` (a code in the address is ignored), so a page of another origin
+  cannot count wrong codes until the gate locks. It has no file and no firmware routes. A
+  client gets 2 s to send its request and 2 s to take its answer, plus a second per 64 KiB
+  (`Budgeted`), and a request is at most `READ_CAP` (64 KiB; in display mode the three planes
+  of a frame more); at most 4 clients are accepted a poll; a request waits at most `MAX_WAIT`
+  (30 s), and only as many as the server was given (503 beyond).
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`).
 
 ## Building and testing

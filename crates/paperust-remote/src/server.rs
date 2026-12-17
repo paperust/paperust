@@ -1,7 +1,9 @@
 //! The HTTP server of the remote API, on the loop's thread: polled from the loop, it accepts
-//! the waiting clients, reads each request within a short budget, checks the address and the
-//! access code, and answers at once or parks a request that waits for something (the next
-//! frame, an idle moment) until it is ready or its time is up.
+//! the waiting clients, checks the address and the access code as soon as the headers are in
+//! (before any body is read), reads the rest within a short budget and a cap on its size, and
+//! answers at once or parks a request that waits for something (the next frame, an idle moment)
+//! until it is ready or its time is up. Answers go out within a budget too, so neither a client
+//! that sends slowly nor one that reads slowly holds the loop for long.
 
 use std::io;
 use std::net::{TcpListener, TcpStream};
@@ -16,11 +18,15 @@ pub const REMOTE_PORT: u16 = 8080;
 pub const COOKIE: &str = "paperust_remote_code";
 /// The longest wait a request may ask for.
 pub const MAX_WAIT: Duration = Duration::from_secs(30);
-/// A client gets this long to send its request; the loop waits meanwhile.
+/// A client gets this long to send its request (plus a second for each [`BYTES_PER_SECOND`]
+/// sent); the loop waits meanwhile.
 const READ_BUDGET: Duration = Duration::from_secs(2);
+/// And this long to take its answer, on the same terms.
+const WRITE_BUDGET: Duration = Duration::from_secs(2);
 const BYTES_PER_SECOND: u64 = 64 * 1024;
-/// A client that does not read its answer is dropped after this long.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The bytes of a request, headers and body, unless the routes take more ([`Server::set_read_cap`]):
+/// the form of `/api/input` is at most 16 KiB.
+pub const READ_CAP: u64 = 64 * 1024;
 /// Clients accepted in one poll, so that a crowd cannot hold the loop.
 const ACCEPTS_PER_POLL: usize = 4;
 const LOCKED: &str = "Too many wrong access codes: press Power on the device or restart it";
@@ -31,6 +37,12 @@ pub trait Api: UploadSink {
     fn takes_upload(&self, request: &Request) -> bool {
         let _ = request;
         false
+    }
+
+    /// A request that passed the checks begins: what an earlier one left half done (an upload
+    /// that broke off) is dropped.
+    fn begin(&mut self, request: &Request) {
+        let _ = request;
     }
 
     /// For a request that waits for something not there yet: how long it may wait. `None`
@@ -61,6 +73,7 @@ pub struct Server {
     hosts: Vec<String>,
     parked: Vec<Parked>,
     max_parked: usize,
+    read_cap: u64,
 }
 
 impl std::fmt::Debug for Server {
@@ -75,7 +88,20 @@ impl Server {
     /// at most `max_parked` requests waiting.
     pub fn new(listener: TcpListener, code: &str, hosts: Vec<String>, max_parked: usize) -> io::Result<Self> {
         listener.set_nonblocking(true)?;
-        Ok(Self { listener, gate: Gate::new(code, COOKIE, LOCKED), hosts, parked: Vec::new(), max_parked })
+        Ok(Self {
+            listener,
+            gate: Gate::new(code, COOKIE, LOCKED),
+            hosts,
+            parked: Vec::new(),
+            max_parked,
+            read_cap: READ_CAP,
+        })
+    }
+
+    /// The bytes a request may have, headers and body ([`READ_CAP`] at first): display mode
+    /// takes the three planes of a frame.
+    pub fn set_read_cap(&mut self, bytes: u64) {
+        self.read_cap = bytes;
     }
 
     pub fn port(&self) -> io::Result<u16> {
@@ -120,8 +146,8 @@ impl Server {
             };
             match answer {
                 Some(response) => {
-                    let mut parked = self.parked.swap_remove(index);
-                    respond(&mut parked.stream, response);
+                    let parked = self.parked.swap_remove(index);
+                    respond(parked.stream, response);
                 }
                 None => index += 1,
             }
@@ -133,17 +159,13 @@ impl Server {
     }
 
     fn serve(&mut self, stream: TcpStream, api: &mut dyn Api) {
-        let configured = stream
-            .set_nonblocking(false)
-            .and_then(|()| stream.set_write_timeout(Some(WRITE_TIMEOUT)))
-            .and_then(|()| stream.set_nodelay(true));
-        if configured.is_err() {
+        if stream.set_nonblocking(false).and_then(|()| stream.set_nodelay(true)).is_err() {
             return;
         }
-        let mut client = Budgeted::new(stream, READ_BUDGET, BYTES_PER_SECOND);
-        let mut guard = Guard { gate: &self.gate, hosts: &self.hosts, api };
+        let mut client = Budgeted::new(stream, READ_BUDGET, BYTES_PER_SECOND).with_read_cap(self.read_cap);
+        let mut guard = Guard { gate: &mut self.gate, hosts: &self.hosts, api };
         let Some(request) = read_request(&mut client, &mut guard) else { return };
-        let mut stream = client.into_inner();
+        let stream = client.into_inner();
         let response = match self.check(&request, api) {
             Err(refused) => refused,
             Ok(()) => match api.wait(&request) {
@@ -156,19 +178,26 @@ impl Server {
                 }
             },
         };
-        respond(&mut stream, response);
+        respond(stream, response);
     }
 
-    /// The address, the page and the code: `Ok` for a request the routes answer.
+    /// The address, the page and the code: `Ok` for a request the routes answer. A request
+    /// refused for its address or code was answered before its body ([`Guard`]); this is the
+    /// page, the sign-in, and the same checks again for safety.
     fn check(&mut self, request: &Request, api: &mut dyn Api) -> Result<(), Response> {
         if !host_allowed(&self.hosts, request) {
             return Err(Response::text(403, "Forbidden"));
         }
-        // The page asks for the code itself; everything else needs it.
-        if request.method == Method::Get && request.path == "/" {
-            return Err(match request.arg("code") {
-                Some(code) => self.gate.sign_in(code),
-                None => api.page(request),
+        // The page asks for the code itself, and signs in with a form posted to `/`: a POST,
+        // so that a page of another origin (which a browser names in `Origin`) cannot make the
+        // device count wrong codes until it locks, and so that the code stays out of the
+        // browser's history. Everything else needs the code.
+        if request.path == "/" {
+            return Err(match (request.method, request.arg("code")) {
+                (Method::Get, _) => api.page(request),
+                (Method::Post, Some(code)) => self.gate.sign_in(code),
+                (Method::Post, None) => Response::text(400, "Send the form field code"),
+                _ => Response::text(405, "Method not allowed"),
             });
         }
         match self.gate.credential(request) {
@@ -178,10 +207,16 @@ impl Server {
     }
 }
 
-fn respond(stream: &mut TcpStream, mut response: Response) {
+/// Sends `response` within [`WRITE_BUDGET`] and closes.
+fn respond(stream: TcpStream, response: Response) {
+    let mut client = Budgeted::new(stream, WRITE_BUDGET, BYTES_PER_SECOND);
+    let _ = write_response(&mut client, no_store(response));
+    let _ = client.into_inner().shutdown(std::net::Shutdown::Both);
+}
+
+fn no_store(mut response: Response) -> Response {
     response.headers.push(("Cache-Control", "no-store".into()));
-    let _ = write_response(stream, response);
-    let _ = stream.shutdown(std::net::Shutdown::Both);
+    response
 }
 
 /// Whether the `Host` and the `Origin` of `request`, when present, name the device.
@@ -199,7 +234,7 @@ fn host_allowed(hosts: &[String], request: &Request) -> bool {
 /// The routes behind the checks, while a request is read: uploads go to them only from a
 /// client with the right address and code.
 struct Guard<'a> {
-    gate: &'a Gate,
+    gate: &'a mut Gate,
     hosts: &'a [String],
     api: &'a mut dyn Api,
 }
@@ -223,6 +258,24 @@ impl UploadSink for Guard<'_> {
 }
 
 impl Handler for Guard<'_> {
+    /// The address and the code, once the headers are in: a refused client sends no body.
+    fn accepts(&mut self, request: &Request) -> Option<Response> {
+        if !host_allowed(self.hosts, request) {
+            return Some(no_store(Response::text(403, "Forbidden")));
+        }
+        // The page and the sign-in (a form of one short field, within the read cap).
+        if request.path == "/" {
+            return None;
+        }
+        match self.gate.credential(request) {
+            Credential::Right => {
+                self.api.begin(request);
+                None
+            }
+            refused => Some(no_store(self.gate.refuse(refused))),
+        }
+    }
+
     fn takes_upload(&self, request: &Request) -> bool {
         host_allowed(self.hosts, request)
             && self.gate.credential(request) == Credential::Right

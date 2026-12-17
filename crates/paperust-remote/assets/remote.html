@@ -105,8 +105,8 @@
   <div class="modal">
     <h3>Access code</h3>
     <label id="codeHint">Type the access code of the remote image: on the device's status screen, or in remote.txt on its card</label>
-    <form onsubmit="signIn();return false">
-      <input type="text" id="codeInput" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32">
+    <form method="post" action="/">
+      <input type="text" id="codeInput" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32">
       <button class="btn btn-accent" type="submit">Open</button>
     </form>
   </div>
@@ -356,10 +356,6 @@ function showCodeForm(hint){
   if(hint)document.getElementById('codeHint').textContent=hint;
   document.getElementById('codeModal').classList.add('open');
   document.getElementById('codeInput').focus();
-}
-function signIn(){
-  var code=document.getElementById('codeInput').value.trim();
-  if(code)location.href='/?code='+encodeURIComponent(code);
 }
 
 loadStatus().then(function(ok){

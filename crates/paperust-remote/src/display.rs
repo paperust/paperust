@@ -39,73 +39,122 @@ const EVENTS_KEPT: usize = 64;
 /// How long the status screen stays before the frame comes back, on [`Profile::Full`].
 pub const STATUS_MS: u64 = 10_000;
 
-/// Where the planes of a grayscale frame wait for the panel.
+/// Where the planes of a grayscale frame wait for the panel. A frame being received goes to a
+/// slot of its own and replaces the one shown only once it is complete and checked
+/// ([`PlaneStore::commit`]), so that a broken or refused upload leaves the frame shown intact
+/// for the status screen to come back to.
 pub trait PlaneStore {
-    /// A new frame of planes of `plane_len` bytes begins.
+    /// A new frame of planes of `plane_len` bytes begins, in the spare slot.
     fn begin(&mut self, plane_len: usize) -> io::Result<()>;
     /// The next bytes of the planes, one after the other.
     fn write(&mut self, data: &[u8]) -> io::Result<()>;
-    /// Plane `index` (0 black and white, 1 and 2 the least and most significant gray) into `out`.
+    /// The frame received since [`PlaneStore::begin`] becomes the one read.
+    fn commit(&mut self) -> io::Result<()>;
+    /// Plane `index` (0 black and white, 1 and 2 the least and most significant gray) of the
+    /// committed frame into `out`.
     fn read(&mut self, index: usize, out: &mut [u8]) -> io::Result<()>;
 }
 
-/// The planes in memory.
+/// The planes in memory: the frame shown and the one being received.
 #[derive(Debug, Default)]
 pub struct MemoryPlanes {
-    data: Vec<u8>,
+    shown: Vec<u8>,
+    receiving: Vec<u8>,
     plane_len: usize,
+    receiving_plane_len: usize,
 }
 
 impl PlaneStore for MemoryPlanes {
     fn begin(&mut self, plane_len: usize) -> io::Result<()> {
-        self.data.clear();
-        self.plane_len = plane_len;
+        self.receiving.clear();
+        self.receiving_plane_len = plane_len;
         Ok(())
     }
 
     fn write(&mut self, data: &[u8]) -> io::Result<()> {
-        self.data.extend_from_slice(data);
+        self.receiving.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn commit(&mut self) -> io::Result<()> {
+        std::mem::swap(&mut self.shown, &mut self.receiving);
+        self.plane_len = self.receiving_plane_len;
+        self.receiving.clear();
         Ok(())
     }
 
     fn read(&mut self, index: usize, out: &mut [u8]) -> io::Result<()> {
         let start = index * self.plane_len;
-        let plane = self.data.get(start..start + out.len()).ok_or(io::ErrorKind::UnexpectedEof)?;
+        let plane = self.shown.get(start..start + out.len()).ok_or(io::ErrorKind::UnexpectedEof)?;
         out.copy_from_slice(plane);
         Ok(())
     }
 }
 
-/// The planes in a file, on the card of the ESP32-C3.
+/// The planes in two files on the card of the ESP32-C3, `PATH.0` and `PATH.1`, taking turns:
+/// one holds the frame shown, the other receives the next. No rename, which FAT does not do
+/// over an existing file.
 #[derive(Debug)]
 pub struct CardPlanes {
-    path: PathBuf,
-    file: Option<File>,
+    paths: [PathBuf; 2],
+    files: [Option<File>; 2],
+    /// The slot of the frame shown.
+    shown: Option<usize>,
+    receiving: usize,
     plane_len: usize,
+    receiving_plane_len: usize,
 }
 
 impl CardPlanes {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, file: None, plane_len: 0 }
+        let slot = |index: usize| {
+            let mut name = path.clone().into_os_string();
+            name.push(format!(".{index}"));
+            PathBuf::from(name)
+        };
+        Self {
+            paths: [slot(0), slot(1)],
+            files: [None, None],
+            shown: None,
+            receiving: 0,
+            plane_len: 0,
+            receiving_plane_len: 0,
+        }
+    }
+
+    /// The files of the two slots.
+    pub fn paths(&self) -> &[PathBuf; 2] {
+        &self.paths
     }
 }
 
 impl PlaneStore for CardPlanes {
     fn begin(&mut self, plane_len: usize) -> io::Result<()> {
-        if let Some(folder) = self.path.parent() {
+        self.receiving = self.shown.map_or(0, |shown| 1 - shown);
+        let path = &self.paths[self.receiving];
+        if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
-        self.file = Some(File::options().read(true).write(true).create(true).truncate(true).open(&self.path)?);
-        self.plane_len = plane_len;
+        self.files[self.receiving] =
+            Some(File::options().read(true).write(true).create(true).truncate(true).open(path)?);
+        self.receiving_plane_len = plane_len;
         Ok(())
     }
 
     fn write(&mut self, data: &[u8]) -> io::Result<()> {
-        self.file.as_mut().ok_or(io::ErrorKind::NotFound)?.write_all(data)
+        self.files[self.receiving].as_mut().ok_or(io::ErrorKind::NotFound)?.write_all(data)
+    }
+
+    fn commit(&mut self) -> io::Result<()> {
+        self.files[self.receiving].as_mut().ok_or(io::ErrorKind::NotFound)?.flush()?;
+        self.shown = Some(self.receiving);
+        self.plane_len = self.receiving_plane_len;
+        Ok(())
     }
 
     fn read(&mut self, index: usize, out: &mut [u8]) -> io::Result<()> {
-        let file = self.file.as_mut().ok_or(io::ErrorKind::NotFound)?;
+        let shown = self.shown.ok_or(io::ErrorKind::NotFound)?;
+        let file = self.files[shown].as_mut().ok_or(io::ErrorKind::NotFound)?;
         file.seek(SeekFrom::Start((index * self.plane_len) as u64))?;
         file.read_exact(out)
     }
@@ -182,8 +231,12 @@ impl<H: Host> Display<H> {
     }
 
     /// Serves the remote API on `server`.
-    pub fn with_server(mut self, server: Server) -> Self {
+    pub fn with_server(mut self, mut server: Server) -> Self {
         self.core.port = server.port().unwrap_or(crate::REMOTE_PORT);
+        // A frame of three planes in PackBits at its worst (one byte more in 128), with the
+        // headers and the form around it.
+        let planes = 3 * self.core.plane_len() as u64;
+        server.set_read_cap(planes + planes.div_ceil(128) + crate::server::READ_CAP);
         self.server = Some(server);
         self
     }
@@ -519,6 +572,12 @@ impl UploadSink for DisplayApi<'_> {
 }
 
 impl Api for DisplayApi<'_> {
+    /// What an upload that broke off left is dropped: a request without a frame of its own must
+    /// not show it.
+    fn begin(&mut self, _: &Request) {
+        self.core.upload = Upload::default();
+    }
+
     fn takes_upload(&self, request: &Request) -> bool {
         request.method == Method::Post && request.path == "/api/display"
     }
@@ -583,6 +642,9 @@ impl DisplayApi<'_> {
         let core = &mut *self.core;
         core.status_since = None;
         if upload.gray {
+            if let Err(error) = core.planes.commit() {
+                return Response::text(500, format!("Cannot keep the planes: {error}"));
+            }
             core.show_gray(self.screen, refresh, orientation);
             core.last = Some(Shown { mono: None, orientation });
         } else {
