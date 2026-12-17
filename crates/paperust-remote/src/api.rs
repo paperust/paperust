@@ -77,6 +77,15 @@ fn refresh_name(refresh: RefreshMode) -> &'static str {
     }
 }
 
+pub(crate) fn parse_refresh(name: &[u8]) -> Option<RefreshMode> {
+    match name {
+        b"full" => Some(RefreshMode::Full),
+        b"half" => Some(RefreshMode::Half),
+        b"fast" => Some(RefreshMode::Fast),
+        _ => None,
+    }
+}
+
 fn orientation_name(orientation: Orientation) -> &'static str {
     match orientation {
         Orientation::Portrait => "portrait",

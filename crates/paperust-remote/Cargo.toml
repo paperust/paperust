@@ -13,7 +13,9 @@ publish = false
 [dependencies]
 log = "0.4"
 paperust-app.workspace = true
+paperust-builtin-fonts.workspace = true
 paperust-epd.workspace = true
+paperust-fonts.workspace = true
 paperust-gfx.workspace = true
 paperust-hal.workspace = true
 paperust-net.workspace = true
@@ -23,7 +25,6 @@ paperust-web.workspace = true
 
 [dev-dependencies]
 miniz_oxide = "0.9"
-paperust-builtin-fonts.workspace = true
 
 [lints]
 workspace = true

@@ -308,6 +308,7 @@ fn link(kind: LinkKind) -> Link {
         ssid: "Home".into(),
         ip: "10.0.0.7".into(),
         heard: vec![ScannedNetwork { ssid: b"Home".to_vec(), rssi: -40, secured: true }],
+        password: None,
     }
 }
 

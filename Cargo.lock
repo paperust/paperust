@@ -477,6 +477,7 @@ dependencies = [
  "paperust-app",
  "paperust-builtin-fonts",
  "paperust-epd",
+ "paperust-fonts",
  "paperust-gfx",
  "paperust-hal",
  "paperust-net",

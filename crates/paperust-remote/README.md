@@ -35,6 +35,16 @@ and runs in the simulator as on the device.
   script language), `GET /api/idle?wait=MS`, `POST /api/wake`, `POST /api/mode`,
   `POST /api/restart` (docs/REMOTE.md, section 7, has the answers). A request that waits for the
   next frame or for idle is parked and answered when it comes, or with 204 when its time is up.
+- `Display`, the loop of display mode over the board's `Host`, without the application: the
+  status screen first (the address, the access code, the link, the hotspot password), then the
+  frames clients send with `POST /api/display` (the multipart file field `frame`, raw or
+  PackBits, mono or the three planes of four grays; `refresh=full|half|fast`). A mono frame
+  goes straight into the one framebuffer as it arrives; the planes of a gray frame wait in a
+  `PlaneStore` (`MemoryPlanes`, or `CardPlanes`, a file on the card of the C3) and are read
+  back one by one as the panel asks. Power shows the status screen (on the X4 Pro the frame
+  comes back after 10 s), holding Power starts the reader (remote mode, after a restart),
+  holding Up on the status screen makes a new access code; `GET /api/events?after=N&wait=MS`
+  tells clients every button. At a critical battery it sleeps.
 - `config::ConfigFile`, `remote.txt` in the data folder: the mode of the next start, the access
   code (random at the first start, then kept; `new_code` makes another) and the hotspot rule
   (`auto`, `always`, `never`).
@@ -69,18 +79,22 @@ shell on a card in a temporary folder: frames reach the board and the mirror, th
 goes first, idle, refused input, emulated and real sleep, the link held, the progress of an
 update. `src/api_tests.rs` drives every route over real sockets on 127.0.0.1: the code, the
 address and the lock, the status, every frame format and the ETag, a wait for the next frame and
-for idle, refused input, sleep and wake, the mode kept in `remote.txt`, the C3 mirror. The PNG
+for idle, refused input, sleep and wake, the mode kept in `remote.txt`, the C3 mirror.
+`src/display_tests.rs` does the same for display mode: the status screen, mono frames raw and
+packed, refused frames, gray frames from memory and from a file, the buttons and the events, a
+new code and the switch to remote mode. The PNG
 is read back with its CRCs checked and its zlib stream inflated by
 `miniz_oxide`.
 
 ## Paperust dependencies
 
 In this repository: [paperust-app](../paperust-app), [paperust-runtime](../paperust-runtime),
+[paperust-builtin-fonts](../paperust-builtin-fonts) (the status screen),
 [paperust-gfx](../paperust-gfx), [paperust-hal](../paperust-hal),
-[paperust-platform](../paperust-platform); [paperust-builtin-fonts](../paperust-builtin-fonts)
-for the tests. Libraries of their own repositories:
+[paperust-platform](../paperust-platform). Libraries of their own repositories:
 [paperust-epd](https://github.com/paperust/paperust-epd) (`FrameRef`, the planes of a grayscale
-frame), [paperust-net](https://github.com/paperust/paperust-net) (the HTTP core);
+frame), [paperust-fonts](https://github.com/paperust/paperust-fonts) (`Style`),
+[paperust-net](https://github.com/paperust/paperust-net) (the HTTP core);
 [paperust-web](../paperust-web) (the access code gate).
 
 Used by the simulator (`bins/paperust-sim`) and, with the feature `remote`, the firmware.

@@ -53,6 +53,8 @@ pub struct Link {
     pub ip: String,
     /// The networks heard when the link came up, given to a scan of the application.
     pub heard: Vec<ScannedNetwork>,
+    /// The password of the hotspot, shown on the status screen.
+    pub password: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,8 +127,8 @@ pub struct State {
     orientation: Orientation,
     pub link: Option<Link>,
     /// The device restarts, or was asked to.
-    restarting: bool,
-    now_ms: u64,
+    pub(crate) restarting: bool,
+    pub(crate) now_ms: u64,
     /// The mode the image runs in.
     pub mode: Mode,
     /// `remote.txt`, when the card has one.
@@ -206,7 +208,7 @@ impl State {
     }
 
     /// Whether the battery is so low that the device must really sleep.
-    fn critical(&self) -> bool {
+    pub(crate) fn critical(&self) -> bool {
         matches!(self.power.battery, Some(Some(percent)) if percent <= CRITICAL_BATTERY) && !self.power.external
     }
 }

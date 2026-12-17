@@ -13,7 +13,7 @@ use crate::config::ConfigFile;
 use crate::tests::{Card, Fake, fake, pass};
 use crate::{Mode, Profile, Remote, Server, rle};
 
-const CODE: &str = "TESTCODE";
+pub(crate) const CODE: &str = "TESTCODE";
 
 /// A loop over the remote layer with its server on a free port of 127.0.0.1.
 struct Device {
@@ -70,7 +70,7 @@ impl Device {
     }
 }
 
-fn request(method: &str, target: &str, headers: &[(&str, &str)]) -> String {
+pub(crate) fn request(method: &str, target: &str, headers: &[(&str, &str)]) -> String {
     let mut head = format!("{method} {target} HTTP/1.1\r\n");
     if !headers.iter().any(|(name, _)| *name == "Host") {
         head.push_str("Host: 127.0.0.1\r\n");
@@ -82,18 +82,18 @@ fn request(method: &str, target: &str, headers: &[(&str, &str)]) -> String {
 }
 
 /// An answer: the status, the head and the body (chunks joined).
-struct Answer {
-    status: u16,
-    head: String,
-    body: Vec<u8>,
+pub(crate) struct Answer {
+    pub status: u16,
+    pub head: String,
+    pub body: Vec<u8>,
 }
 
 impl Answer {
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.body).into_owned()
     }
 
-    fn header(&self, name: &str) -> Option<&str> {
+    pub fn header(&self, name: &str) -> Option<&str> {
         self.head.lines().find_map(|line| {
             let (key, value) = line.split_once(": ")?;
             key.eq_ignore_ascii_case(name).then_some(value)
@@ -101,7 +101,7 @@ impl Answer {
     }
 }
 
-fn read(mut stream: TcpStream) -> Answer {
+pub(crate) fn read(mut stream: TcpStream) -> Answer {
     let mut all = Vec::new();
     stream.read_to_end(&mut all).unwrap();
     let split = all.windows(4).position(|window| window == b"\r\n\r\n").expect("a head");
