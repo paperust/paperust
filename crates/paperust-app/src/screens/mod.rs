@@ -37,7 +37,7 @@ use crate::transfer::{NetEvent, Service};
 /// A screen of the application. The shell keeps the screens on a stack ([`Nav`]): the top one
 /// gets the events and draws the frame; what every screen shares, the open book among it, is in
 /// the [`Ctx`]. `Any`, so that tests can look inside the screen behind a `dyn Screen`.
-pub(crate) trait Screen: std::fmt::Debug + Any {
+pub(crate) trait Screen: Any {
     /// Which screen this is, for what the platform asks of the shell.
     fn kind(&self) -> Kind;
 
@@ -204,7 +204,6 @@ pub(crate) enum Drawn {
 }
 
 /// The stack of screens: never empty, so there is always a screen on top.
-#[derive(Debug)]
 pub(crate) struct Nav {
     bottom: Box<dyn Screen>,
     above: Vec<Box<dyn Screen>>,
