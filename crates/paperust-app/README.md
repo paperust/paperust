@@ -27,8 +27,14 @@ of the paperust repository drive the same `Shell`.
   page of the open book at the bottom), gives each event to the screen on top and carries out
   the transition; the open book is in the `Ctx`, outside the stack, so the screens over it never
   move it, and it is laid out once. What is no screen's stays in the shell: opening a book and
-  long work (`shell/opening.rs`), sleep, the clock and the front light (`shell/power.rs`), the
-  refresh count of page turns and the gray planes of a page. Long work (opening a
+  long work (`shell/opening.rs`), sleep, the clock and the front light (`shell/power.rs`, one
+  `Power` state: awake, the clock instead of sleep, or asleep), the refresh count of page turns
+  and the gray planes of a page. The rows of the book menu and of the settings are typed actions
+  (`BookAction`, `SettingsAction`) found from the row in one place. What goes wrong with a book
+  is an `AppError` (the book gone, unreadable or empty, the layout stuck, a page cache that does
+  not read back, a working file not written), which the message screen words in the language of
+  the interface and draws again at every redraw; it returns home if the book was chosen there,
+  as the stack said then, otherwise to the library. Long work (opening a
   book, applying settings, laying out to the end) runs in steps through `Step::Settle`, which
   returns a progress frame now and then; `Shell::idle` lays out more of the open book while
   there is no input, and `Step::IdleSleep` handles the auto-sleep.

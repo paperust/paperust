@@ -589,6 +589,37 @@ both images.
    code of every screen into the vtables. The heap peaks of `just heap` are the same at home,
    reading and sleep; the shell's own allocations are the same with a book opening.
 2. Typed `Settings` and `MenuItem` (A3); `AppError` (A4); `Power` (A7).
+   Done 2026-12-17: `Settings` has a typed field per setting (`FontSize`, `Alignment`,
+   `LineSpacing`, `Indent`, `Margins`, `Orientation`, `Language`, `SleepScreen`, `ClockHours`,
+   `DateFormat`, `AutoSleep`, `BatteryClock`, `Theme`, `LightTimer`, on and off as `bool`); a
+   value has its name in the file and its text (`Choice`), and one table of keys (`Key::ALL`)
+   gives the order of `settings.txt` and how each key is read and written. The file starts with
+   `v=1` (D7); the release before ignores it, as any key it does not know, and the samples in
+   `app/testdata/settings` (as written, from the first release, hand-edited with garbage, not
+   UTF-8) and the PapyriX import load with the values that release (dd92e4a) wrote back for them
+   (`unversioned/`); that release, given the new files, read them as its own. The rows of the
+   book menu and of the settings are typed actions (`BookAction`, `SettingsAction`) that one
+   function finds from the row; a row is drawn from its action. `MenuItem` was not needed: an
+   item holding its action would format every row, and read `wifi.txt`, on every key press to
+   find one action, which A5's `RowSource` makes the same function. `AppError` (`BookGone`,
+   `Archive`, `Unreadable`, `EmptyBook`, `Layout`, `CacheCorrupt`, `Io` of a working file,
+   `Font`, `NoBook`) replaces `Result<_, String>` in the reader, the fonts, the library and
+   `Screen::draw`; the message screen keeps it and words it in the language of the interface. The
+   technical reasons (`cache: …`, `cannot open: …`) stay as they were, in English, as the test of
+   the strings table wants them; no recovery was added (a page cache that does not open is laid
+   out again when the book opens, as before; a page record that does not read back while
+   reading is shown, and the cache is used again at the next opening). `Power` is
+   `Awake { light_off }`, `Standby { minute }` or `Asleep { clock }`, with `Activity` (the clocks
+   of the auto-sleep and of the light timer, and the work since the auto-sleep looked) kept in
+   every state; where an error returns is read from the stack when a book is chosen (`Return`),
+   in place of the shell's `home_opening`, the transition's `from_home` and the message's
+   `home`. Fixed: an error message is drawn again whenever the shell draws, so a wake over it
+   shows it again rather than the sleep screen. Nothing else changed: every snapshot and test
+   passes as it was, and the 465 scripted and random simulator sessions on the three boards give
+   the same frames, refreshes and radio requests as before; two sessions made for the fix (an
+   error, sleep, wake) differ at the wake frame only. The images: x4pro 4,647,904 B (320 B less),
+   C3 4,681,760 B (1,136 B more), remote 4,726,640 B and 4,761,920 B (496 B less, 608 B more).
+   The heap peaks of `just heap` are the same as before within its noise.
 3. ui: list, dialog and status bar widgets; dead code removed (A5, A8).
 4. gfx: `Canvas` with dirty rectangles (A9). Partial refresh of a region in the panel
    (growth G2).
