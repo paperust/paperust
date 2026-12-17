@@ -45,6 +45,12 @@ and runs in the simulator as on the device.
   comes back after 10 s), holding Power starts the reader (remote mode, after a restart),
   holding Up on the status screen makes a new access code; `GET /api/events?after=N&wait=MS`
   tells clients every button. At a critical battery it sleeps.
+- The page at `/` (`assets/remote.html`, gzipped by `build.rs` and named by a hash for
+  `If-None-Match`): it asks for the access code, mirrors the screen (long polls of the PackBits
+  frame), sends buttons (a click, a long press when held or with Shift, the keyboard), taps and
+  swipes on the screen, switches the mode and restarts. In display mode it scales and dithers a
+  picture (black and white or four grays, Floyd-Steinberg or a threshold), packs it into the
+  panel's planes and sends it, and lists the buttons pressed on the device.
 - `config::ConfigFile`, `remote.txt` in the data folder: the mode of the next start, the access
   code (random at the first start, then kept; `new_code` makes another) and the hotspot rule
   (`auto`, `always`, `never`).

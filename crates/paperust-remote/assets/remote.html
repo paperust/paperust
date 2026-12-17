@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Paperust remote</title>
+  <style>
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#111827;color:#e5e7eb;min-height:100vh;display:flex;flex-direction:column}
+    header{background:#1f2937;padding:14px 20px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #374151;gap:10px;flex-wrap:wrap}
+    header h1{font-size:1.2em;color:#f9fafb;font-weight:600}
+    header .ver{font-size:.8em;color:#6b7280;margin-left:8px}
+    .badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:.75em;font-weight:600;background:#4c1d95;color:#ddd6fe;margin-left:8px}
+    nav{display:flex;background:#1f2937;border-bottom:1px solid #374151;padding:0 12px}
+    nav button{background:none;border:none;color:#9ca3af;padding:12px 18px;cursor:pointer;font-size:.95em;font-weight:500;border-bottom:2px solid transparent}
+    nav button:hover{color:#e5e7eb}
+    nav button.active{color:#a78bfa;border-bottom-color:#8b5cf6}
+    .container{max-width:980px;width:100%;margin:0 auto;padding:16px}
+    .panel{display:none}
+    .panel.active{display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start}
+    .card{background:#1f2937;border-radius:8px;border:1px solid #374151;padding:14px}
+    .screen{background:#fff;border-radius:4px;cursor:crosshair;image-rendering:pixelated;max-width:100%;touch-action:none}
+    .side{display:flex;flex-direction:column;gap:12px;min-width:240px;flex:1}
+    .btn{padding:8px 14px;border:none;border-radius:6px;cursor:pointer;font-size:.85em;font-weight:600;background:#374151;color:#e5e7eb}
+    .btn:hover{background:#4b5563}
+    .btn-accent{background:#7c3aed;color:#fff}
+    .btn-accent:hover{background:#6d28d9}
+    .btn-warn{background:#b45309;color:#fff}
+    .btn:disabled{opacity:.4;cursor:not-allowed}
+    .buttons{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+    .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+    label{font-size:.85em;color:#9ca3af}
+    select,input[type=text]{background:#111827;color:#e5e7eb;border:1px solid #374151;border-radius:6px;padding:6px 8px}
+    .info{color:#9ca3af;font-size:.85em;line-height:1.5}
+    pre{white-space:pre-wrap;word-break:break-all;font-size:.8em;color:#d1d5db}
+    .overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:100;justify-content:center;align-items:center}
+    .overlay.open{display:flex}
+    .modal{background:#1f2937;border:1px solid #374151;border-radius:10px;padding:24px;width:340px;max-width:92vw;display:flex;flex-direction:column;gap:10px}
+    .modal h3{color:#f9fafb}
+    .modal form{display:flex;gap:8px}
+    .modal input{flex:1}
+    #log{max-height:160px;overflow:auto}
+  </style>
+</head>
+<body>
+<header>
+  <div><h1 style="display:inline">Paperust remote</h1><span class="ver" id="hdrVersion"></span><span class="badge" id="hdrMode"></span></div>
+  <div class="info" id="hdrState"></div>
+</header>
+<nav>
+  <button class="active" data-tab="screen" onclick="tab('screen')">Screen</button>
+  <button data-tab="display" onclick="tab('display')">Display</button>
+  <button data-tab="status" onclick="tab('status')">Status</button>
+</nav>
+<div class="container">
+  <div class="panel active" id="panel-screen">
+    <div class="card"><canvas id="screen" class="screen" width="480" height="800"></canvas></div>
+    <div class="side">
+      <div class="card">
+        <div class="info" id="frameInfo">Waiting for a frame…</div>
+      </div>
+      <div class="card" id="remoteControls">
+        <div class="info" style="margin-bottom:8px">Click a button; hold it (or Shift-click) for a long press. Click the screen to tap, drag to swipe. Keys: arrows, Enter, Escape, P.</div>
+        <div class="buttons" id="buttons"></div>
+        <div class="row" style="margin-top:10px">
+          <input type="text" id="script" placeholder="up, power-hold, tap:240:400" style="flex:1">
+          <button class="btn btn-accent" onclick="send(document.getElementById('script').value)">Send</button>
+        </div>
+      </div>
+      <div class="card" id="displayEvents" style="display:none">
+        <div class="info">Buttons pressed on the device:</div>
+        <pre id="log"></pre>
+      </div>
+      <div class="card row">
+        <button class="btn" id="wakeBtn" onclick="post('/api/wake')">Wake</button>
+        <button class="btn" onclick="post('/api/restart')">Restart</button>
+        <button class="btn btn-warn" id="modeBtn" onclick="switchMode()">Display mode</button>
+        <a class="btn" id="pngLink" href="/api/frame?format=png" target="_blank">PNG</a>
+      </div>
+    </div>
+  </div>
+  <div class="panel" id="panel-display">
+    <div class="card"><canvas id="preview" class="screen" width="480" height="800"></canvas></div>
+    <div class="side">
+      <div class="card" style="display:flex;flex-direction:column;gap:10px">
+        <div class="info" id="displayHint">Pictures are sent in display mode only.</div>
+        <input type="file" id="picture" accept="image/*" onchange="loadPicture()">
+        <div class="row"><label>Held</label>
+          <select id="orientation" onchange="render()"><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></div>
+        <div class="row"><label>Colors</label>
+          <select id="levels" onchange="render()"><option value="2">Black and white</option><option value="4">Four grays</option></select></div>
+        <div class="row"><label>Dither</label>
+          <select id="dither" onchange="render()"><option value="fs">Floyd-Steinberg</option><option value="none">Threshold</option></select></div>
+        <div class="row"><label>Refresh</label>
+          <select id="refresh"><option value="full">Full</option><option value="half">Half</option><option value="fast">Fast</option></select></div>
+        <button class="btn btn-accent" id="uploadBtn" onclick="upload()" disabled>Show on the device</button>
+        <div class="info" id="uploadResult"></div>
+      </div>
+    </div>
+  </div>
+  <div class="panel" id="panel-status"><div class="card" style="flex:1"><pre id="statusText"></pre></div></div>
+</div>
+
+<div class="overlay" id="codeModal">
+  <div class="modal">
+    <h3>Access code</h3>
+    <label id="codeHint">Type the access code of the remote image: on the device's status screen, or in remote.txt on its card</label>
+    <form onsubmit="signIn();return false">
+      <input type="text" id="codeInput" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="32">
+      <button class="btn btn-accent" type="submit">Open</button>
+    </form>
+  </div>
+</div>
+
+<script>
+'use strict';
+var status_ = null, seq = 0, frame = null, picture = null;
+
+function tab(name){
+  document.querySelectorAll('nav button').forEach(function(b){b.classList.toggle('active',b.dataset.tab===name)});
+  document.querySelectorAll('.panel').forEach(function(p){p.classList.toggle('active',p.id==='panel-'+name)});
+  if(name==='status')loadStatus();
+}
+
+// --- Geometry: the panel's native layout and the screen as the reader holds it ---
+function screenSize(o,w,h){return (o==='portrait'||o==='portrait-inverted')?[h,w]:[w,h]}
+function toPanel(o,w,h,x,y){
+  if(o==='landscape-counterclockwise')return [x,y];
+  if(o==='portrait')return [y,h-1-x];
+  if(o==='landscape-clockwise')return [w-1-x,h-1-y];
+  return [w-1-y,x];
+}
+function fromPanel(o,w,h,px,py){
+  if(o==='landscape-counterclockwise')return [px,py];
+  if(o==='portrait')return [h-1-py,px];
+  if(o==='landscape-clockwise')return [w-1-px,h-1-py];
+  return [py,w-1-px];
+}
+
+// --- PackBits ---
+function unpack(code,len){
+  var out=new Uint8Array(len),o=0,i=0;
+  while(i<code.length&&o<len){
+    var n=code[i++];
+    if(n<128){for(var k=0;k<=n&&o<len;k++)out[o++]=code[i++]}
+    else if(n>128){var b=code[i++];for(var k=0;k<257-n&&o<len;k++)out[o++]=b}
+  }
+  return out;
+}
+function pack(data){
+  var out=[],i=0;
+  while(i<data.length){
+    var run=1;
+    while(i+run<data.length&&run<128&&data[i+run]===data[i])run++;
+    if(run>=2){out.push(257-run,data[i]);i+=run;continue}
+    var start=i;
+    while(i<data.length&&i-start<128){
+      if(i+2<data.length&&data[i]===data[i+1]&&data[i+1]===data[i+2])break;
+      i++;
+    }
+    out.push(i-start-1);
+    for(var k=start;k<i;k++)out.push(data[k]);
+  }
+  return new Uint8Array(out);
+}
+
+// --- The mirror ---
+function level(f,px,py){
+  var stride=Math.ceil(f.w/8),idx=py*stride+(px>>3),mask=0x80>>(px&7),plane=stride*f.h;
+  if(f.data[idx]&mask)return 255;
+  if(f.gray&&(f.data[2*plane+idx]&mask))return (f.data[plane+idx]&mask)?85:170;
+  return 0;
+}
+function draw(){
+  if(!frame)return;
+  var s=screenSize(frame.o,frame.w,frame.h),c=document.getElementById('screen');
+  c.width=s[0];c.height=s[1];
+  var ctx=c.getContext('2d'),img=ctx.createImageData(s[0],s[1]);
+  for(var y=0;y<s[1];y++)for(var x=0;x<s[0];x++){
+    var p=toPanel(frame.o,frame.w,frame.h,x,y),v=level(frame,p[0],p[1]),i=(y*s[0]+x)*4;
+    img.data[i]=img.data[i+1]=img.data[i+2]=v;img.data[i+3]=255;
+  }
+  ctx.putImageData(img,0,0);
+}
+function watch(){
+  fetch('/api/frame?format=rle&wait=25000&after='+seq).then(function(r){
+    if(r.status===200){
+      var h=function(n){return r.headers.get('X-Paperust-'+n)};
+      var f={seq:+h('Seq'),w:+h('Width'),h:+h('Height'),gray:h('Gray')==='1',o:h('Orientation'),refresh:h('Refresh')};
+      return r.arrayBuffer().then(function(b){
+        f.data=unpack(new Uint8Array(b),Math.ceil(f.w/8)*f.h*(f.gray?3:1));
+        frame=f;seq=f.seq;draw();
+        document.getElementById('frameInfo').textContent='Frame '+f.seq+', '+f.refresh+' refresh'+(f.gray?', four grays':'')+', '+f.o;
+      });
+    }
+    if(r.status===410){
+      document.getElementById('frameInfo').textContent='The device keeps frames while you watch: the next one will show.';
+      return r.text().then(function(){return new Promise(function(ok){setTimeout(ok,500)})}).then(function(){
+        return fetch('/api/status').then(function(r){return r.json()}).then(function(d){if(d.frame)seq=d.frame.seq})});
+    }
+    if(r.status===401||r.status===403)throw new Error('code');
+    return null;
+  }).then(watch,function(e){if(e.message!=='code')setTimeout(watch,2000)});
+}
+
+// --- Input ---
+function send(script){
+  if(!script)return;
+  var body='events='+encodeURIComponent(script);
+  fetch('/api/input',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body})
+    .then(function(r){if(!r.ok)r.text().then(function(t){alert(t)})});
+}
+function post(path,body){
+  return fetch(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:body||''})
+    .then(function(r){return r.text().then(function(t){if(!r.ok)alert(t);return r})});
+}
+function switchMode(){
+  var next=status_&&status_.mode==='display'?'remote':'display';
+  if(confirm('Restart the device in '+next+' mode?'))post('/api/mode','mode='+next);
+}
+function makeButtons(names){
+  var box=document.getElementById('buttons');box.innerHTML='';
+  names.forEach(function(name){
+    var b=document.createElement('button'),down=0;
+    b.className='btn';b.textContent=name[0].toUpperCase()+name.slice(1);
+    b.onmousedown=function(){down=Date.now()};
+    b.onclick=function(e){send(name+((e.shiftKey||Date.now()-down>600)?'-hold':''))};
+    box.appendChild(b);
+  });
+}
+var drag=null;
+function canvasPoint(e){
+  var c=document.getElementById('screen'),r=c.getBoundingClientRect();
+  return [Math.floor((e.clientX-r.left)*c.width/r.width),Math.floor((e.clientY-r.top)*c.height/r.height)];
+}
+document.getElementById('screen').addEventListener('pointerdown',function(e){drag=canvasPoint(e)});
+document.getElementById('screen').addEventListener('pointerup',function(e){
+  if(!drag||!frame||!status_||!status_.touch){drag=null;return}
+  var end=canvasPoint(e),dx=end[0]-drag[0],dy=end[1]-drag[1];
+  if(Math.abs(dx)+Math.abs(dy)>30){
+    send(Math.abs(dx)>Math.abs(dy)?(dx>0?'swipe-right':'swipe-left'):(dy>0?'swipe-down':'swipe-up'));
+  }else{
+    // Taps are given in portrait screen coordinates.
+    var p=toPanel(frame.o,frame.w,frame.h,drag[0],drag[1]),q=fromPanel('portrait',frame.w,frame.h,p[0],p[1]);
+    send('tap:'+q[0]+':'+q[1]);
+  }
+  drag=null;
+});
+document.addEventListener('keydown',function(e){
+  if(e.target.tagName==='INPUT'||!status_||status_.mode!=='remote')return;
+  var keys={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right',Enter:'confirm',Escape:'back',p:'power',P:'power'};
+  var name=keys[e.key];
+  if(name&&status_.buttons.indexOf(name)>=0){send(name+(e.shiftKey?'-hold':''));e.preventDefault()}
+});
+
+// --- Display mode: a picture to the panel's planes ---
+function loadPicture(){
+  var file=document.getElementById('picture').files[0];
+  if(!file)return;
+  var img=new Image();
+  img.onload=function(){picture=img;render()};
+  img.src=URL.createObjectURL(file);
+}
+function panelSize(){var p=status_&&status_.frame?status_.frame.panel:[800,480];return p}
+function render(){
+  if(!picture)return;
+  var ps=panelSize(),o=document.getElementById('orientation').value==='portrait'?'portrait':'landscape-counterclockwise';
+  var s=screenSize(o,ps[0],ps[1]),c=document.getElementById('preview');
+  c.width=s[0];c.height=s[1];
+  var ctx=c.getContext('2d');
+  ctx.fillStyle='#fff';ctx.fillRect(0,0,s[0],s[1]);
+  var k=Math.min(s[0]/picture.width,s[1]/picture.height),w=picture.width*k,h=picture.height*k;
+  ctx.drawImage(picture,(s[0]-w)/2,(s[1]-h)/2,w,h);
+  var img=ctx.getImageData(0,0,s[0],s[1]),n=s[0]*s[1],lum=new Float32Array(n);
+  for(var i=0;i<n;i++)lum[i]=0.299*img.data[4*i]+0.587*img.data[4*i+1]+0.114*img.data[4*i+2];
+  var levels=+document.getElementById('levels').value,step=255/(levels-1),fs=document.getElementById('dither').value==='fs';
+  var out=new Uint8Array(n);
+  for(var y=0;y<s[1];y++)for(var x=0;x<s[0];x++){
+    var i=y*s[0]+x,q=Math.max(0,Math.min(levels-1,Math.round(lum[i]/step)));
+    out[i]=levels===2?q*3:q;
+    if(fs){
+      var err=lum[i]-q*step;
+      if(x+1<s[0])lum[i+1]+=err*7/16;
+      if(y+1<s[1]){if(x>0)lum[i+s[0]-1]+=err*3/16;lum[i+s[0]]+=err*5/16;if(x+1<s[0])lum[i+s[0]+1]+=err/16}
+    }
+  }
+  for(var i=0;i<n;i++){var v=[0,85,170,255][out[i]];img.data[4*i]=img.data[4*i+1]=img.data[4*i+2]=v}
+  ctx.putImageData(img,0,0);
+  picture.levels=out;picture.o=o;picture.gray=levels===4;
+  document.getElementById('uploadBtn').disabled=!(status_&&status_.mode==='display');
+}
+function planes(){
+  var ps=panelSize(),w=ps[0],h=ps[1],stride=Math.ceil(w/8),plane=stride*h,s=screenSize(picture.o,w,h);
+  var data=new Uint8Array(plane*(picture.gray?3:1));
+  for(var i=0;i<plane;i++)data[i]=0xFF;
+  for(var py=0;py<h;py++)for(var px=0;px<w;px++){
+    var q=fromPanel(picture.o,w,h,px,py),v=picture.levels[q[1]*s[0]+q[0]],idx=py*stride+(px>>3),mask=0x80>>(px&7);
+    // A cleared bit is black; a gray pixel is black in the first plane and marked in the third,
+    // the darker one also in the second.
+    if(v!==3)data[idx]&=~mask;
+    if(picture.gray&&(v===1||v===2)){data[2*plane+idx]|=mask;if(v===1)data[plane+idx]|=mask}
+  }
+  return data;
+}
+function upload(){
+  var form=new FormData(),packed=pack(planes());
+  form.append('frame',new Blob([packed]),'frame.rle');
+  var query='format=rle&gray='+(picture.gray?1:0)+'&refresh='+document.getElementById('refresh').value+'&orientation='+(picture.o==='portrait'?'portrait':'landscape');
+  document.getElementById('uploadResult').textContent='Sending '+packed.length+' bytes…';
+  fetch('/api/display?'+query,{method:'POST',body:form}).then(function(r){return r.text().then(function(t){
+    document.getElementById('uploadResult').textContent=r.ok?'Shown.':'Error: '+t;
+  })});
+}
+
+// --- Display mode: the buttons of the device ---
+var eventsNext=0;
+function events(){
+  fetch('/api/events?wait=25000&after='+eventsNext).then(function(r){
+    if(r.status!==200)return null;
+    return r.json().then(function(d){
+      eventsNext=d.next;
+      var log=document.getElementById('log');
+      log.textContent=(d.events.join('\n')+'\n'+log.textContent).slice(0,4000);
+    });
+  }).then(events,function(){setTimeout(events,2000)});
+}
+
+// --- Status ---
+function showStatus(d){
+  status_=d;
+  document.getElementById('hdrVersion').textContent=d.image+' '+d.version;
+  document.getElementById('hdrMode').textContent=d.mode;
+  var battery=d.battery.percent===null?'':', battery '+d.battery.percent+' %';
+  document.getElementById('hdrState').textContent=d.board+(d.link?', '+d.link.ip:'')+battery+(d.asleep?', asleep':'');
+  var display=d.mode==='display';
+  document.getElementById('remoteControls').style.display=display?'none':'';
+  document.getElementById('wakeBtn').style.display=display?'none':'';
+  document.getElementById('displayEvents').style.display=display?'':'none';
+  document.getElementById('modeBtn').textContent=display?'Remote mode':'Display mode';
+  document.getElementById('displayHint').textContent=display?'Pick a picture: it is scaled to the screen and dithered here, then sent.':'Pictures are sent in display mode only: switch with the button on the Screen tab.';
+  makeButtons(d.buttons);
+}
+function loadStatus(){
+  return fetch('/api/status').then(function(r){
+    if(r.status===401){showCodeForm(location.search==='?wrong'?'Wrong code.':null);return null}
+    if(r.status===403){r.text().then(function(t){showCodeForm(t)});return null}
+    return r.json();
+  }).then(function(d){
+    if(!d)return false;
+    showStatus(d);
+    document.getElementById('statusText').textContent=JSON.stringify(d,null,2);
+    return true;
+  });
+}
+function showCodeForm(hint){
+  if(hint)document.getElementById('codeHint').textContent=hint;
+  document.getElementById('codeModal').classList.add('open');
+  document.getElementById('codeInput').focus();
+}
+function signIn(){
+  var code=document.getElementById('codeInput').value.trim();
+  if(code)location.href='/?code='+encodeURIComponent(code);
+}
+
+loadStatus().then(function(ok){
+  if(!ok)return;
+  if(location.search)history.replaceState(null,'','/');
+  watch();
+  if(status_.mode==='display')events();
+  setInterval(function(){fetch('/api/status').then(function(r){return r.ok?r.json():null}).then(function(d){if(d)showStatus(d)})},10000);
+});
+</script>
+</body>
+</html>

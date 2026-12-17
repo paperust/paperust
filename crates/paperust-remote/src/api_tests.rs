@@ -134,6 +134,16 @@ fn the_code_and_the_address_are_checked() {
     let page = read(stream);
     assert_eq!(page.status, 200);
     assert!(page.header("Content-Type").unwrap().starts_with("text/html"));
+    assert_eq!(page.header("Content-Encoding"), Some("gzip"));
+    // A gzip member: a header of 10 bytes, deflate, then CRC-32 and the length.
+    let html = miniz_oxide::inflate::decompress_to_vec(&page.body[10..page.body.len() - 8]).unwrap();
+    let html = String::from_utf8(html).unwrap();
+    assert!(html.contains("<title>Paperust remote</title>") && html.contains("/api/frame?format=rle"));
+    let etag = page.header("ETag").unwrap().to_string();
+    let stream = device.send(&request("GET", "/", &[("If-None-Match", &etag)]), b"");
+    device.poll();
+    let cached = read(stream);
+    assert_eq!((cached.status, cached.body.len()), (304, 0));
 
     let stream = device.send(&request("GET", "/api/status", &[]), b"");
     device.poll();

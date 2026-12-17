@@ -38,7 +38,7 @@ impl Device {
             heard: Vec::new(),
             password: Some("SECRETPASS".into()),
         });
-        let card = Card::new(name, "");
+        let card = Card::new(&format!("display-{name}"), "");
         let mut counter = 0u8;
         let random = Box::new(move |bytes: &mut [u8]| {
             for byte in bytes {
