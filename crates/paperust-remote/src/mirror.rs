@@ -81,6 +81,16 @@ impl Frame {
         }
     }
 
+    /// Whether the mirror keeps it in PackBits ([`Profile::Lite`]).
+    pub fn is_packed(&self) -> bool {
+        self.packed
+    }
+
+    /// The bytes kept: the planes, in PackBits if [`Frame::is_packed`].
+    pub fn data(&self) -> &[u8] {
+        &self.data
+    }
+
     /// The planes in PackBits.
     pub fn packed(&self) -> Cow<'_, [u8]> {
         if self.packed { Cow::Borrowed(&self.data) } else { Cow::Owned(rle::encoded(&self.data)) }
@@ -170,15 +180,24 @@ impl Mirror {
                 shown
             }
             FrameRef::Gray4 { planes, pictures } if keep => {
-                let mut copying =
-                    Copying { planes, packed, bw: reused, lsb: Vec::new(), msb: Vec::new(), gray: [false; 2] };
+                // On the C3, the grayscale planes only if all of it fits in one plane's room
+                // (PackBits of a plane at its worst): the copy stops as soon as it would not.
+                let room = packed.then(|| info.plane_len() + info.plane_len().div_ceil(128));
+                let mut copying = Copying {
+                    planes,
+                    packed,
+                    room,
+                    dropped: false,
+                    bw: reused,
+                    lsb: Vec::new(),
+                    msb: Vec::new(),
+                    gray: [false; 2],
+                };
                 let shown = screen.show(FrameRef::Gray4 { planes: &mut copying, pictures }, refresh, orientation);
-                let Copying { mut bw, lsb, msb, gray, .. } = copying;
+                let Copying { mut bw, lsb, msb, gray, dropped, .. } = copying;
                 if gray == [true; 2] {
                     info.gray = true;
-                    // On the C3, the grayscale planes only if all of it fits in one plane's room.
-                    let room = info.plane_len() + info.plane_len().div_ceil(128);
-                    if packed && bw.len() + lsb.len() + msb.len() > room {
+                    if dropped || room.is_some_and(|room| bw.len() + lsb.len() + msb.len() > room) {
                         info.gray = false;
                         info.gray_dropped = true;
                     } else {
@@ -212,6 +231,10 @@ fn copy(bytes: &[u8], packed: bool, out: &mut Vec<u8>) {
 struct Copying<'a> {
     planes: &'a mut dyn PlaneSource,
     packed: bool,
+    /// The bytes all the planes may take ([`Profile::Lite`]).
+    room: Option<usize>,
+    /// The grayscale planes did not fit and are no longer copied.
+    dropped: bool,
     bw: Vec<u8>,
     lsb: Vec<u8>,
     msb: Vec<u8>,
@@ -235,8 +258,26 @@ impl PlaneSource for Copying<'_> {
             // A step on the way: the pictures are drawn in the end.
             Plane::BwWithoutImages => return bytes,
         };
+        let gray = !matches!(plane, Plane::Bw);
+        if gray && self.dropped {
+            return bytes;
+        }
         target.clear();
-        copy(bytes, self.packed, target);
+        let Some(room) = self.room else {
+            copy(bytes, self.packed, target);
+            return bytes;
+        };
+        if !gray {
+            rle::encode(bytes, target);
+            return bytes;
+        }
+        let used = self.bw.len() + self.lsb.len() + self.msb.len();
+        let target = if matches!(plane, Plane::GrayLsb) { &mut self.lsb } else { &mut self.msb };
+        if !rle::encode_at_most(bytes, target, room.saturating_sub(used)) {
+            self.dropped = true;
+            self.lsb = Vec::new();
+            self.msb = Vec::new();
+        }
         bytes
     }
 }

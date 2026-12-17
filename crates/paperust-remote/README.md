@@ -21,13 +21,18 @@ and runs in the simulator as on the device.
   which stops the services and keeps the link.
 - `Mirror`: the frames numbered, the last one kept as the panel was given it, with the grayscale
   planes it asked for. `Profile::Full` keeps them as they are; `Profile::Lite` (the ESP32-C3)
-  keeps them in PackBits, at most the room of one plane, and only while a client watches.
+  keeps them in PackBits, at most the room of one plane (the copy of the grayscale planes stops
+  as soon as they would not fit), and only while a client watches.
 - `script`: the language of input of the simulator's `--script`, moved here so that the remote
   API takes the same steps: the seven buttons (`up`, `power-hold`, `down-repeat:3`), taps in
   portrait screen coordinates and swipes.
 - `encode`: a kept frame as raw planes, PackBits (`rle`), PNG or PGM, the last two as the reader
   holds the screen, streamed row by row; the PNG is made of stored deflate blocks, so no
-  compressor runs on the device.
+  compressor runs on the device. Every format is sent from the kept frame itself, without a
+  copy; a frame kept in PackBits goes out as it is or raw (decoded as it is sent), and PNG or
+  PGM of it are refused (415).
+- Input scripts are bounded: a repeat is at most `script::MAX_REPEAT` (1000), and the remote
+  API parses at most the room left in its queue.
 
 - `Server`, the remote API on port `REMOTE_PORT` (8080; the web file manager keeps port 80),
   polled from the loop (`Host::pass`, `Host::serve`, `Host::rest`): `GET /api/status`,

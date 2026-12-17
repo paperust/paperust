@@ -5,6 +5,22 @@
 
 /// Appends the PackBits code of `data` to `out`.
 pub fn encode(data: &[u8], out: &mut Vec<u8>) {
+    encode_at_most(data, out, usize::MAX);
+}
+
+/// Appends the PackBits code of `data` to `out` if it takes at most `limit` bytes, and returns
+/// true; otherwise stops as soon as it would take more, leaves `out` as it was and returns
+/// false, having grown `out` by at most `limit` and a packet.
+pub fn encode_at_most(data: &[u8], out: &mut Vec<u8>, limit: usize) -> bool {
+    let start = out.len();
+    let over = |out: &mut Vec<u8>| {
+        if out.len() - start > limit {
+            out.truncate(start);
+            true
+        } else {
+            false
+        }
+    };
     let mut at = 0;
     while at < data.len() {
         let run = data[at..].iter().take(128).take_while(|byte| **byte == data[at]).count();
@@ -12,21 +28,28 @@ pub fn encode(data: &[u8], out: &mut Vec<u8>) {
             out.push((257 - run) as u8);
             out.push(data[at]);
             at += run;
+            if over(out) {
+                return false;
+            }
             continue;
         }
         // Literal bytes up to the next run of three (a run of two inside literals costs as much
         // as it saves).
-        let start = at;
-        while at < data.len() && at - start < 128 {
+        let literal = at;
+        while at < data.len() && at - literal < 128 {
             let rest = &data[at..];
             if rest.len() >= 3 && rest[0] == rest[1] && rest[1] == rest[2] {
                 break;
             }
             at += 1;
         }
-        out.push((at - start - 1) as u8);
-        out.extend_from_slice(&data[start..at]);
+        out.push((at - literal - 1) as u8);
+        out.extend_from_slice(&data[literal..at]);
+        if over(out) {
+            return false;
+        }
     }
+    true
 }
 
 /// The PackBits code of `data`.
@@ -156,5 +179,17 @@ mod tests {
             taken += bytes.len();
             taken < 200
         }));
+    }
+
+    #[test]
+    fn an_encoding_over_its_limit_stops_early_and_leaves_nothing() {
+        let noise: Vec<u8> = (0..10_000u32).map(|index| (index.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        let mut out = vec![9];
+        assert!(!encode_at_most(&noise, &mut out, 1000));
+        assert_eq!(out, [9]);
+        assert!(encode_at_most(&noise, &mut out, usize::MAX));
+        assert_eq!(decoded(&out[1..], noise.len()).unwrap(), noise);
+        let mut white = Vec::new();
+        assert!(encode_at_most(&[0xFF; 10_000], &mut white, 200));
     }
 }

@@ -181,6 +181,9 @@ fn frame(state: &mut State, request: &Request) -> Response {
     let Some(frame) = state.mirror.frame().filter(|frame| frame.info.seq == info.seq) else {
         return Response::text(410, "The frame was not kept: nobody watched; ask again after the next frame");
     };
+    if !encode::sendable(&frame, format) {
+        return Response::text(415, "This device sends its frames as raw or rle");
+    }
     let mut headers = vec![
         ("ETag", etag.clone()),
         ("X-Paperust-Seq", info.seq.to_string()),
@@ -198,7 +201,11 @@ fn frame(state: &mut State, request: &Request) -> Response {
         status: 200,
         content_type: format.content_type(),
         headers,
-        body: Body::Stream(encode::body(frame, format)),
+        body: match encode::body(frame, format) {
+            Some(body) => Body::Stream(body),
+            // Checked above.
+            None => Body::Bytes(Vec::new()),
+        },
     }
 }
 

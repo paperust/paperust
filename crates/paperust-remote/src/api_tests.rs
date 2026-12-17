@@ -368,6 +368,8 @@ fn the_lite_mirror_keeps_frames_once_watched() {
     let next = device.call("GET", "/api/frame?format=raw");
     assert_eq!((next.status, next.body.len()), (200, 48_000));
     assert_eq!(next.body, device.runtime.host().inner().frame);
+    assert_eq!(device.call("GET", "/api/frame?format=png").status, 415, "the C3 sends raw or rle");
+    assert_eq!(device.call("GET", "/api/frame?format=rle").status, 200);
 }
 
 #[test]

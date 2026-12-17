@@ -1,9 +1,16 @@
 //! A kept frame on the wire: raw planes, PackBits, PNG or PGM.
 //!
-//! PNG and PGM come out as the reader holds the screen (the simulator's frames are PGM the same
-//! way), row by row while they are sent, with no buffer of the picture. The PNG is made of
-//! stored deflate blocks: no compressor runs on the device (the state of one is larger than the
+//! Every format is sent from the kept frame itself, shared with the mirror (`Rc`), in pieces:
+//! no copy of the frame is made while it is sent, but for PackBits of a frame kept as it is
+//! (the X4 Pro and the PC, which have the memory). PNG and PGM come out as the reader holds the
+//! screen (the simulator's frames are PGM the same way), row by row. The PNG is made of stored
+//! deflate blocks: no compressor runs on the device (the state of one is larger than the
 //! ESP32-C3 can spare), and a mono frame is about the size of its raw planes.
+//!
+//! A frame kept in PackBits (the ESP32-C3) goes out as it is, or raw, decoded as it is sent.
+//! PNG and PGM read pixels in the order the reader holds the screen, across the rows of the
+//! panel, which a PackBits stream cannot give without decoding it whole: [`body`] refuses them
+//! for such a frame.
 
 use std::io;
 use std::rc::Rc;
@@ -11,6 +18,7 @@ use std::rc::Rc;
 use paperust_net::http::BodyStream;
 
 use crate::mirror::{Frame, FrameInfo};
+use crate::rle;
 use crate::script::{screen_size, to_panel};
 
 /// How a frame is sent.
@@ -42,27 +50,81 @@ impl Format {
     }
 }
 
-/// The body of a frame in `format`.
-pub fn body(frame: Rc<Frame>, format: Format) -> Box<dyn BodyStream> {
-    match format {
-        Format::Raw => Box::new(Bytes::new(frame.raw().into_owned())),
-        Format::Rle => Box::new(Bytes::new(frame.packed().into_owned())),
-        Format::Png => Box::new(Png::new(Pixels::new(&frame))),
-        Format::Pgm => Box::new(Pgm::new(Pixels::new(&frame))),
+/// Whether a frame can be sent in `format`: PNG and PGM need a frame kept as it is.
+pub fn sendable(frame: &Frame, format: Format) -> bool {
+    !(frame.is_packed() && matches!(format, Format::Png | Format::Pgm))
+}
+
+/// The body of a frame in `format`; `None` if it cannot be sent so ([`sendable`]).
+pub fn body(frame: Rc<Frame>, format: Format) -> Option<Box<dyn BodyStream>> {
+    if !sendable(&frame, format) {
+        return None;
+    }
+    Some(match (format, frame.is_packed()) {
+        (Format::Raw, false) | (Format::Rle, true) => Box::new(Shared { frame, at: 0 }),
+        (Format::Raw, true) => Box::new(Unpacking { frame, at: 0, decoder: rle::Decoder::default() }),
+        (Format::Rle, false) => Box::new(Bytes { data: rle::encoded(frame.data()), at: 0 }),
+        (Format::Png, _) => Box::new(Png::new(Pixels::new(frame))),
+        (Format::Pgm, _) => Box::new(Pgm::new(Pixels::new(frame))),
+    })
+}
+
+/// Pieces sent at a time.
+const PIECE: usize = 4096;
+
+/// The bytes of the kept frame, as they are.
+#[derive(Debug)]
+struct Shared {
+    frame: Rc<Frame>,
+    at: usize,
+}
+
+impl BodyStream for Shared {
+    fn length(&self) -> Option<u64> {
+        Some(self.frame.data().len() as u64)
+    }
+
+    fn next(&mut self, out: &mut Vec<u8>) -> io::Result<bool> {
+        let data = self.frame.data();
+        let end = (self.at + PIECE).min(data.len());
+        out.extend_from_slice(&data[self.at..end]);
+        self.at = end;
+        Ok(self.at < data.len())
     }
 }
 
-/// Bytes sent in pieces.
+/// The planes of a frame kept in PackBits, decoded piece by piece as they are sent.
+#[derive(Debug)]
+struct Unpacking {
+    frame: Rc<Frame>,
+    at: usize,
+    decoder: rle::Decoder,
+}
+
+impl BodyStream for Unpacking {
+    fn length(&self) -> Option<u64> {
+        Some(self.frame.info.raw_len() as u64)
+    }
+
+    fn next(&mut self, out: &mut Vec<u8>) -> io::Result<bool> {
+        let code = self.frame.data();
+        // A piece of code stands for at most 128 times its size; the mirror packed it, so it
+        // decodes to the length announced.
+        let end = (self.at + PIECE / 64).min(code.len());
+        self.decoder.feed(&code[self.at..end], &mut |bytes| {
+            out.extend_from_slice(bytes);
+            true
+        });
+        self.at = end;
+        Ok(self.at < code.len())
+    }
+}
+
+/// Bytes made for the answer, sent in pieces.
 #[derive(Debug)]
 struct Bytes {
     data: Vec<u8>,
     at: usize,
-}
-
-impl Bytes {
-    fn new(data: Vec<u8>) -> Self {
-        Self { data, at: 0 }
-    }
 }
 
 impl BodyStream for Bytes {
@@ -71,7 +133,7 @@ impl BodyStream for Bytes {
     }
 
     fn next(&mut self, out: &mut Vec<u8>) -> io::Result<bool> {
-        let end = (self.at + 4096).min(self.data.len());
+        let end = (self.at + PIECE).min(self.data.len());
         out.extend_from_slice(&self.data[self.at..end]);
         self.at = end;
         Ok(self.at < self.data.len())
@@ -83,15 +145,23 @@ impl BodyStream for Bytes {
 #[derive(Debug)]
 pub struct Pixels {
     info: FrameInfo,
-    planes: Vec<u8>,
+    frame: Rc<Frame>,
+    /// The planes decoded, for a frame kept in PackBits (not on the device: [`body`] refuses
+    /// PNG and PGM of such a frame).
+    decoded: Option<Vec<u8>>,
     width: i32,
     height: i32,
 }
 
 impl Pixels {
-    pub fn new(frame: &Frame) -> Self {
+    pub fn new(frame: Rc<Frame>) -> Self {
         let (width, height) = screen_size(frame.info.orientation, frame.info.panel);
-        Self { info: frame.info, planes: frame.raw().into_owned(), width, height }
+        let decoded = frame.is_packed().then(|| frame.raw().into_owned());
+        Self { info: frame.info, frame, decoded, width, height }
+    }
+
+    fn planes(&self) -> &[u8] {
+        self.decoded.as_deref().unwrap_or(self.frame.data())
     }
 
     pub fn width(&self) -> i32 {
@@ -112,7 +182,7 @@ impl Pixels {
         let stride = usize::from(self.info.panel.0).div_ceil(8);
         let index = py as usize * stride + px as usize / 8;
         let bit = |plane: usize| {
-            let byte = self.planes.get(plane * self.info.plane_len() + index).copied().unwrap_or(0xFF);
+            let byte = self.planes().get(plane * self.info.plane_len() + index).copied().unwrap_or(0xFF);
             byte & (0x80 >> (px % 8)) != 0
         };
         if bit(0) {
@@ -353,7 +423,10 @@ mod tests {
     use paperust_platform::{Color, Framebuffer};
 
     use super::*;
-    use crate::rle;
+
+    fn collect_body(frame: Rc<Frame>, format: Format) -> Vec<u8> {
+        collect(body(frame, format).expect("sendable"))
+    }
 
     fn collect(mut body: Box<dyn BodyStream>) -> Vec<u8> {
         let mut out = Vec::new();
@@ -415,10 +488,10 @@ mod tests {
         renderer.draw_pixel(479, 799, Color::Black);
         let kept = frame(renderer.framebuffer(), None, Orientation::Portrait);
 
-        let pgm = collect(body(kept.clone(), Format::Pgm));
+        let pgm = collect_body(kept.clone(), Format::Pgm);
         assert_eq!(pgm, renderer.to_pgm(), "the picture of the simulator");
 
-        let (width, height, depth, rows) = read_png(&collect(body(kept, Format::Png)));
+        let (width, height, depth, rows) = read_png(&collect_body(kept, Format::Png));
         assert_eq!((width, height, depth), (480, 800, 1));
         assert_eq!(rows.len(), 800 * (1 + 60));
         for y in [0, 20, 59, 60, 799] {
@@ -443,16 +516,16 @@ mod tests {
         let lsb = [0b0101_0000, 0, 0, 0];
         let msb = [0b0110_0000, 0, 0, 0];
         let kept = frame(&bw, Some((&lsb, &msb)), Orientation::LandscapeCounterClockwise);
-        let pixels = Pixels::new(&kept);
+        let pixels = Pixels::new(kept.clone());
         assert_eq!((0..5).map(|x| pixels.level(x, 0)).collect::<Vec<_>>(), [0, 1, 2, 0, 3]);
-        let pgm = collect(body(kept.clone(), Format::Pgm));
+        let pgm = collect_body(kept.clone(), Format::Pgm);
         assert!(pgm.ends_with(&[255; 16]) && pgm[12..17] == [0, 85, 170, 0, 255]);
 
-        let (width, height, depth, rows) = read_png(&collect(body(kept.clone(), Format::Png)));
+        let (width, height, depth, rows) = read_png(&collect_body(kept.clone(), Format::Png));
         assert_eq!((width, height, depth), (16, 2, 2));
         assert_eq!(&rows[..5], &[0, 0b0001_1000, 0b1111_1111, 0xFF, 0xFF]);
-        assert_eq!(collect(body(kept.clone(), Format::Raw)).len(), 12);
-        assert_eq!(rle::decoded(&collect(body(kept, Format::Rle)), 12).unwrap().len(), 12);
+        assert_eq!(collect_body(kept.clone(), Format::Raw).len(), 12);
+        assert_eq!(rle::decoded(&collect_body(kept, Format::Rle), 12).unwrap().len(), 12);
     }
 
     #[test]
@@ -462,7 +535,33 @@ mod tests {
         bw.set(5, 5, Color::Black);
         let plane = bw.as_bytes().len();
         let kept = frame(&bw, Some((&vec![0; plane], &vec![0xFF; plane])), Orientation::LandscapeCounterClockwise);
-        let (_, height, _, rows) = read_png(&collect(body(kept, Format::Png)));
+        let (_, height, _, rows) = read_png(&collect_body(kept, Format::Png));
         assert_eq!(rows.len(), height as usize * (1 + 264));
+    }
+
+    #[test]
+    fn a_frame_kept_in_packbits_goes_out_raw_or_packed_without_a_copy() {
+        use crate::mirror::{Mirror, Profile};
+        let mut renderer = Renderer::new(Framebuffer::new(800, 480));
+        renderer.fill_rect(10, 20, 300, 40, Color::Black);
+        let raw = renderer.framebuffer().as_bytes().to_vec();
+        let mut mirror = Mirror::new(Profile::Lite);
+        mirror.watch(0);
+        let mut screen = crate::tests::Fake::new();
+        mirror
+            .show(
+                &mut screen,
+                (800, 480),
+                paperust_epd::FrameRef::Mono(&raw),
+                paperust_hal::RefreshMode::Full,
+                Orientation::Portrait,
+                0,
+            )
+            .unwrap();
+        let kept = mirror.frame().unwrap();
+        assert!(kept.is_packed());
+        assert_eq!(collect_body(kept.clone(), Format::Raw), raw, "decoded as it is sent");
+        assert_eq!(collect_body(kept.clone(), Format::Rle), kept.data(), "the kept code itself");
+        assert!(body(kept.clone(), Format::Png).is_none() && body(kept, Format::Pgm).is_none());
     }
 }
