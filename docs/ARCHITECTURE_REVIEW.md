@@ -583,7 +583,10 @@ both images.
    radio requests over 465 scripted and random sessions on the three boards are the same as
    before. An error message still draws nothing when redrawn (it is drawn once, as it comes), so
    a redraw over it, such as the one at a wake, shows whatever the framebuffer holds; that is
-   as before, left for A4.
+   as before, left for A4. The images stay the size they were (x4pro 4,648,224 B, 240 B less;
+   C3 4,680,624 B, 2.2 KB more): `Screen` has no `Debug` supertrait, which put the formatting
+   code of every screen into the vtables. The heap peaks of `just heap` are the same at home,
+   reading and sleep; the shell's own allocations are the same with a book opening.
 2. Typed `Settings` and `MenuItem` (A3); `AppError` (A4); `Power` (A7).
 3. ui: list, dialog and status bar widgets; dead code removed (A5, A8).
 4. gfx: `Canvas` with dirty rectangles (A9). Partial refresh of a region in the panel
