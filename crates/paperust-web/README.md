@@ -40,8 +40,10 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   deleted paths are reported by `Server::take_deleted`.
 - `Server::restrict_origins` and `Server::restrict_hosts` refuse requests from pages of other
   origins and DNS rebinding. `Server::require_code` answers only requests that carry an access
-  code (the `paperust_code` cookie the page sets after `/?code=`, or the `X-Paperust-Code`
-  header); the page itself loads without it and asks for the code. The gate is the public
+  code (the `paperust_code` cookie, or the `X-Paperust-Code` header); the page itself loads
+  without it and asks for the code, which it posts as the form field `code` to `/` (a code in
+  the address is ignored, so a page of another origin cannot count wrong codes until the gate
+  locks; the reader's QR code carries it after `#`, which the page posts by itself). The gate is the public
   module `access` (`Gate`), which the remote API of the remote image uses with a cookie of its
   own.
 - `Host` is the device side: `/api/status` reports its `Status`.

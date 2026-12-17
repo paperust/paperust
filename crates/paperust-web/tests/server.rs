@@ -113,6 +113,17 @@ fn post(server: &mut Server<Device>, target: &str) -> Script {
     request(server, format!("POST {target} HTTP/1.1\r\nHost: reader\r\nContent-Length: 0\r\n\r\n").as_bytes())
 }
 
+/// The page's sign-in: the form field `code` posted to `/`, from the page itself when `origin`.
+fn sign_in(server: &mut Server<Device>, code: &str, origin: Option<&str>) -> Script {
+    let body = format!("code={code}");
+    let origin = origin.map(|origin| format!("Origin: {origin}\r\n")).unwrap_or_default();
+    let text = format!(
+        "POST / HTTP/1.1\r\nHost: reader\r\n{origin}Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    );
+    request(server, text.as_bytes())
+}
+
 fn multipart(target: &str, fields: &[(&str, &str)], file: Option<(&str, &[u8])>) -> Vec<u8> {
     let boundary = "PaperustBoundary";
     let mut body = Vec::new();
@@ -789,14 +800,35 @@ fn the_access_code_guards_everything_but_the_page() {
     assert_eq!(status("ABCD2345"), Some(200));
     assert_eq!(status("abcd2345"), Some(200));
 
-    // `/?code=` sets the cookie and goes back to the page; a wrong one goes back without it.
-    let signed = get(&mut server, "/?code=abcd2345");
+    // The form posted to `/` sets the cookie and goes back to the page; a wrong code goes back
+    // without it.
+    let signed = sign_in(&mut server, "abcd2345", None);
     assert_eq!(signed.status(), Some(303));
     assert!(head(&signed).contains("Set-Cookie: paperust_code=ABCD2345; Path=/; HttpOnly; SameSite=Strict"));
-    let wrong = get(&mut server, "/?code=WRONG");
+    let wrong = sign_in(&mut server, "WRONG", None);
     assert_eq!(wrong.status(), Some(303));
     assert!(head(&wrong).contains("Location: /?wrong"));
     assert!(head(&wrong).contains("Set-Cookie: paperust_code=; Path=/; Max-Age=0"), "a wrong code drops the cookie");
+    assert_eq!(post(&mut server, "/").status(), Some(400), "a form without the code");
+    // A code in the address only serves the page: a picture on another site cannot guess.
+    let in_address = get(&mut server, "/?code=ABCD2345");
+    assert_eq!(in_address.status(), Some(200));
+    assert!(!head(&in_address).contains("Set-Cookie"));
+}
+
+#[test]
+fn only_the_page_itself_signs_in() {
+    let root = card("access-origin");
+    let mut server = Server::new(&root, Device);
+    server.require_code("ABCD2345");
+    server.restrict_origins(vec!["http://10.0.0.7".into()]);
+    // A form of another site is refused before its code counts.
+    for _ in 0..paperust_web::MAX_WRONG_CODES + 1 {
+        assert_eq!(sign_in(&mut server, "GUESS", Some("http://evil.example")).status(), Some(403));
+    }
+    let signed = sign_in(&mut server, "ABCD2345", Some("http://10.0.0.7"));
+    assert_eq!(signed.status(), Some(303));
+    assert!(head(&signed).contains("Set-Cookie: paperust_code=ABCD2345"), "not locked by the refused forms");
 }
 
 #[test]
@@ -812,7 +844,7 @@ fn too_many_wrong_codes_lock_the_server() {
         let text = format!("GET /api/status HTTP/1.1\r\nX-Paperust-Code: GUESS{guess}\r\n\r\n");
         assert_eq!(request(&mut server, text.as_bytes()).status(), Some(401));
     }
-    let last = get(&mut server, "/?code=LAST");
+    let last = sign_in(&mut server, "LAST", None);
     assert_eq!(last.status(), Some(303));
     assert!(head(&last).contains("Location: /\r\n"), "back to the page, which shows the refusal");
     // Now even the right code is refused, until a new server starts.

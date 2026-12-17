@@ -496,8 +496,8 @@ impl<H: Host> Server<H> {
         }
     }
 
-    /// Answers only requests that carry `code`: in the cookie the page sets, in the
-    /// `X-Paperust-Code` header, or as `/?code=` (which sets the cookie). The page itself is
+    /// Answers only requests that carry `code`: in the cookie the page sets when its form posts
+    /// `code` to `/`, or in the `X-Paperust-Code` header. The page itself is
     /// served without it and asks for the code. After [`MAX_WRONG_CODES`] wrong codes every
     /// request is refused until a new server starts.
     pub fn require_code(&mut self, code: &str) {
@@ -1222,14 +1222,22 @@ impl<H: Host> Handler for Server<H> {
         if !self.host_allowed(request) {
             return Response::text(403, "Forbidden");
         }
-        // The page asks for the code itself; everything else needs it.
-        if request.method == Method::Get && request.path == "/" {
-            if let Some(gate) = &mut self.access
-                && let Some(code) = request.arg("code")
-            {
-                return gate.sign_in(code);
+        // The page asks for the code itself, and signs in with a form posted to `/`: a POST, so
+        // that a page of another origin (which a browser names in `Origin`, refused above)
+        // cannot make the reader count wrong codes until it locks, and so that the code stays
+        // out of the browser's history. A code in the address is ignored. Everything else needs
+        // the code.
+        if request.path == "/" {
+            match (request.method, &mut self.access) {
+                (Method::Get, _) => return self.route(request),
+                (Method::Post, Some(gate)) => {
+                    return match request.arg("code") {
+                        Some(code) => gate.sign_in(code),
+                        None => Response::text(400, "Send the form field code"),
+                    };
+                }
+                _ => {}
             }
-            return self.route(request);
         }
         match self.credential(request) {
             Credential::Right => self.route(request),

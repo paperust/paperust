@@ -37,7 +37,7 @@ pub fn run(card: &Path, port: u16, code: Option<&str>) -> Result<(), String> {
         || paperust_app::secrets::access_code(&mut paperust_app::secrets::system_random),
         |code| code.to_ascii_uppercase(),
     );
-    println!("web server: http://127.0.0.1:{port}/?code={code} (access code {code})");
+    println!("web server: http://127.0.0.1:{port}/#code={code} (access code {code})");
     let mut server = Server::new(card, Simulator { started: Instant::now() });
     server.restrict_origins(vec![format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}")]);
     server.restrict_hosts(vec![

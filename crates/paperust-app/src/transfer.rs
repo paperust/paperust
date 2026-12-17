@@ -1750,7 +1750,8 @@ fn draw_server(renderer: &mut Renderer, language: Language, serving: &Serving, a
                 format!("WIFI:T:WPA;S:{};P:{password};;", wifi_qr_escape(&serving.network))
             }
             (None, true) => format!("WIFI:T:WPA;S:{};;", wifi_qr_escape(&serving.network)),
-            (_, false) => format!("{url}?code={access_code}"),
+            // The page signs in with the code after `#`, which the browser keeps to itself.
+            (_, false) => format!("{url}#code={access_code}"),
         };
         // Text too long for the code leaves its place blank.
         paperust_ui::draw_qr_code(

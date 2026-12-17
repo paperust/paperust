@@ -249,7 +249,8 @@ contain it (a CI check, 7.4).
   `paperust_web::access`). As built, sign-in is a POST, not `GET /?code=`: a page of another
   origin could load `/?code=WRONG` as a picture ten times and lock the gate, but a form it posts
   carries its `Origin`, which is refused before the code counts; the code also stays out of the
-  browser's history. (The web file manager still signs in with `GET /?code=`; a follow-up.) The code
+  browser's history. The web file manager signs in the same way since; the QR code on its
+  screen carries the code after `#`, which its page posts by itself. The code
   is random at the first start (`secrets::access_code`), kept in `/.config/paperust/remote.txt`
   so that a test rig keeps it across restarts, and may be set there. After `MAX_WRONG_CODES`
   wrong codes the server refuses all until a restart or a Power press on the device.

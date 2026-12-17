@@ -94,9 +94,9 @@ impl Gate {
         response
     }
 
-    /// `/?code=`: checks the code typed on the page, keeps it in a cookie and goes back to the
-    /// page; a wrong one goes back to the page without it, which then asks again or, once the
-    /// gate refuses everything, says so.
+    /// `POST /` with the form field `code`: checks the code typed on the page, keeps it in a
+    /// cookie and goes back to the page; a wrong one goes back to the page without it, which
+    /// then asks again or, once the gate refuses everything, says so.
     pub fn sign_in(&mut self, code: &[u8]) -> Response {
         let mut request = Request::new(paperust_net::http::Method::Get, "/");
         request.access_code = Some(code.to_vec());

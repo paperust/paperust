@@ -538,7 +538,7 @@ mod tests {
             // The Wi-Fi network in the QR code of the hotspot.
             "WIFI:T:WPA;S:{};;",
             "WIFI:T:WPA;S:{};P:{password};;",
-            "{url}?code={access_code}",
+            "{url}#code={access_code}",
             "Connect",
             "ssid",
             "StartHotspot",

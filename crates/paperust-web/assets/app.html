@@ -168,8 +168,8 @@
   <div class="modal">
     <h3>Access code</h3>
     <label id="codeHint">Type the code shown on the reader's screen</label>
-    <form onsubmit="signIn();return false">
-      <input type="text" id="codeInput" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16">
+    <form method="post" action="/">
+      <input type="text" id="codeInput" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="16">
       <button class="btn btn-accent" type="submit">Open</button>
     </form>
   </div>
@@ -978,13 +978,18 @@ function showCodeForm(hint){
   document.getElementById('codeModal').classList.add('open');
   document.getElementById('codeInput').focus();
 }
-function signIn(){
-  var code=document.getElementById('codeInput').value.trim();
-  if(code)location.href='/?code='+encodeURIComponent(code);
-}
 
 // --- Init ---
+// The QR code on the reader's screen carries the code after `#`, which the browser keeps to itself:
+// the page posts it as if typed, and drops it from the address.
+var codeInHash=/^#code=([A-Za-z0-9]{1,16})$/.exec(location.hash);
+if(codeInHash)history.replaceState(null,'','/');
 fetch('/api/status').then(function(r){
+  if(r.status===401&&codeInHash){
+    document.getElementById('codeInput').value=codeInHash[1];
+    document.querySelector('#codeModal form').submit();
+    return null;
+  }
   if(r.status===401){
     showCodeForm(location.search==='?wrong'?'Wrong code. Type the code shown on the reader\'s screen':null);
     return null;
