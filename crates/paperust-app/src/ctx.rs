@@ -348,7 +348,6 @@ impl Ctx {
             no_book: t(Text::NoBookOpen),
             no_cover: t(Text::NoCover),
             hint: t(Text::PressLibraryToExplore),
-            front_lrbc: false,
         }
     }
 

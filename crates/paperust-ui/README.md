@@ -13,35 +13,28 @@ every screen from these elements.
 
 - `Theme`: colours, margins, row sizes and font ids of the interface, `Theme::light()` and
   `Theme::dark()`.
-- List and form elements: `draw_title`, `draw_brand_title`, `draw_menu_item`, `draw_toggle`,
-  `draw_enum_value`, `draw_two_column_row`, `draw_file_entry` (folders with a trailing `/`),
-  `draw_chapter_item` (indented by depth, `>` before the current chapter), `draw_wifi_entry`
-  (four signal bars, `*` for a locked network).
-- Text: `draw_text_line`, `draw_centered_text`, `draw_text_wrapped`,
-  `draw_centered_text_wrapped`, `draw_centered_message`, `draw_overlay_box`.
-- Status: `draw_progress`, `draw_battery`, `draw_battery_icon` (in quarters, with a bolt while
-  charging), `draw_status_bar`, and `draw_reader_status_bar` from a `ReaderStatus` (battery,
-  title, page numbers, a page count that still grows).
-- Dialogs and menus: `draw_dialog` with `confirmation_dialog_layout` and
-  `confirmation_dialog_bounds`, `draw_popup_menu`, `draw_book_placeholder` for a book without a
-  cover, and `centered_rect` to fit a cover into a viewport.
-- The button bar: `draw_button_bar`, `button_bar_button_rect` and `semantic_button_bar_index`,
-  with the halves swapped for the front button order left, right, back, confirm.
-- Home screen: `HomeView` with `draw_home`, `draw_home_battery` (redraws the battery and returns
-  the area to refresh), `HomeView::hit_test` and `CardDimensions`; the caller draws the cover
-  into `CardDimensions::cover_area` first.
+- Elements the screens of the app draw: `draw_title`, `draw_enum_value` (a label with its value
+  on the right), `draw_centered_text` (at most two centred lines), `draw_progress`, and
+  `centered_rect` to fit a cover into a viewport.
+- Dialogs: `draw_dialog` with `confirmation_dialog_bounds` for its two buttons.
+- The button bar: `draw_button_bar`, `button_bar_button_rect` and `button_bar_index`.
+- Home screen: `HomeView` with `draw_home`, `HomeView::hit_test` and `CardDimensions`; the
+  caller draws the cover into `CardDimensions::cover_area` first. Without a cover the card
+  shows a drawn book; the battery is drawn with its percentage.
 - On-screen keyboard: `KeyboardState` (a 10 × 10 grid of a control row, lower case, upper case,
-  digits and symbols), `draw_keyboard`, and the text entry screen `KeyboardView` with
-  `draw_keyboard_view` and `KeyboardView::hit_test`.
+  digits and symbols) and the text entry screen `KeyboardView` with `draw_keyboard_view` and
+  `KeyboardView::hit_test`.
 - Clock: `ClockView`, `draw_clock` (hours above minutes in block digits, 12- or 24-hour, the
-  date in four formats, the battery), `local_time`, `format_date`.
+  date in four formats, the battery in quarters), `format_date`.
 - 2048 board: `draw_game2048`, `game2048_layout` and `game2048_arrow_at` for the touch arrows.
 - QR codes: `draw_qr_code` draws a version 4, low error correction symbol (`qrcodegen`) with the
   mask chosen by the penalty rules of the ricmoo `QRCode` library that PapyriX uses, so the
   modules come out the same.
 
-Not included yet: the book card with a cover thumbnail of the C++ elements (`bookCard`) and the
-logos of the network screens.
+The elements of the C++ firmware that no screen drew (menu items, toggles, file, chapter and
+Wi-Fi rows, the status bars, the popup menu, the overlay box, wrapped text, the centred
+message) were removed (architecture review, A8), and so was the swapped button order of the
+front buttons left, right, back, confirm, which no board of Paperust has.
 
 ## Limits and security
 
@@ -49,13 +42,13 @@ logos of the network screens.
   tests.
 - Texts are bytes and are cut, never trusted: the home view keeps at most `MAX_TITLE_BYTES` (255)
   of a title and `MAX_AUTHOR_BYTES` (95) of an author with `copy_utf8_safe`, which drops a code
-  point cut at the end; a file name shown in a list stops at a NUL and is cut to 131 bytes.
+  point cut at the end.
 - `KeyboardView` holds at most `KeyboardView::MAX_INPUT_LEN` (64) bytes of input and
   `KeyboardView::MAX_TITLE_LEN` (47) of a title. Its `Debug` output shows only the length of the
   input, so a password never reaches a log.
 - `draw_qr_code` draws nothing and returns `false` when the data does not fit a version 4 symbol.
-- `draw_progress` saturates its products and draws `0%` for a zero total; the placeholder's
-  bookmark triangle uses a checked division.
+- `draw_progress` saturates its products and draws `0%` for a zero total; the bookmark
+  triangle of the drawn book uses a checked division.
 
 ## Usage
 
@@ -63,7 +56,7 @@ logos of the network screens.
 use paperust_builtin_fonts as builtin;
 use paperust_gfx::Renderer;
 use paperust_platform::Framebuffer;
-use paperust_ui::{Theme, draw_button_bar, draw_menu_item, draw_title};
+use paperust_ui::{Theme, draw_button_bar, draw_enum_value, draw_title};
 
 let mut renderer = Renderer::new(Framebuffer::new(800, 480));
 for (id, family) in builtin::families() {
@@ -72,8 +65,8 @@ for (id, family) in builtin::families() {
 let theme = Theme::light();
 renderer.clear_screen(theme.background());
 draw_title(&mut renderer, &theme, 20, "Library");
-draw_menu_item(&mut renderer, &theme, 100, "Continue reading", true);
-draw_button_bar(&mut renderer, &theme, [b"Back", b"Open", b"Up", b"Down"], false);
+draw_enum_value(&mut renderer, &theme, 100, "Font size", "Medium", true, 30);
+draw_button_bar(&mut renderer, &theme, [b"Back", b"Open", b"Up", b"Down"]);
 // The frame is in renderer.framebuffer(); the platform sends it to the panel.
 ```
 
@@ -95,9 +88,10 @@ The tests read only their own goldens; they use none of the test-data directorie
 
 | Golden | Produced by | Compared in |
 | --- | --- | --- |
-| `testdata/golden/ui/*.pbm` | the C++ UI elements and views of PapyriX on the C++ renderer | `tests/elements.rs` |
+| `testdata/golden/ui/*.pbm` | the C++ UI elements and views of PapyriX on the C++ renderer | `src/tests.rs` |
 
-`tests/elements.rs` draws each scene on an 800 × 480 frame buffer with the built-in fonts, in
+`src/tests.rs` (a unit test, so that the elements the views share but do not export, such as
+the battery and the drawn book, are drawn alone too) draws each scene on an 800 × 480 frame buffer with the built-in fonts, in
 the light or dark theme and in portrait or landscape, and compares it with its golden pixel by
 pixel; a scene that differs is written to the temporary folder as a PGM. Five keyboard scenes
 (`keyboard*.pbm`) are kept that no test compares yet. `tests/keyboard.rs` checks the keyboard's moves,

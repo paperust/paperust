@@ -4,7 +4,7 @@
 use paperust_fonts::Style;
 use paperust_gfx::Renderer;
 
-use crate::{BUTTON_HINT_WIDTH, Rect, Theme, button_bar_button_rect, draw_button_bar, draw_title, ink};
+use crate::{Rect, Theme, button_bar_index, draw_button_bar, draw_title, ink};
 
 pub const NUM_ROWS: i32 = 10;
 pub const KEYS_PER_ROW: i32 = 10;
@@ -138,7 +138,7 @@ impl KeyboardState {
 }
 
 /// `keyboard`: the grid from `y`, the key under the cursor in brackets.
-pub fn draw_keyboard(r: &mut Renderer, t: &Theme, y: i32, state: &KeyboardState) {
+fn draw_keyboard(r: &mut Renderer, t: &Theme, y: i32, state: &KeyboardState) {
     let margin = i32::from(t.screen_margin_side);
     const BORDER_PADDING: i32 = 10;
     const KEY_SPACING_H: i32 = 2;
@@ -297,30 +297,8 @@ impl KeyboardView {
     }
 
     /// `hitTest`: the buttons by their meaning, then the keys.
-    pub fn hit_test(
-        &self,
-        x: i32,
-        y: i32,
-        screen_width: i32,
-        screen_height: i32,
-        margin: i32,
-        front_lrbc: bool,
-    ) -> KeyboardHit {
-        let inside = |rect: Rect| {
-            rect.width > 0
-                && rect.height > 0
-                && x >= rect.x
-                && y >= rect.y
-                && x < rect.x + rect.width
-                && y < rect.y + rect.height
-        };
-        let visual =
-            (0..4).find(|&index| inside(button_bar_button_rect(index, screen_width, screen_height, BUTTON_HINT_WIDTH)));
-        let action = match visual {
-            Some(visual) if front_lrbc => Some([2, 3, 0, 1][visual as usize]),
-            other => other,
-        };
-        match action {
+    pub fn hit_test(&self, x: i32, y: i32, screen_width: i32, screen_height: i32, margin: i32) -> KeyboardHit {
+        match button_bar_index(x, y, screen_width, screen_height) {
             Some(0) => return KeyboardHit::Back,
             Some(1) => return KeyboardHit::Select,
             Some(2) => return KeyboardHit::MoveLeft,
@@ -329,7 +307,7 @@ impl KeyboardView {
         }
         for row in 0..NUM_ROWS {
             for column in 0..KEYS_PER_ROW {
-                if inside(Self::key_bounds(row, column, screen_width, margin)) {
+                if Self::key_bounds(row, column, screen_width, margin).contains(x, y) {
                     return KeyboardHit::Key { row, column };
                 }
             }
@@ -340,7 +318,7 @@ impl KeyboardView {
 
 /// `render(KeyboardView)`: everything but showing the frame. `labels` are the four buttons
 /// (`BACK`, `SELECT`, `<`, `>` in C++).
-pub fn draw_keyboard_view(r: &mut Renderer, t: &Theme, v: &KeyboardView, labels: [&[u8]; 4], front_lrbc: bool) {
+pub fn draw_keyboard_view(r: &mut Renderer, t: &Theme, v: &KeyboardView, labels: [&[u8]; 4]) {
     r.clear_screen(t.background());
     draw_title(r, t, i32::from(t.screen_margin_top), &v.title);
     let input_y = 50;
@@ -361,5 +339,5 @@ pub fn draw_keyboard_view(r: &mut Renderer, t: &Theme, v: &KeyboardView, labels:
         r.draw_text(t.ui_font_id, input_x + 8, input_y + 10, &shown[start..], t.primary_text_black, Style::Regular);
     }
     draw_keyboard(r, t, KeyboardView::KEYBOARD_Y, &v.keyboard);
-    draw_button_bar(r, t, labels, front_lrbc);
+    draw_button_bar(r, t, labels);
 }

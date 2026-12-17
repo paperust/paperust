@@ -517,7 +517,7 @@ impl Game2048App {
                 } else {
                     None
                 };
-                match (arrow, paperust_ui::semantic_button_bar_index(x, y, width, height, false)) {
+                match (arrow, paperust_ui::button_bar_index(x, y, width, height)) {
                     (Some(0), _) => AppInput::Left,
                     (Some(1), _) => AppInput::Up,
                     (Some(2), _) => AppInput::Down,
@@ -604,12 +604,7 @@ impl Game2048App {
                 paperust_fonts::Style::Regular,
             );
         }
-        paperust_ui::draw_button_bar(
-            renderer,
-            &theme,
-            [t(Text::Back).as_bytes(), t(Text::Open).as_bytes(), b"", b""],
-            false,
-        );
+        paperust_ui::draw_button_bar(renderer, &theme, [t(Text::Back).as_bytes(), t(Text::Open).as_bytes(), b"", b""]);
     }
 
     fn draw_restart(&self, renderer: &mut Renderer, context: &Context) {

@@ -118,5 +118,5 @@ pub fn draw_game2048(
             }
         }
     }
-    draw_button_bar(r, t, buttons, false);
+    draw_button_bar(r, t, buttons);
 }

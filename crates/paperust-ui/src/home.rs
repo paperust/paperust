@@ -8,8 +8,8 @@ use paperust_gfx::Renderer;
 use paperust_image::{THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH};
 
 use crate::{
-    BUTTON_HINT_WIDTH, Rect, Theme, button_bar_button_rect, draw_battery, draw_book_placeholder, draw_brand_title,
-    draw_button_bar, draw_centered_text_wrapped, ink,
+    Rect, Theme, button_bar_index, draw_battery, draw_book_placeholder, draw_brand_title, draw_button_bar,
+    draw_centered_text_wrapped, ink,
 };
 
 /// Lines of the hint on the card without a book (`MAX_EMPTY_HINT_LINES`).
@@ -85,7 +85,6 @@ pub struct HomeView<'a> {
     /// Text of the placeholder without a cover (`NO_COVER`).
     pub no_cover: &'a [u8],
     pub hint: &'a [u8],
-    pub front_lrbc: bool,
 }
 
 /// Where a tap on the home screen lands (`HomeView::Hit`).
@@ -102,21 +101,7 @@ pub enum HomeHit {
 impl HomeView<'_> {
     /// `HomeView::hitTest`: the buttons by their meaning, then the card.
     pub fn hit_test(&self, x: i32, y: i32, screen_width: i32, screen_height: i32) -> HomeHit {
-        let inside = |rect: Rect| {
-            rect.width > 0
-                && rect.height > 0
-                && x >= rect.x
-                && y >= rect.y
-                && x < rect.x + rect.width
-                && y < rect.y + rect.height
-        };
-        let visual =
-            (0..4).find(|&index| inside(button_bar_button_rect(index, screen_width, screen_height, BUTTON_HINT_WIDTH)));
-        let action = match visual {
-            Some(visual) if self.front_lrbc => Some([2, 3, 0, 1][visual as usize]),
-            other => other,
-        };
-        match action {
+        match button_bar_index(x, y, screen_width, screen_height) {
             Some(0) => return if self.has_book { HomeHit::Read } else { HomeHit::None },
             Some(1) => return HomeHit::Browse,
             Some(2) => return HomeHit::Apps,
@@ -125,7 +110,7 @@ impl HomeView<'_> {
         }
         let card = CardDimensions::calculate(screen_width, screen_height);
         let bounds = Rect { x: card.x, y: card.y, width: card.width, height: card.height };
-        if self.has_book && inside(bounds) { HomeHit::Read } else { HomeHit::None }
+        if self.has_book && bounds.contains(x, y) { HomeHit::Read } else { HomeHit::None }
     }
 }
 
@@ -187,14 +172,5 @@ pub fn draw_home(r: &mut Renderer, t: &Theme, v: &HomeView) {
         );
     }
     let first: &[u8] = if v.has_book { v.labels[0] } else { b"" };
-    draw_button_bar(r, t, [first, v.labels[1], v.labels[2], v.labels[3]], v.front_lrbc);
-}
-
-/// `renderBatteryOnly`: clears and redraws the battery; returns the area to refresh.
-pub fn draw_home_battery(r: &mut Renderer, t: &Theme, v: &HomeView) -> Rect {
-    let x = r.screen_width() - 90;
-    let area = Rect { x, y: 6, width: 90, height: 24 };
-    r.clear_area(area.x, area.y, area.width, area.height, t.background_color);
-    draw_battery(r, t, x, 10, v.battery_percent, v.battery_charging);
-    area
+    draw_button_bar(r, t, [first, v.labels[1], v.labels[2], v.labels[3]]);
 }

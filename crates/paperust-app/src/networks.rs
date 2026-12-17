@@ -118,7 +118,7 @@ pub(crate) fn keyboard_button(view: &mut KeyboardView, event: InputEvent) -> Key
 pub(crate) fn keyboard_tap(view: &mut KeyboardView, renderer: &Renderer, x: i32, y: i32) -> KeyboardInput {
     let (width, height) = (renderer.screen_width(), renderer.screen_height());
     let margin = i32::from(Theme::light().screen_margin_side);
-    match view.hit_test(x, y, width, height, margin, false) {
+    match view.hit_test(x, y, width, height, margin) {
         KeyboardHit::Key { row, column } => {
             view.keyboard = KeyboardState { cursor_x: column, cursor_y: row };
             KeyboardInput::Press
@@ -141,7 +141,7 @@ pub(crate) fn keyboard_tap(view: &mut KeyboardView, renderer: &Renderer, x: i32,
 pub(crate) fn draw_keyboard(renderer: &mut Renderer, view: &KeyboardView, language: Language) {
     let t = |text: Text| text.get(language);
     let labels = [t(Text::Back).as_bytes(), t(Text::Select).as_bytes(), b"<".as_slice(), b">".as_slice()];
-    paperust_ui::draw_keyboard_view(renderer, &Theme::light(), view, labels, false);
+    paperust_ui::draw_keyboard_view(renderer, &Theme::light(), view, labels);
 }
 
 impl Networks {

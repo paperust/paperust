@@ -1,31 +1,18 @@
 //! The UI elements against frozen snapshots of the C++ ones: each scene is compared pixel by
-//! pixel with `testdata/golden/ui/*.pbm`.
+//! pixel with `testdata/golden/ui/*.pbm`. A unit test, so that the elements the views share but
+//! do not export are drawn alone too.
 
+use crate::*;
 use paperust_builtin_fonts as builtin;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Color, Framebuffer};
-use paperust_ui::*;
 
 type Draw = fn(&mut Renderer, &Theme);
-
-const ARABIC_TITLE: &str = "لوريم إيبسوم لوريم إيبسوم x";
 
 const SCENES: &[(&str, bool, Draw)] = &[
     ("title", false, |r, t| {
         draw_title(r, t, 20, "Library");
         draw_brand_title(r, t, 60, "PapyriX");
-    }),
-    ("menu", false, |r, t| {
-        draw_menu_item(r, t, 100, "Continue reading", false);
-        draw_menu_item(r, t, 130, "Settings", true);
-    }),
-    ("menu_dark", true, |r, t| {
-        draw_menu_item(r, t, 100, "Continue reading", false);
-        draw_menu_item(r, t, 130, "Settings", true);
-    }),
-    ("toggle", false, |r, t| {
-        draw_toggle(r, t, 100, "Hyphenation", "ON", false);
-        draw_toggle(r, t, 130, "Text smoothing", "OFF", true);
     }),
     ("enum", false, |r, t| {
         draw_enum_value(r, t, 100, "Font size", "Medium", false, 30);
@@ -36,7 +23,6 @@ const SCENES: &[(&str, bool, Draw)] = &[
         draw_progress(r, t, 200, 0, 0);
         draw_progress(r, t, 300, 7, 7);
     }),
-    ("text", false, |r, t| draw_text_line(r, t, 100, "A plain line of text")),
     ("battery", false, |r, t| {
         draw_battery(r, t, 20, 50, 75, false);
         draw_battery(r, t, 20, 100, -1, false);
@@ -46,92 +32,10 @@ const SCENES: &[(&str, bool, Draw)] = &[
         draw_battery_icon(r, t, 200, 150, 140, false);
     }),
     ("battery_dark", true, |r, t| draw_battery(r, t, 20, 150, 40, true)),
-    ("status_bar", false, |r, t| draw_status_bar(r, t, 12, 340, 4)),
-    ("files", false, |r, t| {
-        draw_file_entry(r, t, 100, "Фантастика", true, false);
-        draw_file_entry(
-            r,
-            t,
-            130,
-            "A very long file name that does not fit into the row of the list at all, really.epub",
-            false,
-            true,
-        );
-        draw_file_entry(r, t, 160, "short.txt", false, false);
-    }),
-    ("chapters", false, |r, t| {
-        draw_chapter_item(r, t, t.ui_font_id, 100, "Chapter One", 0, false, true);
-        draw_chapter_item(
-            r,
-            t,
-            t.reader_font_id,
-            130,
-            "Лорем ипсум, долор сит амет консектетур адиписцинг элит сед до эиусмод",
-            2,
-            true,
-            false,
-        );
-        draw_chapter_item(r, t, t.ui_font_id, 160, "Deep", 34, true, true);
-    }),
-    ("wifi", false, |r, t| {
-        draw_wifi_entry(r, t, 100, "HomeNet", 80, true, false);
-        draw_wifi_entry(r, t, 130, "A network with a name much longer than the row", 30, false, true);
-    }),
     ("placeholder", false, |r, t| {
         draw_book_placeholder(r, t, 40, 100, 400, 500, "No Cover");
         draw_book_placeholder(r, t, 40, 650, 120, 140, "No Cover");
         draw_book_placeholder(r, t, 300, 650, 30, 30, "No Cover");
-    }),
-    ("overlay", false, |r, t| draw_overlay_box(r, t, t.ui_font_id, 300, "Saved")),
-    ("two_columns", false, |r, t| draw_two_column_row(r, t, 100, "Battery", "84%")),
-    ("reader_status", false, |r, t| {
-        let data = ReaderStatus {
-            mode: 1,
-            battery_percent: 75,
-            current_page: 12,
-            total_pages: 340,
-            is_partial: false,
-            title: "Lorem Ipsum Dolor Sit, consectetur adipiscing".as_bytes(),
-        };
-        draw_reader_status_bar(r, t, 10, 10, 40, &data);
-    }),
-    ("reader_status_partial", false, |r, t| {
-        let unknown = ReaderStatus {
-            mode: 1,
-            battery_percent: -1,
-            current_page: 3,
-            total_pages: 0,
-            is_partial: true,
-            title: "Short".as_bytes(),
-        };
-        draw_reader_status_bar(r, t, 10, 10, 30, &unknown);
-        let partial = ReaderStatus {
-            mode: 1,
-            battery_percent: 100,
-            current_page: 3,
-            total_pages: 90,
-            is_partial: true,
-            title: ARABIC_TITLE.as_bytes(),
-        };
-        draw_reader_status_bar(r, t, 200, 10, 60, &partial);
-        let hidden = ReaderStatus {
-            mode: 0,
-            battery_percent: 50,
-            current_page: 1,
-            total_pages: 1,
-            is_partial: false,
-            title: "Hidden".as_bytes(),
-        };
-        draw_reader_status_bar(r, t, 10, 10, 100, &hidden);
-    }),
-    ("dark_rows", true, |r, t| {
-        draw_toggle(r, t, 100, "Hyphenation", "ON", false);
-        draw_file_entry(r, t, 130, "Folder", true, false);
-        draw_file_entry(r, t, 160, "book.epub", false, true);
-        draw_wifi_entry(r, t, 190, "Net", 100, true, true);
-        draw_wifi_entry(r, t, 220, "Weak", 0, false, false);
-        draw_overlay_box(r, t, t.ui_font_id, 300, "Saved");
-        draw_book_placeholder(r, t, 40, 400, 200, 250, "No Cover");
     }),
     ("progress_edges", false, |r, t| {
         draw_progress(r, t, 100, 9, 7);
@@ -151,110 +55,6 @@ const SCENES: &[(&str, bool, Draw)] = &[
             draw_book_placeholder(r, t, x, y, w, h, "No Cover");
         }
     }),
-    ("wide", false, |r, t| {
-        draw_enum_value(
-            r,
-            t,
-            100,
-            "Label",
-            "A value far wider than the row could ever hold, so it starts left of the screen",
-            false,
-            30,
-        );
-        draw_overlay_box(
-            r,
-            t,
-            t.ui_font_id,
-            300,
-            "A message much wider than the screen of the reader, so the box starts off screen",
-        );
-    }),
-    ("bytes", false, |r, t| {
-        draw_file_entry(r, t, 100, b"bad \xE2\x82 utf8 \xFF name", false, false);
-        draw_file_entry(r, t, 130, b"abc\0def", true, false);
-        draw_wifi_entry(r, t, 160, b"ss\xFFid\0hidden", 50, false, false);
-        draw_file_entry(
-            r,
-            t,
-            190,
-            "Лорем ипсум долор сит амет, консектетур адиписцинг элит сед до эиусмод темпор в UTF-8",
-            true,
-            false,
-        );
-    }),
-    ("thai_status", false, |r, t| {
-        let data = ReaderStatus {
-            mode: 1,
-            battery_percent: 33,
-            current_page: 5,
-            total_pages: 50,
-            is_partial: false,
-            title: "ภาษาไทย เกี่ยว ปิ่น กุ้ง ภาษาไทย เกี่ยว ปิ่น กุ้ง".as_bytes(),
-        };
-        draw_reader_status_bar(r, t, 10, 10, 40, &data);
-    }),
-    ("landscape", false, |r, t| {
-        draw_title(r, t, 20, "Library");
-        draw_progress(r, t, 100, 2, 5);
-        draw_overlay_box(r, t, t.ui_font_id, 200, "Saved");
-        draw_file_entry(
-            r,
-            t,
-            300,
-            "A long name that is cut at the right edge of the landscape row of the list.epub",
-            false,
-            true,
-        );
-    }),
-    ("wrapped", false, |r, t| {
-        draw_text_wrapped(
-            r,
-            t,
-            100,
-            "Laying out a book takes a while: loremipsumdolorsitametconsecteturadipiscingelitseddoeiusmodtemporinci and then the rest of the sentence goes on for quite a few more words than fit",
-            4,
-        );
-        draw_centered_text(
-            r,
-            t,
-            300,
-            "Centered text that wraps onto a second line because it is quite long indeed and more",
-        );
-        draw_text_wrapped(
-            r,
-            t,
-            400,
-            "Лорем ипсум, долор сит: амет консектетур адиписцинг, а элит-элит-экзерцитатионемнецесситатибусрепрехендеритвольуп эиусмод ут лаборе",
-            3,
-        );
-    }),
-    ("wrap_edges", false, |r, t| {
-        draw_text_wrapped(r, t, 100, "   leading spaces and  double  spaces between the words of this line of text", 2);
-        draw_text_wrapped(r, t, 200, "ภาษาไทย เกี่ยว ปิ่น กุ้ง ภาษาไทย เกี่ยว ปิ่น กุ้ง ภาษาไทย เกี่ยว ปิ่น กุ้ง ภาษาไทย เกี่ยว", 2);
-        draw_text_wrapped(
-            r,
-            t,
-            300,
-            "Laying out a book takes a while: loremipsumdolorsitametconsecteturadipiscingelitseddoeiusmodtemporinci and then the rest of the sentence goes on for quite a few more words than fit",
-            1,
-        );
-        draw_text_wrapped(r, t, 350, "word", 0);
-        draw_text_wrapped(
-            r,
-            t,
-            400,
-            b"bad \xE2\x82 utf8 \xFF in a line long enough to wrap onto the next line of text",
-            2,
-        );
-    }),
-    ("message", false, |r, t| {
-        draw_centered_message(
-            r,
-            t,
-            t.ui_font_id,
-            "Applying settings: the book is laid out again, which can take a minute in a long book",
-        )
-    }),
     ("dialog", false, |r, t| draw_dialog(r, t, "Delete book?", "Remove it?", 0, "Yes", "No")),
     ("dialog_long", false, |r, t| {
         draw_dialog(
@@ -268,16 +68,12 @@ const SCENES: &[(&str, bool, Draw)] = &[
         )
     }),
     ("dialog_dark", true, |r, t| draw_dialog(r, t, "Delete book?", "Remove it?", 1, "Yes", "No")),
-    ("buttons", false, |r, t| draw_button_bar(r, t, [b"Back", b"Open", b"Up", b"Down"], false)),
-    ("buttons_lrbc", false, |r, t| {
-        draw_button_bar(r, t, [b"Back", b"", "Previous page of the book".as_bytes(), b"Down"], true)
+    ("buttons", false, |r, t| draw_button_bar(r, t, [b"Back", b"Open", b"Up", b"Down"])),
+    // The labels of the C++ scene in the order of its front buttons left, right, back, confirm.
+    ("buttons_cut", false, |r, t| {
+        draw_button_bar(r, t, ["Previous page of the book".as_bytes(), b"Down", b"Back", b""])
     }),
-    ("landscape_buttons", false, |r, t| draw_button_bar(r, t, [b"Back", b"Open", b"", b"Down"], false)),
-    ("popup", false, |r, t| draw_popup_menu(r, t, "Sort", &[b"Name", b"Date", b"A size label"], 1)),
-    ("popup_over", false, |r, t| {
-        r.fill_rect(0, 0, r.screen_width(), r.screen_height(), Color::Black);
-        draw_popup_menu(r, t, "Sort", &[b"Name", b"Date", b"A size label"], 1);
-    }),
+    ("landscape_buttons", false, |r, t| draw_button_bar(r, t, [b"Back", b"Open", b"", b"Down"])),
     ("dialog_over", false, |r, t| {
         r.fill_rect(0, 0, r.screen_width(), r.screen_height(), Color::Black);
         draw_dialog(
@@ -290,10 +86,6 @@ const SCENES: &[(&str, bool, Draw)] = &[
             "No",
         );
     }),
-    ("landscape_popup_over", false, |r, t| {
-        r.fill_rect(0, 0, r.screen_width(), r.screen_height(), Color::Black);
-        draw_popup_menu(r, t, "Menu", &[b"One", b"Two"], 0);
-    }),
     ("home", false, |r, t| {
         draw_home(r, t, &home_view(b"Lorem Ipsum Dolor", b"Amet Consectetur Adipisci", true, 87, true))
     }),
@@ -302,7 +94,6 @@ const SCENES: &[(&str, bool, Draw)] = &[
     ("home_long", true, |r, t| {
         let view = home_view(b"The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card", b"Somebody With A Very Long Name Indeed, And Another Coauthor", true, 42, true);
         draw_home(r, t, &view);
-        draw_home_battery(r, t, &view);
     }),
     ("home_no_author", false, |r, t| {
         draw_home(r, t, &home_view(b"The Remarkable and Extraordinarily Long-Winded History of a Book Whose Title Will Never Fit on Four Lines of the Card", b"", true, 100, true))

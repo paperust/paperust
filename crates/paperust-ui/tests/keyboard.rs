@@ -6,12 +6,11 @@ use paperust_ui::{CTRL_BACKSPACE, CTRL_CONFIRM, KeyboardHit, KeyboardState, Keyb
 fn touch_areas_match_cpp() {
     let keyboard = KeyboardView::default();
     // From ServiceViewsTouchTest: the last key and the Confirm edge on an 800 × 480 screen.
-    assert_eq!(keyboard.hit_test(760, 410, 800, 480, 20, false), KeyboardHit::Key { row: 9, column: 9 });
-    assert_eq!(keyboard.hit_test(590, 128, 800, 480, 20, false), KeyboardHit::Key { row: 0, column: 7 });
+    assert_eq!(keyboard.hit_test(760, 410, 800, 480, 20), KeyboardHit::Key { row: 9, column: 9 });
+    assert_eq!(keyboard.hit_test(590, 128, 800, 480, 20), KeyboardHit::Key { row: 0, column: 7 });
     let back = paperust_ui::button_bar_button_rect(0, 800, 480, paperust_ui::BUTTON_HINT_WIDTH);
-    assert_eq!(keyboard.hit_test(back.x + 1, back.y + 1, 800, 480, 20, false), KeyboardHit::Back);
-    assert_eq!(keyboard.hit_test(back.x + 1, back.y + 1, 800, 480, 20, true), KeyboardHit::MoveLeft);
-    assert_eq!(keyboard.hit_test(1, 1, 800, 480, 20, false), KeyboardHit::None);
+    assert_eq!(keyboard.hit_test(back.x + 1, back.y + 1, 800, 480, 20), KeyboardHit::Back);
+    assert_eq!(keyboard.hit_test(1, 1, 800, 480, 20), KeyboardHit::None);
 }
 
 #[test]

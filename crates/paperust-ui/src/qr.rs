@@ -12,11 +12,11 @@ use qrcodegen::{Mask, QrCode, QrCodeEcc, QrSegment, Version};
 use crate::ink;
 
 /// `QR_VERSION`.
-pub const QR_VERSION: u8 = 4;
+const QR_VERSION: u8 = 4;
 /// `QR_MODULES`: modules on a side of a version 4 symbol.
-pub const QR_MODULES: i32 = 4 * QR_VERSION as i32 + 17;
+const QR_MODULES: i32 = 4 * QR_VERSION as i32 + 17;
 /// `QR_MODULE_SIZE`: pixels on a side of a module.
-pub const QR_MODULE_SIZE: i32 = 6;
+const QR_MODULE_SIZE: i32 = 6;
 /// `QR_PADDING`: the background border around the modules.
 pub const QR_PADDING: i32 = 6;
 /// Pixels on a side of the code with its border.

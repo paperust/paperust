@@ -113,7 +113,7 @@ fn draw_big(r: &mut Renderer, t: &Theme, time: &DateTime, view: &ClockView) {
 }
 
 /// The time of `view` in its zone; `None` before the clock was set.
-pub fn local_time(view: &ClockView) -> Option<DateTime> {
+fn local_time(view: &ClockView) -> Option<DateTime> {
     if view.utc_seconds < EARLIEST_VALID_UTC {
         return None;
     }
