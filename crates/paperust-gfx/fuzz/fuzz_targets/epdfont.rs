@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use libfuzzer_sys::fuzz_target;
 use paperust_fonts::{EpdFont, FontFamily, Style};
-use paperust_gfx::{FontId, Renderer};
+use paperust_gfx::{FontId, Orientation, Renderer};
 use paperust_platform::Framebuffer;
 
 // A font file from the card: parsing, lookups, measuring and drawing text in several scripts.
@@ -20,6 +20,7 @@ fuzz_target!(|data: &[u8]| {
     let mut renderer = Renderer::new(Framebuffer::new(800, 480));
     let id = FontId::new(7);
     renderer.insert_font(id, FontFamily::new(font));
+    let mut renderer = renderer.canvas(Orientation::Portrait);
     renderer.draw_text(id, 3, 40, "Aж ก่ा ل؟ x\u{301}", true, Style::Bold);
     renderer.draw_text(id, 790, 470, "WWWWWWWWWW", false, Style::Regular);
     // Thai alone: Arabic in the same text would take the other path.

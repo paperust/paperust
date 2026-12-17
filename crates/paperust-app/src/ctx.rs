@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use paperust_gfx::{FontId, Renderer};
+use paperust_gfx::{Canvas, FontId, Renderer};
 use paperust_hal::storage::{Kind, Storage};
 
 use crate::browser::Browser;
@@ -356,13 +356,13 @@ impl Ctx {
     }
 
     /// Draws the home screen: the cover into the card first, as `HomeState` does.
-    pub(crate) fn draw_home(&mut self, renderer: &mut Renderer) {
+    pub(crate) fn draw_home(&mut self, canvas: &mut Canvas) {
         let mut view = self.home_view(self.settings.language());
         if let Some(path) = self.home.as_ref().and_then(|book| book.thumbnail.clone()) {
-            let card = paperust_ui::CardDimensions::calculate(renderer.screen_width(), renderer.screen_height());
+            let card = paperust_ui::CardDimensions::calculate(canvas.screen_width(), canvas.screen_height());
             let area = card.cover_area();
-            renderer.clear_screen(self.theme.paper);
-            renderer.clear_area(area.x, area.y, area.width, area.height, 0xFF);
+            canvas.clear_screen(self.theme.paper);
+            canvas.clear_area(area.x, area.y, area.width, area.height, 0xFF);
             let bitmap = self
                 .storage
                 .open(&path)
@@ -379,14 +379,14 @@ impl Ctx {
                 let (width, height) = (bitmap.width(), bitmap.height());
                 let x = area.x + (area.width - width) / 2;
                 let y = area.y + (area.height - height) / 2;
-                renderer.draw_bitmap(&mut bitmap, x, y, width, height);
+                canvas.draw_bitmap(&mut bitmap, x, y, width, height);
                 view.has_cover = true;
             } else if let Some(book) = &mut self.home {
                 // A thumbnail that does not draw is not tried again until home is entered.
                 book.thumbnail = None;
             }
         }
-        paperust_ui::draw_home(renderer, &self.theme, &view);
+        paperust_ui::draw_home(canvas, &self.theme, &view);
     }
 
     pub(crate) fn app_context(&self) -> crate::apps::Context<'_> {

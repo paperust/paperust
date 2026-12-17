@@ -4,7 +4,7 @@
 
 use std::fmt::Write;
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
 use paperust_platform::Button;
 use paperust_ui::{ListState, Row, RowSource};
@@ -248,7 +248,7 @@ impl Screen for BookMenu {
         Kind::BookMenu
     }
 
-    fn event(&mut self, event: Event, _: &Renderer, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, _: &View, ctx: &mut Ctx) -> Transition {
         match event {
             _ if event.is_short(Button::Power) => self.choose(ctx, self.list.selected),
             Event::Back => self.act(ctx, BookAction::Continue),
@@ -273,7 +273,7 @@ impl Screen for BookMenu {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let Some(reader) = ctx.book.as_deref() else { return Ok(Drawn::Frame) };
         let language = ctx.settings.language();
         let t = |text: Text| text.get(language);
@@ -283,7 +283,7 @@ impl Screen for BookMenu {
             format!("{}    {}", t(Text::HintOpen), t(Text::ChaptersStillFound))
         };
         let rows = MenuRows { reader, ctx };
-        self.list.draw(renderer, &ctx.theme, &reader.source().name(), &rows, "", &footer);
+        self.list.draw(canvas, &ctx.theme, &reader.source().name(), &rows, "", &footer);
         Ok(Drawn::Frame)
     }
 

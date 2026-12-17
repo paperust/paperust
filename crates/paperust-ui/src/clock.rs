@@ -2,7 +2,7 @@
 //! (`src/apps/ClockFrame.cpp`, `ClockFaces.cpp`, `ClockFacePrimitives.cpp`) in its standby form.
 
 use paperust_fonts::Style;
-use paperust_gfx::Renderer;
+use paperust_gfx::Canvas;
 use paperust_platform::Color;
 use paperust_platform::rtc::{DateTime, EARLIEST_VALID_UTC};
 
@@ -58,7 +58,7 @@ pub fn format_date(time: &DateTime, date_format: u8, weekdays: &[&str; 7]) -> St
     }
 }
 
-fn draw_block_digit(r: &mut Renderer, x: i32, y: i32, digit: i32, cell: i32, ink: Color) {
+fn draw_block_digit(r: &mut Canvas, x: i32, y: i32, digit: i32, cell: i32, ink: Color) {
     let Some(rows) = usize::try_from(digit).ok().and_then(|digit| BLOCK_DIGITS.get(digit)) else { return };
     for (row, bits) in (0..).zip(rows) {
         for column in 0..5 {
@@ -70,7 +70,7 @@ fn draw_block_digit(r: &mut Renderer, x: i32, y: i32, digit: i32, cell: i32, ink
 }
 
 /// `drawBlockNumber`: two digits (or one without a leading zero) centred on `center_x`.
-fn draw_block_number(r: &mut Renderer, center_x: i32, y: i32, value: i32, leading_zero: bool, cell: i32, ink: Color) {
+fn draw_block_number(r: &mut Canvas, center_x: i32, y: i32, value: i32, leading_zero: bool, cell: i32, ink: Color) {
     let one_digit = !leading_zero && value < 10;
     let mut x = center_x - if one_digit { 5 * cell } else { 11 * cell } / 2;
     if !one_digit {
@@ -81,7 +81,7 @@ fn draw_block_number(r: &mut Renderer, center_x: i32, y: i32, value: i32, leadin
 }
 
 /// `drawBig`: hours above minutes in block digits, AM or PM under them, the date at the top.
-fn draw_big(r: &mut Renderer, t: &Theme, time: &DateTime, view: &ClockView) {
+fn draw_big(r: &mut Canvas, t: &Theme, time: &DateTime, view: &ClockView) {
     const CELL: i32 = 26;
     const DIGIT_HEIGHT: i32 = 7 * CELL;
     const ROW_GAP: i32 = 26;
@@ -116,7 +116,7 @@ fn local_time(view: &ClockView) -> Option<DateTime> {
 
 /// `renderFrame` of a standby frame: clears the screen and draws the clock, the battery and the
 /// hint.
-pub fn draw_clock(r: &mut Renderer, t: &Theme, view: &ClockView) {
+pub fn draw_clock(r: &mut Canvas, t: &Theme, view: &ClockView) {
     r.clear_screen(t.paper);
     match local_time(view) {
         Some(time) => draw_big(r, t, &time, view),

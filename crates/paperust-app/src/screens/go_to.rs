@@ -4,7 +4,7 @@
 
 use std::fmt::Write;
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
 use paperust_platform::Button;
 use paperust_ui::{ListState, Row, RowSource};
@@ -77,7 +77,7 @@ impl Screen for GoTo {
         Kind::GoTo
     }
 
-    fn event(&mut self, event: Event, _: &Renderer, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, _: &View, ctx: &mut Ctx) -> Transition {
         match event {
             _ if event.is_short(Button::Power) => GoTo::choose(ctx, self.list.selected),
             // Back to the book menu.
@@ -100,10 +100,10 @@ impl Screen for GoTo {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let Some(reader) = ctx.book.as_deref() else { return Ok(Drawn::Frame) };
         let t = |text: Text| text.get(ctx.settings.language());
-        self.list.draw(renderer, &ctx.theme, t(Text::GoTo), &Percents(reader), "", t(Text::HintGo));
+        self.list.draw(canvas, &ctx.theme, t(Text::GoTo), &Percents(reader), "", t(Text::HintGo));
         Ok(Drawn::Frame)
     }
 

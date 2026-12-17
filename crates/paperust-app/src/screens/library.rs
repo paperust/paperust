@@ -2,7 +2,7 @@
 //! press or a tap opens it, a swipe up or down scrolls by a screenful; Back goes up a folder,
 //! and home from the top.
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
 use paperust_platform::Button;
 
@@ -32,7 +32,7 @@ impl Screen for Library {
         Kind::Library
     }
 
-    fn event(&mut self, event: Event, _: &Renderer, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, _: &View, ctx: &mut Ctx) -> Transition {
         let moved = match event {
             _ if event.is_short(Button::Power) => return Library::open_selected(ctx),
             Event::Tap { y, .. } => {
@@ -58,8 +58,8 @@ impl Screen for Library {
         if moved { Transition::Redraw(RefreshMode::Fast) } else { Transition::Stay }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        ctx.browser.draw(renderer, &ctx.theme, &ctx.footer, ctx.settings.language());
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+        ctx.browser.draw(canvas, &ctx.theme, &ctx.footer, ctx.settings.language());
         Ok(Drawn::Frame)
     }
 }

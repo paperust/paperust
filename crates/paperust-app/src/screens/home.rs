@@ -3,7 +3,7 @@
 //! library, Up the settings, holding Down the applications, Back reads the book; a tap works on
 //! the buttons and on the card.
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
 use paperust_ui::HomeHit;
@@ -39,7 +39,7 @@ impl Screen for Home {
         Kind::Home
     }
 
-    fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
         let hit = match event {
             _ if event.is_short(Button::Power) => {
                 if ctx.home.is_some() {
@@ -54,7 +54,7 @@ impl Screen for Home {
             Event::Button(InputEvent::LongPress(Button::Down)) => HomeHit::Apps,
             Event::Back => HomeHit::Read,
             Event::Tap { x, y } => {
-                let (width, height) = (renderer.screen_width(), renderer.screen_height());
+                let (width, height) = (view.screen_width(), view.screen_height());
                 ctx.home_view(ctx.settings.language()).hit_test(x, y, width, height)
             }
             _ => return Transition::Stay,
@@ -62,8 +62,8 @@ impl Screen for Home {
         Home::choice(hit, ctx)
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        ctx.draw_home(renderer);
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+        ctx.draw_home(canvas);
         Ok(Drawn::Frame)
     }
 

@@ -1,7 +1,7 @@
 //! The screens that are alone on the stack: an error message, and the message of long work,
 //! which the shell draws with its progress as the work goes on.
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 use paperust_platform::{Button, InputEvent};
 
 use crate::ctx::Ctx;
@@ -31,7 +31,7 @@ impl Screen for Message {
         Kind::Message
     }
 
-    fn event(&mut self, event: Event, _: &Renderer, _: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, _: &View, _: &mut Ctx) -> Transition {
         let leave = match event {
             Event::Button(InputEvent::Press(Button::Up | Button::Down)) | Event::Back | Event::Tap { .. } => true,
             _ => event.is_short(Button::Power),
@@ -43,9 +43,9 @@ impl Screen for Message {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let language = ctx.settings.language();
-        draw_message(renderer, Text::CannotRead.get(language), &self.error.message(language));
+        draw_message(canvas, Text::CannotRead.get(language), &self.error.message(language));
         Ok(Drawn::Frame)
     }
 }
@@ -59,12 +59,12 @@ impl Screen for Working {
         Kind::Working
     }
 
-    fn event(&mut self, _: Event, _: &Renderer, _: &mut Ctx) -> Transition {
+    fn event(&mut self, _: Event, _: &View, _: &mut Ctx) -> Transition {
         Transition::Stay
     }
 
     /// The message stays as the shell drew it, with its progress.
-    fn draw(&mut self, _: &mut Renderer, _: &mut Ctx) -> Result<Drawn, AppError> {
+    fn draw(&mut self, _: &mut Canvas, _: &mut Ctx) -> Result<Drawn, AppError> {
         Ok(Drawn::Frame)
     }
 }

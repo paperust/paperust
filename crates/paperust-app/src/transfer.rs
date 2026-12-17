@@ -22,7 +22,7 @@ use std::rc::Rc;
 use paperust_builtin_fonts as builtin;
 
 use paperust_fonts::Style;
-use paperust_gfx::{Orientation, Renderer};
+use paperust_gfx::{Canvas, Orientation, View};
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::Storage;
 use paperust_platform::{Button, Color, InputEvent};
@@ -96,7 +96,7 @@ impl std::fmt::Debug for NetRequest {
 /// A network heard by a scan (`hal::WifiNetwork`).
 #[derive(Clone, PartialEq, Eq)]
 pub struct ScannedNetwork {
-    /// The name as broadcast: any bytes, shown as the renderer decodes them (`shown_text`).
+    /// The name as broadcast: any bytes, shown as the canvas decodes them (`shown_text`).
     pub ssid: Vec<u8>,
     /// Signal strength in dBm.
     pub rssi: i8,
@@ -1087,7 +1087,7 @@ impl Transfer {
     }
 
     /// A tap at a point of the screen: a row of a list, a key, a button of the question.
-    pub fn tap(&mut self, renderer: &Renderer, theme: &Theme, x: i32, y: i32, language: Language) -> Transition {
+    pub fn tap(&mut self, view: &View, theme: &Theme, x: i32, y: i32, language: Language) -> Transition {
         let listed = !matches!(self.phase, Phase::Networks(_)) || self.scan.status == ScanStatus::Done;
         match &mut self.phase {
             Phase::Modes(list) | Phase::Networks(list) if listed => match list.row_at(y) {
@@ -1097,13 +1097,13 @@ impl Transfer {
                 }
                 None => Transition::Stay,
             },
-            Phase::Password { entry, .. } => match keyboard_tap(&mut entry.0, renderer, theme, x, y) {
+            Phase::Password { entry, .. } => match keyboard_tap(&mut entry.0, view, theme, x, y) {
                 KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
                 KeyboardInput::Press => self.press_key(),
                 KeyboardInput::Back => self.back(),
                 KeyboardInput::Nothing => Transition::Stay,
             },
-            Phase::SavePrompt { .. } => match save_question(language).answer_at(renderer, theme, x, y) {
+            Phase::SavePrompt { .. } => match save_question(language).answer_at(view, theme, x, y) {
                 Some(save) => self.answer_save(save),
                 None => Transition::Stay,
             },
@@ -1345,85 +1345,85 @@ impl Transfer {
         matches!(self.phase, Phase::SavePrompt { .. })
     }
 
-    pub fn draw(&mut self, renderer: &mut Renderer, theme: &Theme, language: Language) {
+    /// Draws the phase, in portrait as every screen of the radio.
+    pub fn draw(&mut self, canvas: &mut Canvas, theme: &Theme, language: Language) {
+        debug_assert_eq!(canvas.orientation(), Orientation::Portrait);
         let t = |text: Text| text.get(language);
         let modes = self.modes();
         match &mut self.phase {
             Phase::Modes(list) => {
                 let rows = ModeRows { modes: &modes, language };
-                list.draw(renderer, theme, t(Text::NetworkMode), &rows, "", t(Text::HintOpen));
+                list.draw(canvas, theme, t(Text::NetworkMode), &rows, "", t(Text::HintOpen));
             }
             Phase::Networks(_) if self.scan.status == ScanStatus::Scanning => {
-                draw_message(renderer, t(Text::Scanning), t(Text::HintReturn))
+                draw_message(canvas, t(Text::Scanning), t(Text::HintReturn))
             }
             Phase::Networks(_) if self.scan.status == ScanStatus::Retrying => {
-                draw_message(renderer, t(Text::InitializingWifi), t(Text::HintReturn))
+                draw_message(canvas, t(Text::InitializingWifi), t(Text::HintReturn))
             }
             Phase::Networks(list) => {
                 let rows = ScannedRows { back: t(Text::Back), found: &self.scan.networks, scan: t(Text::Scan) };
                 let title = if self.scan.networks.is_empty() { Text::NoNetworksFound } else { Text::SelectNetwork };
-                list.draw(renderer, theme, t(title), &rows, "", t(Text::HintOpen));
+                list.draw(canvas, theme, t(title), &rows, "", t(Text::HintOpen));
             }
-            Phase::Password { entry, .. } => draw_keyboard(renderer, theme, &entry.0, language),
-            Phase::Connecting { ssid, .. } => draw_message(renderer, t(Text::Connecting), &shown_text(ssid)),
-            Phase::JoinFailed { .. } => draw_message(renderer, t(Text::ConnectionFailed), t(Text::HintReturn)),
+            Phase::Password { entry, .. } => draw_keyboard(canvas, theme, &entry.0, language),
+            Phase::Connecting { ssid, .. } => draw_message(canvas, t(Text::Connecting), &shown_text(ssid)),
+            Phase::JoinFailed { .. } => draw_message(canvas, t(Text::ConnectionFailed), t(Text::HintReturn)),
             Phase::SavePrompt { yes, .. } => {
-                renderer.set_orientation(Orientation::Portrait);
-                renderer.clear_screen(Color::White);
-                save_question(language).draw(renderer, theme, *yes);
+                canvas.clear_screen(Color::White);
+                save_question(language).draw(canvas, theme, *yes);
             }
-            Phase::StartingHotspot => draw_message(renderer, t(Text::Connecting), HOTSPOT_SSID),
-            Phase::HotspotFailed => draw_message(renderer, t(Text::HotspotFailed), t(Text::HintReturn)),
-            Phase::Serving(serving) => draw_server(renderer, theme, language, serving, &self.access_code),
-            Phase::Calibre(screen) => draw_calibre(renderer, theme, language, screen),
-            Phase::LocalSend(screen) => draw_localsend(renderer, theme, language, screen),
-            Phase::Printer(screen) => draw_printer(renderer, theme, language, screen),
-            Phase::Time(screen) => draw_time(renderer, theme, language, screen, self.clock_format),
+            Phase::StartingHotspot => draw_message(canvas, t(Text::Connecting), HOTSPOT_SSID),
+            Phase::HotspotFailed => draw_message(canvas, t(Text::HotspotFailed), t(Text::HintReturn)),
+            Phase::Serving(serving) => draw_server(canvas, theme, language, serving, &self.access_code),
+            Phase::Calibre(screen) => draw_calibre(canvas, theme, language, screen),
+            Phase::LocalSend(screen) => draw_localsend(canvas, theme, language, screen),
+            Phase::Printer(screen) => draw_printer(canvas, theme, language, screen),
+            Phase::Time(screen) => draw_time(canvas, theme, language, screen, self.clock_format),
         }
     }
 }
 
 /// The time sync screen: the sync under way, the time set, or what went wrong.
-fn draw_time(renderer: &mut Renderer, theme: &Theme, language: Language, screen: &TimeScreen, format: ClockFormat) {
+fn draw_time(canvas: &mut Canvas, theme: &Theme, language: Language, screen: &TimeScreen, format: ClockFormat) {
     let t = |text: Text| text.get(language);
-    renderer.set_orientation(Orientation::Portrait);
-    renderer.clear_screen(Color::White);
-    let (width, height) = (renderer.screen_width(), renderer.screen_height());
-    renderer.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::SyncTime), true, Style::Bold);
-    let line_y = MARGIN + renderer.line_height(builtin::UI) + 4;
-    renderer.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
+    canvas.clear_screen(Color::White);
+    let (width, height) = (canvas.screen_width(), canvas.screen_height());
+    canvas.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::SyncTime), true, Style::Bold);
+    let line_y = MARGIN + canvas.line_height(builtin::UI) + 4;
+    canvas.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
 
-    let line = renderer.line_height(builtin::UI);
+    let line = canvas.line_height(builtin::UI);
     let mut y = height / 2 - 80;
-    let mut text = |renderer: &mut Renderer, words: &str| {
-        let lines = paperust_ui::draw_centered_text(renderer, theme, y, words);
+    let mut text = |canvas: &mut Canvas, words: &str| {
+        let lines = paperust_ui::draw_centered_text(canvas, theme, y, words);
         y += (lines.max(1) * line).max(30) + 10;
     };
     let hint = match screen.clock {
         Clock::Set(utc) => {
-            text(renderer, t(Text::TimeSet));
+            text(canvas, t(Text::TimeSet));
             if let Some((clock, date)) = clock_text(utc, format, language) {
-                text(renderer, &clock);
-                text(renderer, &date);
+                text(canvas, &clock);
+                text(canvas, &date);
             }
             Text::HintReturn
         }
         _ if !screen.link => {
-            text(renderer, t(Text::LinkLost));
+            text(canvas, t(Text::LinkLost));
             Text::HintReturn
         }
         Clock::Syncing => {
-            text(renderer, t(Text::SyncingTime));
-            text(renderer, &format!("{} {}", screen.network, screen.ip));
+            text(canvas, t(Text::SyncingTime));
+            text(canvas, &format!("{} {}", screen.network, screen.ip));
             Text::HintStopCalibre
         }
         Clock::Failed => {
-            text(renderer, t(Text::TimeSyncFailed));
+            text(canvas, t(Text::TimeSyncFailed));
             Text::HintRestartCalibre
         }
     };
-    let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
-    renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
+    let footer_y = height - canvas.line_height(builtin::SMALL) - MARGIN;
+    canvas.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
 }
 
 /// News of a running session on the Calibre screen (`update` and the callbacks of
@@ -1511,12 +1511,11 @@ fn printer_status(screen: &mut PrinterScreen, status: PrinterStatus) -> Transiti
 /// The printer screen (`render` of `PrinterApp`): a printout centred on white with its hints,
 /// or the title and the printer's details: network, address, uri, pages printed, printouts
 /// kept, and the state.
-fn draw_printer(renderer: &mut Renderer, theme: &Theme, language: Language, screen: &PrinterScreen) {
+fn draw_printer(canvas: &mut Canvas, theme: &Theme, language: Language, screen: &PrinterScreen) {
     let t = |text: Text| text.get(language);
-    renderer.set_orientation(Orientation::Portrait);
-    renderer.clear_screen(Color::White);
-    let (width, height) = (renderer.screen_width(), renderer.screen_height());
-    let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
+    canvas.clear_screen(Color::White);
+    let (width, height) = (canvas.screen_width(), canvas.screen_height());
+    let footer_y = height - canvas.line_height(builtin::SMALL) - MARGIN;
     if let Some((_, name)) = screen.showing.and_then(|index| screen.queue.get(index)) {
         let bitmap = std::fs::File::open(screen.folder.join(name))
             .ok()
@@ -1524,47 +1523,47 @@ fn draw_printer(renderer: &mut Renderer, theme: &Theme, language: Language, scre
         let drawn = bitmap.is_some_and(|mut bitmap| {
             let x = ((width - bitmap.width()) / 2).max(0);
             let y = ((height - bitmap.height()) / 2).max(0);
-            renderer.draw_bitmap_streamed(&mut bitmap, x, y)
+            canvas.draw_bitmap_streamed(&mut bitmap, x, y)
         });
         if !drawn {
-            paperust_ui::draw_centered_text(renderer, theme, height / 2, t(Text::InvalidImage));
+            paperust_ui::draw_centered_text(canvas, theme, height / 2, t(Text::InvalidImage));
         }
         // The hints over the page, on white.
-        renderer.fill_rect(0, footer_y - 4, width, height - footer_y + 4, Color::White);
-        renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(Text::HintPrintouts), true, Style::Regular);
+        canvas.fill_rect(0, footer_y - 4, width, height - footer_y + 4, Color::White);
+        canvas.draw_text(builtin::SMALL, MARGIN, footer_y, t(Text::HintPrintouts), true, Style::Regular);
         return;
     }
-    renderer.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::Printer), true, Style::Bold);
-    let line_y = MARGIN + renderer.line_height(builtin::UI) + 4;
-    renderer.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
+    canvas.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::Printer), true, Style::Bold);
+    let line_y = MARGIN + canvas.line_height(builtin::UI) + 4;
+    canvas.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
 
-    let line = renderer.line_height(builtin::UI);
+    let line = canvas.line_height(builtin::UI);
     let mut y = height / 2 - 140;
-    let mut text = |renderer: &mut Renderer, words: &str| {
-        let lines = paperust_ui::draw_centered_text(renderer, theme, y, words);
+    let mut text = |canvas: &mut Canvas, words: &str| {
+        let lines = paperust_ui::draw_centered_text(canvas, theme, y, words);
         y += (lines.max(1) * line).max(30) + 10;
     };
     if !screen.link {
-        text(renderer, t(Text::LinkLost));
+        text(canvas, t(Text::LinkLost));
     } else if screen.failed {
-        text(renderer, t(Text::PrinterFailed));
+        text(canvas, t(Text::PrinterFailed));
     } else {
-        text(renderer, &format!("{} {}", screen.network, screen.ip));
+        text(canvas, &format!("{} {}", screen.network, screen.ip));
         if let Some(HotspotPassword(password)) = &screen.password {
-            text(renderer, &format!("{}: {password}", t(Text::NetworkPassword)));
+            text(canvas, &format!("{}: {password}", t(Text::NetworkPassword)));
         }
-        text(renderer, &format!("ipp://{}:{PRINTER_PORT}/ipp/print", screen.ip));
+        text(canvas, &format!("ipp://{}:{PRINTER_PORT}/ipp/print", screen.ip));
         if screen.pages > 0 {
-            text(renderer, &format!("{} {}", t(Text::PagesPrinted), screen.pages));
+            text(canvas, &format!("{} {}", t(Text::PagesPrinted), screen.pages));
         }
-        text(renderer, &format!("{} {} ({PRINTER_FOLDER})", t(Text::Printouts), screen.queue.len()));
+        text(canvas, &format!("{} {} ({PRINTER_FOLDER})", t(Text::Printouts), screen.queue.len()));
         if screen.print_failed {
-            text(renderer, t(Text::PrintFailed));
+            text(canvas, t(Text::PrintFailed));
         }
-        text(renderer, t(if screen.printing { Text::Printing } else { Text::WaitingForPrint }));
+        text(canvas, t(if screen.printing { Text::Printing } else { Text::WaitingForPrint }));
     }
     let hint = if screen.link && screen.failed { Text::HintRestartCalibre } else { Text::HintStopCalibre };
-    renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
+    canvas.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
 }
 
 /// News of the receiver on the LocalSend screen (`serveClient` and `handleUpload`). A file
@@ -1606,115 +1605,113 @@ fn localsend_status(screen: &mut LocalSendScreen, status: LocalSendStatus) -> Tr
 /// The LocalSend screen (`render` of `LocalsendApp`): the title, then the file under way with
 /// its bar, or the files received and the last one, and how to find the reader: the network,
 /// the address, its name, and that LocalSend must not encrypt.
-fn draw_localsend(renderer: &mut Renderer, theme: &Theme, language: Language, screen: &LocalSendScreen) {
+fn draw_localsend(canvas: &mut Canvas, theme: &Theme, language: Language, screen: &LocalSendScreen) {
     let t = |text: Text| text.get(language);
-    renderer.set_orientation(Orientation::Portrait);
-    renderer.clear_screen(Color::White);
-    let (width, height) = (renderer.screen_width(), renderer.screen_height());
-    renderer.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::LocalSend), true, Style::Bold);
-    let line_y = MARGIN + renderer.line_height(builtin::UI) + 4;
-    renderer.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
+    canvas.clear_screen(Color::White);
+    let (width, height) = (canvas.screen_width(), canvas.screen_height());
+    canvas.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::LocalSend), true, Style::Bold);
+    let line_y = MARGIN + canvas.line_height(builtin::UI) + 4;
+    canvas.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
 
-    let line = renderer.line_height(builtin::UI);
+    let line = canvas.line_height(builtin::UI);
     let mut y = height / 2 - 120;
-    let mut text = |renderer: &mut Renderer, words: &str| {
-        let lines = paperust_ui::draw_centered_text(renderer, theme, y, words);
+    let mut text = |canvas: &mut Canvas, words: &str| {
+        let lines = paperust_ui::draw_centered_text(canvas, theme, y, words);
         y += (lines.max(1) * line).max(30) + 10;
     };
     if !screen.link {
-        text(renderer, t(Text::LinkLost));
+        text(canvas, t(Text::LinkLost));
     } else if screen.failed {
-        text(renderer, t(Text::LocalSendFailed));
+        text(canvas, t(Text::LocalSendFailed));
     } else if let Some((name, received, total)) = &screen.receiving {
-        text(renderer, if name.is_empty() { t(Text::Receiving) } else { name });
+        text(canvas, if name.is_empty() { t(Text::Receiving) } else { name });
         // The bar counts in thousandths, which any size of file fits.
         let done = (*received).min(*total).saturating_mul(1000).checked_div(*total).unwrap_or(0) as i32;
-        paperust_ui::draw_progress(renderer, theme, y, done, 1000);
+        paperust_ui::draw_progress(canvas, theme, y, done, 1000);
         let size = format!("{} / {} {}", received / 1024, total / 1024, t(Text::Kilobytes));
-        paperust_ui::draw_centered_text(renderer, theme, y + 50, &size);
+        paperust_ui::draw_centered_text(canvas, theme, y + 50, &size);
     } else {
         if screen.files == 0 {
-            text(renderer, t(Text::WaitingForFiles));
+            text(canvas, t(Text::WaitingForFiles));
         } else {
-            text(renderer, &format!("{} {} ({LOCALSEND_FOLDER})", t(Text::FilesReceived), screen.files));
-            text(renderer, &screen.last);
+            text(canvas, &format!("{} {} ({LOCALSEND_FOLDER})", t(Text::FilesReceived), screen.files));
+            text(canvas, &screen.last);
         }
         if screen.dropped {
-            text(renderer, t(Text::FileNotReceived));
+            text(canvas, t(Text::FileNotReceived));
         }
-        text(renderer, &format!("{} {}", screen.network, screen.ip));
+        text(canvas, &format!("{} {}", screen.network, screen.ip));
         if let Some(HotspotPassword(password)) = &screen.password {
-            text(renderer, &format!("{}: {password}", t(Text::NetworkPassword)));
+            text(canvas, &format!("{}: {password}", t(Text::NetworkPassword)));
         }
-        text(renderer, &format!("{} {LOCALSEND_ALIAS}", t(Text::DeviceName)));
-        text(renderer, t(Text::EncryptionOff));
+        text(canvas, &format!("{} {LOCALSEND_ALIAS}", t(Text::DeviceName)));
+        text(canvas, t(Text::EncryptionOff));
     }
     let hint = if screen.link && screen.failed { Text::HintRestartCalibre } else { Text::HintStopCalibre };
-    let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
-    renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
+    let footer_y = height - canvas.line_height(builtin::SMALL) - MARGIN;
+    canvas.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
 }
 
 /// The Calibre screen (`render` of `CalibreView`): the title, then the state of the session
 /// centred, the network and its address while Calibre is looked for, with how to make
 /// Calibre visible; the bar of the book being received.
-fn draw_calibre(renderer: &mut Renderer, theme: &Theme, language: Language, screen: &CalibreScreen) {
+fn draw_calibre(canvas: &mut Canvas, theme: &Theme, language: Language, screen: &CalibreScreen) {
     let t = |text: Text| text.get(language);
-    renderer.set_orientation(Orientation::Portrait);
-    renderer.clear_screen(Color::White);
-    let (width, height) = (renderer.screen_width(), renderer.screen_height());
-    renderer.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::CalibreSync), true, Style::Bold);
-    let line_y = MARGIN + renderer.line_height(builtin::UI) + 4;
-    renderer.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
+    canvas.clear_screen(Color::White);
+    let (width, height) = (canvas.screen_width(), canvas.screen_height());
+    canvas.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::CalibreSync), true, Style::Bold);
+    let line_y = MARGIN + canvas.line_height(builtin::UI) + 4;
+    canvas.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
 
-    let line = renderer.line_height(builtin::UI);
+    let line = canvas.line_height(builtin::UI);
     // Lines centred, each block below the last, at most two lines each.
     let mut y = height / 2 - 60;
-    let mut text = |renderer: &mut Renderer, words: &str| {
-        let lines = paperust_ui::draw_centered_text(renderer, theme, y, words);
+    let mut text = |canvas: &mut Canvas, words: &str| {
+        let lines = paperust_ui::draw_centered_text(canvas, theme, y, words);
         y += (lines.max(1) * line).max(30) + 10;
     };
     let books = format!("{} {}", t(Text::BooksReceived), screen.books);
     if !screen.link {
-        text(renderer, t(Text::LinkLost));
+        text(canvas, t(Text::LinkLost));
     } else {
         match &screen.status {
             Sync::Waiting => {
-                text(renderer, t(Text::WaitingForCalibre));
-                text(renderer, &format!("{} {}", screen.network, screen.ip));
-                text(renderer, t(Text::CalibreHelp));
+                text(canvas, t(Text::WaitingForCalibre));
+                text(canvas, &format!("{} {}", screen.network, screen.ip));
+                text(canvas, t(Text::CalibreHelp));
             }
             Sync::Connected => {
-                text(renderer, t(Text::ConnectedToCalibre));
+                text(canvas, t(Text::ConnectedToCalibre));
                 if !screen.library.is_empty() {
-                    text(renderer, &screen.library);
+                    text(canvas, &screen.library);
                 }
                 if screen.books > 0 {
-                    text(renderer, &books);
+                    text(canvas, &books);
                 }
             }
             Sync::Receiving { title, received, total } => {
-                text(renderer, if title.is_empty() { t(Text::Receiving) } else { title });
+                text(canvas, if title.is_empty() { t(Text::Receiving) } else { title });
                 // The bar counts in thousandths, which any size of book fits.
                 let done = (*received).min(*total).saturating_mul(1000).checked_div(*total).unwrap_or(0) as i32;
-                paperust_ui::draw_progress(renderer, theme, y, done, 1000);
+                paperust_ui::draw_progress(canvas, theme, y, done, 1000);
                 let size = format!("{} / {} {}", received / 1024, total / 1024, t(Text::Kilobytes));
-                paperust_ui::draw_centered_text(renderer, theme, y + 50, &size);
+                paperust_ui::draw_centered_text(canvas, theme, y + 50, &size);
             }
             Sync::NotFound => {
-                text(renderer, t(Text::CalibreNotFound));
-                text(renderer, t(Text::CalibreHelp));
+                text(canvas, t(Text::CalibreNotFound));
+                text(canvas, t(Text::CalibreHelp));
             }
             // After books the session is complete (`setComplete`).
-            Sync::Disconnected if screen.books > 0 => text(renderer, &books),
-            Sync::Disconnected => text(renderer, t(Text::DisconnectedRestart)),
-            Sync::Failed(CalibreFailure::Network) => text(renderer, t(Text::CalibreFailed)),
-            Sync::Failed(CalibreFailure::Card) => text(renderer, t(Text::CalibreCardFailed)),
-            Sync::Failed(CalibreFailure::Password) => text(renderer, t(Text::CalibreWrongPassword)),
+            Sync::Disconnected if screen.books > 0 => text(canvas, &books),
+            Sync::Disconnected => text(canvas, t(Text::DisconnectedRestart)),
+            Sync::Failed(CalibreFailure::Network) => text(canvas, t(Text::CalibreFailed)),
+            Sync::Failed(CalibreFailure::Card) => text(canvas, t(Text::CalibreCardFailed)),
+            Sync::Failed(CalibreFailure::Password) => text(canvas, t(Text::CalibreWrongPassword)),
         }
     }
     let hint = if !screen.link || screen.status.active() { Text::HintStopCalibre } else { Text::HintRestartCalibre };
-    let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
-    renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
+    let footer_y = height - canvas.line_height(builtin::SMALL) - MARGIN;
+    canvas.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
 }
 
 /// The web server screen (`render` of `WebServerView`): a QR code centred at y = 80, then the
@@ -1722,27 +1719,26 @@ fn draw_calibre(renderer: &mut Renderer, theme: &Theme, language: Language, scre
 /// (`WIFI:T:WPA;S:<ssid>;P:<password>;;`) and the hotspot's name and password come first since
 /// the phone must join it before opening the address; otherwise the code opens the address with
 /// the access code in it, so that a scan needs no typing.
-fn draw_server(renderer: &mut Renderer, theme: &Theme, language: Language, serving: &Serving, access_code: &str) {
+fn draw_server(canvas: &mut Canvas, theme: &Theme, language: Language, serving: &Serving, access_code: &str) {
     let t = |text: Text| text.get(language);
-    renderer.set_orientation(Orientation::Portrait);
-    renderer.clear_screen(Color::White);
-    let (width, height) = (renderer.screen_width(), renderer.screen_height());
+    canvas.clear_screen(Color::White);
+    let (width, height) = (canvas.screen_width(), canvas.screen_height());
     let mut y = MARGIN;
-    renderer.draw_text(builtin::UI, MARGIN, y, t(Text::WebServer), true, Style::Bold);
-    y += renderer.line_height(builtin::UI) + 4;
-    renderer.fill_rect(MARGIN, y, width - 2 * MARGIN, 1, Color::Black);
+    canvas.draw_text(builtin::UI, MARGIN, y, t(Text::WebServer), true, Style::Bold);
+    y += canvas.line_height(builtin::UI) + 4;
+    canvas.fill_rect(MARGIN, y, width - 2 * MARGIN, 1, Color::Black);
 
     // A line centred, in the large font if it fits.
-    let centred = |renderer: &mut Renderer, y: i32, text: &str, large: bool| -> i32 {
-        let font = if large && renderer.text_width(builtin::READER_LARGE, text, Style::Bold) <= width - 2 * MARGIN {
+    let centred = |canvas: &mut Canvas, y: i32, text: &str, large: bool| -> i32 {
+        let font = if large && canvas.text_width(builtin::READER_LARGE, text, Style::Bold) <= width - 2 * MARGIN {
             builtin::READER_LARGE
         } else {
             builtin::UI
         };
         let style = if font == builtin::READER_LARGE { Style::Bold } else { Style::Regular };
-        let x = ((width - renderer.text_width(font, text, style)) / 2).max(MARGIN);
-        renderer.draw_text(font, x, y, text, true, style);
-        y + renderer.line_height(font) + 16
+        let x = ((width - canvas.text_width(font, text, style)) / 2).max(MARGIN);
+        canvas.draw_text(font, x, y, text, true, style);
+        y + canvas.line_height(font) + 16
     };
     if serving.running {
         let url = format!("http://{}/", serving.ip);
@@ -1756,27 +1752,27 @@ fn draw_server(renderer: &mut Renderer, theme: &Theme, language: Language, servi
             (_, false) => format!("{url}#code={access_code}"),
         };
         // Text too long for the code leaves its place blank.
-        paperust_ui::draw_qr_code(renderer, theme, (width - QR_SIZE) / 2 + QR_PADDING, qr_y + QR_PADDING, &code);
+        paperust_ui::draw_qr_code(canvas, theme, (width - QR_SIZE) / 2 + QR_PADDING, qr_y + QR_PADDING, &code);
         let y = qr_y + QR_SIZE + 15;
         let y = if serving.hotspot {
-            let y = centred(renderer, y, &serving.network, false);
+            let y = centred(canvas, y, &serving.network, false);
             let y = match &serving.password {
                 Some(HotspotPassword(password)) => {
-                    centred(renderer, y, &format!("{}: {password}", t(Text::NetworkPassword)), false)
+                    centred(canvas, y, &format!("{}: {password}", t(Text::NetworkPassword)), false)
                 }
                 None => y,
             };
-            centred(renderer, y, &url, true)
+            centred(canvas, y, &url, true)
         } else {
-            let y = centred(renderer, y, &url, true);
-            centred(renderer, y, &serving.network, false)
+            let y = centred(canvas, y, &url, true);
+            centred(canvas, y, &serving.network, false)
         };
-        centred(renderer, y, &format!("{}: {access_code}", t(Text::AccessCode)), true);
+        centred(canvas, y, &format!("{}: {access_code}", t(Text::AccessCode)), true);
     } else {
-        centred(renderer, height / 3, t(Text::ServerStopped), true);
+        centred(canvas, height / 3, t(Text::ServerStopped), true);
     }
-    let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
-    renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(Text::HintStopServer), true, Style::Regular);
+    let footer_y = height - canvas.line_height(builtin::SMALL) - MARGIN;
+    canvas.draw_text(builtin::SMALL, MARGIN, footer_y, t(Text::HintStopServer), true, Style::Regular);
 }
 
 /// Escapes the special characters of a `WIFI:` QR code field.
@@ -1796,12 +1792,12 @@ impl screens::Screen for Transfer {
         Kind::Transfer
     }
 
-    fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
         let language = ctx.shown_settings().language();
         let transition = match event {
             Event::Button(event) => self.handle(event, language),
             Event::Back => self.back(),
-            Event::Tap { x, y } => self.tap(renderer, &ctx.theme, x, y, language),
+            Event::Tap { x, y } => self.tap(view, &ctx.theme, x, y, language),
             Event::Net(event) => {
                 // The code of the web server is drawn when the link is up, as the radio's being
                 // on makes the device's generator truly random; it holds for the rest of the
@@ -1825,8 +1821,8 @@ impl screens::Screen for Transfer {
         transition
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        Transfer::draw(self, renderer, &ctx.theme, ctx.shown_settings().language());
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+        Transfer::draw(self, canvas, &ctx.theme, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }
 
@@ -1862,7 +1858,7 @@ mod tests {
         let found = [network(b"ab\xE2\x82", -50, false)];
         let mut row = Row::default();
         ScannedRows { back: "", found: &found, scan: "" }.row(1, &mut row);
-        assert_eq!(row.label, "ab\u{FFFD}\u{FFFD}", "as the renderer draws the bytes, and the network screens");
+        assert_eq!(row.label, "ab\u{FFFD}\u{FFFD}", "as the canvas draws the bytes, and the network screens");
     }
 
     #[test]

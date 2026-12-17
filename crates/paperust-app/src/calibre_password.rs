@@ -18,7 +18,7 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::{Storage, backup_path};
 use paperust_platform::{Button, InputEvent};
@@ -209,7 +209,7 @@ impl PasswordScreen {
     }
 
     /// A tap at a point of the screen, in screen coordinates.
-    pub fn tap(&mut self, renderer: &Renderer, theme: &Theme, x: i32, y: i32, language: Language) -> Transition {
+    pub fn tap(&mut self, frame: &View, theme: &Theme, x: i32, y: i32, language: Language) -> Transition {
         match &mut self.screen {
             Screen::Menu(list) => match list.row_at(y) {
                 Some(row) => {
@@ -218,7 +218,7 @@ impl PasswordScreen {
                 }
                 None => Transition::Stay,
             },
-            Screen::Keyboard(view) => match keyboard_tap(view, renderer, theme, x, y) {
+            Screen::Keyboard(view) => match keyboard_tap(view, frame, theme, x, y) {
                 KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
                 KeyboardInput::Press => self.press_key(language),
                 KeyboardInput::Back => self.back(),
@@ -264,7 +264,7 @@ impl PasswordScreen {
         Transition::Redraw(RefreshMode::Fast)
     }
 
-    pub fn draw(&mut self, renderer: &mut Renderer, theme: &Theme, language: Language) {
+    pub fn draw(&mut self, canvas: &mut Canvas, theme: &Theme, language: Language) {
         let t = |text: Text| text.get(language);
         let set = self.password.is_set();
         match &mut self.screen {
@@ -276,9 +276,9 @@ impl PasswordScreen {
                 ];
                 let rows = &rows[..if set { 3 } else { 2 }];
                 let title = self.notice.map_or(t(Text::CalibrePassword), t);
-                list.draw(renderer, theme, title, &rows, "", t(Text::HintOpen));
+                list.draw(canvas, theme, title, &rows, "", t(Text::HintOpen));
             }
-            Screen::Keyboard(view) => draw_keyboard(renderer, theme, view, language),
+            Screen::Keyboard(view) => draw_keyboard(canvas, theme, view, language),
         }
     }
 }
@@ -288,12 +288,12 @@ impl screens::Screen for PasswordScreen {
         Kind::Page
     }
 
-    fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
         let language = ctx.shown_settings().language();
         let transition = match event {
             Event::Button(event) => self.handle(event, language),
             Event::Back => self.back(),
-            Event::Tap { x, y } => self.tap(renderer, &ctx.theme, x, y, language),
+            Event::Tap { x, y } => self.tap(view, &ctx.theme, x, y, language),
             _ => return Transition::Stay,
         };
         // Every change of the password passes here, so the platform never misses one.
@@ -301,8 +301,8 @@ impl screens::Screen for PasswordScreen {
         transition
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        PasswordScreen::draw(self, renderer, &ctx.theme, ctx.shown_settings().language());
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+        PasswordScreen::draw(self, canvas, &ctx.theme, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }
 }

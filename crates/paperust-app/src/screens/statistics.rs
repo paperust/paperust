@@ -3,7 +3,7 @@
 
 use std::fmt::Write;
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 use paperust_platform::Button;
 use paperust_ui::{ListState, Row, RowSource};
 
@@ -60,7 +60,7 @@ impl Screen for Statistics {
         Kind::Statistics
     }
 
-    fn event(&mut self, event: Event, _: &Renderer, _: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, _: &View, _: &mut Ctx) -> Transition {
         match event {
             Event::Back | Event::Tap { .. } => Transition::Pop,
             _ if event.is_short(Button::Power) => Transition::Pop,
@@ -68,7 +68,7 @@ impl Screen for Statistics {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let Some(reader) = ctx.book.as_deref() else { return Ok(Drawn::Frame) };
         let language = ctx.settings.language();
         let t = |text: Text| text.get(language);
@@ -81,7 +81,7 @@ impl Screen for Statistics {
             units,
             russian: language == crate::strings::Language::Russian,
         };
-        self.list.draw(renderer, &ctx.theme, &reader.source().name(), &rows, "", t(Text::HintReturn));
+        self.list.draw(canvas, &ctx.theme, &reader.source().name(), &rows, "", t(Text::HintReturn));
         Ok(Drawn::Frame)
     }
 }

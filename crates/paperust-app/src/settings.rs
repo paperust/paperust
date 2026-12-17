@@ -1004,8 +1004,9 @@ mod tests {
             renderer.insert_font(*id, family.clone());
         }
         // The list's margins and the gap the value keeps from the label.
-        let room = renderer.screen_width() - 2 * paperust_ui::list::MARGIN - 8;
-        let width = |text: &str| renderer.text_width(builtin::UI, text, Style::Regular);
+        let view = renderer.view(Orientation::Portrait);
+        let room = view.screen_width() - 2 * paperust_ui::list::MARGIN - 8;
+        let width = |text: &str| view.text_width(builtin::UI, text, Style::Regular);
         for language in [Language::English, Language::Russian] {
             for setting in Setting::ALL {
                 // Every value: none has more than five.

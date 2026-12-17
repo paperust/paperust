@@ -4,7 +4,7 @@
 //! [`draw_home`], as `HomeState` does.
 
 use paperust_fonts::Style;
-use paperust_gfx::{FontId, Renderer};
+use paperust_gfx::{Canvas, FontId};
 use paperust_image::{THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH};
 
 use crate::{
@@ -103,7 +103,7 @@ impl HomeView<'_> {
 }
 
 /// `render(HomeView)`: everything but the cover; the platform shows the frame.
-pub fn draw_home(r: &mut Renderer, t: &Theme, v: &HomeView) {
+pub fn draw_home(r: &mut Canvas, t: &Theme, v: &HomeView) {
     if !v.has_cover {
         r.clear_screen(t.paper);
     }

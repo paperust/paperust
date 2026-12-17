@@ -3,7 +3,7 @@
 use std::io::Cursor;
 
 use libfuzzer_sys::fuzz_target;
-use paperust_gfx::Renderer;
+use paperust_gfx::{Orientation, Renderer};
 use paperust_image::{BmpReader, ConvertConfig, convert_bmp};
 use paperust_platform::Framebuffer;
 
@@ -22,6 +22,7 @@ fuzz_target!(|data: &[u8]| {
         let _ = convert_bmp(Cursor::new(data), &mut std::io::sink(), &config, &mut || false);
     }
     let mut renderer = Renderer::new(Framebuffer::new(800, 480));
+    let mut renderer = renderer.canvas(Orientation::Portrait);
     let _ = bitmap.rewind();
     renderer.draw_bitmap(&mut bitmap, -3, 5, 300, 200);
     if let Ok(mut bitmap) = BmpReader::new(Cursor::new(data), false) {

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use paperust_builtin_fonts as builtin;
 
 use paperust_fonts::Style;
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::Storage;
 use paperust_platform::{Button, Color, InputEvent};
@@ -144,57 +144,57 @@ impl UpdateScreen {
         self.phase = Phase::Ended(result);
     }
 
-    pub fn draw(&self, renderer: &mut Renderer, theme: &Theme, language: Language) {
+    pub fn draw(&self, canvas: &mut Canvas, theme: &Theme, language: Language) {
         let t = |text: Text| text.get(language);
-        renderer.clear_screen(Color::White);
-        let (width, height) = (renderer.screen_width(), renderer.screen_height());
-        renderer.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::FirmwareUpdate), true, Style::Bold);
-        let line_y = MARGIN + renderer.line_height(builtin::UI) + 4;
-        renderer.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
+        canvas.clear_screen(Color::White);
+        let (width, height) = (canvas.screen_width(), canvas.screen_height());
+        canvas.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::FirmwareUpdate), true, Style::Bold);
+        let line_y = MARGIN + canvas.line_height(builtin::UI) + 4;
+        canvas.fill_rect(MARGIN, line_y, width - 2 * MARGIN, 1, Color::Black);
 
-        let line = renderer.line_height(builtin::UI);
+        let line = canvas.line_height(builtin::UI);
         let mut y = line_y + 2 * line;
-        let mut text = |renderer: &mut Renderer, words: &str| {
-            let lines = paperust_ui::draw_centered_text(renderer, theme, y, words);
+        let mut text = |canvas: &mut Canvas, words: &str| {
+            let lines = paperust_ui::draw_centered_text(canvas, theme, y, words);
             y += (lines.max(1) * line).max(30) + 10;
         };
-        text(renderer, t(Text::FirmwareWarning));
+        text(canvas, t(Text::FirmwareWarning));
         let hint = match self.phase {
             Phase::Ready { found: true } => {
-                text(renderer, t(Text::FirmwareFound));
+                text(canvas, t(Text::FirmwareFound));
                 Some(Text::HintRunUpdate)
             }
             Phase::Ready { found: false } => {
-                text(renderer, t(Text::NoFirmwareFile));
+                text(canvas, t(Text::NoFirmwareFile));
                 Some(Text::HintAnyButtonBack)
             }
             Phase::NoFile => {
-                text(renderer, t(Text::NoFirmwareFile));
-                text(renderer, t(Text::PressAnyButton));
+                text(canvas, t(Text::NoFirmwareFile));
+                text(canvas, t(Text::PressAnyButton));
                 None
             }
             Phase::Updating { done, total, .. } => {
-                text(renderer, t(Text::FlashingUpdate));
+                text(canvas, t(Text::FlashingUpdate));
                 let done = done.min(total).saturating_mul(1000).checked_div(total).unwrap_or(0) as i32;
-                paperust_ui::draw_progress(renderer, theme, y, done, 1000);
+                paperust_ui::draw_progress(canvas, theme, y, done, 1000);
                 None
             }
             Phase::Ended(FirmwareResult::Updated) => {
-                text(renderer, t(Text::UpdateComplete));
+                text(canvas, t(Text::UpdateComplete));
                 None
             }
             Phase::Ended(result) => {
                 text(
-                    renderer,
+                    canvas,
                     t(if result == FirmwareResult::WrongDevice { Text::UpdateWrongDevice } else { Text::UpdateFailed }),
                 );
-                text(renderer, t(Text::PressAnyButton));
+                text(canvas, t(Text::PressAnyButton));
                 None
             }
         };
         if let Some(hint) = hint {
-            let footer_y = height - renderer.line_height(builtin::SMALL) - MARGIN;
-            renderer.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
+            let footer_y = height - canvas.line_height(builtin::SMALL) - MARGIN;
+            canvas.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
         }
     }
 }
@@ -226,7 +226,7 @@ impl screens::Screen for UpdateScreen {
         Kind::Page
     }
 
-    fn event(&mut self, event: Event, _: &Renderer, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, _: &View, ctx: &mut Ctx) -> Transition {
         let transition = match event {
             Event::Button(event) => self.handle(event),
             Event::Back => self.back(),
@@ -252,32 +252,32 @@ impl screens::Screen for UpdateScreen {
         transition
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        UpdateScreen::draw(self, renderer, &ctx.theme, ctx.shown_settings().language());
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+        UpdateScreen::draw(self, canvas, &ctx.theme, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }
 }
 
 /// The notice of the update at start (`showEmergencyUpdateNotice`): drawn once before the
 /// platform writes, with no progress.
-pub fn draw_notice(renderer: &mut Renderer, language: Language) {
+pub fn draw_notice(canvas: &mut Canvas, language: Language) {
     let t = |text: Text| text.get(language);
     // Drawn by the platform before the shell starts, in the light theme.
     let theme = Theme::light();
-    renderer.clear_screen(Color::White);
-    let center = renderer.screen_height() / 2;
+    canvas.clear_screen(Color::White);
+    let center = canvas.screen_height() / 2;
     paperust_ui::draw_centered_text(
-        renderer,
+        canvas,
         &theme,
-        center - 24 - renderer.line_height(builtin::UI),
+        center - 24 - canvas.line_height(builtin::UI),
         t(Text::FirmwareUpdateInProgress),
     );
-    paperust_ui::draw_centered_text(renderer, &theme, center + 24, t(Text::DoNotPowerOff));
+    paperust_ui::draw_centered_text(canvas, &theme, center + 24, t(Text::DoNotPowerOff));
 }
 
 /// The message when [`FORCED_FILE`] could not be removed ([`ForcedEnd::FileKept`]).
-pub fn draw_file_kept(renderer: &mut Renderer, language: Language) {
-    crate::screens::draw_message(renderer, Text::FirmwareUpdate.get(language), Text::ForcedFileKept.get(language));
+pub fn draw_file_kept(canvas: &mut Canvas, language: Language) {
+    crate::screens::draw_message(canvas, Text::FirmwareUpdate.get(language), Text::ForcedFileKept.get(language));
 }
 
 #[cfg(test)]

@@ -15,7 +15,7 @@ mod power;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, Orientation, Renderer};
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::Storage;
 use paperust_platform::{Button, InputEvent, Limits, Profile};
@@ -75,6 +75,10 @@ pub struct Shell {
     turns: u32,
     /// The framebuffer holds the black-and-white frame of the open page, as drawn last.
     bw_drawn: bool,
+    /// The orientation of the frame drawn last, which is the one on the panel: touch points
+    /// are mapped with it, the gray planes of a page are drawn in it, and the platform shows
+    /// the frame in it ([`Shell::shown_orientation`]).
+    shown: Orientation,
 }
 
 impl Shell {
@@ -96,6 +100,7 @@ impl Shell {
             work: None,
             turns: 0,
             bw_drawn: false,
+            shown: Orientation::Portrait,
             largest_free_block: None,
             limits: Profile::Full.limits(),
         }
@@ -137,6 +142,18 @@ impl Shell {
     /// anew for every visit of the screen, when its link comes up.
     pub fn web_access_code(&self) -> Option<&str> {
         self.nav.top().web_access_code()
+    }
+
+    /// The orientation of the frame the shell drew last, which the platform shows it in.
+    pub fn shown_orientation(&self) -> Orientation {
+        self.shown
+    }
+
+    /// A canvas for a frame in `orientation`, which becomes the orientation of the frame on
+    /// the panel.
+    fn frame<'r, 'f>(&mut self, renderer: &'r mut Renderer<'f>, orientation: Orientation) -> Canvas<'r, 'f> {
+        self.shown = orientation;
+        renderer.canvas(orientation)
     }
 
     /// Tells whether the board has a touch screen.
@@ -261,9 +278,9 @@ impl Shell {
         if self.ctx.library_stale && self.nav.top().kind() == Kind::Library {
             self.ctx.library_changed();
         }
-        let screen = self.nav.top_mut();
-        renderer.set_orientation(screen.orientation(&self.ctx));
-        match screen.draw(renderer, &mut self.ctx) {
+        let orientation = self.nav.top().orientation(&self.ctx);
+        let mut canvas = self.frame(renderer, orientation);
+        match self.nav.top_mut().draw(&mut canvas, &mut self.ctx) {
             Ok(Drawn::Frame) => Action::Refresh(mode),
             // The screen changed all over: an application as it opens.
             Ok(Drawn::Full) => Action::Refresh(RefreshMode::Full),
@@ -328,14 +345,16 @@ impl Shell {
         if event == InputEvent::LongPress(Button::Power) {
             return self.go_to_sleep(renderer);
         }
+        // Touch points are where the frame on the panel shows them.
+        let view = renderer.view(self.shown);
         let event = match event {
-            InputEvent::Tap { x, y } => match renderer.from_panel(i32::from(x), i32::from(y)) {
+            InputEvent::Tap { x, y } => match view.from_panel(i32::from(x), i32::from(y)) {
                 Some((x, y)) => Event::Tap { x, y },
                 None => return Action::None,
             },
             InputEvent::Swipe { from, to } => {
-                let from = renderer.from_panel(i32::from(from.0), i32::from(from.1));
-                let to = renderer.from_panel(i32::from(to.0), i32::from(to.1));
+                let from = view.from_panel(i32::from(from.0), i32::from(from.1));
+                let to = view.from_panel(i32::from(to.0), i32::from(to.1));
                 match from.zip(to) {
                     Some((from, to)) => Event::Swipe { from, to },
                     None => return Action::None,
@@ -349,7 +368,8 @@ impl Shell {
 
     /// Gives an event to the screen on top and carries out what it asks for.
     fn event(&mut self, renderer: &mut Renderer, event: Event) -> Action {
-        let transition = self.nav.top_mut().event(event, renderer, &mut self.ctx);
+        // The screen hit-tests against the frame on the panel.
+        let transition = self.nav.top_mut().event(event, &renderer.view(self.shown), &mut self.ctx);
         self.apply(renderer, transition)
     }
 
@@ -496,14 +516,16 @@ impl Shell {
 
     /// Draws the notice of the update at start from [`crate::FORCED_FIRMWARE_FILE`], which
     /// the platform does before anything else (`showEmergencyUpdateNotice`).
-    pub(crate) fn draw_firmware_notice(&self, renderer: &mut Renderer) -> Action {
-        crate::firmware_update::draw_notice(renderer, self.ctx.settings.language());
+    pub(crate) fn draw_firmware_notice(&mut self, renderer: &mut Renderer) -> Action {
+        let language = self.ctx.settings.language();
+        crate::firmware_update::draw_notice(&mut self.frame(renderer, Orientation::Portrait), language);
         Action::Refresh(RefreshMode::Full)
     }
 
     /// Draws the message of [`crate::ForcedEnd::FileKept`], before [`Shell::start`].
-    pub(crate) fn draw_firmware_file_kept(&self, renderer: &mut Renderer) -> Action {
-        crate::firmware_update::draw_file_kept(renderer, self.ctx.settings.language());
+    pub(crate) fn draw_firmware_file_kept(&mut self, renderer: &mut Renderer) -> Action {
+        let language = self.ctx.settings.language();
+        crate::firmware_update::draw_file_kept(&mut self.frame(renderer, Orientation::Portrait), language);
         Action::Refresh(RefreshMode::Full)
     }
 
@@ -525,18 +547,20 @@ impl Shell {
             self.bw_drawn = true;
             return;
         }
+        // A plane of the frame on the panel, in its orientation.
+        let mut canvas = renderer.canvas(self.shown).with_mode(plane.render_mode());
         let reader = match self.ctx.book.as_deref_mut() {
             Some(reader) if self.nav.top().kind() == Kind::Reader => reader,
             _ => {
-                renderer.clear_screen(empty_plane(plane));
+                canvas.clear_screen(empty_plane(plane));
                 return;
             }
         };
         reader.battery = self.ctx.battery;
-        if reader.draw_plane(renderer, plane).is_err() {
+        if reader.draw_plane(&mut canvas, plane).is_err() {
             // The page was just drawn from the same file and is gone now: an empty plane
             // keeps the panel readable, and the page shows the error at the next turn.
-            renderer.clear_screen(empty_plane(plane));
+            canvas.clear_screen(empty_plane(plane));
         }
         self.bw_drawn = plane == Plane::Bw;
     }

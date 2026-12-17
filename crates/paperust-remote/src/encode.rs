@@ -482,13 +482,14 @@ mod tests {
 
     #[test]
     fn a_mono_frame_becomes_a_png_and_a_pgm_as_the_reader_holds_it() {
-        let mut renderer = Renderer::new(Framebuffer::new(800, 480));
-        renderer.set_orientation(Orientation::Portrait);
+        let mut screen = Renderer::new(Framebuffer::new(800, 480));
+        let mut renderer = screen.canvas(Orientation::Portrait);
         renderer.fill_rect(10, 20, 30, 40, Color::Black);
         renderer.draw_pixel(479, 799, Color::Black);
-        let kept = frame(renderer.framebuffer(), None, Orientation::Portrait);
+        let kept = frame(screen.framebuffer(), None, Orientation::Portrait);
 
         let pgm = collect_body(kept.clone(), Format::Pgm);
+        let renderer = screen.canvas(Orientation::Portrait);
         assert_eq!(pgm, renderer.to_pgm(), "the picture of the simulator");
 
         let (width, height, depth, rows) = read_png(&collect_body(kept, Format::Png));
@@ -544,7 +545,7 @@ mod tests {
         use crate::mirror::Mirror;
         use paperust_platform::Profile;
         let mut renderer = Renderer::new(Framebuffer::new(800, 480));
-        renderer.fill_rect(10, 20, 300, 40, Color::Black);
+        renderer.canvas(Orientation::Portrait).fill_rect(10, 20, 300, 40, Color::Black);
         let raw = renderer.framebuffer().as_bytes().to_vec();
         let mut mirror = Mirror::new(Profile::Lite);
         mirror.watch(0);

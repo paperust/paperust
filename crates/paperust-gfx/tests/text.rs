@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use paperust_builtin_fonts as builtin;
 
 use paperust_fonts::Style;
-use paperust_gfx::{FontId, Orientation, RenderMode, Renderer};
+use paperust_gfx::{Canvas, FontId, Orientation, RenderMode, Renderer};
 use paperust_platform::{Color, Framebuffer};
 
 const FONTS: [(FontId, &str); 6] = [
@@ -55,7 +55,7 @@ fn read_pbm(name: &str) -> Vec<u8> {
     data[header.len()..].iter().map(|byte| !byte).collect()
 }
 
-fn draw_samples(renderer: &mut Renderer, start_x: i32, black: bool) {
+fn draw_samples(renderer: &mut Canvas, start_x: i32, black: bool) {
     let mut y = 4;
     for (font, _) in FONTS {
         for style in STYLES {
@@ -73,6 +73,7 @@ fn draw_samples(renderer: &mut Renderer, start_x: i32, black: bool) {
 #[test]
 fn metrics_match_cpp_renderer() {
     let renderer = renderer();
+    let renderer = renderer.fonts();
     let mut actual = String::new();
     for (font, name) in FONTS {
         writeln!(
@@ -111,10 +112,9 @@ fn frames_match_cpp_renderer() {
     let mut renderer = renderer();
     for (name, orientation, mode, start_x, black) in scenarios {
         let dark = !black || mode != RenderMode::Bw;
-        renderer.clear_screen(if dark { Color::Black } else { Color::White });
-        renderer.set_orientation(orientation);
-        renderer.set_render_mode(mode);
-        draw_samples(&mut renderer, start_x, black);
+        let mut canvas = renderer.canvas(orientation).with_mode(mode);
+        canvas.clear_screen(if dark { Color::Black } else { Color::White });
+        draw_samples(&mut canvas, start_x, black);
 
         let expected = read_pbm(&format!("{name}.pbm"));
         let actual = renderer.framebuffer().as_bytes();
@@ -128,6 +128,7 @@ fn frames_match_cpp_renderer() {
 #[test]
 fn hostile_text_is_cut_and_wrapped_in_bounded_time() {
     let renderer = renderer();
+    let renderer = renderer.fonts();
     let started = std::time::Instant::now();
     let thai = "ภาษาไทย".repeat(3000);
     let cut = renderer.truncated_text(builtin::UI, &thai, 300, Style::Regular);
@@ -137,4 +138,32 @@ fn hostile_text_is_cut_and_wrapped_in_bounded_time() {
     assert_eq!(lines.len(), 3);
     assert!(lines.iter().all(|line| renderer.text_width(builtin::UI, line, Style::Regular) <= 300));
     assert!(started.elapsed().as_secs() < 20, "took {:?}", started.elapsed());
+}
+
+#[test]
+fn the_dirty_rectangles_cover_the_text_drawn() {
+    // Every script and mode of the frames above, drawn on the ground they leave alone: what
+    // changed is in the rectangles the canvas noted, and the page of text stays one of them.
+    let mut renderer = renderer();
+    for (orientation, mode, black) in [
+        (Orientation::Portrait, RenderMode::Bw, true),
+        (Orientation::LandscapeClockwise, RenderMode::Bw, false),
+        (Orientation::PortraitInverted, RenderMode::GrayscaleLsb, true),
+        (Orientation::LandscapeCounterClockwise, RenderMode::GrayscaleMsb, true),
+    ] {
+        let dark = !black || mode != RenderMode::Bw;
+        renderer.framebuffer_mut().clear(if dark { Color::Black } else { Color::White });
+        let before = renderer.framebuffer().clone();
+        let mut canvas = renderer.canvas(orientation).with_mode(mode);
+        draw_samples(&mut canvas, 6, black);
+        let rects = canvas.dirty().to_vec();
+        assert!(!rects.is_empty() && rects.len() <= 8, "{orientation:?}: {rects:?}");
+        let after = renderer.framebuffer();
+        for y in 0..i32::from(after.height()) {
+            for x in 0..i32::from(after.width()) {
+                let inside = rects.iter().any(|r| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height);
+                assert!(before.get(x, y) == after.get(x, y) || inside, "{orientation:?}: ({x}, {y}) not in {rects:?}");
+            }
+        }
+    }
 }

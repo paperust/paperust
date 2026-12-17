@@ -3,6 +3,7 @@
 use std::time::{Duration, Instant};
 
 use minifb::{Key, MouseButton, MouseMode, Window, WindowOptions};
+use paperust_gfx::Orientation;
 use paperust_platform::touch::{Point, TapClassifier, TouchSample};
 use paperust_platform::{Button, ButtonTracker, Color};
 
@@ -12,21 +13,26 @@ use crate::device::Device;
 const LONG_PRESS_MS: u64 = 400;
 const KEYS: [(Key, Button); 3] = [(Key::Up, Button::Up), (Key::Down, Button::Down), (Key::P, Button::Power)];
 
+/// The window holds the panel upright, as the touch points of [`Device::touch_event`] are.
+const WINDOW_ORIENTATION: Orientation = Orientation::Portrait;
+
 fn pixels(device: &Device) -> Vec<u32> {
-    let shown = device.shown();
-    let (width, height) = (shown.screen_width(), shown.screen_height());
+    let (frame, view) = (device.shown().framebuffer(), device.shown().view(WINDOW_ORIENTATION));
+    let (width, height) = (view.screen_width(), view.screen_height());
     let mut buffer = Vec::with_capacity((width * height) as usize);
     for y in 0..height {
         for x in 0..width {
+            let pixel = view.to_panel(x, y).and_then(|(x, y)| frame.get(x, y));
             // Paper white and ink black of an e-paper panel rather than pure white and black.
-            buffer.push(if shown.pixel(x, y) == Some(Color::Black) { 0x0020_2020 } else { 0x00E8_E6E0 });
+            buffer.push(if pixel == Some(Color::Black) { 0x0020_2020 } else { 0x00E8_E6E0 });
         }
     }
     buffer
 }
 
 pub fn run(mut device: Device) -> Result<(), String> {
-    let (width, height) = (device.shown().screen_width() as usize, device.shown().screen_height() as usize);
+    let view = device.shown().view(WINDOW_ORIENTATION);
+    let (width, height) = (view.screen_width() as usize, view.screen_height() as usize);
     let mut window = Window::new("Paperust simulator", width, height, WindowOptions::default())
         .map_err(|error| format!("cannot open a window: {error}"))?;
     window.set_target_fps(60);

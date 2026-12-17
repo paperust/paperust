@@ -3,9 +3,10 @@
 UI elements and widgets (the list, the dialog, the status line), the theme, the keyboard, the home and clock views, QR codes.
 
 The interface layer of [Paperust](https://github.com/paperust/paperust), an independent firmware
-for Xteink e-paper readers: free functions `draw_*(renderer, theme, ...)` that draw plain view
-structures into a `paperust_gfx::Renderer`, widgets that keep their own state (the list, the
-keyboard, the status line of a book), and hit tests that use the same geometry. It holds no state of the application and
+for Xteink e-paper readers: free functions `draw_*(canvas, theme, ...)` that draw plain view
+structures on a `paperust_gfx::Canvas` (the frame being drawn), widgets that keep their own
+state (the list, the keyboard, the status line of a book), and hit tests that use the same
+geometry on a `paperust_gfx::View` (the frame on the panel). It holds no state of the application and
 touches no hardware; texts are parameters (`&str`), so the caller chooses the language. [paperust-app](../paperust-app) builds
 every screen from these elements.
 
@@ -67,7 +68,7 @@ front buttons left, right, back, confirm, which no board of Paperust has.
 
 ```rust
 use paperust_builtin_fonts as builtin;
-use paperust_gfx::Renderer;
+use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::Framebuffer;
 use paperust_ui::{Theme, draw_button_bar, draw_enum_value, draw_title};
 
@@ -76,10 +77,11 @@ for (id, family) in builtin::families() {
     renderer.insert_font(*id, family.clone());
 }
 let theme = Theme::light();
-renderer.clear_screen(theme.paper);
-draw_title(&mut renderer, &theme, 20, "Library");
-draw_enum_value(&mut renderer, &theme, 100, "Font size", "Medium", true, 30);
-draw_button_bar(&mut renderer, &theme, ["Back", "Open", "Up", "Down"]);
+let mut canvas = renderer.canvas(Orientation::Portrait);
+canvas.clear_screen(theme.paper);
+draw_title(&mut canvas, &theme, 20, "Library");
+draw_enum_value(&mut canvas, &theme, 100, "Font size", "Medium", true, 30);
+draw_button_bar(&mut canvas, &theme, ["Back", "Open", "Up", "Down"]);
 // The frame is in renderer.framebuffer(); the platform sends it to the panel.
 ```
 

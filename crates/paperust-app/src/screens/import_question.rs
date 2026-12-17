@@ -2,7 +2,7 @@
 //! until it is answered: "Yes" or "No" ("No" comes selected); Back keeps the files, as "No"
 //! does. Either answer is final, and the start the question held up goes on.
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
 use paperust_platform::{Button, Color, InputEvent};
 use paperust_ui::Dialog;
@@ -42,7 +42,7 @@ impl Screen for ImportQuestion {
         Kind::ImportQuestion
     }
 
-    fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
         match event {
             Event::Button(InputEvent::Press(button @ (Button::Up | Button::Left | Button::Down | Button::Right))) => {
                 self.yes = matches!(button, Button::Up | Button::Left);
@@ -52,7 +52,7 @@ impl Screen for ImportQuestion {
                 ImportQuestion::answer(ctx, self.yes)
             }
             Event::Back => ImportQuestion::answer(ctx, false),
-            Event::Tap { x, y } => match question(ctx.settings.language()).answer_at(renderer, &ctx.theme, x, y) {
+            Event::Tap { x, y } => match question(ctx.settings.language()).answer_at(view, &ctx.theme, x, y) {
                 Some(erase) => ImportQuestion::answer(ctx, erase),
                 None => Transition::Stay,
             },
@@ -60,9 +60,9 @@ impl Screen for ImportQuestion {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        renderer.clear_screen(Color::White);
-        question(ctx.settings.language()).draw(renderer, &ctx.theme, self.yes);
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+        canvas.clear_screen(Color::White);
+        question(ctx.settings.language()).draw(canvas, &ctx.theme, self.yes);
         Ok(Drawn::Frame)
     }
 }

@@ -23,7 +23,7 @@ pub use keyboard::{Key, KeyboardHit, KeyboardState, KeyboardView, draw_keyboard_
 pub use list::{ListState, Row, RowSource};
 use paperust_builtin_fonts as builtin;
 use paperust_fonts::Style;
-use paperust_gfx::{FontId, Renderer};
+use paperust_gfx::{Canvas, FontId, View};
 use paperust_platform::Color;
 pub use qr::{QR_PADDING, QR_SIZE, draw_qr_code};
 pub use status_bar::{Status, StatusBar};
@@ -95,24 +95,24 @@ impl Theme {
 }
 
 /// `title`: bold reader text centred across the screen.
-pub fn draw_title(r: &mut Renderer, t: &Theme, y: i32, text: &str) {
+pub fn draw_title(r: &mut Canvas, t: &Theme, y: i32, text: &str) {
     r.draw_centered_text(t.metrics.title_font, y, text, t.ink_black(), Style::Bold);
 }
 
 /// `brandTitle`.
-pub(crate) fn draw_brand_title(r: &mut Renderer, t: &Theme, y: i32, text: &str) {
+pub(crate) fn draw_brand_title(r: &mut Canvas, t: &Theme, y: i32, text: &str) {
     r.draw_text(t.metrics.title_font, 10, y, text, t.ink_black(), Style::Bold);
 }
 
 /// The row box of list elements: x, width and the top of the text.
-fn row(r: &Renderer, t: &Theme, y: i32, height: i32, font_id: FontId) -> (i32, i32, i32) {
+fn row(r: &View, t: &Theme, y: i32, height: i32, font_id: FontId) -> (i32, i32, i32) {
     let x = t.metrics.margin_side;
     let w = r.screen_width() - 2 * t.metrics.margin_side;
     (x, w, y + (height - r.line_height(font_id)) / 2)
 }
 
 /// `enumValue`: a label with its value on the right.
-pub fn draw_enum_value(r: &mut Renderer, t: &Theme, y: i32, label: &str, value: &str, selected: bool, height: i32) {
+pub fn draw_enum_value(r: &mut Canvas, t: &Theme, y: i32, label: &str, value: &str, selected: bool, height: i32) {
     let (x, w, text_y) = row(r, t, y, height, t.metrics.ui_font);
     let value_width = r.text_width(t.metrics.ui_font, value, Style::Regular);
     let value_x = r.screen_width() - t.metrics.margin_side - value_width - t.metrics.item_value_padding;
@@ -127,7 +127,7 @@ pub fn draw_enum_value(r: &mut Renderer, t: &Theme, y: i32, label: &str, value: 
 }
 
 /// `progress`: a bar with the percentage below it.
-pub fn draw_progress(r: &mut Renderer, t: &Theme, y: i32, current: i32, total: i32) {
+pub fn draw_progress(r: &mut Canvas, t: &Theme, y: i32, current: i32, total: i32) {
     let x = t.metrics.margin_side + 20;
     let w = r.screen_width() - 2 * (t.metrics.margin_side + 20);
     let h = 16;
@@ -144,7 +144,7 @@ pub fn draw_progress(r: &mut Renderer, t: &Theme, y: i32, current: i32, total: i
 }
 
 /// `drawBatteryBody`: a 30 × 14 battery filled to `percent`, with a bolt when charging.
-fn draw_battery_body(r: &mut Renderer, t: &Theme, x: i32, y: i32, percent: i32, charging: bool) {
+fn draw_battery_body(r: &mut Canvas, t: &Theme, x: i32, y: i32, percent: i32, charging: bool) {
     const BATT_W: i32 = 30;
     const BATT_H: i32 = 14;
     const TIP_W: i32 = 3;
@@ -170,14 +170,14 @@ fn draw_battery_body(r: &mut Renderer, t: &Theme, x: i32, y: i32, percent: i32, 
 }
 
 /// `batteryIcon`: the battery filled in quarters.
-pub(crate) fn draw_battery_icon(r: &mut Renderer, t: &Theme, x: i32, y: i32, percent: i32, charging: bool) {
+pub(crate) fn draw_battery_icon(r: &mut Canvas, t: &Theme, x: i32, y: i32, percent: i32, charging: bool) {
     let bounded = percent.min(100);
     let level = if bounded > 0 { (bounded + 12) / 25 } else { 0 };
     draw_battery_body(r, t, x, y, level * 25, charging);
 }
 
 /// `battery`: the battery and its percentage; `--%` for a negative one.
-pub(crate) fn draw_battery(r: &mut Renderer, t: &Theme, x: i32, y: i32, percent: i32, charging: bool) {
+pub(crate) fn draw_battery(r: &mut Canvas, t: &Theme, x: i32, y: i32, percent: i32, charging: bool) {
     draw_battery_body(r, t, x, y + 3, percent, charging);
     let text = if percent < 0 { "--%".to_string() } else { format!("{percent}%") };
     r.draw_text(t.metrics.small_font, x + 30 + 3 + 5, y, text, t.ink_black(), Style::Regular);
@@ -185,7 +185,7 @@ pub(crate) fn draw_battery(r: &mut Renderer, t: &Theme, x: i32, y: i32, percent:
 
 /// `bookPlaceholder`: a drawn book with `no_cover` on it (`NO_COVER` in C++).
 pub(crate) fn draw_book_placeholder(
-    r: &mut Renderer,
+    r: &mut Canvas,
     t: &Theme,
     x: i32,
     y: i32,
@@ -210,7 +210,7 @@ pub(crate) fn draw_book_placeholder(
     let sy = |v: i32| offset_y + (v as f32 * scale) as i32;
     let sw = |v: i32| ((v as f32 * scale) as i32).max(1);
     let thick = sw(4).max(2);
-    let thick_rect = |r: &mut Renderer, rx: i32, ry: i32, rw: i32, rh: i32| {
+    let thick_rect = |r: &mut Canvas, rx: i32, ry: i32, rw: i32, rh: i32| {
         r.fill_rect(rx, ry, rw, thick, fg);
         r.fill_rect(rx, ry + rh - thick, rw, thick, fg);
         r.fill_rect(rx, ry, thick, rh, fg);
@@ -245,7 +245,7 @@ pub(crate) fn draw_book_placeholder(
 /// `centeredTextWrapped`: text wrapped to `max_width`, each line centred; returns the lines.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_centered_text_wrapped(
-    r: &mut Renderer,
+    r: &mut Canvas,
     font_id: FontId,
     y: i32,
     text: &str,
@@ -268,7 +268,7 @@ pub(crate) fn draw_centered_text_wrapped(
 }
 
 /// `centeredText`: UI text in at most two centred lines.
-pub fn draw_centered_text(r: &mut Renderer, t: &Theme, y: i32, text: &str) -> i32 {
+pub fn draw_centered_text(r: &mut Canvas, t: &Theme, y: i32, text: &str) -> i32 {
     let max_width = r.screen_width() - 2 * (t.metrics.margin_side + t.metrics.item_padding_x);
     draw_centered_text_wrapped(r, t.metrics.ui_font, y, text, max_width, 2, t.ink_black(), Style::Regular)
 }
@@ -338,7 +338,7 @@ pub fn button_bar_index(x: i32, y: i32, screen_width: i32, screen_height: i32) -
 }
 
 /// `buttonBar`: four framed labels; an empty one is left out.
-pub fn draw_button_bar(r: &mut Renderer, t: &Theme, labels: [&str; 4]) {
+pub fn draw_button_bar(r: &mut Canvas, t: &Theme, labels: [&str; 4]) {
     for (index, label) in (0..).zip(labels) {
         if label.as_bytes().first().is_none_or(|byte| *byte == 0) {
             continue;

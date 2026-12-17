@@ -7,7 +7,7 @@
 use std::fmt::Write;
 use std::rc::Rc;
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
 use paperust_platform::Button;
 use paperust_ui::{ListState, Row, RowSource};
@@ -247,7 +247,7 @@ impl Screen for SettingsScreen {
         Kind::Settings
     }
 
-    fn event(&mut self, event: Event, _: &Renderer, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, _: &View, ctx: &mut Ctx) -> Transition {
         match event {
             _ if event.is_short(Button::Power) => self.choose(ctx, self.list.selected),
             Event::Back => SettingsScreen::leave(ctx),
@@ -269,10 +269,10 @@ impl Screen for SettingsScreen {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let t = |text: Text| text.get(ctx.shown_settings().language());
         let rows = SettingsRows { ctx, saved_networks: self.saved_networks };
-        self.list.draw(renderer, &ctx.theme, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
+        self.list.draw(canvas, &ctx.theme, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
         Ok(Drawn::Frame)
     }
 

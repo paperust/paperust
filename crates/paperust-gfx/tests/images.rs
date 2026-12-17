@@ -11,7 +11,7 @@
 use std::fs::File;
 use std::path::PathBuf;
 
-use paperust_gfx::{Orientation, RenderMode, Renderer};
+use paperust_gfx::{Canvas, Orientation, RenderMode, Renderer};
 use paperust_image::BmpReader;
 use paperust_platform::{Color, Framebuffer};
 
@@ -48,7 +48,7 @@ fn open(name: &str, dithering: bool) -> BmpReader<File> {
     BmpReader::new(File::open(&path).unwrap(), dithering).unwrap_or_else(|error| panic!("{name}: {error:?}"))
 }
 
-fn draw_scene(renderer: &mut Renderer) {
+fn draw_scene(renderer: &mut Canvas) {
     for (name, kind, dithering, x, y, max_width, max_height) in SCENE {
         let mut bitmap = open(name, dithering);
         match kind {
@@ -87,10 +87,9 @@ fn bitmap_frames_match_their_snapshots() {
         ("images_landscape_cw", Orientation::LandscapeClockwise, RenderMode::Bw, Color::White),
     ] {
         let mut renderer = Renderer::new(Framebuffer::new(800, 480));
-        renderer.clear_screen(ground);
-        renderer.set_orientation(orientation);
-        renderer.set_render_mode(mode);
-        draw_scene(&mut renderer);
+        let mut canvas = renderer.canvas(orientation).with_mode(mode);
+        canvas.clear_screen(ground);
+        draw_scene(&mut canvas);
         let actual = renderer.framebuffer().as_bytes();
         if bless {
             write_pbm(name, actual);
@@ -106,5 +105,35 @@ fn bitmap_frames_match_their_snapshots() {
             );
         }
         assert_eq!(actual.len(), expected.len(), "{name}");
+    }
+}
+
+/// Whether every panel pixel that differs between the two frames lies in one of `rects`.
+fn changes_covered(before: &Framebuffer, after: &Framebuffer, rects: &[paperust_gfx::Rect]) -> bool {
+    (0..i32::from(after.height())).all(|y| {
+        (0..i32::from(after.width())).all(|x| {
+            before.get(x, y) == after.get(x, y)
+                || rects.iter().any(|r| x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+        })
+    })
+}
+
+#[test]
+fn the_dirty_rectangles_cover_the_bitmaps_drawn() {
+    // On ground the scene draws over (black for white ink and white ground), every pixel it
+    // changes is in the rectangles the canvas noted.
+    for (orientation, mode, ground) in [
+        (Orientation::Portrait, RenderMode::Bw, Color::Black),
+        (Orientation::LandscapeClockwise, RenderMode::Bw, Color::White),
+        (Orientation::PortraitInverted, RenderMode::GrayscaleMsb, Color::Black),
+    ] {
+        let mut renderer = Renderer::new(Framebuffer::new(800, 480));
+        renderer.framebuffer_mut().clear(ground);
+        let before = renderer.framebuffer().clone();
+        let mut canvas = renderer.canvas(orientation).with_mode(mode);
+        draw_scene(&mut canvas);
+        let rects = canvas.dirty().to_vec();
+        assert!(!rects.is_empty() && rects.len() <= 8, "{orientation:?}: {rects:?}");
+        assert!(changes_covered(&before, renderer.framebuffer(), &rects), "{orientation:?}: {rects:?}");
     }
 }

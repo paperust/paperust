@@ -112,8 +112,7 @@ impl SimBoard {
         // As the reader holds the device: a landscape page comes out landscape.
         let plane = |frame: &Framebuffer| {
             let mut renderer = Renderer::new(frame.clone());
-            renderer.set_orientation(self.shown_orientation);
-            renderer.to_pgm()
+            renderer.canvas(self.shown_orientation).to_pgm()
         };
         let mut pgm = plane(self.shown.framebuffer());
         let Some((lsb, msb)) = &self.gray else {
@@ -364,7 +363,8 @@ impl Device {
         let frame = frame.at(utc, battery);
         let renderer = self.runtime.renderer_mut();
         paperust_app::draw_clock_frame(renderer, &frame, false);
-        let (drawn, orientation) = (renderer.framebuffer().clone(), renderer.orientation());
+        // The clock is drawn in portrait.
+        let (drawn, orientation) = (renderer.framebuffer().clone(), Orientation::Portrait);
         let host = self.host();
         *host.shown.framebuffer_mut() = drawn;
         host.shown_orientation = orientation;
@@ -429,7 +429,8 @@ impl Device {
     /// A touch-screen event for points given in screen coordinates; the application gets
     /// panel coordinates, as from a touch controller. `None` if a point is off the screen.
     pub fn touch_event(&self, from: (i32, i32), to: Option<(i32, i32)>) -> Option<InputEvent> {
-        let shown = &self.runtime.host().shown;
+        // In portrait whatever the frame on the panel, as the simulator has always mapped taps.
+        let shown = self.runtime.host().shown.view(Orientation::Portrait);
         let panel = |(x, y): (i32, i32)| shown.to_panel(x, y).map(|(x, y)| (x as i16, y as i16));
         let from = panel(from)?;
         Some(match to {
@@ -442,8 +443,7 @@ impl Device {
     /// sees the screen shown: on a landscape page, to the left of the landscape page.
     pub fn swipe_event(&self, dx: i32, dy: i32) -> Option<InputEvent> {
         let host = self.runtime.host();
-        let mut screen = Renderer::new(host.shown.framebuffer().clone());
-        screen.set_orientation(host.shown_orientation);
+        let screen = host.shown.view(host.shown_orientation);
         let (width, height) = (screen.screen_width(), screen.screen_height());
         let (reach_x, reach_y) = (dx * width / 6, dy * height / 6);
         let panel = |(x, y): (i32, i32)| screen.to_panel(x, y).map(|(x, y)| (x as i16, y as i16));

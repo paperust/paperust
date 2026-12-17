@@ -3,7 +3,7 @@
 //! the list keeps: a step through a long list makes no text for the rows out of sight.
 
 use paperust_fonts::Style;
-use paperust_gfx::Renderer;
+use paperust_gfx::Canvas;
 
 use crate::Theme;
 
@@ -134,7 +134,7 @@ impl ListState {
     /// Draws the list: the rows on the screen, or `empty` when there are none.
     pub fn draw(
         &mut self,
-        renderer: &mut Renderer,
+        renderer: &mut Canvas,
         theme: &Theme,
         title: &str,
         rows: &dyn RowSource,
@@ -272,13 +272,20 @@ mod tests {
             }
         }
 
-        let mut renderer = Renderer::new(paperust_platform::Framebuffer::new(800, 480));
+        let mut renderer = paperust_gfx::Renderer::new(paperust_platform::Framebuffer::new(800, 480));
         for (id, family) in paperust_builtin_fonts::families() {
             renderer.insert_font(*id, family.clone());
         }
         let numbers = Numbers(Cell::new(0));
         let mut list = ListState::at(500);
-        list.draw(&mut renderer, &Theme::light(), "Numbers", &numbers, "", "");
+        list.draw(
+            &mut renderer.canvas(paperust_gfx::Orientation::Portrait),
+            &Theme::light(),
+            "Numbers",
+            &numbers,
+            "",
+            "",
+        );
         assert!(list.visible > 10 && list.visible < 40, "{} rows fit", list.visible);
         assert_eq!(numbers.0.get(), list.visible, "one call a row on the screen");
         assert_eq!(list.row_at(list.rows_y + list.row_height / 2), Some(500 - list.visible / 2));

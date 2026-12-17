@@ -4,6 +4,11 @@
 //! the device. The framebuffer keeps the panel's native landscape layout, so every pixel goes
 //! through the orientation mapping. Pixel output matches `GfxRenderer` of the C++ firmware;
 //! `tests/text.rs` compares whole frames.
+//!
+//! The [`Renderer`] owns the framebuffer and the [`Fonts`]; it has no orientation and no render
+//! mode of its own. A frame is drawn through a [`Canvas`] made for it, in one orientation and one
+//! mode, which notes the rectangles of the panel it writes to; a [`View`] is the same screen
+//! without drawing, for measuring and mapping touch points.
 
 use std::io::{Read, Seek};
 
@@ -101,161 +106,141 @@ fn fill_bits(row: &mut [u8], start: usize, end: usize, color: Color) {
     }
 }
 
-pub struct Renderer<'f> {
-    framebuffer: Framebuffer,
-    orientation: Orientation,
-    mode: RenderMode,
-    fonts: Vec<(FontId, FontFamily<'f>)>,
+/// Most rectangles a [`Canvas`] keeps apart; past them, a new one is merged into the one it
+/// grows least.
+const MAX_DIRTY: usize = 8;
+
+/// Rectangles closer than this, in pixels, are merged: the glyphs of a line, and the lines of
+/// a page, make one rectangle.
+const MERGE_GAP: i32 = 8;
+
+impl Rect {
+    fn right(&self) -> i32 {
+        self.x + self.width
+    }
+
+    fn bottom(&self) -> i32 {
+        self.y + self.height
+    }
+
+    /// Whether every pixel of `other` is in this one.
+    pub fn contains(&self, other: &Rect) -> bool {
+        other.x >= self.x && other.y >= self.y && other.right() <= self.right() && other.bottom() <= self.bottom()
+    }
+
+    /// The smallest rectangle around both.
+    pub fn union(&self, other: &Rect) -> Rect {
+        let (x, y) = (self.x.min(other.x), self.y.min(other.y));
+        Rect { x, y, width: self.right().max(other.right()) - x, height: self.bottom().max(other.bottom()) - y }
+    }
+
+    fn area(&self) -> i64 {
+        i64::from(self.width) * i64::from(self.height)
+    }
+
+    /// Whether the two are no further than `gap` pixels apart, either way.
+    fn near(&self, other: &Rect, gap: i32) -> bool {
+        other.x <= self.right() + gap
+            && self.x <= other.right() + gap
+            && other.y <= self.bottom() + gap
+            && self.y <= other.bottom() + gap
+    }
 }
 
-impl<'f> Renderer<'f> {
-    pub fn new(framebuffer: Framebuffer) -> Self {
-        Self { framebuffer, orientation: Orientation::Portrait, mode: RenderMode::Bw, fonts: Vec::new() }
+/// The rectangles of the panel a frame wrote to, at most [`MAX_DIRTY`] of them, kept without
+/// allocating. Together they cover every pixel written; they may overlap, and cover pixels that
+/// were not written.
+#[derive(Debug, Clone, Copy)]
+struct Dirty {
+    rects: [Rect; MAX_DIRTY],
+    len: usize,
+}
+
+impl Dirty {
+    const EMPTY: Rect = Rect { x: 0, y: 0, width: 0, height: 0 };
+
+    fn new() -> Self {
+        Self { rects: [Self::EMPTY; MAX_DIRTY], len: 0 }
     }
 
-    pub fn framebuffer(&self) -> &Framebuffer {
-        &self.framebuffer
+    fn rects(&self) -> &[Rect] {
+        &self.rects[..self.len]
     }
 
-    pub fn framebuffer_mut(&mut self) -> &mut Framebuffer {
-        &mut self.framebuffer
+    /// Adds a rectangle that is not empty.
+    fn add(&mut self, rect: Rect) {
+        let rects = &mut self.rects[..self.len];
+        if rects.iter().any(|kept| kept.contains(&rect)) {
+            return;
+        }
+        if let Some(kept) = rects.iter_mut().find(|kept| kept.near(&rect, MERGE_GAP)) {
+            *kept = kept.union(&rect);
+            return;
+        }
+        if self.len < MAX_DIRTY {
+            self.rects[self.len] = rect;
+            self.len += 1;
+            return;
+        }
+        // Full: the rectangle that grows least takes it in.
+        if let Some(kept) = rects.iter_mut().min_by_key(|kept| kept.union(&rect).area() - kept.area()) {
+            *kept = kept.union(&rect);
+        }
     }
 
-    pub fn orientation(&self) -> Orientation {
-        self.orientation
+    /// The whole panel was written: one rectangle replaces the others.
+    fn set_all(&mut self, rect: Rect) {
+        self.rects[0] = rect;
+        self.len = 1;
     }
+}
 
-    pub fn set_orientation(&mut self, orientation: Orientation) {
-        self.orientation = orientation;
-    }
+/// The font families of a renderer, each under its [`FontId`], and the measuring of text with
+/// them, which needs no orientation.
+#[derive(Default)]
+pub struct Fonts<'f> {
+    families: Vec<(FontId, FontFamily<'f>)>,
+}
 
-    pub fn set_render_mode(&mut self, mode: RenderMode) {
-        self.mode = mode;
-    }
-
+impl<'f> Fonts<'f> {
     /// Registers a font family under an identifier, replacing a previous one.
-    pub fn insert_font(&mut self, id: FontId, family: FontFamily<'f>) {
-        match self.fonts.iter_mut().find(|(existing, _)| *existing == id) {
+    pub fn insert(&mut self, id: FontId, family: FontFamily<'f>) {
+        match self.families.iter_mut().find(|(existing, _)| *existing == id) {
             Some(entry) => entry.1 = family,
-            None => self.fonts.push((id, family)),
+            None => self.families.push((id, family)),
         }
     }
 
     /// Forgets a font family, freeing what it holds.
-    pub fn remove_font(&mut self, id: FontId) {
-        self.fonts.retain(|(existing, _)| *existing != id);
+    pub fn remove(&mut self, id: FontId) {
+        self.families.retain(|(existing, _)| *existing != id);
     }
 
-    fn family(&self, id: FontId) -> Option<&FontFamily<'f>> {
-        self.fonts.iter().find(|(existing, _)| *existing == id).map(|(_, family)| family)
+    /// The family registered under `id`.
+    pub fn family(&self, id: FontId) -> Option<&FontFamily<'f>> {
+        self.families.iter().find(|(existing, _)| *existing == id).map(|(_, family)| family)
     }
 
-    /// Logical screen width in the current orientation.
-    pub fn screen_width(&self) -> i32 {
-        match self.orientation {
-            Orientation::Portrait | Orientation::PortraitInverted => i32::from(self.framebuffer.height()),
-            Orientation::LandscapeClockwise | Orientation::LandscapeCounterClockwise => {
-                i32::from(self.framebuffer.width())
-            }
-        }
+    /// Distance between baselines of a font; 0 for an unknown font.
+    pub fn line_height(&self, font_id: FontId) -> i32 {
+        self.family(font_id).map_or(0, |family| i32::from(family.regular.advance_y()))
     }
 
-    /// Logical screen height in the current orientation.
-    pub fn screen_height(&self) -> i32 {
-        match self.orientation {
-            Orientation::Portrait | Orientation::PortraitInverted => i32::from(self.framebuffer.width()),
-            Orientation::LandscapeClockwise | Orientation::LandscapeCounterClockwise => {
-                i32::from(self.framebuffer.height())
-            }
-        }
+    pub fn ascender(&self, font_id: FontId) -> i32 {
+        self.family(font_id).map_or(0, |family| i32::from(family.regular.ascender()))
     }
 
-    /// Fills the framebuffer with one colour.
-    pub fn clear_screen(&mut self, color: Color) {
-        self.framebuffer.clear(color);
+    /// Advance of the space glyph of the regular face.
+    pub fn space_width(&self, font_id: FontId) -> i32 {
+        self.family(font_id)
+            .and_then(|family| family.glyph(u32::from(b' '), Style::Regular))
+            .map_or(0, |glyph| i32::from(glyph.advance_x))
     }
 
-    /// Maps logical coordinates to panel coordinates; `None` outside the screen.
-    pub fn to_panel(&self, x: i32, y: i32) -> Option<(i32, i32)> {
-        if x < 0 || y < 0 || x >= self.screen_width() || y >= self.screen_height() {
-            return None;
-        }
-        let (panel_width, panel_height) = (i32::from(self.framebuffer.width()), i32::from(self.framebuffer.height()));
-        Some(match self.orientation {
-            Orientation::LandscapeCounterClockwise => (x, y),
-            Orientation::Portrait => (y, panel_height - 1 - x),
-            Orientation::LandscapeClockwise => (panel_width - 1 - x, panel_height - 1 - y),
-            Orientation::PortraitInverted => (panel_width - 1 - y, x),
-        })
-    }
-
-    /// Maps panel coordinates, as a touch screen reports them, to logical coordinates; `None`
-    /// outside the panel.
-    pub fn from_panel(&self, panel_x: i32, panel_y: i32) -> Option<(i32, i32)> {
-        let (panel_width, panel_height) = (i32::from(self.framebuffer.width()), i32::from(self.framebuffer.height()));
-        if panel_x < 0 || panel_y < 0 || panel_x >= panel_width || panel_y >= panel_height {
-            return None;
-        }
-        Some(match self.orientation {
-            Orientation::LandscapeCounterClockwise => (panel_x, panel_y),
-            Orientation::Portrait => (panel_height - 1 - panel_y, panel_x),
-            Orientation::LandscapeClockwise => (panel_width - 1 - panel_x, panel_height - 1 - panel_y),
-            Orientation::PortraitInverted => (panel_y, panel_width - 1 - panel_x),
-        })
-    }
-
-    /// Sets a pixel at logical coordinates. Pixels outside the screen are ignored.
-    pub fn draw_pixel(&mut self, x: i32, y: i32, color: Color) {
-        if let Some((panel_x, panel_y)) = self.to_panel(x, y) {
-            self.framebuffer.set(panel_x, panel_y, color);
-        }
-    }
-
-    /// Draws a line with Bresenham's algorithm, both ends included (`drawLine`).
-    pub fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, color: Color) {
-        // A line wholly off the screen draws nothing; skipping it keeps the cost bounded.
-        if x1.max(x2) < 0 || y1.max(y2) < 0 || x1.min(x2) >= self.screen_width() || y1.min(y2) >= self.screen_height() {
-            return;
-        }
-        // Wide enough that no coordinate overflows.
-        let (mut x1, mut y1, x2, y2) = (i64::from(x1), i64::from(y1), i64::from(x2), i64::from(y2));
-        let dx = (x2 - x1).abs();
-        let dy = (y2 - y1).abs();
-        let sx = if x1 < x2 { 1 } else { -1 };
-        let sy = if y1 < y2 { 1 } else { -1 };
-        let mut err = dx - dy;
-        loop {
-            self.draw_pixel(x1 as i32, y1 as i32, color);
-            if x1 == x2 && y1 == y2 {
-                break;
-            }
-            let e2 = 2 * err;
-            if e2 > -dy {
-                err -= dy;
-                x1 += sx;
-            }
-            if e2 < dx {
-                err += dx;
-                y1 += sy;
-            }
-        }
-    }
-
-    /// Draws the outline of a rectangle (`drawRect`).
-    pub fn draw_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
-        let right = x.saturating_add(width).saturating_sub(1);
-        let bottom = y.saturating_add(height).saturating_sub(1);
-        self.draw_line(x, y, right, y, color);
-        self.draw_line(right, y, right, bottom, color);
-        self.draw_line(right, bottom, x, bottom, color);
-        self.draw_line(x, y, x, bottom, color);
-    }
-
-    /// Draws a line of text centred across the screen (`drawCenteredText`).
-    pub fn draw_centered_text(&mut self, font_id: FontId, y: i32, text: impl AsRef<[u8]>, black: bool, style: Style) {
-        let text = text.as_ref();
-        let x = (self.screen_width() - self.text_width(font_id, text, style)) / 2;
-        self.draw_text(font_id, x, y, text, black, style);
+    /// Width of a text in pixels; 0 for an unknown font. Arabic and Thai text is measured
+    /// shaped, as it is drawn.
+    pub fn text_width(&self, font_id: FontId, text: impl AsRef<[u8]>, style: Style) -> i32 {
+        self.family(font_id).map_or(0, |family| family.font(style).render_width(text.as_ref()))
     }
 
     /// The longest prefix of `text` that fits `max_width` with `...` after it, or the whole
@@ -480,64 +465,136 @@ impl<'f> Renderer<'f> {
         }
         chunks
     }
+}
 
-    /// Clears a rectangle with a byte of the framebuffer, 0x00 black or 0xFF white (`clearArea`).
-    /// As in C++, whole bytes are written: along the panel's rows the area grows to the
-    /// nearest 8 pixels on both sides.
-    pub fn clear_area(&mut self, x: i32, y: i32, width: i32, height: i32, color: u8) {
-        if width <= 0 || height <= 0 {
-            return;
-        }
-        let panel_w = i64::from(self.framebuffer.width());
-        let panel_h = i64::from(self.framebuffer.height());
-        let (x, y, width, height) = (i64::from(x), i64::from(y), i64::from(width), i64::from(height));
-        let (px, py, pw, ph) = match self.orientation {
-            Orientation::Portrait => (y, panel_h - 1 - (x + width - 1), height, width),
-            Orientation::LandscapeClockwise => {
-                (panel_w - 1 - (x + width - 1), panel_h - 1 - (y + height - 1), width, height)
-            }
-            Orientation::PortraitInverted => (panel_w - 1 - (y + height - 1), x, height, width),
-            Orientation::LandscapeCounterClockwise => (x, y, width, height),
-        };
-        if px >= panel_w || py >= panel_h || px + pw <= 0 || py + ph <= 0 {
-            return;
-        }
-        let x_byte_start = (px.max(0) / 8) as usize;
-        let x_byte_end = ((px + pw - 1).min(panel_w - 1) / 8) as usize;
-        let stride = self.framebuffer.stride();
-        let bytes = self.framebuffer.as_bytes_mut();
-        for row in py.max(0)..=(py + ph - 1).min(panel_h - 1) {
-            let offset = row as usize * stride;
-            if let Some(span) = bytes.get_mut(offset + x_byte_start..=offset + x_byte_end) {
-                span.fill(color);
-            }
+/// The framebuffer of the panel and the fonts. It keeps no orientation and no render mode:
+/// each frame is drawn through a [`Canvas`] made for it ([`Renderer::canvas`]), and touch
+/// points are mapped through a [`View`] of the orientation shown ([`Renderer::view`]).
+pub struct Renderer<'f> {
+    framebuffer: Framebuffer,
+    fonts: Fonts<'f>,
+}
+
+impl<'f> Renderer<'f> {
+    pub fn new(framebuffer: Framebuffer) -> Self {
+        Self { framebuffer, fonts: Fonts::default() }
+    }
+
+    pub fn framebuffer(&self) -> &Framebuffer {
+        &self.framebuffer
+    }
+
+    pub fn framebuffer_mut(&mut self) -> &mut Framebuffer {
+        &mut self.framebuffer
+    }
+
+    pub fn fonts(&self) -> &Fonts<'f> {
+        &self.fonts
+    }
+
+    /// Registers a font family under an identifier, replacing a previous one.
+    pub fn insert_font(&mut self, id: FontId, family: FontFamily<'f>) {
+        self.fonts.insert(id, family);
+    }
+
+    /// Forgets a font family, freeing what it holds.
+    pub fn remove_font(&mut self, id: FontId) {
+        self.fonts.remove(id);
+    }
+
+    /// The screen in `orientation`, to measure, lay out and hit-test without drawing.
+    pub fn view(&self, orientation: Orientation) -> View<'_, 'f> {
+        View::new(&self.fonts, &self.framebuffer, orientation)
+    }
+
+    /// A frame drawn in `orientation`, in black and white ([`Canvas::with_mode`] for a gray
+    /// plane). What it writes stays in the framebuffer after it.
+    pub fn canvas(&mut self, orientation: Orientation) -> Canvas<'_, 'f> {
+        let view = View::new(&self.fonts, &self.framebuffer, orientation);
+        Canvas { view, framebuffer: &mut self.framebuffer, mode: RenderMode::Bw, dirty: Dirty::new() }
+    }
+}
+
+/// The screen as an orientation shows it: its logical size, the mapping between logical and
+/// panel coordinates (touch points come in panel coordinates), and the fonts to measure text
+/// with. What a screen hit-tests against is the view of the frame on the panel.
+#[derive(Clone, Copy)]
+pub struct View<'a, 'f> {
+    fonts: &'a Fonts<'f>,
+    orientation: Orientation,
+    panel_width: i32,
+    panel_height: i32,
+}
+
+impl<'a, 'f> View<'a, 'f> {
+    fn new(fonts: &'a Fonts<'f>, framebuffer: &Framebuffer, orientation: Orientation) -> Self {
+        let (panel_width, panel_height) = (i32::from(framebuffer.width()), i32::from(framebuffer.height()));
+        Self { fonts, orientation, panel_width, panel_height }
+    }
+
+    pub fn orientation(&self) -> Orientation {
+        self.orientation
+    }
+
+    pub fn fonts(&self) -> &'a Fonts<'f> {
+        self.fonts
+    }
+
+    /// Logical screen width in this orientation.
+    pub fn screen_width(&self) -> i32 {
+        match self.orientation {
+            Orientation::Portrait | Orientation::PortraitInverted => self.panel_height,
+            Orientation::LandscapeClockwise | Orientation::LandscapeCounterClockwise => self.panel_width,
         }
     }
 
-    /// Fills a rectangle; the part outside the screen is ignored. Each row of the panel is
-    /// written a byte at a time, with masks for the bytes at its ends.
-    pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
-        let Some(area) = self.panel_rect(x, y, width, height) else { return };
-        let stride = self.framebuffer.stride();
-        let bytes = self.framebuffer.as_bytes_mut();
-        for row in area.y..area.y + area.height {
-            let start = row as usize * stride;
-            if let Some(row) = bytes.get_mut(start..start + stride) {
-                fill_bits(row, area.x as usize, (area.x + area.width) as usize, color);
-            }
+    /// Logical screen height in this orientation.
+    pub fn screen_height(&self) -> i32 {
+        match self.orientation {
+            Orientation::Portrait | Orientation::PortraitInverted => self.panel_width,
+            Orientation::LandscapeClockwise | Orientation::LandscapeCounterClockwise => self.panel_height,
         }
+    }
+
+    /// Maps logical coordinates to panel coordinates; `None` outside the screen.
+    pub fn to_panel(&self, x: i32, y: i32) -> Option<(i32, i32)> {
+        if x < 0 || y < 0 || x >= self.screen_width() || y >= self.screen_height() {
+            return None;
+        }
+        let (panel_width, panel_height) = (self.panel_width, self.panel_height);
+        Some(match self.orientation {
+            Orientation::LandscapeCounterClockwise => (x, y),
+            Orientation::Portrait => (y, panel_height - 1 - x),
+            Orientation::LandscapeClockwise => (panel_width - 1 - x, panel_height - 1 - y),
+            Orientation::PortraitInverted => (panel_width - 1 - y, x),
+        })
+    }
+
+    /// Maps panel coordinates, as a touch screen reports them, to logical coordinates; `None`
+    /// outside the panel.
+    pub fn from_panel(&self, panel_x: i32, panel_y: i32) -> Option<(i32, i32)> {
+        let (panel_width, panel_height) = (self.panel_width, self.panel_height);
+        if panel_x < 0 || panel_y < 0 || panel_x >= panel_width || panel_y >= panel_height {
+            return None;
+        }
+        Some(match self.orientation {
+            Orientation::LandscapeCounterClockwise => (panel_x, panel_y),
+            Orientation::Portrait => (panel_height - 1 - panel_y, panel_x),
+            Orientation::LandscapeClockwise => (panel_width - 1 - panel_x, panel_height - 1 - panel_y),
+            Orientation::PortraitInverted => (panel_y, panel_width - 1 - panel_x),
+        })
     }
 
     /// The part of a logical rectangle on the screen, in panel coordinates; `None` when none
     /// of it is.
-    fn panel_rect(&self, x: i32, y: i32, width: i32, height: i32) -> Option<Rect> {
+    pub fn panel_rect(&self, x: i32, y: i32, width: i32, height: i32) -> Option<Rect> {
         let (left, top) = (x.max(0), y.max(0));
         let right = x.saturating_add(width).min(self.screen_width());
         let bottom = y.saturating_add(height).min(self.screen_height());
         if left >= right || top >= bottom {
             return None;
         }
-        let (panel_width, panel_height) = (i32::from(self.framebuffer.width()), i32::from(self.framebuffer.height()));
+        let (panel_width, panel_height) = (self.panel_width, self.panel_height);
         // The logical corners are mapped as `to_panel` maps pixels: a half-open range turns
         // into the half-open range of the mirrored pixels.
         let (panel_x, panel_y, panel_right, panel_bottom) = match self.orientation {
@@ -551,9 +608,233 @@ impl<'f> Renderer<'f> {
         Some(Rect { x: panel_x, y: panel_y, width: panel_right - panel_x, height: panel_bottom - panel_y })
     }
 
+    /// Distance between baselines of a font; 0 for an unknown font.
+    pub fn line_height(&self, font_id: FontId) -> i32 {
+        self.fonts.line_height(font_id)
+    }
+
+    pub fn ascender(&self, font_id: FontId) -> i32 {
+        self.fonts.ascender(font_id)
+    }
+
+    /// Advance of the space glyph of the regular face.
+    pub fn space_width(&self, font_id: FontId) -> i32 {
+        self.fonts.space_width(font_id)
+    }
+
+    /// [`Fonts::text_width`].
+    pub fn text_width(&self, font_id: FontId, text: impl AsRef<[u8]>, style: Style) -> i32 {
+        self.fonts.text_width(font_id, text, style)
+    }
+
+    /// [`Fonts::truncated_text`].
+    pub fn truncated_text(&self, font_id: FontId, text: impl AsRef<[u8]>, max_width: i32, style: Style) -> Vec<u8> {
+        self.fonts.truncated_text(font_id, text, max_width, style)
+    }
+
+    /// [`Fonts::wrap_text_with_hyphenation`].
+    pub fn wrap_text_with_hyphenation(
+        &self,
+        font_id: FontId,
+        text: impl AsRef<[u8]>,
+        max_width: i32,
+        max_lines: usize,
+        style: Style,
+    ) -> Vec<Vec<u8>> {
+        self.fonts.wrap_text_with_hyphenation(font_id, text, max_width, max_lines, style)
+    }
+
+    /// [`Fonts::break_word_with_hyphenation`].
+    pub fn break_word_with_hyphenation(
+        &self,
+        font_id: FontId,
+        word: &[u8],
+        max_width: i32,
+        style: Style,
+    ) -> Vec<Vec<u8>> {
+        self.fonts.break_word_with_hyphenation(font_id, word, max_width, style)
+    }
+}
+
+/// One frame being drawn: the framebuffer seen in one orientation, in one render mode, with the
+/// rectangles of the panel it wrote to ([`Canvas::dirty`]). Made per frame by
+/// [`Renderer::canvas`]; what it measures and maps is its [`View`], which it dereferences to.
+pub struct Canvas<'a, 'f> {
+    view: View<'a, 'f>,
+    framebuffer: &'a mut Framebuffer,
+    mode: RenderMode,
+    dirty: Dirty,
+}
+
+impl<'a, 'f> std::ops::Deref for Canvas<'a, 'f> {
+    type Target = View<'a, 'f>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.view
+    }
+}
+
+impl<'a, 'f> Canvas<'a, 'f> {
+    /// The same frame drawn in `mode`: a grayscale plane of anti-aliased text and gray images.
+    pub fn with_mode(mut self, mode: RenderMode) -> Self {
+        self.mode = mode;
+        self
+    }
+
+    pub fn mode(&self) -> RenderMode {
+        self.mode
+    }
+
+    /// The view the frame is drawn in, apart from the canvas.
+    pub fn view(&self) -> View<'a, 'f> {
+        self.view
+    }
+
+    /// The rectangles of the panel, in its native coordinates, that the frame wrote to so far:
+    /// they cover every pixel written (and may cover more), at most a few of them.
+    pub fn dirty(&self) -> &[Rect] {
+        self.dirty.rects()
+    }
+
+    /// Notes a logical rectangle as written, the part of it on the screen.
+    fn mark(&mut self, x: i32, y: i32, width: i32, height: i32) {
+        if let Some(rect) = self.view.panel_rect(x, y, width, height) {
+            self.dirty.add(rect);
+        }
+    }
+
+    /// Sets a pixel the caller has marked written. Pixels outside the screen are ignored.
+    fn put(&mut self, x: i32, y: i32, color: Color) {
+        if let Some((panel_x, panel_y)) = self.view.to_panel(x, y) {
+            self.framebuffer.set(panel_x, panel_y, color);
+        }
+    }
+
+    /// Fills the framebuffer with one colour.
+    pub fn clear_screen(&mut self, color: Color) {
+        self.framebuffer.clear(color);
+        let (width, height) = (self.view.panel_width, self.view.panel_height);
+        self.dirty.set_all(Rect { x: 0, y: 0, width, height });
+    }
+
+    /// Sets a pixel at logical coordinates. Pixels outside the screen are ignored.
+    pub fn draw_pixel(&mut self, x: i32, y: i32, color: Color) {
+        self.mark(x, y, 1, 1);
+        self.put(x, y, color);
+    }
+
+    /// Draws a line with Bresenham's algorithm, both ends included (`drawLine`).
+    pub fn draw_line(&mut self, x1: i32, y1: i32, x2: i32, y2: i32, color: Color) {
+        // A line wholly off the screen draws nothing; skipping it keeps the cost bounded.
+        if x1.max(x2) < 0 || y1.max(y2) < 0 || x1.min(x2) >= self.screen_width() || y1.min(y2) >= self.screen_height() {
+            return;
+        }
+        let (left, top) = (x1.min(x2), y1.min(y2));
+        let width = x1.max(x2).saturating_sub(left).saturating_add(1);
+        let height = y1.max(y2).saturating_sub(top).saturating_add(1);
+        self.mark(left, top, width, height);
+        // Wide enough that no coordinate overflows.
+        let (mut x1, mut y1, x2, y2) = (i64::from(x1), i64::from(y1), i64::from(x2), i64::from(y2));
+        let dx = (x2 - x1).abs();
+        let dy = (y2 - y1).abs();
+        let sx = if x1 < x2 { 1 } else { -1 };
+        let sy = if y1 < y2 { 1 } else { -1 };
+        let mut err = dx - dy;
+        loop {
+            self.put(x1 as i32, y1 as i32, color);
+            if x1 == x2 && y1 == y2 {
+                break;
+            }
+            let e2 = 2 * err;
+            if e2 > -dy {
+                err -= dy;
+                x1 += sx;
+            }
+            if e2 < dx {
+                err += dx;
+                y1 += sy;
+            }
+        }
+    }
+
+    /// Draws the outline of a rectangle (`drawRect`).
+    pub fn draw_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
+        let right = x.saturating_add(width).saturating_sub(1);
+        let bottom = y.saturating_add(height).saturating_sub(1);
+        self.draw_line(x, y, right, y, color);
+        self.draw_line(right, y, right, bottom, color);
+        self.draw_line(right, bottom, x, bottom, color);
+        self.draw_line(x, y, x, bottom, color);
+    }
+
+    /// Draws a line of text centred across the screen (`drawCenteredText`).
+    pub fn draw_centered_text(&mut self, font_id: FontId, y: i32, text: impl AsRef<[u8]>, black: bool, style: Style) {
+        let text = text.as_ref();
+        let x = (self.screen_width() - self.text_width(font_id, text, style)) / 2;
+        self.draw_text(font_id, x, y, text, black, style);
+    }
+
+    /// Clears a rectangle with a byte of the framebuffer, 0x00 black or 0xFF white (`clearArea`).
+    /// As in C++, whole bytes are written: along the panel's rows the area grows to the
+    /// nearest 8 pixels on both sides.
+    pub fn clear_area(&mut self, x: i32, y: i32, width: i32, height: i32, color: u8) {
+        if width <= 0 || height <= 0 {
+            return;
+        }
+        let panel_w = i64::from(self.view.panel_width);
+        let panel_h = i64::from(self.view.panel_height);
+        let (x, y, width, height) = (i64::from(x), i64::from(y), i64::from(width), i64::from(height));
+        let (px, py, pw, ph) = match self.view.orientation {
+            Orientation::Portrait => (y, panel_h - 1 - (x + width - 1), height, width),
+            Orientation::LandscapeClockwise => {
+                (panel_w - 1 - (x + width - 1), panel_h - 1 - (y + height - 1), width, height)
+            }
+            Orientation::PortraitInverted => (panel_w - 1 - (y + height - 1), x, height, width),
+            Orientation::LandscapeCounterClockwise => (x, y, width, height),
+        };
+        if px >= panel_w || py >= panel_h || px + pw <= 0 || py + ph <= 0 {
+            return;
+        }
+        let x_byte_start = (px.max(0) / 8) as usize;
+        let x_byte_end = ((px + pw - 1).min(panel_w - 1) / 8) as usize;
+        let (first_row, last_row) = (py.max(0), (py + ph - 1).min(panel_h - 1));
+        // The whole bytes, cut at the panel's width.
+        let left = x_byte_start as i64 * 8;
+        let right = ((x_byte_end as i64 + 1) * 8).min(panel_w);
+        self.dirty.add(Rect {
+            x: left as i32,
+            y: first_row as i32,
+            width: (right - left) as i32,
+            height: (last_row - first_row + 1) as i32,
+        });
+        let stride = self.framebuffer.stride();
+        let bytes = self.framebuffer.as_bytes_mut();
+        for row in first_row..=last_row {
+            let offset = row as usize * stride;
+            if let Some(span) = bytes.get_mut(offset + x_byte_start..=offset + x_byte_end) {
+                span.fill(color);
+            }
+        }
+    }
+
+    /// Fills a rectangle; the part outside the screen is ignored. Each row of the panel is
+    /// written a byte at a time, with masks for the bytes at its ends.
+    pub fn fill_rect(&mut self, x: i32, y: i32, width: i32, height: i32, color: Color) {
+        let Some(area) = self.view.panel_rect(x, y, width, height) else { return };
+        self.dirty.add(area);
+        let stride = self.framebuffer.stride();
+        let bytes = self.framebuffer.as_bytes_mut();
+        for row in area.y..area.y + area.height {
+            let start = row as usize * stride;
+            if let Some(row) = bytes.get_mut(start..start + stride) {
+                fill_bits(row, area.x as usize, (area.x + area.width) as usize, color);
+            }
+        }
+    }
+
     /// Reads a pixel at logical coordinates; `None` outside the screen.
     pub fn pixel(&self, x: i32, y: i32) -> Option<Color> {
-        let (panel_x, panel_y) = self.to_panel(x, y)?;
+        let (panel_x, panel_y) = self.view.to_panel(x, y)?;
         self.framebuffer.get(panel_x, panel_y)
     }
 
@@ -569,32 +850,11 @@ impl<'f> Renderer<'f> {
         out
     }
 
-    /// Distance between baselines of a font; 0 for an unknown font.
-    pub fn line_height(&self, font_id: FontId) -> i32 {
-        self.family(font_id).map_or(0, |family| i32::from(family.regular.advance_y()))
-    }
-
-    pub fn ascender(&self, font_id: FontId) -> i32 {
-        self.family(font_id).map_or(0, |family| i32::from(family.regular.ascender()))
-    }
-
-    /// Advance of the space glyph of the regular face.
-    pub fn space_width(&self, font_id: FontId) -> i32 {
-        self.family(font_id)
-            .and_then(|family| family.glyph(u32::from(b' '), Style::Regular))
-            .map_or(0, |glyph| i32::from(glyph.advance_x))
-    }
-
-    /// Width of a text in pixels; 0 for an unknown font. Arabic and Thai text is measured
-    /// shaped, as it is drawn.
-    pub fn text_width(&self, font_id: FontId, text: impl AsRef<[u8]>, style: Style) -> i32 {
-        self.family(font_id).map_or(0, |family| family.font(style).render_width(text.as_ref()))
-    }
-
     /// Draws a line of text. `y` is the top of the line; the baseline is `y` plus the ascender.
     /// `black` selects ink colour in black-and-white mode.
     pub fn draw_text(&mut self, font_id: FontId, x: i32, y: i32, text: impl AsRef<[u8]>, black: bool, style: Style) {
-        let Some(family) = self.family(font_id).cloned() else { return };
+        // The fonts are borrowed apart from the framebuffer: nothing is cloned per call.
+        let Some(family) = self.view.fonts.family(font_id) else { return };
         let text = text.as_ref();
         let baseline = y + i32::from(family.regular.ascender());
         // Text with Arabic letters is shaped and drawn in visual order, text with Thai ones in
@@ -603,14 +863,14 @@ impl<'f> Renderer<'f> {
         if scripts.arabic {
             let mut cursor = x;
             for cp in arabic::shape_text(text) {
-                cursor = self.render_char(&family, cp, cursor, baseline, black, style);
+                cursor = self.render_char(family, cp, cursor, baseline, black, style);
             }
             return;
         }
         if scripts.thai {
             let mut cursor = x;
             for cluster in thai::build_clusters(text) {
-                cursor = self.render_thai_cluster(&family, &cluster, cursor, baseline, black, style);
+                cursor = self.render_thai_cluster(family, &cluster, cursor, baseline, black, style);
             }
             return;
         }
@@ -622,11 +882,11 @@ impl<'f> Renderer<'f> {
                 // Centre the mark over the previous base glyph, one pixel higher.
                 if let Some(glyph) = family.glyph(cp, style) {
                     let mark_x = last_base_x + last_base_advance / 2 - i32::from(glyph.width) / 2;
-                    self.render_char(&family, cp, mark_x, baseline - 1, black, style);
+                    self.render_char(family, cp, mark_x, baseline - 1, black, style);
                 }
             } else {
                 last_base_x = cursor;
-                cursor = self.render_char(&family, cp, cursor, baseline, black, style);
+                cursor = self.render_char(family, cp, cursor, baseline, black, style);
                 last_base_advance = cursor - last_base_x;
             }
         }
@@ -637,7 +897,7 @@ impl<'f> Renderer<'f> {
     /// proportion to the font, the rest stay on the baseline.
     fn render_thai_cluster(
         &mut self,
-        family: &FontFamily<'f>,
+        family: &FontFamily<'_>,
         cluster: &[thai::PositionedGlyph],
         mut x: i32,
         baseline: i32,
@@ -667,7 +927,7 @@ impl<'f> Renderer<'f> {
     /// Draws one glyph with its origin at `(x, baseline)` and returns the next cursor position.
     fn render_char(
         &mut self,
-        family: &FontFamily<'f>,
+        family: &FontFamily<'_>,
         cp: u32,
         x: i32,
         baseline: i32,
@@ -747,6 +1007,7 @@ impl<'f> Renderer<'f> {
             return;
         }
 
+        self.mark(x + dx_start, y, dx_end - dx_start, dest_height);
         let mut row = vec![0u8; out_bytes];
         let mut raw = vec![0u8; bitmap.row_bytes()];
         let mut last_row = None;
@@ -771,7 +1032,7 @@ impl<'f> Renderer<'f> {
                     RenderMode::GrayscaleLsb if level == 1 => Color::White,
                     _ => continue,
                 };
-                self.draw_pixel(x + dx, screen_y, color);
+                self.put(x + dx, screen_y, color);
             }
         }
     }
@@ -827,7 +1088,7 @@ impl<'f> Renderer<'f> {
                 for bit in 0..bits {
                     let set = byte & (0x80 >> bit) != 0;
                     if (white_bit == 1) != set {
-                        self.draw_pixel(x + row_x + bit, y + row_y, Color::Black);
+                        self.put(x + row_x + bit, y + row_y, Color::Black);
                     }
                 }
                 row_x += bits;
@@ -840,6 +1101,7 @@ impl<'f> Renderer<'f> {
         let (width, height) = (i32::from(glyph.width), i32::from(glyph.height));
         let left = x + i32::from(glyph.left);
         let top = baseline - i32::from(glyph.top);
+        self.mark(left, top, width, height);
         let ink = if black { Color::Black } else { Color::White };
         for row in 0..height {
             for column in 0..width {
@@ -859,7 +1121,7 @@ impl<'f> Renderer<'f> {
                 } else {
                     continue;
                 };
-                self.draw_pixel(left + column, top + row, color);
+                self.put(left + column, top + row, color);
             }
         }
     }
@@ -876,11 +1138,22 @@ mod tests {
         Orientation::LandscapeCounterClockwise,
     ];
 
+    /// A xorshift generator: the same cases every run.
+    fn generator() -> impl FnMut(i32) -> i32 {
+        let mut seed = 0x2545_f491_u32;
+        move |limit: i32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            (seed % (limit as u32)) as i32
+        }
+    }
+
     /// The pixels of a rectangle one at a time, as `fill_rect` drew them before it wrote spans.
-    fn fill_by_pixels(renderer: &mut Renderer, x: i32, y: i32, width: i32, height: i32, color: Color) {
-        for row in y.max(0)..y.saturating_add(height).min(renderer.screen_height()) {
-            for column in x.max(0)..x.saturating_add(width).min(renderer.screen_width()) {
-                renderer.draw_pixel(column, row, color);
+    fn fill_by_pixels(canvas: &mut Canvas, x: i32, y: i32, width: i32, height: i32, color: Color) {
+        for row in y.max(0)..y.saturating_add(height).min(canvas.screen_height()) {
+            for column in x.max(0)..x.saturating_add(width).min(canvas.screen_width()) {
+                canvas.draw_pixel(column, row, color);
             }
         }
     }
@@ -888,18 +1161,11 @@ mod tests {
     #[test]
     fn spans_fill_the_pixels_one_at_a_time_would() {
         // A panel whose rows end inside a byte, and rectangles across every edge and byte end.
-        let mut seed = 0x2545_f491_u32;
-        let mut next = |limit: i32| {
-            seed ^= seed << 13;
-            seed ^= seed >> 17;
-            seed ^= seed << 5;
-            (seed % (limit as u32)) as i32
-        };
+        let mut next = generator();
         for orientation in ORIENTATIONS {
             let mut spans = Renderer::new(Framebuffer::new(37, 21));
             let mut pixels = Renderer::new(Framebuffer::new(37, 21));
-            spans.set_orientation(orientation);
-            pixels.set_orientation(orientation);
+            let (mut spans, mut pixels) = (spans.canvas(orientation), pixels.canvas(orientation));
             for step in 0..2000 {
                 let (x, y) = (next(50) - 8, next(50) - 8);
                 let (width, height) = (next(45) - 2, next(45) - 2);
@@ -907,8 +1173,7 @@ mod tests {
                 spans.fill_rect(x, y, width, height, color);
                 fill_by_pixels(&mut pixels, x, y, width, height, color);
                 assert_eq!(
-                    spans.framebuffer(),
-                    pixels.framebuffer(),
+                    *spans.framebuffer, *pixels.framebuffer,
                     "{orientation:?}: fill_rect({x}, {y}, {width}, {height}, {color:?})"
                 );
             }
@@ -919,12 +1184,104 @@ mod tests {
     fn huge_rectangles_are_clipped_without_overflow() {
         for orientation in ORIENTATIONS {
             let mut renderer = Renderer::new(Framebuffer::new(16, 8));
-            renderer.set_orientation(orientation);
-            renderer.fill_rect(i32::MIN, i32::MIN, i32::MAX, i32::MAX, Color::Black);
-            renderer.fill_rect(-5, -5, i32::MAX, i32::MAX, Color::Black);
+            let mut canvas = renderer.canvas(orientation);
+            canvas.fill_rect(i32::MIN, i32::MIN, i32::MAX, i32::MAX, Color::Black);
+            canvas.fill_rect(-5, -5, i32::MAX, i32::MAX, Color::Black);
+            canvas.fill_rect(i32::MAX, i32::MAX, i32::MAX, i32::MAX, Color::White);
+            assert_eq!(canvas.dirty(), [Rect { x: 0, y: 0, width: 16, height: 8 }], "{orientation:?}");
             assert!(renderer.framebuffer().as_bytes().iter().all(|byte| *byte == 0), "{orientation:?}");
-            renderer.fill_rect(i32::MAX, i32::MAX, i32::MAX, i32::MAX, Color::White);
-            assert!(renderer.framebuffer().as_bytes().iter().all(|byte| *byte == 0), "{orientation:?}");
+        }
+    }
+
+    /// Whether the panel pixel lies in one of the rectangles.
+    fn covered(rects: &[Rect], x: i32, y: i32) -> bool {
+        rects.iter().any(|rect| rect.contains(&Rect { x, y, width: 1, height: 1 }))
+    }
+
+    #[test]
+    fn the_dirty_rectangles_cover_every_pixel_written() {
+        // Random lines, rectangles, cleared areas and pixels, partly off the screen, on a white
+        // or a black frame: every panel pixel that changed lies in a dirty rectangle.
+        let mut next = generator();
+        for orientation in ORIENTATIONS {
+            for round in 0..200 {
+                let mut renderer = Renderer::new(Framebuffer::new(53, 30));
+                let ground = if round % 2 == 0 { Color::White } else { Color::Black };
+                renderer.framebuffer_mut().clear(ground);
+                let before = renderer.framebuffer().clone();
+                let mut canvas = renderer.canvas(orientation);
+                let ink = if ground == Color::White { Color::Black } else { Color::White };
+                for _ in 0..(1 + next(12)) {
+                    let (x, y, a, b) = (next(80) - 15, next(80) - 15, next(40) - 5, next(40) - 5);
+                    match next(5) {
+                        0 => canvas.fill_rect(x, y, a, b, ink),
+                        1 => canvas.draw_line(x, y, x + a, y - b, ink),
+                        2 => canvas.draw_rect(x, y, a, b, ink),
+                        3 => canvas.clear_area(x, y, a, b, if ink == Color::White { 0xFF } else { 0x00 }),
+                        _ => canvas.draw_pixel(x, y, ink),
+                    }
+                }
+                let rects = canvas.dirty().to_vec();
+                assert!(rects.len() <= MAX_DIRTY);
+                let after = renderer.framebuffer();
+                for y in 0..30 {
+                    for x in 0..53 {
+                        if before.get(x, y) != after.get(x, y) {
+                            assert!(
+                                covered(&rects, x, y),
+                                "{orientation:?} round {round}: ({x}, {y}) not in {rects:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn far_apart_drawing_keeps_its_rectangles_apart() {
+        let mut renderer = Renderer::new(Framebuffer::new(800, 480));
+        let mut canvas = renderer.canvas(Orientation::Portrait);
+        assert!(canvas.dirty().is_empty(), "nothing drawn yet");
+        // Two rows of a list, far apart; the second one in two parts close together.
+        canvas.fill_rect(0, 100, 480, 40, Color::Black);
+        canvas.fill_rect(0, 600, 200, 40, Color::Black);
+        canvas.fill_rect(204, 600, 276, 40, Color::Black);
+        // Portrait: logical x runs up the panel, logical y along its rows.
+        assert_eq!(
+            canvas.dirty(),
+            [Rect { x: 100, y: 0, width: 40, height: 480 }, Rect { x: 600, y: 0, width: 40, height: 480 }]
+        );
+        canvas.clear_screen(Color::White);
+        assert_eq!(canvas.dirty(), [Rect { x: 0, y: 0, width: 800, height: 480 }]);
+    }
+
+    #[test]
+    fn many_rectangles_merge_into_a_few() {
+        let mut renderer = Renderer::new(Framebuffer::new(800, 480));
+        let mut canvas = renderer.canvas(Orientation::LandscapeCounterClockwise);
+        let mut next = generator();
+        let mut drawn = Vec::new();
+        for _ in 0..100 {
+            let (x, y) = (next(780), next(460));
+            canvas.draw_pixel(x, y, Color::Black);
+            drawn.push((x, y));
+        }
+        assert_eq!(canvas.dirty().len(), MAX_DIRTY);
+        assert!(drawn.iter().all(|&(x, y)| covered(canvas.dirty(), x, y)));
+    }
+
+    #[test]
+    fn a_view_maps_touch_points_back_to_where_they_were_drawn() {
+        let renderer = Renderer::new(Framebuffer::new(800, 480));
+        for orientation in ORIENTATIONS {
+            let view = renderer.view(orientation);
+            for (x, y) in [(0, 0), (10, 20), (view.screen_width() - 1, view.screen_height() - 1)] {
+                let (panel_x, panel_y) = view.to_panel(x, y).expect("on the screen");
+                assert_eq!(view.from_panel(panel_x, panel_y), Some((x, y)), "{orientation:?}");
+            }
+            assert_eq!(view.to_panel(view.screen_width(), 0), None);
+            assert_eq!(view.from_panel(800, 0), None);
         }
     }
 }

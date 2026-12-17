@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use paperust_fonts::{FontFamily, Style};
 use paperust_formats::BookSource;
-use paperust_gfx::{FontId, Orientation, RenderMode, Renderer};
+use paperust_gfx::{Canvas, FontId, Orientation, Renderer};
 use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
 use paperust_layout::{ContentParser, FontMeasure, PageElement, RenderConfig, Section};
@@ -626,48 +626,43 @@ impl Reader {
 
     /// Draws one picture of the current page for a grayscale frame, as `ReaderState` of the C++
     /// firmware does: a grayscale plane starts black (no bits set) and gets the page drawn in
-    /// that plane's mode.
-    pub fn draw_plane(&mut self, renderer: &mut Renderer, plane: Plane) -> Result<(), AppError> {
+    /// that plane's mode, the mode of `canvas` ([`Plane::render_mode`]).
+    pub fn draw_plane(&mut self, canvas: &mut Canvas, plane: Plane) -> Result<(), AppError> {
+        debug_assert_eq!(canvas.mode(), plane.render_mode());
         match plane {
-            Plane::Bw => self.draw(renderer),
+            Plane::Bw => self.draw(canvas),
             Plane::BwWithoutImages => {
                 // The pictures are not decoded only to be covered.
-                self.draw_on(renderer, Color::White, false)?;
+                self.draw_on(canvas, Color::White, false)?;
                 if let Some((x, y, width, height)) = self.pictures {
-                    renderer.fill_rect(x, y, width, height, Color::White);
+                    canvas.fill_rect(x, y, width, height, Color::White);
                 }
                 Ok(())
             }
-            Plane::GrayLsb | Plane::GrayMsb => {
-                let mode = if plane == Plane::GrayLsb { RenderMode::GrayscaleLsb } else { RenderMode::GrayscaleMsb };
-                renderer.set_render_mode(mode);
-                let drawn = self.draw_on(renderer, Color::Black, true);
-                renderer.set_render_mode(RenderMode::Bw);
-                drawn
-            }
+            Plane::GrayLsb | Plane::GrayMsb => self.draw_on(canvas, Color::Black, true),
         }
     }
 
-    /// The reader font in the renderer, as the layout keeps its identifier.
+    /// The reader font in the canvas, as the layout keeps its identifier.
     fn font_id(&self) -> FontId {
         FontId::new(self.config.font_id)
     }
 
-    pub fn draw(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
-        self.draw_on(renderer, Color::White, true)
+    pub fn draw(&mut self, canvas: &mut Canvas) -> Result<(), AppError> {
+        self.draw_on(canvas, Color::White, true)
     }
 
     /// Draws the current page and the status bar on a cleared screen.
-    fn draw_on(&mut self, renderer: &mut Renderer, background: Color, with_pictures: bool) -> Result<(), AppError> {
+    fn draw_on(&mut self, canvas: &mut Canvas, background: Color, with_pictures: bool) -> Result<(), AppError> {
         let page = self.store.load(self.current).map_err(AppError::CacheCorrupt)?;
-        renderer.clear_screen(background);
+        canvas.clear_screen(background);
         self.pictures = None;
         for element in &page.elements {
             match element {
                 PageElement::Line { line, x, y } => {
                     for word in &line.words {
                         let word_x = self.margin_side + i32::from(*x) + i32::from(word.x);
-                        renderer.draw_text(
+                        canvas.draw_text(
                             self.font_id(),
                             word_x,
                             MARGIN_TOP + i32::from(*y),
@@ -699,23 +694,23 @@ impl Reader {
                         .ok()
                         .and_then(|file| BmpReader::new(BufReader::new(file), true).ok());
                     match bitmap {
-                        Some(mut bitmap) => renderer.draw_bitmap(&mut bitmap, x, y, width, height),
+                        Some(mut bitmap) => canvas.draw_bitmap(&mut bitmap, x, y, width, height),
                         None => {
                             // The picture's file is gone (a cleaned card): a placeholder keeps its place.
                             let text = Text::ImagePlaceholder.get(self.language);
-                            let text_width = renderer.text_width(self.font_id(), text, Style::Regular);
+                            let text_width = canvas.text_width(self.font_id(), text, Style::Regular);
                             let text_x = (x + (width - text_width) / 2).max(x);
-                            renderer.draw_text(self.font_id(), text_x, y + height / 2, text, true, Style::Regular);
+                            canvas.draw_text(self.font_id(), text_x, y + height / 2, text, true, Style::Regular);
                         }
                     }
                 }
             }
         }
 
-        let status_y = renderer.screen_height() - MARGIN_BOTTOM + 4;
+        let status_y = canvas.screen_height() - MARGIN_BOTTOM + 4;
         let status =
             Status { page: self.current + 1, pages: self.store.len(), growing: !self.complete, battery: self.battery };
-        self.status.draw(renderer, &PAGE_THEME, self.margin_side, status_y, status);
+        self.status.draw(canvas, &PAGE_THEME, self.margin_side, status_y, status);
         Ok(())
     }
 }

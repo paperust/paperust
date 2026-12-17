@@ -3,7 +3,7 @@
 //! for "Go to". The work runs in batches through [`Shell::settle`], with its progress on the
 //! screen now and then.
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Orientation, Renderer};
 use paperust_hal::RefreshMode;
 
 use super::Shell;
@@ -70,7 +70,8 @@ impl Shell {
     pub(super) fn show_work(&mut self, renderer: &mut Renderer, work: Work) -> Action {
         let (title, hint) = work.texts();
         let language = self.ctx.settings.language();
-        draw_working(renderer, &self.ctx.theme, title.get(language), hint.get(language), work.progress());
+        let mut canvas = self.frame(renderer, Orientation::Portrait);
+        draw_working(&mut canvas, &self.ctx.theme, title.get(language), hint.get(language), work.progress());
         self.work = Some(work);
         self.show_alone(Box::new(Working));
         Action::Refresh(RefreshMode::Fast)

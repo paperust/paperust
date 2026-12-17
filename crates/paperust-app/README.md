@@ -22,14 +22,18 @@ of the paperust repository drive the same `Shell`.
   own) and implements one trait, `Screen`: it gets an `Event` (a button, Back, a tap, a swipe,
   news from the radio or the firmware update) with the `Ctx` the screens share, and returns a
   `Transition` (stay, redraw, push a screen, pop back, open a book, an error, long work, sleep);
-  it draws itself, and may save before sleep, name the network service to run, keep the device
+  it draws itself on a `Canvas` of paperust-gfx in its orientation (portrait, or the reading
+  orientation for the page of a book), and may save before sleep, name the network service to run, keep the device
   awake or re-centre its list when it is on top again. The shell keeps the stack (home or the
   page of the open book at the bottom), gives each event to the screen on top and carries out
   the transition; the open book is in the `Ctx`, outside the stack, so the screens over it never
   move it, and it is laid out once. What is no screen's stays in the shell: opening a book and
   long work (`shell/opening.rs`), sleep, the clock and the front light (`shell/power.rs`, one
   `Power` state: awake, the clock instead of sleep, or asleep), the refresh count of page turns
-  and the gray planes of a page. The rows of the book menu and of the settings are typed actions
+  and the gray planes of a page. The shell keeps the orientation of the frame it drew last, the
+  one on the panel (`Shell::shown_orientation`): taps and swipes are mapped with it and the
+  screen hit-tests on its `View`, the gray planes are drawn in it, and the platform shows the
+  frame with it. The rows of the book menu and of the settings are typed actions
   (`BookAction`, `SettingsAction`) found from the row in one place. Every list (the library,
   the menus, the settings and the network pages) is the list widget of paperust-ui, drawn from
   a `RowSource` that writes only the rows on the screen into one buffer the list keeps, so a

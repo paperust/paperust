@@ -3,23 +3,38 @@
 The renderer: lines, text, images and grayscale planes on the 1-bit frame buffer, in four orientations.
 
 The drawing layer of [Paperust](https://github.com/paperust/paperust), the firmware for Xteink
-e-paper readers. `Renderer` draws lines, rectangles, text and bitmaps in logical coordinates (the
-screen as the user holds the device) into a `Framebuffer` of paperust-platform, which keeps the
-panel's native layout and goes to the panel driver as it is. paperust-ui and paperust-app draw
-every screen and page through it; the firmware and the simulator create it for their panel.
+e-paper readers. `Renderer` owns a `Framebuffer` of paperust-platform, which keeps the panel's
+native layout and goes to the panel driver as it is, and the fonts; it keeps no orientation and
+no render mode. Each frame is drawn on a `Canvas` made for it (`Renderer::canvas`), in one
+orientation and one render mode: lines, rectangles, text and bitmaps in logical coordinates (the
+screen as the user holds the device). A `View` (`Renderer::view`) is the same screen without
+drawing, to measure text and map touch points. paperust-ui and paperust-app draw every screen
+and page on a canvas; the firmware and the simulator create the renderer for their panel.
 
 ## Features
 
 - Four orientations (`Orientation::Portrait`, `LandscapeClockwise`, `PortraitInverted`,
-  `LandscapeCounterClockwise`) and the mapping both ways between logical and panel coordinates
-  (`to_panel`, `from_panel`, for touch input).
-- Three render modes (`RenderMode::Bw`, `GrayscaleLsb`, `GrayscaleMsb`): the black-and-white frame
-  and the two planes that the panel drivers use for anti-aliased text and gray image levels.
+  `LandscapeCounterClockwise`), given to each frame, and the mapping both ways between logical
+  and panel coordinates on a `View` (`to_panel`, `from_panel`, for touch input, and
+  `panel_rect`). The caller keeps the orientation of the frame on the panel: touch points are
+  mapped with the view of that orientation, not with whatever was drawn last.
+- Three render modes (`RenderMode::Bw`, `GrayscaleLsb`, `GrayscaleMsb`), given to a canvas
+  (`Canvas::with_mode`): the black-and-white frame and the two planes that the panel drivers use
+  for anti-aliased text and gray image levels.
 - Primitives: `draw_pixel`, `draw_line` (Bresenham), `draw_rect`, `fill_rect`, `clear_area`,
-  `clear_screen`; drawing outside the screen is clipped. `pixel` and `to_pgm` read the result in
-  logical orientation.
+  `clear_screen`; drawing outside the screen is clipped. `fill_rect` writes each panel row as
+  whole bytes with a mask at both ends, not pixel by pixel. `pixel` and `to_pgm` read the result
+  in logical orientation.
+- Dirty rectangles: a canvas notes the rectangles of the panel it writes to (`Canvas::dirty`, in
+  panel coordinates), at most eight, kept without allocating; together they cover every pixel
+  written. Glyphs, bitmaps and lines are noted by their boxes, and rectangles closer than 8
+  pixels merge, so a line or a page of text is one rectangle and the rows of a list far apart
+  stay apart. Nothing sends them to the panel yet: a partial refresh of a region is growth G2
+  of the architecture review.
 - Text with the font families of paperust-fonts, registered under a `FontId` (`insert_font`,
-  `remove_font`), the number page caches and settings keep (`FontId::new`, `FontId::get`): `draw_text`, `draw_centered_text`, `text_width`, `line_height`, `ascender`,
+  `remove_font`), the number page caches and settings keep (`FontId::new`, `FontId::get`). The
+  families are `Fonts`, borrowed by a canvas apart from the framebuffer, so drawing text clones
+  nothing; measuring needs no orientation (`Renderer::fonts`, or a view or canvas): `draw_text`, `draw_centered_text`, `text_width`, `line_height`, `ascender`,
   `space_width`; black or white ink, combining marks, Thai clusters and shaped Arabic through
   paperust-text. Text is bytes: invalid UTF-8 is decoded leniently, and a NUL byte is a
   character like any other (drawn as `?` when the font lacks it). Only the UI helpers
@@ -61,18 +76,26 @@ let mut renderer = Renderer::new(Framebuffer::new(800, 480));
 for (id, family) in builtin::families() {
     renderer.insert_font(*id, family.clone());
 }
-renderer.set_orientation(Orientation::Portrait);
-renderer.set_render_mode(RenderMode::Bw);
-renderer.clear_screen(Color::White);
+let mut canvas = renderer.canvas(Orientation::Portrait);
+canvas.clear_screen(Color::White);
 
-let width = renderer.screen_width();
-renderer.draw_text(builtin::UI, 20, 20, "Chapter One", true, Style::Bold);
-renderer.draw_line(20, 60, width - 20, 60, Color::Black);
-let line_height = renderer.line_height(builtin::UI);
-let lines = renderer.wrap_text_with_hyphenation(builtin::UI, "A long title on two lines", 300, 2, Style::Regular);
+let width = canvas.screen_width();
+canvas.draw_text(builtin::UI, 20, 20, "Chapter One", true, Style::Bold);
+canvas.draw_line(20, 60, width - 20, 60, Color::Black);
+let line_height = canvas.line_height(builtin::UI);
+let lines = canvas.wrap_text_with_hyphenation(builtin::UI, "A long title on two lines", 300, 2, Style::Regular);
 for (row, line) in lines.iter().enumerate() {
-    renderer.draw_text(builtin::UI, 20, 80 + row as i32 * line_height, line, true, Style::Regular);
+    canvas.draw_text(builtin::UI, 20, 80 + row as i32 * line_height, line, true, Style::Regular);
 }
+// What the frame wrote, in panel coordinates: the whole panel, after `clear_screen`.
+let written = canvas.dirty().to_vec();
+
+// A gray plane of the same page is another frame, in its own mode.
+let mut plane = renderer.canvas(Orientation::Portrait).with_mode(RenderMode::GrayscaleMsb);
+plane.clear_screen(Color::Black);
+
+// A tap at panel point (700, 40) lands where the portrait frame shows it.
+let tapped = renderer.view(Orientation::Portrait).from_panel(700, 40);
 
 // Panel-native bytes for the display driver.
 let frame: &[u8] = renderer.framebuffer().as_bytes();

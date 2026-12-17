@@ -25,7 +25,7 @@ use paperust_builtin_fonts as builtin;
 
 use paperust_fonts::Style;
 use paperust_formats::BookSource;
-use paperust_gfx::{FontId, Orientation, Renderer};
+use paperust_gfx::{Canvas, FontId, Orientation, View};
 use paperust_hal::RefreshMode;
 use paperust_platform::{Button, Color, InputEvent};
 
@@ -42,14 +42,17 @@ pub(crate) trait Screen: Any {
     /// Which screen this is, for what the platform asks of the shell.
     fn kind(&self) -> Kind;
 
-    /// Acts on an event; `renderer` is the screen as drawn last, for the touch areas.
-    fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition;
+    /// Acts on an event; `view` is the frame on the panel, in the orientation it was drawn in,
+    /// for the touch areas.
+    fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition;
 
-    /// Draws the screen into the framebuffer. An error is shown as a message instead.
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError>;
+    /// Draws the screen into the framebuffer, on a canvas in [`Screen::orientation`]. An error
+    /// is shown as a message instead.
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError>;
 
     /// How the screen is held: lists stay in portrait, the page of a book turns with the
-    /// settings. Touch points are mapped with the orientation of the screen drawn last.
+    /// settings. The shell draws the frame in it, and maps touch points with the orientation
+    /// of the frame on the panel.
     fn orientation(&self, _ctx: &Ctx) -> Orientation {
         Orientation::Portrait
     }
@@ -242,30 +245,30 @@ impl Nav {
 
 /// Draws a short centred message with a hint below it, in portrait like every screen but the
 /// page of a book.
-pub(crate) fn draw_message(renderer: &mut Renderer, title: &str, hint: &str) {
-    renderer.set_orientation(Orientation::Portrait);
-    renderer.clear_screen(Color::White);
-    let centre = |renderer: &Renderer, font: FontId, text: &str, style: Style| {
-        (renderer.screen_width() - renderer.text_width(font, text, style)) / 2
+pub(crate) fn draw_message(canvas: &mut Canvas, title: &str, hint: &str) {
+    debug_assert_eq!(canvas.orientation(), Orientation::Portrait);
+    canvas.clear_screen(Color::White);
+    let centre = |view: &View, font: FontId, text: &str, style: Style| {
+        (view.screen_width() - view.text_width(font, text, style)) / 2
     };
-    let y = renderer.screen_height() / 2 - renderer.line_height(builtin::READER_LARGE);
-    let x = centre(renderer, builtin::READER_LARGE, title, Style::Bold);
-    renderer.draw_text(builtin::READER_LARGE, x, y, title, true, Style::Bold);
-    let x = centre(renderer, builtin::UI, hint, Style::Regular);
-    renderer.draw_text(builtin::UI, x, y + renderer.line_height(builtin::READER_LARGE) + 8, hint, true, Style::Regular);
+    let y = canvas.screen_height() / 2 - canvas.line_height(builtin::READER_LARGE);
+    let x = centre(canvas, builtin::READER_LARGE, title, Style::Bold);
+    canvas.draw_text(builtin::READER_LARGE, x, y, title, true, Style::Bold);
+    let x = centre(canvas, builtin::UI, hint, Style::Regular);
+    canvas.draw_text(builtin::UI, x, y + canvas.line_height(builtin::READER_LARGE) + 8, hint, true, Style::Regular);
 }
 
 /// The message of long work with a bar of how far it got: `done` of `total` parts.
 pub(crate) fn draw_working(
-    renderer: &mut Renderer,
+    canvas: &mut Canvas,
     theme: &paperust_ui::Theme,
     title: &str,
     hint: &str,
     (done, total): (u64, u64),
 ) {
-    draw_message(renderer, title, hint);
-    let y = renderer.screen_height() / 2 + renderer.line_height(builtin::UI) + 24;
+    draw_message(canvas, title, hint);
+    let y = canvas.screen_height() / 2 + canvas.line_height(builtin::UI) + 24;
     // The bar counts in thousandths, which any size of book fits.
     let done = done.min(total).saturating_mul(1000).checked_div(total).unwrap_or(0) as i32;
-    paperust_ui::draw_progress(renderer, theme, y, done, 1000);
+    paperust_ui::draw_progress(canvas, theme, y, done, 1000);
 }

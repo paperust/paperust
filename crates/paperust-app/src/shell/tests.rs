@@ -2,7 +2,7 @@ use super::*;
 use std::any::Any;
 use std::rc::Rc;
 
-use paperust_gfx::Orientation;
+use paperust_gfx::{Orientation, View};
 
 use crate::screens::apps::{APPS_ROWS, CALIBRE_ROW, LOCALSEND_ROW, PRINTER_ROW, TRANSFER_ROW};
 use crate::screens::go_to::GO_TO_ROWS;
@@ -187,28 +187,39 @@ fn settle(shell: &mut Shell, renderer: &mut Renderer, shown: Action) -> Action {
     }
 }
 
+/// The frame on the panel, as the shell drew it last.
+fn shown<'r, 'f>(shell: &Shell, renderer: &'r Renderer<'f>) -> View<'r, 'f> {
+    renderer.view(shell.shown_orientation())
+}
+
+/// The colour of a point of the frame on the panel.
+fn shown_pixel(shell: &Shell, renderer: &mut Renderer, x: i32, y: i32) -> Option<paperust_platform::Color> {
+    renderer.canvas(shell.shown_orientation()).pixel(x, y)
+}
+
 /// A tap at a point of the screen; the shell gets panel coordinates.
 fn tap(shell: &mut Shell, renderer: &mut Renderer, x: i32, y: i32) -> Action {
-    let (x, y) = renderer.to_panel(x, y).unwrap();
+    let (x, y) = shown(shell, renderer).to_panel(x, y).unwrap();
     let shown = shell.handle(renderer, InputEvent::Tap { x: x as i16, y: y as i16 }, clock());
     settle(shell, renderer, shown)
 }
 
 /// A swipe between two points of the screen.
 fn swipe(shell: &mut Shell, renderer: &mut Renderer, from: (i32, i32), to: (i32, i32)) -> Action {
-    let panel = |renderer: &Renderer, (x, y): (i32, i32)| {
-        let (x, y) = renderer.to_panel(x, y).unwrap();
+    let view = shown(shell, renderer);
+    let panel = |(x, y): (i32, i32)| {
+        let (x, y) = view.to_panel(x, y).unwrap();
         (x as i16, y as i16)
     };
-    let event = InputEvent::Swipe { from: panel(renderer, from), to: panel(renderer, to) };
+    let event = InputEvent::Swipe { from: panel(from), to: panel(to) };
     shell.handle(renderer, event, clock())
 }
 
 /// Height of the middle of a list row on screen, counted from the first row.
 fn row_y(renderer: &Renderer, row: usize) -> i32 {
     // As `ListState::draw` lays the rows out.
-    let first = 12 + renderer.line_height(builtin::UI) + 4 + 8;
-    let height = renderer.line_height(builtin::UI) + 6;
+    let first = 12 + renderer.fonts().line_height(builtin::UI) + 4 + 8;
+    let height = renderer.fonts().line_height(builtin::UI) + 6;
     first + height * row as i32 + height / 2
 }
 
@@ -224,7 +235,7 @@ fn the_touch_screen_turns_pages_and_opens_rows() {
     let mut renderer = renderer();
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
-    let (width, height) = (renderer.screen_width(), renderer.screen_height());
+    let (width, height) = (shown(&shell, &renderer).screen_width(), shown(&shell, &renderer).screen_height());
 
     // The browser lists book.txt, empty.txt, novel.fb2: a tap on the first row opens it.
     assert_eq!(tap_row(&mut shell, &mut renderer, 5), Action::None, "no row there");
@@ -679,9 +690,17 @@ fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
     assert_eq!(shell.net_event(&mut renderer, refused), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
     let before = renderer.framebuffer().clone();
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::English,
+    );
     assert!(renderer.framebuffer() == &before, "the refusal is what the screen shows");
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.service(), Some(Service::Calibre));
     std::fs::remove_dir_all(&root).unwrap();
@@ -832,7 +851,7 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     shell.start(&mut renderer, clock());
     let theme = paperust_ui::Theme::light();
     let question = crate::screens::import_question::question(shell.ctx.settings.language());
-    let [yes, _] = question.buttons(&renderer, &theme);
+    let [yes, _] = question.buttons(&shown(&shell, &renderer), &theme);
     tap(&mut shell, &mut renderer, yes.x + yes.width / 2, yes.y + yes.height / 2);
     assert!(shell.top() == Kind::Home);
     assert_eq!(papyrix_files(&tapped), ["state.bin"]);
@@ -1347,14 +1366,15 @@ fn long_work_shows_how_far_it_got() {
     let shown = shell.handle(&mut renderer, InputEvent::Release { button: POWER, long: false }, clock());
     assert_eq!(shown, Action::Refresh(RefreshMode::Fast));
     // Black pixels across the middle of the bar, which `draw_working` puts below the hint.
-    let filled = |renderer: &Renderer| {
-        let y = renderer.screen_height() / 2 + renderer.line_height(paperust_builtin_fonts::UI) + 24 + 10;
-        (0..renderer.screen_width()).filter(|x| renderer.pixel(*x, y) == Some(paperust_platform::Color::Black)).count()
+    let filled = |shell: &Shell, renderer: &mut Renderer| {
+        let canvas = renderer.canvas(shell.shown_orientation());
+        let y = canvas.screen_height() / 2 + canvas.line_height(paperust_builtin_fonts::UI) + 24 + 10;
+        (0..canvas.screen_width()).filter(|x| canvas.pixel(*x, y) == Some(paperust_platform::Color::Black)).count()
     };
-    let mut bars = vec![filled(&renderer)];
+    let mut bars = vec![filled(&shell, &mut renderer)];
     loop {
         match shell.settle(&mut renderer) {
-            Action::Refresh(RefreshMode::Fast) => bars.push(filled(&renderer)),
+            Action::Refresh(RefreshMode::Fast) => bars.push(filled(&shell, &mut renderer)),
             Action::Refresh(RefreshMode::Half) => break,
             other => panic!("{other:?}"),
         }
@@ -1948,6 +1968,30 @@ fn a_page_with_a_picture_is_shown_in_two_steps() {
 }
 
 #[test]
+fn the_gray_planes_of_a_landscape_page_lie_under_its_ink() {
+    // The planes are drawn in the orientation of the page on the panel: every pixel a gray
+    // plane marks (a set bit) is ink (a clear bit) of the black-and-white frame.
+    let root = card("landscapegray");
+    std::fs::create_dir_all(root.join(".config/paperust")).unwrap();
+    std::fs::write(root.join(".config/paperust/settings.txt"), "orientation=Landscape CW\ntext_smoothing=On\n")
+        .unwrap();
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    let action = press(&mut shell, &mut renderer, POWER);
+    assert!(matches!(action, Action::RefreshGray { .. }), "{action:?}");
+    assert_eq!(shell.shown_orientation(), Orientation::LandscapeClockwise);
+    let bw = renderer.framebuffer().clone();
+    for plane in [Plane::GrayMsb, Plane::GrayLsb] {
+        shell.draw_plane(&mut renderer, plane);
+        let planes = bw.as_bytes().iter().zip(renderer.framebuffer().as_bytes());
+        assert!(planes.clone().any(|(_, gray)| *gray != 0), "{plane:?} marks gray pixels");
+        assert!(planes.into_iter().all(|(bw, gray)| bw & gray == 0), "{plane:?} lies under the ink");
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn a_landscape_book_turns_by_touch_and_its_menu_stays_portrait() {
     let root = card("landscape");
     let mut renderer = renderer();
@@ -1958,17 +2002,18 @@ fn a_landscape_book_turns_by_touch_and_its_menu_stays_portrait() {
         press(&mut shell, &mut renderer, DOWN);
     }
     let portrait_page = shell.reading_position().unwrap().0;
-    assert_eq!(renderer.screen_width(), 480);
+    assert_eq!(shown(&shell, &renderer).screen_width(), 480);
 
     // Reading orientation is the eighth setting: Portrait -> Landscape CW. The book is laid
     // out again for a screen 800 wide, near the same place.
     assert_eq!(change_settings(&mut shell, &mut renderer, &[8]), Action::Refresh(RefreshMode::Half));
     assert!(!shell.in_book_menu());
-    assert_eq!((renderer.screen_width(), renderer.screen_height()), (800, 480));
+    assert_eq!((shown(&shell, &renderer).screen_width(), shown(&shell, &renderer).screen_height()), (800, 480));
     let page = shell.reading_position().unwrap().0;
     assert!(page <= portrait_page + 1, "near the same place: {page} after {portrait_page}");
     // The lines run past the width of a portrait screen.
-    let inked = (600..780).any(|x| (20..400).any(|y| renderer.pixel(x, y) == Some(paperust_platform::Color::Black)));
+    let inked = (600..780)
+        .any(|x| (20..400).any(|y| shown_pixel(&shell, &mut renderer, x, y) == Some(paperust_platform::Color::Black)));
     assert!(inked, "text reaches the right part of the landscape page");
 
     // Touch zones are thirds of the landscape screen.
@@ -1980,13 +2025,13 @@ fn a_landscape_book_turns_by_touch_and_its_menu_stays_portrait() {
     // The menu is in portrait, and the page turns again when it closes.
     assert_eq!(tap(&mut shell, &mut renderer, 400, 240), Action::Refresh(RefreshMode::Half));
     assert!(shell.in_book_menu());
-    assert_eq!(renderer.screen_width(), 480);
+    assert_eq!(shown(&shell, &renderer).screen_width(), 480);
     press(&mut shell, &mut renderer, Button::Back);
-    assert_eq!(renderer.screen_width(), 800);
+    assert_eq!(shown(&shell, &renderer).screen_width(), 800);
 
     // Landscape CCW is the panel's own layout: a touch point is a screen point.
     change_settings(&mut shell, &mut renderer, &[8, 8]);
-    assert_eq!(renderer.orientation(), Orientation::LandscapeCounterClockwise);
+    assert_eq!(shell.shown_orientation(), Orientation::LandscapeCounterClockwise);
     let page = shell.reading_position().unwrap().0;
     assert_eq!(
         shell.handle(&mut renderer, InputEvent::Tap { x: 750, y: 240 }, clock()),
@@ -1996,7 +2041,7 @@ fn a_landscape_book_turns_by_touch_and_its_menu_stays_portrait() {
 
     // Sleep and the wake-up screen are in portrait too.
     shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock());
-    assert_eq!(renderer.screen_width(), 480);
+    assert_eq!(shown(&shell, &renderer).screen_width(), 480);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2132,7 +2177,7 @@ fn asleep_on_external_power_the_clock_shows() {
         not_set: "Time not synced",
         hint: "Hold Power to wake",
     };
-    paperust_ui::draw_clock(&mut expected, &paperust_ui::Theme::light(), &view);
+    paperust_ui::draw_clock(&mut expected.canvas(Orientation::Portrait), &paperust_ui::Theme::light(), &view);
     assert!(renderer.framebuffer() == expected.framebuffer());
 
     // The same minute draws nothing, the next one redraws; buttons other than holding
@@ -2484,7 +2529,11 @@ fn the_time_syncs_from_the_settings_over_a_station() {
     assert_eq!(shell.net_event(&mut renderer, NetEvent::Time(TimeStatus::Failed)), Action::None);
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
     assert_eq!(shell.service(), Some(Service::Time));
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
     // The link drops: the sync stops, and runs again when it is back.
     shell.net_event(&mut renderer, NetEvent::Lost);
     assert_eq!(shell.service(), None);
@@ -2494,7 +2543,11 @@ fn the_time_syncs_from_the_settings_over_a_station() {
     let failed = shell.net_event(&mut renderer, NetEvent::Time(TimeStatus::Failed));
     assert_eq!(failed, Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::English,
+    );
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), Some(Service::Time));
     let synced = NetEvent::Time(TimeStatus::Synced { utc_seconds: 1_797_206_400 });
@@ -2502,7 +2555,7 @@ fn the_time_syncs_from_the_settings_over_a_station() {
     assert_eq!(shell.service(), None, "done");
     assert_eq!(shell.net_event(&mut renderer, synced), Action::None, "only once");
     for language in [crate::strings::Language::English, crate::strings::Language::Russian] {
-        transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), language);
+        transfer(&mut shell).draw(&mut renderer.canvas(Orientation::Portrait), &paperust_ui::Theme::light(), language);
     }
     // Power leaves for the settings, on the row, with the radio off.
     press(&mut shell, &mut renderer, POWER);
@@ -2850,7 +2903,11 @@ fn join_network_lists_the_scan_and_asks_again_when_it_is_empty() {
     );
     assert_eq!(selected, 1, "on the strongest network");
     // Drawn in both languages.
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
 
     // Back returns to the modes on "Join Network" and turns the radio off.
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
@@ -3068,7 +3125,11 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
     );
     assert_eq!(shell.service(), Some(Service::Calibre), "the session runs; no web server");
     assert_eq!(shell.take_net_request(), None);
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
 
     assert_eq!(
         calibre_event(&mut shell, &mut renderer, Connected { library: String::new() }),
@@ -3082,7 +3143,11 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
     let receiving = |received| Receiving { title: "Book".into(), received, total: 100_000 };
     assert_eq!(calibre_event(&mut shell, &mut renderer, receiving(0)), Action::Refresh(RefreshMode::Half));
     assert_eq!(calibre_event(&mut shell, &mut renderer, receiving(50_000)), Action::Refresh(RefreshMode::Fast));
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
 
     // The book made the books folder: the library starts there now.
     std::fs::create_dir_all(root.join("books")).unwrap();
@@ -3098,7 +3163,11 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
     // Calibre closes after a book: complete; the session is over.
     assert_eq!(calibre_event(&mut shell, &mut renderer, Disconnected), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::English,
+    );
     assert_eq!(calibre_event(&mut shell, &mut renderer, receiving(1)), Action::None, "late news is ignored");
     // Power starts it again, without a word to the radio.
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
@@ -3106,7 +3175,11 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
     assert_eq!(shell.take_net_request(), None);
     assert_eq!(calibre_event(&mut shell, &mut renderer, NotFound), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
 
     // Back leaves for its row and turns the radio off.
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
@@ -3147,7 +3220,11 @@ fn calibre_keeps_a_typed_password_and_follows_the_link() {
     assert_eq!(shell.net_event(&mut renderer, NetEvent::Lost), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
     assert_eq!(calibre_event(&mut shell, &mut renderer, Connected { library: "L".into() }), Action::None);
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::English,
+    );
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.3".into() });
     assert_eq!(shell.service(), Some(Service::Calibre));
 
@@ -3155,7 +3232,11 @@ fn calibre_keeps_a_typed_password_and_follows_the_link() {
     let failed = calibre(Failed(crate::CalibreFailure::Card));
     assert_eq!(shell.net_event(&mut renderer, failed), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.service(), Some(Service::Calibre));
     // Power while the session runs stops it, as Back does.
@@ -3220,17 +3301,29 @@ fn localsend_receives_files_on_a_saved_network() {
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
     assert_eq!(shell.service(), Some(Service::LocalSend));
     assert_eq!(localsend(&mut shell, &mut renderer, Ready), Action::None);
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
 
     let receiving = |received| Receiving { name: "a.epub".into(), received, total: 10_000 };
     assert_eq!(localsend(&mut shell, &mut renderer, receiving(0)), Action::Refresh(RefreshMode::Half));
     assert_eq!(localsend(&mut shell, &mut renderer, receiving(5_000)), Action::Refresh(RefreshMode::Fast));
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::English,
+    );
     let received = Received { path: "/received/a.epub".into(), name: "a.epub".into() };
     assert_eq!(localsend(&mut shell, &mut renderer, received), Action::Refresh(RefreshMode::Half));
     assert!(shell.ctx.library_stale, "the library lists it when shown");
     assert_eq!(localsend(&mut shell, &mut renderer, Dropped), Action::Refresh(RefreshMode::Half));
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
     assert_eq!(shell.service(), Some(Service::LocalSend), "a broken file does not stop the receiver");
 
     // The link drops and returns: the receiver stops and starts again. What it stored
@@ -3241,14 +3334,22 @@ fn localsend_receives_files_on_a_saved_network() {
     let late = Received { path: "/received/b.epub".into(), name: "b.epub".into() };
     assert_eq!(localsend(&mut shell, &mut renderer, late), Action::Refresh(RefreshMode::Half));
     assert_eq!(transfer(&mut shell).localsend_files(), Some(2));
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::English,
+    );
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
     assert_eq!(shell.service(), Some(Service::LocalSend));
 
     // A failed start is shown; Power tries again; Power while it runs leaves.
     assert_eq!(localsend(&mut shell, &mut renderer, Failed), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
     assert_eq!(localsend(&mut shell, &mut renderer, receiving(1)), Action::None, "late news is ignored");
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.service(), Some(Service::LocalSend));
@@ -3273,7 +3374,11 @@ fn localsend_serves_on_the_hotspot() {
     let started = NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "192.168.4.1".into() };
     assert_eq!(shell.net_event(&mut renderer, started.clone()), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), Some(Service::LocalSend), "LocalSend, not the web server");
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::English,
+    );
     shell.net_event(&mut renderer, NetEvent::Lost);
     assert_eq!(shell.service(), None);
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.9".into() });
@@ -3338,16 +3443,28 @@ fn the_printer_shows_its_pages_and_pages_through_them() {
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() });
     assert_eq!(shell.service(), Some(Service::Printer));
     assert_eq!(printer(&mut shell, &mut renderer, Ready), Action::None);
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
 
     // Paging from the details: the newest first, then older; the broken one says so.
     assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Half));
     assert_eq!(transfer(&mut shell).printer_view(), Some((0, Some("print-000010.bmp".into()))));
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::English,
+    );
     assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::None, "the newest");
     assert_eq!(press(&mut shell, &mut renderer, Button::Up), Action::Refresh(RefreshMode::Half));
     assert_eq!(transfer(&mut shell).printer_view(), Some((0, Some("print-000003.bmp".into()))));
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::English,
+    );
     // Back returns to the details, not out.
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
     assert_eq!(transfer(&mut shell).printer_view(), Some((0, None)));
@@ -3359,11 +3476,19 @@ fn the_printer_shows_its_pages_and_pages_through_them() {
     assert_eq!(printer(&mut shell, &mut renderer, printed), Action::Refresh(RefreshMode::Full));
     assert_eq!(transfer(&mut shell).printer_view(), Some((1, Some("print-000011.bmp".into()))));
     assert!(shell.ctx.library_stale);
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
     assert_eq!(printer(&mut shell, &mut renderer, PrintFailed), Action::None, "the page stays");
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(transfer(&mut shell).printer_view(), Some((1, None)), "Power: the details");
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::English);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::English,
+    );
 
     // The link goes: a page told late still counts.
     shell.net_event(&mut renderer, NetEvent::Lost);
@@ -3383,7 +3508,11 @@ fn the_printer_shows_its_pages_and_pages_through_them() {
     // A failed start; Power tries again; Power while it runs leaves.
     assert_eq!(printer(&mut shell, &mut renderer, Failed), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.service(), None);
-    transfer(&mut shell).draw(&mut renderer, &paperust_ui::Theme::light(), crate::strings::Language::Russian);
+    transfer(&mut shell).draw(
+        &mut renderer.canvas(Orientation::Portrait),
+        &paperust_ui::Theme::light(),
+        crate::strings::Language::Russian,
+    );
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.service(), Some(Service::Printer));
     press(&mut shell, &mut renderer, POWER);

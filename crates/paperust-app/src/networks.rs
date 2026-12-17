@@ -8,7 +8,7 @@
 //! Moving a network up or down is in its actions instead of on Left and Right. "Connect" comes
 //! with the radio.
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
 use paperust_ui::{Dialog, KeyboardHit, KeyboardState, KeyboardView, ListState, Row, RowSource, Theme};
@@ -140,14 +140,8 @@ pub(crate) fn keyboard_button(view: &mut KeyboardView, event: InputEvent) -> Key
 }
 
 /// A tap at a point of the screen on the keyboard, in screen coordinates.
-pub(crate) fn keyboard_tap(
-    view: &mut KeyboardView,
-    renderer: &Renderer,
-    theme: &Theme,
-    x: i32,
-    y: i32,
-) -> KeyboardInput {
-    let (width, height) = (renderer.screen_width(), renderer.screen_height());
+pub(crate) fn keyboard_tap(view: &mut KeyboardView, frame: &View, theme: &Theme, x: i32, y: i32) -> KeyboardInput {
+    let (width, height) = (frame.screen_width(), frame.screen_height());
     let margin = theme.metrics.margin_side;
     match view.hit_test(x, y, width, height, margin) {
         KeyboardHit::Key { row, column } => {
@@ -169,10 +163,10 @@ pub(crate) fn keyboard_tap(
 }
 
 /// Draws the keyboard screen.
-pub(crate) fn draw_keyboard(renderer: &mut Renderer, theme: &Theme, view: &KeyboardView, language: Language) {
+pub(crate) fn draw_keyboard(canvas: &mut Canvas, theme: &Theme, view: &KeyboardView, language: Language) {
     let t = |text: Text| text.get(language);
     let labels = [t(Text::Back), t(Text::Select), "<", ">"];
-    paperust_ui::draw_keyboard_view(renderer, theme, view, labels);
+    paperust_ui::draw_keyboard_view(canvas, theme, view, labels);
 }
 
 impl Networks {
@@ -276,7 +270,7 @@ impl Networks {
     }
 
     /// A tap at a point of the screen, in screen coordinates.
-    pub fn tap(&mut self, renderer: &Renderer, theme: &Theme, x: i32, y: i32, language: Language) -> Transition {
+    pub fn tap(&mut self, frame: &View, theme: &Theme, x: i32, y: i32, language: Language) -> Transition {
         match &mut self.screen {
             Screen::Saved(list) | Screen::Actions { list, .. } => match list.row_at(y) {
                 Some(row) => {
@@ -285,18 +279,15 @@ impl Networks {
                 }
                 None => Transition::Stay,
             },
-            Screen::Name { view, .. } | Screen::Password { view, .. } => {
-                match keyboard_tap(view, renderer, theme, x, y) {
-                    KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
-                    KeyboardInput::Press => self.press_key(language),
-                    KeyboardInput::Back => self.back(language),
-                    KeyboardInput::Nothing => Transition::Stay,
-                }
-            }
+            Screen::Name { view, .. } | Screen::Password { view, .. } => match keyboard_tap(view, frame, theme, x, y) {
+                KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
+                KeyboardInput::Press => self.press_key(language),
+                KeyboardInput::Back => self.back(language),
+                KeyboardInput::Nothing => Transition::Stay,
+            },
             Screen::Forget { ssid, yes } => {
                 let ssid = shown_text(ssid);
-                match forget_question(&ssid, Text::ForgetNetwork.get(language), language)
-                    .answer_at(renderer, theme, x, y)
+                match forget_question(&ssid, Text::ForgetNetwork.get(language), language).answer_at(frame, theme, x, y)
                 {
                     Some(answer) => {
                         *yes = answer;
@@ -427,24 +418,24 @@ impl Networks {
         }
     }
 
-    pub fn draw(&mut self, renderer: &mut Renderer, theme: &Theme, language: Language) {
+    pub fn draw(&mut self, canvas: &mut Canvas, theme: &Theme, language: Language) {
         let t = |text: Text| text.get(language);
         let notice = self.notice.map(t);
         match &mut self.screen {
             Screen::Saved(list) => {
                 let rows = SavedRows { back: t(Text::Back), saved: self.store.credentials(), add: t(Text::AddNetwork) };
-                list.draw(renderer, theme, notice.unwrap_or(t(Text::WifiNetworks)), &rows, "", t(Text::HintOpen));
+                list.draw(canvas, theme, notice.unwrap_or(t(Text::WifiNetworks)), &rows, "", t(Text::HintOpen));
             }
             Screen::Actions { ssid, list } => {
                 let rows = [Text::Back, Text::EditNetwork, Text::MoveUp, Text::MoveDown, Text::ForgetNetwork].map(t);
                 let title = shown_text(ssid);
-                list.draw(renderer, theme, notice.unwrap_or(&title), &rows, "", t(Text::HintOpen));
+                list.draw(canvas, theme, notice.unwrap_or(&title), &rows, "", t(Text::HintOpen));
             }
-            Screen::Name { view, .. } | Screen::Password { view, .. } => draw_keyboard(renderer, theme, view, language),
+            Screen::Name { view, .. } | Screen::Password { view, .. } => draw_keyboard(canvas, theme, view, language),
             Screen::Forget { ssid, yes } => {
-                renderer.clear_screen(paperust_platform::Color::White);
+                canvas.clear_screen(paperust_platform::Color::White);
                 let title = notice.unwrap_or(t(Text::ForgetNetwork));
-                forget_question(&shown_text(ssid), title, language).draw(renderer, theme, *yes);
+                forget_question(&shown_text(ssid), title, language).draw(canvas, theme, *yes);
             }
         }
     }
@@ -455,18 +446,18 @@ impl screens::Screen for Networks {
         Kind::Page
     }
 
-    fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
         let language = ctx.shown_settings().language();
         match event {
             Event::Button(event) => self.handle(event, language),
             Event::Back => self.back(language),
-            Event::Tap { x, y } => self.tap(renderer, &ctx.theme, x, y, language),
+            Event::Tap { x, y } => self.tap(view, &ctx.theme, x, y, language),
             _ => Transition::Stay,
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
-        Networks::draw(self, renderer, &ctx.theme, ctx.shown_settings().language());
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+        Networks::draw(self, canvas, &ctx.theme, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }
 }
@@ -515,7 +506,7 @@ mod tests {
 
     #[test]
     fn a_name_that_is_not_utf8_reads_the_same_in_the_list_title_and_question() {
-        // A cut three-byte sequence: `from_utf8_lossy` made one U+FFFD of it, the renderer two.
+        // A cut three-byte sequence: `from_utf8_lossy` made one U+FFFD of it, the canvas two.
         let ssid = b"ab\xE2\x82".to_vec();
         let saved = [Credential { ssid: ssid.clone(), password: Vec::new() }];
         let mut row = Row::default();
@@ -606,7 +597,8 @@ mod tests {
         for (id, family) in paperust_builtin_fonts::families() {
             renderer.insert_font(*id, family.clone());
         }
-        networks.draw(&mut renderer, &Theme::light(), EN);
+        let mut canvas = renderer.canvas(paperust_gfx::Orientation::Portrait);
+        networks.draw(&mut canvas, &Theme::light(), EN);
         let add = MAX_NETWORKS + 1;
         while networks.selected() != Some(add) {
             short(&mut networks, Button::Down);
@@ -614,15 +606,15 @@ mod tests {
         short(&mut networks, Button::Power);
         assert_eq!(networks.notice, Some(Text::NetworkLimit));
         assert!(matches!(networks.screen, Screen::Saved(_)));
-        networks.draw(&mut renderer, &Theme::light(), Language::Russian);
+        networks.draw(&mut canvas, &Theme::light(), Language::Russian);
 
         // Touch: a key of the keyboard types it, the dialog's buttons answer.
         short(&mut networks, Button::Up);
         short(&mut networks, Button::Power);
         short(&mut networks, Button::Power);
-        networks.draw(&mut renderer, &Theme::light(), EN);
-        let key = KeyboardView::key_bounds(2, 3, renderer.screen_width(), Theme::light().metrics.margin_side);
-        networks.tap(&renderer, &Theme::light(), key.x + 1, key.y + 1, EN);
+        networks.draw(&mut canvas, &Theme::light(), EN);
+        let key = KeyboardView::key_bounds(2, 3, canvas.screen_width(), Theme::light().metrics.margin_side);
+        networks.tap(&canvas, &Theme::light(), key.x + 1, key.y + 1, EN);
         let Screen::Name { view, .. } = &networks.screen else { panic!() };
         assert_eq!(view.input(), b"n7n", "the name came filled in, then n");
         assert!(matches!(networks.back(EN), Transition::Redraw(RefreshMode::Fast)));
@@ -630,9 +622,9 @@ mod tests {
             short(&mut networks, Button::Down);
         }
         short(&mut networks, Button::Power);
-        networks.draw(&mut renderer, &Theme::light(), EN);
-        let [yes, _] = forget_question("n7", "", EN).buttons(&renderer, &Theme::light());
-        networks.tap(&renderer, &Theme::light(), yes.x + 1, yes.y + 1, EN);
+        networks.draw(&mut canvas, &Theme::light(), EN);
+        let [yes, _] = forget_question("n7", "", EN).buttons(&canvas, &Theme::light());
+        networks.tap(&canvas, &Theme::light(), yes.x + 1, yes.y + 1, EN);
         assert!(networks.store().find(b"n7").is_none());
     }
 }

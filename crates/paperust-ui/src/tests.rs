@@ -7,7 +7,7 @@ use paperust_builtin_fonts as builtin;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_platform::{Color, Framebuffer};
 
-type Draw = fn(&mut Renderer, &Theme);
+type Draw = fn(&mut Canvas, &Theme);
 
 const SCENES: &[(&str, bool, Draw)] = &[
     ("title", false, |r, t| {
@@ -153,7 +153,7 @@ fn home_view(title: &str, author: &str, has_book: bool, battery: i32, recents: b
 
 /// The clock scenes of `ui.cpp`: 2026-03-07 14:05:09 UTC, a Saturday.
 fn clock(
-    r: &mut Renderer,
+    r: &mut Canvas,
     t: &Theme,
     (utc_seconds, utc_offset): (i64, i8),
     (use_24h, date_format): (bool, u8),
@@ -173,7 +173,7 @@ fn clock(
     draw_clock(r, t, &view);
 }
 
-fn game2048(r: &mut Renderer, t: &Theme, cells: [u8; 16], score: u32, touch: bool) {
+fn game2048(r: &mut Canvas, t: &Theme, cells: [u8; 16], score: u32, touch: bool) {
     let hint: &str = if touch { "Swipe or tap an arrow" } else { "Use direction buttons" };
     let arrows: [&str; 2] = if touch { ["", ""] } else { ["<", ">"] };
     draw_game2048(r, t, &cells, score, touch, "Score", hint, ["Back", "Menu", arrows[0], arrows[1]]);
@@ -196,19 +196,21 @@ fn elements_match_cpp() {
         for (id, family) in builtin::families() {
             renderer.insert_font(*id, family.clone());
         }
-        renderer.set_orientation(if name.starts_with("landscape") {
-            Orientation::LandscapeClockwise
-        } else {
-            Orientation::Portrait
-        });
+        let orientation =
+            if name.starts_with("landscape") { Orientation::LandscapeClockwise } else { Orientation::Portrait };
         let theme = if *dark { Theme::dark() } else { Theme::light() };
-        renderer.clear_screen(theme.paper);
-        draw(&mut renderer, &theme);
+        let mut canvas = renderer.canvas(orientation);
+        canvas.clear_screen(theme.paper);
+        draw(&mut canvas, &theme);
         let expected = golden(name);
         let actual = renderer.framebuffer().as_bytes();
         let differing = expected.iter().zip(actual).map(|(a, b)| (a ^ b).count_ones()).sum::<u32>();
         if differing != 0 {
-            std::fs::write(std::env::temp_dir().join(format!("paperust-ui-{name}.pgm")), renderer.to_pgm()).ok();
+            std::fs::write(
+                std::env::temp_dir().join(format!("paperust-ui-{name}.pgm")),
+                renderer.canvas(orientation).to_pgm(),
+            )
+            .ok();
             mismatched.push(format!("{name}: {differing} pixels"));
         }
     }

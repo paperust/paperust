@@ -6,7 +6,7 @@
 //! patterns are matched as 11-bit windows), so the automatic mask of `qrcodegen` may differ.
 //! Each mask is tried and scored with the ricmoo rules instead.
 
-use paperust_gfx::Renderer;
+use paperust_gfx::Canvas;
 use qrcodegen::{Mask, QrCode, QrCodeEcc, QrSegment, Version};
 
 use crate::Theme;
@@ -119,7 +119,7 @@ fn ricmoo_penalty(code: &QrCode) -> u32 {
 /// `drawQRCode`: the code of `data` with its top left module at `x`, `y`, on a background
 /// border of [`QR_PADDING`] in the paper colour. Draws nothing and returns false when `data`
 /// does not fit.
-pub fn draw_qr_code(r: &mut Renderer, t: &Theme, x: i32, y: i32, data: &str) -> bool {
+pub fn draw_qr_code(r: &mut Canvas, t: &Theme, x: i32, y: i32, data: &str) -> bool {
     let Some(code) = qr_code(data) else {
         return false;
     };
@@ -174,9 +174,11 @@ mod tests {
         assert!(qr_code(&"a".repeat(78)).is_some());
         assert!(qr_code(&"a".repeat(79)).is_none());
         assert!(qr_code(&"\u{ff}".repeat(500)).is_none());
-        let mut r = Renderer::new(paperust_platform::Framebuffer::new(800, 480));
+        let mut r = paperust_gfx::Renderer::new(paperust_platform::Framebuffer::new(800, 480));
         let before = r.framebuffer().as_bytes().to_vec();
-        assert!(!draw_qr_code(&mut r, &Theme::light(), 10, 10, &"a".repeat(200)));
+        let mut canvas = r.canvas(paperust_gfx::Orientation::Portrait);
+        assert!(!draw_qr_code(&mut canvas, &Theme::light(), 10, 10, &"a".repeat(200)));
+        assert!(canvas.dirty().is_empty(), "nothing written");
         assert_eq!(r.framebuffer().as_bytes(), before.as_slice());
     }
 }

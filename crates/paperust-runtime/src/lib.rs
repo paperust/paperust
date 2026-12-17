@@ -182,7 +182,7 @@ impl Core {
         if action != Action::Sleep {
             host.light(self.app.front_light());
         }
-        let orientation = self.renderer.orientation();
+        let orientation = self.app.shown_orientation();
         let inverted = self.app.inverted();
         let mode = match action {
             Action::None => return Ok(()),

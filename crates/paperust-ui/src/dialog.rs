@@ -2,7 +2,7 @@
 //! screen in a framed box, and the hit test of its two buttons.
 
 use paperust_fonts::Style;
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 
 use crate::{Rect, Theme, draw_centered_text_wrapped};
 
@@ -28,7 +28,7 @@ fn confirmation_dialog_layout(screen_width: i32, screen_height: i32, dialog_heig
 }
 
 /// `confirmationDialogBounds`: one line taller when the message wraps.
-fn confirmation_dialog_bounds(r: &Renderer, t: &Theme, message: &str) -> DialogLayout {
+fn confirmation_dialog_bounds(r: &View, t: &Theme, message: &str) -> DialogLayout {
     let dialog_width = r.screen_width() - 60;
     let wraps = r.text_width(t.metrics.ui_font, message, Style::Regular) > dialog_width - 40;
     let height = 160 + if wraps { r.line_height(t.metrics.ui_font) } else { 0 };
@@ -47,12 +47,12 @@ pub struct Dialog<'a> {
 
 impl Dialog<'_> {
     /// The buttons "yes" and "no" on the screen: lower when the message takes two lines.
-    pub fn buttons(&self, r: &Renderer, t: &Theme) -> [Rect; 2] {
+    pub fn buttons(&self, r: &View, t: &Theme) -> [Rect; 2] {
         confirmation_dialog_bounds(r, t, self.message).choices
     }
 
     /// The answer whose button is at a point of the screen: true for "yes".
-    pub fn answer_at(&self, r: &Renderer, t: &Theme, x: i32, y: i32) -> Option<bool> {
+    pub fn answer_at(&self, r: &View, t: &Theme, x: i32, y: i32) -> Option<bool> {
         let [yes, no] = self.buttons(r, t);
         if yes.contains(x, y) {
             Some(true)
@@ -65,7 +65,7 @@ impl Dialog<'_> {
 
     /// `dialog`: draws the question over what is on the screen, the answer `yes` marked if
     /// true, "no" otherwise.
-    pub fn draw(&self, r: &mut Renderer, t: &Theme, yes_marked: bool) {
+    pub fn draw(&self, r: &mut Canvas, t: &Theme, yes_marked: bool) {
         let Self { title, message, yes, no } = *self;
         let layout = confirmation_dialog_bounds(r, t, message);
         let Rect { x, y, width, height } = layout.bounds;

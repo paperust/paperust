@@ -494,7 +494,7 @@ impl PlaneSource for StoredPlanes<'_> {
 /// The status screen: what a client needs to connect, and the buttons. Without a `code` yet
 /// (the link still comes up), the line of the code is left out.
 pub fn draw_status(renderer: &mut Renderer<'static>, state: &State, code: &str, port: u16) {
-    renderer.set_orientation(Orientation::Portrait);
+    let mut renderer = renderer.canvas(Orientation::Portrait);
     renderer.clear_screen(Color::White);
     let margin = 24;
     let line = renderer.line_height(builtin::UI);

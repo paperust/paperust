@@ -3,7 +3,7 @@
 
 use std::io::Cursor;
 
-use paperust_gfx::{Orientation, Renderer};
+use paperust_gfx::{Canvas, Orientation, Renderer};
 use paperust_image::BmpReader;
 use paperust_platform::{Color, Framebuffer};
 
@@ -34,14 +34,16 @@ fn two_bit(rows: &[Vec<u8>], top_down: bool) -> BmpReader<Cursor<Vec<u8>>> {
     BmpReader::new(Cursor::new(data), false).unwrap()
 }
 
-/// A screen in the panel's native orientation, so logical and panel coordinates agree.
+/// A screen, drawn in the panel's native orientation so that logical and panel coordinates
+/// agree.
 fn screen(width: u16, height: u16) -> Renderer<'static> {
-    let mut renderer = Renderer::new(Framebuffer::new(width, height));
-    renderer.set_orientation(Orientation::LandscapeCounterClockwise);
-    renderer
+    Renderer::new(Framebuffer::new(width, height))
 }
 
-fn black(renderer: &Renderer, x: i32, y: i32) -> bool {
+/// The frame in the panel's native orientation.
+const NATIVE: Orientation = Orientation::LandscapeCounterClockwise;
+
+fn black(renderer: &Canvas, x: i32, y: i32) -> bool {
     renderer.pixel(x, y) == Some(Color::Black)
 }
 
@@ -50,7 +52,8 @@ fn rows_land_where_the_storage_order_says() {
     // Logical rows from the top: black, dark gray, light gray, white.
     let rows: Vec<Vec<u8>> = (0..4).map(|level| vec![level; 4]).collect();
     for top_down in [true, false] {
-        let mut renderer = screen(16, 8);
+        let mut screen = screen(16, 8);
+        let mut renderer = screen.canvas(NATIVE);
         renderer.draw_bitmap(&mut two_bit(&rows, top_down), 0, 0, 0, 0);
         for y in 0..3 {
             assert!(black(&renderer, 0, y), "top_down {top_down}: row {y} is ink");
@@ -67,7 +70,8 @@ fn scaling_samples_stored_rows() {
     for (top_down, ink_row) in [(true, 0), (false, 3)] {
         let mut rows = vec![vec![3u8; 8]; 8];
         rows[if top_down { 0 } else { 7 }] = vec![0; 8];
-        let mut renderer = screen(16, 16);
+        let mut screen = screen(16, 16);
+        let mut renderer = screen.canvas(NATIVE);
         renderer.draw_bitmap(&mut two_bit(&rows, top_down), 0, 0, 4, 4);
         for y in 0..8 {
             assert_eq!(black(&renderer, 0, y), y == ink_row, "top_down {top_down}: row {y}");
@@ -80,7 +84,8 @@ fn scaling_samples_stored_rows() {
 fn every_third_pixel_at_a_third_of_the_size() {
     // Columns 0, 3, 6, ... are ink; scaled by 1/3 every drawn column samples one of them.
     let row: Vec<u8> = (0..30).map(|x| if x % 3 == 0 { 0 } else { 3 }).collect();
-    let mut renderer = screen(32, 8);
+    let mut screen = screen(32, 8);
+    let mut renderer = screen.canvas(NATIVE);
     // Three rows: one would scale to none.
     renderer.draw_bitmap(&mut two_bit(&[row.clone(), row.clone(), row], true), 0, 0, 10, 0);
     for x in 0..10 {
@@ -93,7 +98,8 @@ fn every_third_pixel_at_a_third_of_the_size() {
 fn a_fitted_cover_reaches_its_last_row() {
     // 450 x 691 into 320 x 440: the f32 scale makes 286 x 440, and the last row is drawn.
     let rows = vec![vec![0u8; 450]; 691];
-    let mut renderer = screen(800, 480);
+    let mut screen = screen(800, 480);
+    let mut renderer = screen.canvas(NATIVE);
     renderer.draw_bitmap(&mut two_bit(&rows, true), 0, 0, 320, 440);
     assert!(black(&renderer, 0, 439), "the fitted bottom row is drawn");
     assert!(!black(&renderer, 0, 440), "nothing below it");
@@ -102,7 +108,8 @@ fn a_fitted_cover_reaches_its_last_row() {
 #[test]
 fn clipped_images_draw_their_visible_part() {
     let rows = vec![vec![0u8; 6]; 6];
-    let mut renderer = screen(8, 8);
+    let mut screen = screen(8, 8);
+    let mut renderer = screen.canvas(NATIVE);
     renderer.draw_bitmap(&mut two_bit(&rows, false), -2, 5, 0, 0);
     assert!(black(&renderer, 0, 5) && black(&renderer, 3, 7), "visible part drawn");
     assert!(!black(&renderer, 4, 5), "the image ends at x 3");
@@ -137,7 +144,8 @@ fn printout() -> BmpReader<Cursor<Vec<u8>>> {
 #[test]
 fn streaming_reads_the_white_bit_from_the_palette() {
     // The same picture with the palette the other way round: a clear bit is white now.
-    let mut renderer = screen(24, 8);
+    let mut screen = screen(24, 8);
+    let mut renderer = screen.canvas(NATIVE);
     assert!(renderer.draw_bitmap_streamed(&mut printout_with(true), 0, 0));
     assert!(!black(&renderer, 0, 0) && black(&renderer, 1, 0));
     assert!(!black(&renderer, 7, 1) && black(&renderer, 8, 1) && black(&renderer, 0, 1));
@@ -147,7 +155,8 @@ fn streaming_reads_the_white_bit_from_the_palette() {
 #[test]
 fn plain_drawing_ignores_a_one_bit_palette() {
     // As in C++, `draw_bitmap` reads a set bit as white whatever the palette says.
-    let mut renderer = screen(24, 8);
+    let mut screen = screen(24, 8);
+    let mut renderer = screen.canvas(NATIVE);
     renderer.draw_bitmap(&mut printout_with(true), 0, 0, 0, 0);
     assert!(black(&renderer, 0, 0), "set bit 0 of the top row (clear in the file) is drawn as ink");
     assert!(!black(&renderer, 1, 0), "a set file bit is white");
@@ -155,7 +164,8 @@ fn plain_drawing_ignores_a_one_bit_palette() {
 
 #[test]
 fn streamed_one_bit_bitmaps_follow_the_palette() {
-    let mut renderer = screen(24, 8);
+    let mut screen = screen(24, 8);
+    let mut renderer = screen.canvas(NATIVE);
     assert!(renderer.draw_bitmap_streamed(&mut printout(), 0, 0));
     assert!(!black(&renderer, 0, 0), "set bit stays white");
     assert!(black(&renderer, 1, 0), "clear bit drawn black");
@@ -176,7 +186,8 @@ fn streamed_one_bit_bitmaps_follow_the_palette() {
 
 #[test]
 fn white_ground_covers_only_the_drawn_image() {
-    let mut renderer = screen(24, 8);
+    let mut screen = screen(24, 8);
+    let mut renderer = screen.canvas(NATIVE);
     renderer.clear_screen(Color::Black);
     renderer.draw_bitmap_on_white(&mut printout(), 2, 1, 100, 100);
     assert!(!black(&renderer, 2, 1), "a white pixel stays white on white ground");

@@ -137,6 +137,17 @@ pub enum Plane {
     GrayMsb,
 }
 
+impl Plane {
+    /// The mode the page is drawn in for the plane.
+    pub(crate) fn render_mode(self) -> paperust_gfx::RenderMode {
+        match self {
+            Plane::Bw | Plane::BwWithoutImages => paperust_gfx::RenderMode::Bw,
+            Plane::GrayLsb => paperust_gfx::RenderMode::GrayscaleLsb,
+            Plane::GrayMsb => paperust_gfx::RenderMode::GrayscaleMsb,
+        }
+    }
+}
+
 /// The level the front light should have: [`Shell::front_light`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Light {

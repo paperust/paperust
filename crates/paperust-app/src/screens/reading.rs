@@ -3,7 +3,7 @@
 //! screen a tap on the left third turns back, on the right third forward, in the middle opens
 //! the menu; a swipe to the left turns forward, to the right back.
 
-use paperust_gfx::{Orientation, Renderer};
+use paperust_gfx::{Canvas, Orientation, View};
 use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
 
@@ -48,7 +48,7 @@ impl Screen for Reading {
         Kind::Reader
     }
 
-    fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
         match event {
             // Pages turn on release, so that holding a button can mean something else.
             Event::Button(InputEvent::Release { button: Button::Down, long: false }) => Reading::turn(ctx, true, false),
@@ -58,10 +58,10 @@ impl Screen for Reading {
             _ if event.is_short(Button::Power) => Reading::open_menu(ctx),
             Event::Back => Reading::open_menu(ctx),
             Event::Tap { x, .. } => {
-                let third = renderer.screen_width() / 3;
+                let third = view.screen_width() / 3;
                 if x < third {
                     Reading::turn(ctx, false, false)
-                } else if x >= renderer.screen_width() - third {
+                } else if x >= view.screen_width() - third {
                     Reading::turn(ctx, true, false)
                 } else {
                     Reading::open_menu(ctx)
@@ -76,10 +76,10 @@ impl Screen for Reading {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let Some(reader) = ctx.book.as_deref_mut() else { return Ok(Drawn::Frame) };
         reader.battery = ctx.battery;
-        reader.draw(renderer)?;
+        reader.draw(canvas)?;
         if ctx.settings.text_smoothing() && reader.font_is_antialiased() {
             Ok(Drawn::Gray { pictures: reader.page_has_pictures() })
         } else {

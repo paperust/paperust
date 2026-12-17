@@ -236,10 +236,10 @@ mod tests {
             Orientation::LandscapeClockwise,
             Orientation::LandscapeCounterClockwise,
         ] {
-            let mut renderer = Renderer::new(Framebuffer::new(panel.0, panel.1));
-            renderer.set_orientation(orientation);
+            let renderer = Renderer::new(Framebuffer::new(panel.0, panel.1));
+            let view = renderer.view(orientation);
             for (x, y) in [(0, 0), (10, 700), (479, 799), (799, 479), (-1, 3), (480, 0), (100, 470)] {
-                assert_eq!(to_panel(orientation, panel, x, y), renderer.to_panel(x, y), "{orientation:?} {x},{y}");
+                assert_eq!(to_panel(orientation, panel, x, y), view.to_panel(x, y), "{orientation:?} {x},{y}");
             }
         }
         assert_eq!(tap(panel, 10, 700), Some(InputEvent::Tap { x: 700, y: 469 }));

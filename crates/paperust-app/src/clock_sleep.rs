@@ -7,7 +7,7 @@
 //! ([`ClockFrame::to_words`], [`ClockFrame::from_words`]), and draws it with
 //! [`draw_clock_frame`], which needs neither the card nor the settings.
 
-use paperust_gfx::{Orientation, Renderer};
+use paperust_gfx::{Canvas, Orientation, Renderer};
 use paperust_platform::rtc::EARLIEST_VALID_UTC;
 
 use crate::strings::{Language, Text};
@@ -105,9 +105,15 @@ pub fn next_minute_delay(utc_seconds: i64) -> Option<u64> {
     (utc_seconds >= EARLIEST_VALID_UTC).then(|| (60 - utc_seconds.rem_euclid(60)) as u64)
 }
 
-/// Draws `frame` as the clock asleep: the face of the clock on external power, without the
-/// sign of charging. `external_power` adds it, for the clock that stays awake.
+/// Draws `frame` as the clock asleep, in portrait: the face of the clock on external power,
+/// without the sign of charging. `external_power` adds it, for the clock that stays awake.
 pub fn draw_clock_frame(renderer: &mut Renderer, frame: &ClockFrame, external_power: bool) {
+    draw_clock(&mut renderer.canvas(Orientation::Portrait), frame, external_power);
+}
+
+/// [`draw_clock_frame`] on a canvas in portrait.
+pub(crate) fn draw_clock(canvas: &mut Canvas, frame: &ClockFrame, external_power: bool) {
+    debug_assert_eq!(canvas.orientation(), Orientation::Portrait);
     let language = if frame.russian { Language::Russian } else { Language::English };
     let t = |text: Text| text.get(language);
     let view = paperust_ui::ClockView {
@@ -130,9 +136,8 @@ pub fn draw_clock_frame(renderer: &mut Renderer, frame: &ClockFrame, external_po
         not_set: t(Text::TimeNotSet),
         hint: t(Text::HoldPowerToWake),
     };
-    renderer.set_orientation(Orientation::Portrait);
     // Asleep the platform does not invert the frame: the clock is always black on white.
-    paperust_ui::draw_clock(renderer, &paperust_ui::Theme::light(), &view);
+    paperust_ui::draw_clock(canvas, &paperust_ui::Theme::light(), &view);
 }
 
 #[cfg(test)]

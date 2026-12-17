@@ -2,7 +2,7 @@
 //! screen around it (`KeyboardView` of `src/ui/views/UtilityViews`).
 
 use paperust_fonts::Style;
-use paperust_gfx::Renderer;
+use paperust_gfx::Canvas;
 
 use crate::{Rect, Theme, button_bar_index, draw_button_bar, draw_title};
 
@@ -141,7 +141,7 @@ impl KeyboardState {
 }
 
 /// `keyboard`: the grid from `y`, the key under the cursor in brackets.
-fn draw_keyboard(r: &mut Renderer, t: &Theme, y: i32, state: &KeyboardState) {
+fn draw_keyboard(r: &mut Canvas, t: &Theme, y: i32, state: &KeyboardState) {
     let margin = t.metrics.margin_side;
     const BORDER_PADDING: i32 = 10;
     const KEY_SPACING_H: i32 = 2;
@@ -320,7 +320,7 @@ impl KeyboardView {
 
 /// `render(KeyboardView)`: everything but showing the frame. `labels` are the four buttons
 /// (`BACK`, `SELECT`, `<`, `>` in C++).
-pub fn draw_keyboard_view(r: &mut Renderer, t: &Theme, v: &KeyboardView, labels: [&str; 4]) {
+pub fn draw_keyboard_view(r: &mut Canvas, t: &Theme, v: &KeyboardView, labels: [&str; 4]) {
     r.clear_screen(t.paper);
     draw_title(r, t, t.metrics.margin_top, &v.title);
     let input_y = 50;

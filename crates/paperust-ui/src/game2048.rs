@@ -2,7 +2,7 @@
 
 use paperust_builtin_fonts as builtin;
 use paperust_fonts::Style;
-use paperust_gfx::Renderer;
+use paperust_gfx::Canvas;
 
 use crate::{Rect, Theme, draw_button_bar, draw_title};
 
@@ -48,7 +48,7 @@ pub fn game2048_arrow_at(layout: &Game2048Layout, x: i32, y: i32) -> Option<usiz
 /// word, the hint for touch or for buttons, and the four buttons.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_game2048(
-    r: &mut Renderer,
+    r: &mut Canvas,
     t: &Theme,
     cells: &[u8; 16],
     score: u32,

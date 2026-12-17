@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
 use paperust_ui::{ListState, Row, RowSource};
@@ -91,7 +91,7 @@ impl Screen for Apps {
         Kind::Apps
     }
 
-    fn event(&mut self, event: Event, _: &Renderer, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, _: &View, ctx: &mut Ctx) -> Transition {
         match event {
             // Only presses: the repeats of the Down held on the home screen would move the list.
             Event::Button(InputEvent::Press(button @ (Button::Up | Button::Down))) => {
@@ -116,10 +116,10 @@ impl Screen for Apps {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let t = |text: Text| text.get(ctx.settings.language());
         let rows = AppRows { back: t(Text::Back), services: SERVICES.map(t) };
-        self.list.draw(renderer, &ctx.theme, t(Text::Apps), &rows, "", t(Text::HintOpen));
+        self.list.draw(canvas, &ctx.theme, t(Text::Apps), &rows, "", t(Text::HintOpen));
         Ok(Drawn::Frame)
     }
 

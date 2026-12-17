@@ -2,7 +2,7 @@
 //! screen (a custom image, the cover of the book, or a message), the clock shown instead of
 //! sleep on external power or as the sleep screen on battery, and the front light.
 
-use paperust_gfx::{Orientation, Renderer};
+use paperust_gfx::{Canvas, Orientation, Renderer};
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::Storage;
 
@@ -16,7 +16,7 @@ use crate::transfer::NetRequest;
 
 /// A picture converted for the sleep screen (a cover or the custom image), centred on white
 /// over the whole portrait screen; false, drawing nothing, if it cannot be read.
-fn draw_sleep_picture(storage: &dyn Storage, renderer: &mut Renderer, path: &std::path::Path) -> bool {
+fn draw_sleep_picture(storage: &dyn Storage, canvas: &mut Canvas, path: &std::path::Path) -> bool {
     let Some(mut bitmap) = storage
         .open(path)
         .ok()
@@ -24,10 +24,10 @@ fn draw_sleep_picture(storage: &dyn Storage, renderer: &mut Renderer, path: &std
     else {
         return false;
     };
-    let (width, height) = (renderer.screen_width(), renderer.screen_height());
+    let (width, height) = (canvas.screen_width(), canvas.screen_height());
     let rect = paperust_ui::centered_rect(bitmap.width(), bitmap.height(), 0, 0, width, height);
-    renderer.clear_screen(paperust_platform::Color::White);
-    renderer.draw_bitmap(&mut bitmap, rect.x, rect.y, rect.width, rect.height);
+    canvas.clear_screen(paperust_platform::Color::White);
+    canvas.draw_bitmap(&mut bitmap, rect.x, rect.y, rect.width, rect.height);
     true
 }
 
@@ -140,18 +140,19 @@ impl Shell {
             && let Some(utc) = time
         {
             let frame = self.clock_frame(utc);
-            crate::draw_clock_frame(renderer, &frame, false);
+            crate::clock_sleep::draw_clock(&mut self.frame(renderer, Orientation::Portrait), &frame, false);
             self.power = Power::Asleep { clock: Some(frame) };
             return Action::Sleep;
         }
-        // The custom image, without one the cover, without one the text.
+        // The custom image, without one the cover, without one the text; in portrait.
+        let mut canvas = self.frame(renderer, Orientation::Portrait);
         let screen = self.ctx.settings.sleep_screen();
-        let drawn = (screen == SleepScreen::CustomImage && self.draw_sleep_image(renderer, !radio_up))
+        let drawn = (screen == SleepScreen::CustomImage && self.draw_sleep_image(&mut canvas, !radio_up))
             || (screen != SleepScreen::Text
-                && sleeping_book.is_some_and(|book| self.draw_sleep_cover(renderer, &book)));
+                && sleeping_book.is_some_and(|book| self.draw_sleep_cover(&mut canvas, &book)));
         if !drawn {
             let language = self.ctx.settings.language();
-            draw_message(renderer, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
+            draw_message(&mut canvas, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
         }
         self.power = Power::Asleep { clock: None };
         Action::Sleep
@@ -159,9 +160,8 @@ impl Shell {
 
     /// The sleep screen of `SleepCover`: the cover of the book on the whole screen, made from
     /// the book if it has none yet (`generateCoverBmp`). False, drawing nothing, without one.
-    fn draw_sleep_cover(&self, renderer: &mut Renderer, book: &paperust_formats::BookSource) -> bool {
-        renderer.set_orientation(Orientation::Portrait);
-        let (width, height) = (renderer.screen_width(), renderer.screen_height());
+    fn draw_sleep_cover(&self, canvas: &mut Canvas, book: &paperust_formats::BookSource) -> bool {
+        let (width, height) = (canvas.screen_width(), canvas.screen_height());
         let request = paperust_formats::cover::CoverRequest { max_width: width, max_height: height };
         let dir = book_dir(&self.ctx.data_root, book);
         let paperust_formats::cover::CoverOutcome::Ready(path) =
@@ -169,16 +169,15 @@ impl Shell {
         else {
             return false;
         };
-        draw_sleep_picture(&*self.ctx.storage, renderer, &path)
+        draw_sleep_picture(&*self.ctx.storage, canvas, &path)
     }
 
     /// The sleep screen of "Custom image": the picture from the web file manager on the whole
     /// screen, converted for it at a sleep with memory to spare ([`crate::sleep_image`]): not
     /// while the radio is up (`radio_off` false), and not without a block of
     /// [`paperust_platform::Limits::sleep_image_block`]. False, drawing nothing, without a frame of the picture.
-    fn draw_sleep_image(&self, renderer: &mut Renderer, radio_off: bool) -> bool {
-        renderer.set_orientation(Orientation::Portrait);
-        let (width, height) = (renderer.screen_width(), renderer.screen_height());
+    fn draw_sleep_image(&self, canvas: &mut Canvas, radio_off: bool) -> bool {
+        let (width, height) = (canvas.screen_width(), canvas.screen_height());
         crate::sleep_image::frame(
             &*self.ctx.storage,
             &self.ctx.data_root,
@@ -186,7 +185,7 @@ impl Shell {
             height,
             radio_off && self.sleep_image_memory(),
         )
-        .is_some_and(|path| draw_sleep_picture(&*self.ctx.storage, renderer, &path))
+        .is_some_and(|path| draw_sleep_picture(&*self.ctx.storage, canvas, &path))
     }
 
     /// Whether the allocator can give the block the custom sleep image needs for its conversion:
@@ -243,8 +242,10 @@ impl Shell {
     }
 
     /// The clock of the C++ clock app in its standby form, in the time zone of the settings.
-    fn draw_clock(&self, renderer: &mut Renderer, utc: i64) {
-        crate::draw_clock_frame(renderer, &self.clock_frame(utc), self.external_power);
+    fn draw_clock(&mut self, renderer: &mut Renderer, utc: i64) {
+        let frame = self.clock_frame(utc);
+        let external_power = self.external_power;
+        crate::clock_sleep::draw_clock(&mut self.frame(renderer, Orientation::Portrait), &frame, external_power);
     }
 
     /// After [`Action::Sleep`]: the clock it drew, when the device sleeps on battery in the

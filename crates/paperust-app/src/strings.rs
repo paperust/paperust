@@ -448,8 +448,9 @@ mod tests {
         for (id, family) in builtin::families() {
             renderer.insert_font(*id, family.clone());
         }
-        let room = renderer.screen_width() - 2 * paperust_ui::list::MARGIN;
-        let width = |text: &str| renderer.text_width(builtin::SMALL, text, Style::Regular);
+        let view = renderer.view(paperust_gfx::Orientation::Portrait);
+        let room = view.screen_width() - 2 * paperust_ui::list::MARGIN;
+        let width = |text: &str| view.text_width(builtin::SMALL, text, Style::Regular);
         for language in [Language::English, Language::Russian] {
             for hint in [
                 Text::HintOpen,
@@ -473,10 +474,10 @@ mod tests {
         use paperust_builtin_fonts as builtin;
         use paperust_fonts::Style;
         let mut renderer = paperust_gfx::Renderer::new(paperust_platform::Framebuffer::new(800, 480));
-        renderer.set_orientation(paperust_gfx::Orientation::Portrait);
         for (id, family) in builtin::families() {
             renderer.insert_font(*id, family.clone());
         }
+        let renderer = renderer.view(paperust_gfx::Orientation::Portrait);
         // `Dialog::draw` wraps the message at the dialog's width less its margins.
         let line = renderer.screen_width() - 60 - 40;
         for language in [Language::English, Language::Russian] {

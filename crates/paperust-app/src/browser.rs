@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use paperust_formats::{BookSource, FileKind, Format, ZipArchive, single_book};
-use paperust_gfx::Renderer;
+use paperust_gfx::Canvas;
 use paperust_hal::storage::{Kind, Storage};
 use paperust_ui::{ListState, Row, RowSource, Theme};
 
@@ -358,12 +358,12 @@ impl Browser {
         }
     }
 
-    pub fn draw(&mut self, renderer: &mut Renderer, theme: &Theme, footer: &str, language: Language) {
+    pub fn draw(&mut self, canvas: &mut Canvas, theme: &Theme, footer: &str, language: Language) {
         let hint = format!("{footer}    {}", Text::HintOpen.get(language));
         let title = self.title(language);
         let rows =
             EntryRows { entries: &self.entries, recent: self.shows_recent().then_some(&self.recent[..]), language };
-        self.list.draw(renderer, theme, &title, &rows, Text::EmptyFolder.get(language), &hint);
+        self.list.draw(canvas, theme, &title, &rows, Text::EmptyFolder.get(language), &hint);
     }
 
     fn shows_recent(&self) -> bool {
