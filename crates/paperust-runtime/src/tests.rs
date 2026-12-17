@@ -51,6 +51,8 @@ struct Scripted {
     news: VecDeque<NetEvent>,
     power: Power,
     ota: FirmwareResult,
+    /// What [`Host::keeps_awake`] answers.
+    awake: bool,
     calls: Vec<Call>,
 }
 
@@ -65,6 +67,7 @@ impl Scripted {
             news: VecDeque::new(),
             power: Power::default(),
             ota: FirmwareResult::Updated,
+            awake: false,
             calls: Vec::new(),
         }
     }
@@ -123,6 +126,10 @@ impl Host for Scripted {
 
     fn power(&mut self, _: bool) -> Power {
         self.power
+    }
+
+    fn keeps_awake(&self) -> bool {
+        self.awake
     }
 
     fn radio_demand(&mut self, wanted: bool, _: &Shell) {
@@ -335,6 +342,26 @@ fn the_auto_sleep_turns_the_radio_off_shows_the_sleep_screen_and_sleeps() {
         ],
         "{calls:?}"
     );
+}
+
+#[test]
+fn a_host_that_keeps_the_device_awake_has_no_auto_sleep() {
+    let card = Card::new("kept-awake", "auto_sleep=5 min\n");
+    let mut host = Scripted::new();
+    host.awake = true;
+    let mut runtime = card.runtime(host, false);
+    runtime.host_mut().now_ms = 10 * 300_000;
+    let calls = pass(&mut runtime, &[]);
+    assert!(!calls.iter().any(|call| matches!(call, Call::Sleep { .. })), "{calls:?}");
+    assert!(runtime.host().shows().is_empty(), "no sleep screen");
+    // Holding Power still sleeps.
+    let hold = [
+        InputEvent::Press(Button::Power),
+        InputEvent::LongPress(Button::Power),
+        InputEvent::Release { button: Button::Power, long: true },
+    ];
+    let calls = pass(&mut runtime, &hold);
+    assert!(calls.contains(&Call::Sleep { clock: false }), "{calls:?}");
 }
 
 #[test]

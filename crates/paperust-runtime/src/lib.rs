@@ -91,6 +91,13 @@ pub trait Host: Clock {
     /// At the start of every pass of [`Runtime::pass`]: work of the host's own, such as the
     /// confirmation of a new image and the log of the free memory.
     fn pass(&mut self) {}
+
+    /// The device must stay awake however long it goes without input: no auto-sleep
+    /// ([`Runtime::auto_sleep`]). The remote image, which a browser or a test drives over the
+    /// network, says so; holding Power still puts the application to sleep.
+    fn keeps_awake(&self) -> bool {
+        false
+    }
 }
 
 /// What [`Host::power`] reads.
@@ -331,8 +338,11 @@ impl<H: Host> Runtime<H> {
 
     /// Sleep after the time of the settings without input, as holding Power does: the radio
     /// goes off first. Looked at after the input of the pass, so a press at the deadline keeps
-    /// the device awake.
+    /// the device awake; never while the host keeps it awake ([`Host::keeps_awake`]).
     pub fn auto_sleep(&mut self) {
+        if self.host.keeps_awake() {
+            return;
+        }
         let now_ms = self.host.now_ms();
         let shown = self.core.step(Step::IdleSleep { now_ms });
         if shown != Action::None {

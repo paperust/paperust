@@ -16,6 +16,8 @@ radio rules are written once, here, and tested on the PC.
   the host's own work (`Host::pass`), the radio, the battery and the clock (`Host::power`, with
   the clock tick while the clock shows), every input event that waits (`Host::next_event`), the
   auto-sleep, and a rest (`Host::rest`) when there was no input and no work in idle time.
+  `Host::keeps_awake` turns the auto-sleep off (the remote image, driven over the network);
+  holding Power still sleeps.
 - An input event (`Runtime::handle`): the application's request to the radio goes first, then
   the screens the radio's news drew (once, with the strongest refresh any of them asked for),
   then the event's own frame, then the long work it announced with its progress, then a
@@ -79,7 +81,8 @@ cargo test -p paperust-runtime  # this crate only
 
 The tests run the loop on a scripted host (events and news go in, the calls on the host are
 recorded) with a shell on a card in a temporary folder: a page turn, the grayscale path, the
-dark theme, the front light, the auto-sleep and the sleep with the clock, the clock on external power, a request
+dark theme, the front light, the auto-sleep (and none on a host that keeps the device awake)
+and the sleep with the clock, the clock on external power, a request
 to the radio and the bound on news, and an update from the settings.
 
 ## Paperust dependencies
