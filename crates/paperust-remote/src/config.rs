@@ -46,13 +46,23 @@ impl Hotspot {
     }
 }
 
-/// What `remote.txt` holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// What `remote.txt` holds. Its `Debug` leaves the code out, so that a log does not show it.
+#[derive(Clone, PartialEq, Eq)]
 pub struct Config {
     pub mode: Mode,
     /// The access code, in upper case.
     pub code: String,
     pub hotspot: Hotspot,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("mode", &self.mode)
+            .field("code", &"<redacted>")
+            .field("hotspot", &self.hotspot)
+            .finish()
+    }
 }
 
 impl Config {
@@ -178,5 +188,11 @@ mod tests {
         assert_eq!(Config::parse("code=ab cd"), (None, Mode::Remote, Hotspot::Auto));
         let config = Config { mode: Mode::Display, code: "ABCD".into(), hotspot: Hotspot::Never };
         assert_eq!(Config::parse(&config.to_text()), (Some("ABCD".into()), Mode::Display, Hotspot::Never));
+        let mut state = crate::State::new(crate::tests::facts(paperust_platform::Board::X4Pro), crate::Profile::Full);
+        let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::new());
+        state.config = Some(ConfigFile::open(storage, Path::new("/card"), &mut |bytes| bytes.fill(b'Q')).unwrap());
+        let code = state.config.as_ref().unwrap().config().code.clone();
+        assert!(!format!("{config:?} {state:?}").contains("ABCD"));
+        assert!(!format!("{state:?}").contains(&code), "the code stays out of logs");
     }
 }

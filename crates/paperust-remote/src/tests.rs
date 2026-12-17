@@ -273,10 +273,17 @@ fn sleep_is_emulated_and_a_long_power_press_restarts() {
     pass(&mut runtime);
     assert!(!runtime.host().state().asleep());
 
+    // A light left on (as the board's own sleep would make sure of) goes off.
+    runtime.host_mut().light(Light { brightness: 40, warmth: 10, smooth: false });
     runtime.host_mut().state_mut().inject("power-hold").unwrap();
     pass(&mut runtime);
     let state = runtime.host().state();
     assert!(state.asleep());
+    assert_eq!(state.light.brightness, 0);
+    assert_eq!(
+        fake(&mut runtime).calls.iter().rev().find(|call| matches!(call, Call::Light(_))),
+        Some(&Call::Light(0))
+    );
     assert_eq!(fake(&mut runtime).count(&Call::Sleep), 0, "the board does not sleep");
     assert_eq!(runtime.host_mut().state_mut().inject("up"), Err(InputError::Asleep));
 

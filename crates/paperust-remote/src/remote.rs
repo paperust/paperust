@@ -355,6 +355,10 @@ impl<H: Host> Host for Remote<H> {
         log::info!("remote: asleep, the radio stays on");
         self.state.asleep = true;
         self.state.queue.clear();
+        // The board's own sleep makes sure the light is off; so does the emulated one.
+        let off = Light { brightness: 0, ..self.state.light };
+        self.state.light = off;
+        self.inner.light(off);
     }
 
     /// The board's own input first, then input from the network.

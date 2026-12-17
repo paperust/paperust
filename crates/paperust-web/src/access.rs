@@ -18,13 +18,24 @@ pub enum Credential {
     Missing,
 }
 
-/// An access code and the wrong codes heard so far.
-#[derive(Debug, Clone)]
+/// An access code and the wrong codes heard so far. Its `Debug` leaves the code out, so that a
+/// log does not show it.
+#[derive(Clone)]
 pub struct Gate {
     code: String,
     wrong: u8,
     cookie: &'static str,
     locked: &'static str,
+}
+
+impl std::fmt::Debug for Gate {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Gate")
+            .field("code", &"<redacted>")
+            .field("wrong", &self.wrong)
+            .field("cookie", &self.cookie)
+            .finish()
+    }
 }
 
 impl Gate {
@@ -150,5 +161,11 @@ mod tests {
         assert_eq!(gate.refuse(Credential::Wrong).body_bytes(), b"Locked: press Power");
         gate.reset();
         assert_eq!(gate.credential(&with_cookie("remote_code=ABCD")), Credential::Right);
+    }
+
+    #[test]
+    fn the_code_stays_out_of_debug() {
+        let gate = Gate::new("SECRET42", "remote_code", "locked");
+        assert!(!format!("{gate:?}").contains("SECRET42"));
     }
 }
