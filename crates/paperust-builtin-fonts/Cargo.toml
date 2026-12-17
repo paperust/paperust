@@ -12,6 +12,7 @@ publish = false
 
 [dependencies]
 paperust-fonts.workspace = true
+paperust-gfx.workspace = true
 
 [lints]
 workspace = true

@@ -11,8 +11,9 @@ firmware and the simulator draw with them; the renderer's tests measure with the
 ## Features
 
 - The 15 faces in `assets/`, embedded with `include_bytes!` and parsed once into six families by
-  `families()`, each with its identifier: `READER_XSMALL`, `READER_SMALL`, `READER_MEDIUM`,
-  `READER_LARGE`, `UI`, `SMALL`.
+  `families()`, each with its identifier, a `FontId` of paperust-gfx: `READER_XSMALL`,
+  `READER_SMALL`, `READER_MEDIUM`, `READER_LARGE`, `UI`, `SMALL`. The numbers are those of the
+  C++ firmware, which page caches keep (`FontId::get`).
 - Reader text is Roboto with 2 bits per pixel in four sizes, each with bold and italic (bold
   stands in for bold-italic); UI text is Ubuntu regular and bold with 1 bit per pixel; small UI
   text is Noto Sans.
@@ -57,7 +58,8 @@ replacing a face changes the layout of every book and the snapshots of the rende
 
 ## Paperust dependencies
 
-Libraries of their own repositories: [paperust-fonts](https://github.com/paperust/paperust-fonts).
+In this repository: [paperust-gfx](../paperust-gfx), for `FontId`. Libraries of their own
+repositories: [paperust-fonts](https://github.com/paperust/paperust-fonts).
 
 Used by [paperust-app](../paperust-app), [paperust-ui](../paperust-ui), the tests of
 [paperust-gfx](../paperust-gfx) and [paperust-runtime](../paperust-runtime), the firmware (`firmware/paperust-fw`) and the simulator

@@ -23,7 +23,7 @@ pub use keyboard::{Key, KeyboardHit, KeyboardState, KeyboardView, draw_keyboard_
 pub use list::{ListState, Row, RowSource};
 use paperust_builtin_fonts as builtin;
 use paperust_fonts::Style;
-use paperust_gfx::Renderer;
+use paperust_gfx::{FontId, Renderer};
 use paperust_platform::Color;
 pub use qr::{QR_PADDING, QR_SIZE, draw_qr_code};
 pub use status_bar::{Status, StatusBar};
@@ -48,10 +48,10 @@ pub struct Metrics {
     pub item_padding_x: i32,
     /// Room right of the value of a row.
     pub item_value_padding: i32,
-    pub ui_font: i32,
-    pub small_font: i32,
+    pub ui_font: FontId,
+    pub small_font: FontId,
     /// Font of titles.
-    pub title_font: i32,
+    pub title_font: FontId,
 }
 
 impl Theme {
@@ -105,7 +105,7 @@ pub(crate) fn draw_brand_title(r: &mut Renderer, t: &Theme, y: i32, text: &str) 
 }
 
 /// The row box of list elements: x, width and the top of the text.
-fn row(r: &Renderer, t: &Theme, y: i32, height: i32, font_id: i32) -> (i32, i32, i32) {
+fn row(r: &Renderer, t: &Theme, y: i32, height: i32, font_id: FontId) -> (i32, i32, i32) {
     let x = t.metrics.margin_side;
     let w = r.screen_width() - 2 * t.metrics.margin_side;
     (x, w, y + (height - r.line_height(font_id)) / 2)
@@ -246,7 +246,7 @@ pub(crate) fn draw_book_placeholder(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_centered_text_wrapped(
     r: &mut Renderer,
-    font_id: i32,
+    font_id: FontId,
     y: i32,
     text: &str,
     max_width: i32,

@@ -10,7 +10,7 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use paperust_builtin_fonts as builtin;
-use paperust_gfx::Orientation;
+use paperust_gfx::{FontId, Orientation};
 use paperust_hal::storage::Storage;
 use paperust_layout::BlockStyle;
 
@@ -736,7 +736,7 @@ impl Settings {
     }
 
     /// Identifier of the built-in reader font of the current size.
-    pub fn font_id(&self) -> i32 {
+    pub fn font_id(&self) -> FontId {
         match self.font_size {
             FontSize::ExtraSmall => builtin::READER_XSMALL,
             FontSize::Small => builtin::READER_SMALL,

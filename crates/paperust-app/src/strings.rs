@@ -344,8 +344,9 @@ mod tests {
     fn the_interface_fonts_have_every_letter() {
         use paperust_builtin_fonts as builtin;
         use paperust_fonts::Style;
-        let family =
-            |id: i32| builtin::families().iter().find(|(font, _)| *font == id).map(|(_, family)| family).unwrap();
+        let family = |id: paperust_gfx::FontId| {
+            builtin::families().iter().find(|(font, _)| *font == id).map(|(_, family)| family).unwrap()
+        };
         // Lists use the UI font (titles in bold), footers the small one, message titles the
         // large reader font in bold; the page placeholder is in the reader fonts.
         let mut fonts = vec![

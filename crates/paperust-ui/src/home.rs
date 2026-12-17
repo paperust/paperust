@@ -4,7 +4,7 @@
 //! [`draw_home`], as `HomeState` does.
 
 use paperust_fonts::Style;
-use paperust_gfx::Renderer;
+use paperust_gfx::{FontId, Renderer};
 use paperust_image::{THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH};
 
 use crate::{
@@ -64,7 +64,7 @@ pub struct HomeView<'a> {
     /// The caller drew the cover into the card; no placeholder, no clearing of the screen.
     pub has_cover: bool,
     /// Font of the title and the author, the theme's UI font when `None`.
-    pub title_font_id: Option<i32>,
+    pub title_font_id: Option<FontId>,
     pub battery_percent: i32,
     pub battery_charging: bool,
     /// Labels of the four buttons; the first is shown only with a book.

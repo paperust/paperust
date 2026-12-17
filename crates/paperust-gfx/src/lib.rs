@@ -41,6 +41,29 @@ pub enum RenderMode {
 /// holds this many visible letters, so only text of invisible marks is cut sooner.
 const MAX_SCANNED_CODEPOINTS: usize = 512;
 
+/// The identifier a font family is registered under in the renderer: the number that page
+/// caches, settings and themes keep for it. The built-in families have theirs in
+/// paperust-builtin-fonts; a newtype, so that a font cannot be passed where a coordinate is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct FontId(i32);
+
+impl FontId {
+    pub const fn new(raw: i32) -> Self {
+        Self(raw)
+    }
+
+    /// The number, as page caches and the layout keep it.
+    pub const fn get(self) -> i32 {
+        self.0
+    }
+}
+
+impl std::fmt::Display for FontId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 /// A rectangle of the panel, in its native coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rect {
@@ -82,7 +105,7 @@ pub struct Renderer<'f> {
     framebuffer: Framebuffer,
     orientation: Orientation,
     mode: RenderMode,
-    fonts: Vec<(i32, FontFamily<'f>)>,
+    fonts: Vec<(FontId, FontFamily<'f>)>,
 }
 
 impl<'f> Renderer<'f> {
@@ -111,7 +134,7 @@ impl<'f> Renderer<'f> {
     }
 
     /// Registers a font family under an identifier, replacing a previous one.
-    pub fn insert_font(&mut self, id: i32, family: FontFamily<'f>) {
+    pub fn insert_font(&mut self, id: FontId, family: FontFamily<'f>) {
         match self.fonts.iter_mut().find(|(existing, _)| *existing == id) {
             Some(entry) => entry.1 = family,
             None => self.fonts.push((id, family)),
@@ -119,11 +142,11 @@ impl<'f> Renderer<'f> {
     }
 
     /// Forgets a font family, freeing what it holds.
-    pub fn remove_font(&mut self, id: i32) {
+    pub fn remove_font(&mut self, id: FontId) {
         self.fonts.retain(|(existing, _)| *existing != id);
     }
 
-    fn family(&self, id: i32) -> Option<&FontFamily<'f>> {
+    fn family(&self, id: FontId) -> Option<&FontFamily<'f>> {
         self.fonts.iter().find(|(existing, _)| *existing == id).map(|(_, family)| family)
     }
 
@@ -229,7 +252,7 @@ impl<'f> Renderer<'f> {
     }
 
     /// Draws a line of text centred across the screen (`drawCenteredText`).
-    pub fn draw_centered_text(&mut self, font_id: i32, y: i32, text: impl AsRef<[u8]>, black: bool, style: Style) {
+    pub fn draw_centered_text(&mut self, font_id: FontId, y: i32, text: impl AsRef<[u8]>, black: bool, style: Style) {
         let text = text.as_ref();
         let x = (self.screen_width() - self.text_width(font_id, text, style)) / 2;
         self.draw_text(font_id, x, y, text, black, style);
@@ -241,7 +264,7 @@ impl<'f> Renderer<'f> {
     ///
     /// Bytes, as in C++: invalid UTF-8 is measured and cut as the decoder of `draw_text` reads
     /// it, and the text ends at a NUL byte.
-    pub fn truncated_text(&self, font_id: i32, text: impl AsRef<[u8]>, max_width: i32, style: Style) -> Vec<u8> {
+    pub fn truncated_text(&self, font_id: FontId, text: impl AsRef<[u8]>, max_width: i32, style: Style) -> Vec<u8> {
         let full = text.as_ref();
         if max_width <= 0 {
             return Vec::new();
@@ -296,7 +319,7 @@ impl<'f> Renderer<'f> {
     /// `...` when text remains. Bytes, as in C++; the text ends at a NUL byte.
     pub fn wrap_text_with_hyphenation(
         &self,
-        font_id: i32,
+        font_id: FontId,
         text: impl AsRef<[u8]>,
         max_width: i32,
         max_lines: usize,
@@ -392,12 +415,25 @@ impl<'f> Renderer<'f> {
 
     /// Splits a word into pieces of `max_width`, each but the last ending with `-`
     /// (`breakWordWithHyphenation`); at least one code point per piece.
-    pub fn break_word_with_hyphenation(&self, font_id: i32, word: &[u8], max_width: i32, style: Style) -> Vec<Vec<u8>> {
+    pub fn break_word_with_hyphenation(
+        &self,
+        font_id: FontId,
+        word: &[u8],
+        max_width: i32,
+        style: Style,
+    ) -> Vec<Vec<u8>> {
         self.break_word(font_id, word, max_width, style, usize::MAX)
     }
 
     /// The first `max_chunks` pieces of [`Self::break_word_with_hyphenation`].
-    fn break_word(&self, font_id: i32, word: &[u8], max_width: i32, style: Style, max_chunks: usize) -> Vec<Vec<u8>> {
+    fn break_word(
+        &self,
+        font_id: FontId,
+        word: &[u8],
+        max_width: i32,
+        style: Style,
+        max_chunks: usize,
+    ) -> Vec<Vec<u8>> {
         let mut chunks = Vec::new();
         let word = word.split(|byte| *byte == 0).next().unwrap_or_default();
         let scripts = Scripts::detect(word);
@@ -534,16 +570,16 @@ impl<'f> Renderer<'f> {
     }
 
     /// Distance between baselines of a font; 0 for an unknown font.
-    pub fn line_height(&self, font_id: i32) -> i32 {
+    pub fn line_height(&self, font_id: FontId) -> i32 {
         self.family(font_id).map_or(0, |family| i32::from(family.regular.advance_y()))
     }
 
-    pub fn ascender(&self, font_id: i32) -> i32 {
+    pub fn ascender(&self, font_id: FontId) -> i32 {
         self.family(font_id).map_or(0, |family| i32::from(family.regular.ascender()))
     }
 
     /// Advance of the space glyph of the regular face.
-    pub fn space_width(&self, font_id: i32) -> i32 {
+    pub fn space_width(&self, font_id: FontId) -> i32 {
         self.family(font_id)
             .and_then(|family| family.glyph(u32::from(b' '), Style::Regular))
             .map_or(0, |glyph| i32::from(glyph.advance_x))
@@ -551,13 +587,13 @@ impl<'f> Renderer<'f> {
 
     /// Width of a text in pixels; 0 for an unknown font. Arabic and Thai text is measured
     /// shaped, as it is drawn.
-    pub fn text_width(&self, font_id: i32, text: impl AsRef<[u8]>, style: Style) -> i32 {
+    pub fn text_width(&self, font_id: FontId, text: impl AsRef<[u8]>, style: Style) -> i32 {
         self.family(font_id).map_or(0, |family| family.font(style).render_width(text.as_ref()))
     }
 
     /// Draws a line of text. `y` is the top of the line; the baseline is `y` plus the ascender.
     /// `black` selects ink colour in black-and-white mode.
-    pub fn draw_text(&mut self, font_id: i32, x: i32, y: i32, text: impl AsRef<[u8]>, black: bool, style: Style) {
+    pub fn draw_text(&mut self, font_id: FontId, x: i32, y: i32, text: impl AsRef<[u8]>, black: bool, style: Style) {
         let Some(family) = self.family(font_id).cloned() else { return };
         let text = text.as_ref();
         let baseline = y + i32::from(family.regular.ascender());

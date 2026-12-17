@@ -378,6 +378,7 @@ name = "paperust-builtin-fonts"
 version = "0.0.0"
 dependencies = [
  "paperust-fonts",
+ "paperust-gfx",
 ]
 
 [[package]]

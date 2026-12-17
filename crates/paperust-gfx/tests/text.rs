@@ -9,10 +9,10 @@ use std::path::PathBuf;
 use paperust_builtin_fonts as builtin;
 
 use paperust_fonts::Style;
-use paperust_gfx::{Orientation, RenderMode, Renderer};
+use paperust_gfx::{FontId, Orientation, RenderMode, Renderer};
 use paperust_platform::{Color, Framebuffer};
 
-const FONTS: [(i32, &str); 6] = [
+const FONTS: [(FontId, &str); 6] = [
     (builtin::SMALL, "small"),
     (builtin::UI, "ui"),
     (builtin::READER_XSMALL, "reader_xsmall"),

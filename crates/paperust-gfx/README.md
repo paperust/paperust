@@ -18,8 +18,8 @@ every screen and page through it; the firmware and the simulator create it for t
 - Primitives: `draw_pixel`, `draw_line` (Bresenham), `draw_rect`, `fill_rect`, `clear_area`,
   `clear_screen`; drawing outside the screen is clipped. `pixel` and `to_pgm` read the result in
   logical orientation.
-- Text with the font families of paperust-fonts, registered by id (`insert_font`,
-  `remove_font`): `draw_text`, `draw_centered_text`, `text_width`, `line_height`, `ascender`,
+- Text with the font families of paperust-fonts, registered under a `FontId` (`insert_font`,
+  `remove_font`), the number page caches and settings keep (`FontId::new`, `FontId::get`): `draw_text`, `draw_centered_text`, `text_width`, `line_height`, `ascender`,
   `space_width`; black or white ink, combining marks, Thai clusters and shaped Arabic through
   paperust-text. Text is bytes: invalid UTF-8 is decoded leniently, and a NUL byte is a
   character like any other (drawn as `?` when the font lacks it). Only the UI helpers
@@ -136,7 +136,8 @@ repositories: [paperust-fonts](https://github.com/paperust/paperust-fonts),
 [paperust-text](https://github.com/paperust/paperust-text). The fuzz workspace also uses
 paperust-fonts, paperust-image and paperust-platform directly.
 
-Used by [paperust-ui](../paperust-ui), [paperust-app](../paperust-app),
+Used by [paperust-builtin-fonts](../paperust-builtin-fonts) (for `FontId`),
+[paperust-ui](../paperust-ui), [paperust-app](../paperust-app),
 [paperust-runtime](../paperust-runtime), the firmware
 (`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).
 

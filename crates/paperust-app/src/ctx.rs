@@ -5,7 +5,7 @@ use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use paperust_gfx::Renderer;
+use paperust_gfx::{FontId, Renderer};
 use paperust_hal::storage::{Kind, Storage};
 
 use crate::browser::Browser;
@@ -120,7 +120,7 @@ impl Ctx {
 }
 
 /// Identifier of a reader font from the card in the renderer; the built-in ones are hashes.
-const CARD_READER_FONT: i32 = 1;
+const CARD_READER_FONT: FontId = FontId::new(1);
 
 /// The top of the library: the books folder of the settings if the card has it, otherwise
 /// the whole card.

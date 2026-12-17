@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use paperust_fonts::{FontFamily, Style};
 use paperust_formats::BookSource;
-use paperust_gfx::{Orientation, RenderMode, Renderer};
+use paperust_gfx::{FontId, Orientation, RenderMode, Renderer};
 use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
 use paperust_layout::{ContentParser, FontMeasure, PageElement, RenderConfig, Section};
@@ -129,7 +129,7 @@ impl Reader {
             Orientation::LandscapeClockwise | Orientation::LandscapeCounterClockwise => (panel_width, panel_height),
         };
         let config = RenderConfig {
-            font_id: font.id,
+            font_id: font.id.get(),
             line_compression: settings.line_compression(),
             indent_level: settings.indent_level(),
             spacing_level: 1,
@@ -648,6 +648,11 @@ impl Reader {
         }
     }
 
+    /// The reader font in the renderer, as the layout keeps its identifier.
+    fn font_id(&self) -> FontId {
+        FontId::new(self.config.font_id)
+    }
+
     pub fn draw(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
         self.draw_on(renderer, Color::White, true)
     }
@@ -663,7 +668,7 @@ impl Reader {
                     for word in &line.words {
                         let word_x = self.margin_side + i32::from(*x) + i32::from(word.x);
                         renderer.draw_text(
-                            self.config.font_id,
+                            self.font_id(),
                             word_x,
                             MARGIN_TOP + i32::from(*y),
                             &word.text,
@@ -698,9 +703,9 @@ impl Reader {
                         None => {
                             // The picture's file is gone (a cleaned card): a placeholder keeps its place.
                             let text = Text::ImagePlaceholder.get(self.language);
-                            let text_width = renderer.text_width(self.config.font_id, text, Style::Regular);
+                            let text_width = renderer.text_width(self.font_id(), text, Style::Regular);
                             let text_x = (x + (width - text_width) / 2).max(x);
-                            renderer.draw_text(self.config.font_id, text_x, y + height / 2, text, true, Style::Regular);
+                            renderer.draw_text(self.font_id(), text_x, y + height / 2, text, true, Style::Regular);
                         }
                     }
                 }

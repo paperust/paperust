@@ -25,7 +25,7 @@ use paperust_builtin_fonts as builtin;
 
 use paperust_fonts::Style;
 use paperust_formats::BookSource;
-use paperust_gfx::{Orientation, Renderer};
+use paperust_gfx::{FontId, Orientation, Renderer};
 use paperust_hal::RefreshMode;
 use paperust_platform::{Button, Color, InputEvent};
 
@@ -245,7 +245,7 @@ impl Nav {
 pub(crate) fn draw_message(renderer: &mut Renderer, title: &str, hint: &str) {
     renderer.set_orientation(Orientation::Portrait);
     renderer.clear_screen(Color::White);
-    let centre = |renderer: &Renderer, font: i32, text: &str, style: Style| {
+    let centre = |renderer: &Renderer, font: FontId, text: &str, style: Style| {
         (renderer.screen_width() - renderer.text_width(font, text, style)) / 2
     };
     let y = renderer.screen_height() / 2 - renderer.line_height(builtin::READER_LARGE);

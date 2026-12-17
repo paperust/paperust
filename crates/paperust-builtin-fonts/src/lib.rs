@@ -7,14 +7,15 @@
 use std::sync::OnceLock;
 
 use paperust_fonts::{EpdFont, FontFamily};
+use paperust_gfx::FontId;
 
 /// Font identifiers of the C++ firmware. Page caches and themes refer to fonts by these numbers.
-pub const READER_XSMALL: i32 = 1_482_658_666;
-pub const READER_SMALL: i32 = -1_039_698_260;
-pub const READER_MEDIUM: i32 = 55_684_430;
-pub const READER_LARGE: i32 = 871_335_967;
-pub const UI: i32 = 124_520_636;
-pub const SMALL: i32 = 347_147_518;
+pub const READER_XSMALL: FontId = FontId::new(1_482_658_666);
+pub const READER_SMALL: FontId = FontId::new(-1_039_698_260);
+pub const READER_MEDIUM: FontId = FontId::new(55_684_430);
+pub const READER_LARGE: FontId = FontId::new(871_335_967);
+pub const UI: FontId = FontId::new(124_520_636);
+pub const SMALL: FontId = FontId::new(347_147_518);
 
 macro_rules! font_bytes {
     ($name:literal) => {
@@ -37,8 +38,8 @@ fn reader(regular: &'static [u8], bold: &'static [u8], italic: &'static [u8]) ->
 }
 
 /// The built-in families with their identifiers, parsed once.
-pub fn families() -> &'static [(i32, FontFamily<'static>)] {
-    static FAMILIES: OnceLock<Vec<(i32, FontFamily<'static>)>> = OnceLock::new();
+pub fn families() -> &'static [(FontId, FontFamily<'static>)] {
+    static FAMILIES: OnceLock<Vec<(FontId, FontFamily<'static>)>> = OnceLock::new();
     FAMILIES.get_or_init(|| {
         vec![
             (SMALL, FontFamily::new(face(font_bytes!("small")))),

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use paperust_fonts::{EpdFont, FontFamily};
+use paperust_gfx::FontId;
 use paperust_hal::storage::Storage;
 
 use crate::error::{AppError, FontFault};
@@ -80,7 +81,7 @@ fn read_font(storage: &dyn Storage, path: &Path) -> Result<EpdFont<'static>, App
 #[derive(Clone)]
 pub struct ReaderFont {
     /// Identifier in the renderer.
-    pub id: i32,
+    pub id: FontId,
     /// Identifies the files of a font from the card, for the page cache; empty for a
     /// built-in font.
     pub key: String,
