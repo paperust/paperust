@@ -155,7 +155,7 @@ crates/paperust-runtime        the loop of the reader over the Host trait, for b
 crates/paperust-ui             UI elements, themes, the keyboard, the home and clock views, QR codes
 crates/paperust-gfx            the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
 crates/paperust-hal            hardware traits: Clock, Storage (the card), and RefreshMode of paperust-epd
-crates/paperust-platform       boards, input, touch, battery, clock time, front light, firmware image check
+crates/paperust-platform       boards and their memory profile, input, touch, battery, clock time, front light, firmware image check
 crates/paperust-builtin-fonts  the fonts built into the firmware
 crates/paperust-web            the web file manager: the routes of the web server and its page (fuzz/: fuzz target)
 crates/paperust-remote         the remote image: the board wrapped for a browser or a test, the mirror of the frames

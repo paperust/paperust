@@ -290,8 +290,8 @@ The rules:
 | Network | web server, Calibre, LocalSend over HTTP, IPP, mDNS, signed updates | one service at a time, the book unloaded | TLS: OPDS, LocalSend over HTTPS, update over Wi-Fi |
 
 The first step is to measure on an X3 or an X4 how much heap is free once the radio is up (the
-`before the radio` and `with the radio` lines of the device log). That number sets the `Lite`
-limits for the network.
+`heap …` lines of the device log, stage 1 step 6). That number sets the `Lite` limits for the
+network.
 
 ## 4. Findings by layer
 
@@ -519,6 +519,39 @@ both images.
    C3 4,676,096 B).
 6. `Profile` (`Lite`, `Full`) given by the board, and a device measurement of the free heap with
    the radio up on an X3 or an X4 (D8).
+   Done 2026-12-17, except the measurement itself, which waits for the owner's device:
+   `paperust_platform::Profile` lives next to `Board`, which gives it (`Board::profile`: `Lite`
+   on the X3 and the X4, `Full` on the X4 Pro), so the firmware of both chips and the simulator
+   (`--board x3|x4` `Lite`, `x4pro` `Full`) take it from one place with no new crate edge (hal
+   holds traits; a board fact is platform's). The shell gets it through `Shell::set_profile`,
+   like the other board facts until `Capabilities` (A11), `Full` by default (the PC, the tests);
+   the remote images derive it from the board. `Profile::limits` gives `Limits`, which so far
+   holds the values that already differed between the boards, unchanged and pinned by a test:
+   `sleep_image_block`, the free block the custom sleep image waits for (112 KiB on `Lite`, the
+   former `SLEEP_IMAGE_BLOCK` of the shell; none on `Full`), and `remote_parked`, the requests
+   of the remote API that may wait (2 on `Lite`, 4 on `Full`; the simulator keeps 8). The mirror
+   of paperust-remote took its own `Profile` with the same two values; it takes the board's now,
+   and the simulator's remote image on the X3 and the X4 mirrors as `Lite`, as the C3 does. No
+   other behaviour changed. Left where they are, as they are the same on every board today or
+   belong to libraries of their own repositories that take no product profile (D1): the image
+   limits of paperust-image (2048 × 3072, a progressive JPEG up to 512 KiB, a PNG scanline up to
+   64 KiB) and the `progressive_jpeg: true` of every conversion (the sleep image here; covers and
+   page pictures in paperust-formats); the ZIP limits of formats (B9); the upload chunk (1436 B)
+   and Calibre's chunk (4 KiB) of paperust-net and the upload caps of paperust-web (4 MiB for a
+   font or a sleep picture); the layout steps of the reader (`BATCH_PAGES`, `LOOKAHEAD_PAGES`),
+   which become the layout window of stage 3; the PSRAM thresholds of the X4 Pro's allocator,
+   the stacks of the threads and the remote image's place for gray planes (memory or the card),
+   which are the firmware of one chip. They join `Limits` when a stage makes them differ (B11 and
+   B9 in stage 3, I4 in stage 5, the glyph cache with B8, page pre-rendering). The C3 image
+   logs `heap <point>: free N B, lowest N B, largest block N B` (free heap now, the lowest it
+   has been since start, the largest free block, all over `MALLOC_CAP_8BIT`) at start, with
+   the panel and the card, with the shell, with the first screen, every 30 s (`alive …`), and
+   now also `with a book open` and `with the book closed`, `connected` (the station has its
+   address), `with the hotspot` and `serving` (the web server listens), besides `before the
+   radio`, `with the radio` (the driver up) and `without the radio` (the driver dropped). How
+   the owner takes the measurement and what to send back: the site's
+   [Verification](https://paperust-site.paperust.workers.dev/developers/verification/#the-c3-memory-measurement)
+   page.
 
 ### Stage 2. The app (L)
 

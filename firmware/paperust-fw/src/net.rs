@@ -29,6 +29,15 @@ use paperust_net::localsend;
 use paperust_web::{Host, Server, Status};
 use paperust_net::sntp;
 
+/// A line of the free heap in the device log where the network's share of the C3's memory is
+/// measured (D8 of docs/ARCHITECTURE_REVIEW.md); the X4 Pro, with PSRAM, logs none here.
+fn log_heap(when: &str) {
+    #[cfg(feature = "xteink-c3")]
+    crate::log_heap(when);
+    #[cfg(not(feature = "xteink-c3"))]
+    let _ = when;
+}
+
 /// Carries out a request of the shell; the answer if there already is one. Without a radio a
 /// request fails at once.
 pub fn request(radio: Option<&mut Radio>, request: NetRequest, app: &mut Shell) -> Option<NetEvent> {
@@ -371,6 +380,7 @@ impl Radio {
             .and_then(|()| self.wifi.ap_netif().get_ip_info());
         match ip {
             Ok(info) => {
+                log_heap("with the hotspot");
                 self.link = Link::Hotspot { ip: info.ip };
                 NetEvent::HotspotStarted { ssid: HOTSPOT_SSID.to_string(), ip: info.ip.to_string() }
             }
@@ -423,6 +433,7 @@ impl Radio {
             Link::Connecting { since, tried } => {
                 if let Some(ip) = self.station_ip() {
                     log::info!("wifi: connected, {ip}");
+                    log_heap("connected");
                     self.link = Link::Station { ip, lost_at: None };
                     return Some(NetEvent::Connected { ip: ip.to_string() });
                 }
@@ -487,6 +498,7 @@ impl Radio {
         server.require_code(code);
         log::info!("web: serving http://{ip}/");
         self.server = Some((listener, server));
+        log_heap("serving");
         true
     }
 

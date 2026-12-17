@@ -58,6 +58,8 @@ pub struct XteinkC3<Card> {
     /// before it.
     pub shown_at: Instant,
     pub last_report: Instant,
+    /// A book was open at the last pass: its opening and closing are logged with the heap.
+    pub book_open: bool,
 }
 
 impl<Card> Clock for XteinkC3<Card> {
@@ -193,6 +195,12 @@ impl<Card> Host for XteinkC3<Card> {
 
     fn serve(&mut self, app: &mut Shell) {
         net::serve(self.radio.as_mut(), app);
+        // Once a pass, with the shell at hand: the heap with a book open (D8).
+        let book_open = app.reading_position().is_some();
+        if book_open != self.book_open {
+            self.book_open = book_open;
+            log_heap(if book_open { "with a book open" } else { "with the book closed" });
+        }
     }
 
     fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
