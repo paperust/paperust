@@ -6,18 +6,27 @@
 //!   the device stays awake and the link of the image stays up.
 //! - [`script`] is the language of input, shared with the simulator's `--script`.
 //! - [`encode`] sends a kept frame as raw planes, PackBits ([`rle`]), PNG or PGM.
+//! - [`server`] answers the remote API on the loop's thread, parking the requests that wait
+//!   for the next frame or an idle moment; [`config`] is `remote.txt`, with the access code.
 //!
 //! Nothing here is specific to a chip: the firmware and the simulator give the board, the
 //! facts of the image and the link.
 
+mod api;
+pub mod config;
 pub mod encode;
 pub mod mirror;
+mod page;
 mod remote;
 pub mod rle;
 pub mod script;
+pub mod server;
 
 pub use mirror::{Mirror, Profile};
 pub use remote::{CRITICAL_BATTERY, Facts, Heap, InputError, Link, LinkKind, MAX_QUEUED, Mode, Remote, State};
+pub use server::{REMOTE_PORT, Server};
 
+#[cfg(test)]
+mod api_tests;
 #[cfg(test)]
 mod tests;

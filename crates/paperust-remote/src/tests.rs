@@ -150,6 +150,17 @@ impl Card {
 
     /// The loop of a shell on this card over the remote layer on `board`, started.
     pub fn runtime(&self, board: Board, fake: Fake) -> Runtime<Remote<Fake>> {
+        self.runtime_with(board, fake, Profile::Full, None)
+    }
+
+    /// The same with a mirror of `profile` and the remote API on `server`.
+    pub fn runtime_with(
+        &self,
+        board: Board,
+        fake: Fake,
+        profile: Profile,
+        server: Option<crate::Server>,
+    ) -> Runtime<Remote<Fake>> {
         let (width, height) = board.panel_size();
         let mut renderer = Renderer::new(Framebuffer::new(width, height));
         for (id, family) in builtin::families() {
@@ -157,7 +168,11 @@ impl Card {
         }
         let mut app = Shell::new(Rc::new(StdStorage), &self.0, "remote test");
         app.set_touch_screen(board.has_touch());
-        let mut runtime = Runtime::new(Remote::new(fake, State::new(facts(board), Profile::Full)), app, renderer);
+        let mut remote = Remote::new(fake, State::new(facts(board), profile));
+        if let Some(server) = server {
+            remote = remote.with_server(server);
+        }
+        let mut runtime = Runtime::new(remote, app, renderer);
         runtime.start();
         runtime
     }
@@ -178,12 +193,12 @@ pub(crate) fn facts(board: Board) -> Facts {
     }
 }
 
-fn fake(runtime: &mut Runtime<Remote<Fake>>) -> &mut Fake {
+pub(crate) fn fake(runtime: &mut Runtime<Remote<Fake>>) -> &mut Fake {
     runtime.host_mut().inner_mut()
 }
 
 /// One pass a second after the last.
-fn pass(runtime: &mut Runtime<Remote<Fake>>) {
+pub(crate) fn pass(runtime: &mut Runtime<Remote<Fake>>) {
     fake(runtime).now_ms += 1000;
     runtime.pass();
 }

@@ -12,8 +12,11 @@ use paperust_hal::{Clock, RefreshMode};
 use paperust_platform::{Board, Button, InputEvent};
 use paperust_runtime::{Host, Power, Screen};
 
+use crate::api::RemoteApi;
+use crate::config::ConfigFile;
 use crate::mirror::{Mirror, Profile};
 use crate::script::{self, Step};
+use crate::server::Server;
 
 /// Input events waiting at most: a script of some 20 presses.
 pub const MAX_QUEUED: usize = 64;
@@ -97,6 +100,12 @@ pub enum InputError {
     Full,
 }
 
+/// What a route asked for, carried out once its answer is sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pending {
+    Restart,
+}
+
 /// What the remote layer knows of the device, for its routes.
 #[derive(Debug)]
 pub struct State {
@@ -118,6 +127,11 @@ pub struct State {
     /// The device restarts, or was asked to.
     restarting: bool,
     now_ms: u64,
+    /// The mode the image runs in.
+    pub mode: Mode,
+    /// `remote.txt`, when the card has one.
+    pub config: Option<ConfigFile>,
+    pub(crate) pending: Option<Pending>,
 }
 
 impl State {
@@ -135,6 +149,9 @@ impl State {
             link: None,
             restarting: false,
             now_ms: 0,
+            mode: Mode::Remote,
+            config: None,
+            pending: None,
         }
     }
 
@@ -198,11 +215,45 @@ impl State {
 pub struct Remote<H> {
     inner: H,
     state: State,
+    server: Option<Server>,
 }
 
 impl<H: Host> Remote<H> {
     pub fn new(inner: H, state: State) -> Self {
-        Self { inner, state }
+        Self { inner, state, server: None }
+    }
+
+    /// Serves the remote API on `server`.
+    pub fn with_server(mut self, server: Server) -> Self {
+        self.server = Some(server);
+        self
+    }
+
+    /// The board and the server back, for a new start of the loop on the PC.
+    pub fn into_parts(self) -> (H, Option<Server>) {
+        (self.inner, self.server)
+    }
+
+    pub fn server(&self) -> Option<&Server> {
+        self.server.as_ref()
+    }
+
+    pub fn server_mut(&mut self) -> Option<&mut Server> {
+        self.server.as_mut()
+    }
+
+    /// Answers the clients of the remote API, then carries out what they asked for.
+    pub fn poll(&mut self) {
+        self.state.now_ms = self.inner.now_ms();
+        if let Some(server) = &mut self.server {
+            server.poll(&mut RemoteApi { state: &mut self.state });
+        }
+        if let Some(Pending::Restart) = self.state.pending.take() {
+            if let Some(server) = &mut self.server {
+                server.drop_parked();
+            }
+            self.restart_now();
+        }
     }
 
     pub fn inner(&self) -> &H {
@@ -305,6 +356,12 @@ impl<H: Host> Host for Remote<H> {
     fn next_event(&mut self) -> Option<InputEvent> {
         self.state.now_ms = self.inner.now_ms();
         if let Some(event) = self.inner.next_event() {
+            // Someone at the device opens the gate of the API again after wrong codes.
+            if event == InputEvent::Press(Button::Power)
+                && let Some(server) = &mut self.server
+            {
+                server.reset_gate();
+            }
             if self.state.asleep {
                 if event == InputEvent::LongPress(Button::Power) {
                     self.restart_now();
@@ -326,6 +383,7 @@ impl<H: Host> Host for Remote<H> {
             self.state.idle = true;
         }
         self.state.rested = true;
+        self.poll();
         self.inner.rest();
     }
 
@@ -372,10 +430,11 @@ impl<H: Host> Host for Remote<H> {
 
     fn serve(&mut self, app: &mut Shell) {
         self.inner.serve(app);
+        self.poll();
     }
 
     fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
-        let Self { inner, state } = self;
+        let Self { inner, state, .. } = self;
         inner.ota(image, &mut |screen, done, total| progress(&mut Mirrored { screen, state }, done, total))
     }
 
@@ -384,8 +443,8 @@ impl<H: Host> Host for Remote<H> {
     }
 
     fn pass(&mut self) {
-        self.state.now_ms = self.inner.now_ms();
         self.inner.pass();
+        self.poll();
     }
 
     fn keeps_awake(&self) -> bool {

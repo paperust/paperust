@@ -29,11 +29,28 @@ and runs in the simulator as on the device.
   holds the screen, streamed row by row; the PNG is made of stored deflate blocks, so no
   compressor runs on the device.
 
+- `Server`, the remote API on port `REMOTE_PORT` (8080; the web file manager keeps port 80),
+  polled from the loop (`Host::pass`, `Host::serve`, `Host::rest`): `GET /api/status`,
+  `GET /api/frame?format=png|raw|rle|pgm&after=N&wait=MS`, `POST /api/input` (`events=` in the
+  script language), `GET /api/idle?wait=MS`, `POST /api/wake`, `POST /api/mode`,
+  `POST /api/restart` (docs/REMOTE.md, section 7, has the answers). A request that waits for the
+  next frame or for idle is parked and answered when it comes, or with 204 when its time is up.
+- `config::ConfigFile`, `remote.txt` in the data folder: the mode of the next start, the access
+  code (random at the first start, then kept; `new_code` makes another) and the hotspot rule
+  (`auto`, `always`, `never`).
+
 ## Limits and security
 
 - At most `MAX_QUEUED` (64) input events wait; a script with steps that are not input of the
   device (`idle`, `wait`, `restart`) is refused, and so are taps and swipes on a board without a
   touch screen.
+- The API answers only requests with the access code (`paperust_web::access::Gate`, cookie
+  `paperust_remote_code` or the `X-Paperust-Code` header), addressed to the device's own names
+  (`Host`) and not sent from pages of other origins (`Origin`); after 10 wrong codes it refuses
+  everything until a press of Power on the device or a restart. It has no file and no firmware
+  routes. A client gets 2 s to send its request (`Budgeted`); at most 4 clients are accepted a
+  poll; a request waits at most `MAX_WAIT` (30 s), and only as many as the server was given
+  (503 beyond).
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`).
 
 ## Building and testing
@@ -50,7 +67,10 @@ cargo test -p paperust-remote   # this crate only
 The tests run the real loop of paperust-runtime over the remote layer on a fake board with a
 shell on a card in a temporary folder: frames reach the board and the mirror, the board's input
 goes first, idle, refused input, emulated and real sleep, the link held, the progress of an
-update. The PNG is read back with its CRCs checked and its zlib stream inflated by
+update. `src/api_tests.rs` drives every route over real sockets on 127.0.0.1: the code, the
+address and the lock, the status, every frame format and the ETag, a wait for the next frame and
+for idle, refused input, sleep and wake, the mode kept in `remote.txt`, the C3 mirror. The PNG
+is read back with its CRCs checked and its zlib stream inflated by
 `miniz_oxide`.
 
 ## Paperust dependencies
@@ -60,7 +80,8 @@ In this repository: [paperust-app](../paperust-app), [paperust-runtime](../paper
 [paperust-platform](../paperust-platform); [paperust-builtin-fonts](../paperust-builtin-fonts)
 for the tests. Libraries of their own repositories:
 [paperust-epd](https://github.com/paperust/paperust-epd) (`FrameRef`, the planes of a grayscale
-frame), [paperust-net](https://github.com/paperust/paperust-net) (`BodyStream`).
+frame), [paperust-net](https://github.com/paperust/paperust-net) (the HTTP core);
+[paperust-web](../paperust-web) (the access code gate).
 
 Used by the simulator (`bins/paperust-sim`) and, with the feature `remote`, the firmware.
 

@@ -482,6 +482,7 @@ dependencies = [
  "paperust-net",
  "paperust-platform",
  "paperust-runtime",
+ "paperust-web",
 ]
 
 [[package]]

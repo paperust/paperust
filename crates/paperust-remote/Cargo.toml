@@ -19,6 +19,7 @@ paperust-hal.workspace = true
 paperust-net.workspace = true
 paperust-platform.workspace = true
 paperust-runtime.workspace = true
+paperust-web.workspace = true
 
 [dev-dependencies]
 miniz_oxide = "0.9"
