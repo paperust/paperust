@@ -120,7 +120,6 @@ impl Shell {
         }
     }
 
-    /// Tells whether the board has a touch screen.
     /// Gives the source of random bytes for the secrets the reader shows: the hotspot password
     /// and the access code of the web server. Without one they come from the standard library's
     /// hasher, keyed from the system's generator (`secrets::system_random`).
@@ -159,6 +158,7 @@ impl Shell {
         self.nav.top().web_access_code()
     }
 
+    /// Tells whether the board has a touch screen.
     pub fn set_touch_screen(&mut self, present: bool) {
         self.ctx.has_touch = present;
     }
@@ -296,6 +296,9 @@ impl Shell {
         if screen.kind() != Kind::Reader {
             self.ctx.book = None;
         }
+        // The settings are left only through their screen, which takes what was edited.
+        debug_assert!(self.ctx.edited.is_none());
+        self.ctx.edited = None;
         self.nav = Nav::new(screen);
     }
 
@@ -497,9 +500,11 @@ impl Shell {
         self.update_event(renderer, Event::FirmwareFinished(result))
     }
 
-    /// News of the update for its page of the settings, if it is on the screen; the other
-    /// screens ignore it.
+    /// News of the update for its page of the settings, if it is on the screen.
     fn update_event(&mut self, renderer: &mut Renderer, event: Event) -> Action {
+        if self.nav.top().kind() != Kind::Page {
+            return Action::None;
+        }
         self.event(renderer, event)
     }
 

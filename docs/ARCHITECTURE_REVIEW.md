@@ -564,9 +564,10 @@ both images.
    tap, a swipe, news from the radio or the update; `Transition` is `Stay`, `Redraw(mode)`,
    `Push(screen, mode)`, `Pop`, `PopToRoot` and the moves the shell does itself: `Turned` (the
    count of turns between clean refreshes), `Home`, `Library`, `OpenBook`, `Error`, `Work`,
-   `Sleep`, `Start`. `MiniApp`/`AppAction` and the `Outcome`s of `networks`, `transfer` (also
-   used by the Calibre and update pages) are gone, and so is their glue: the 2048 game and the
-   pages implement `Screen` like the screens of the shell. A screen module each in `screens/`:
+   `Sleep`, `Start`. `MiniApp`/`AppAction`, `networks::Outcome` (which the Calibre password and
+   update pages also used) and `transfer::Outcome` are gone, and so is their glue: the 2048 game
+   and the pages implement `Screen` like the screens of the shell. The `apps` module, public
+   only for `MiniApp`, is private now: no other crate used it. A screen module each in `screens/`:
    home, library, reading, book menu, "Go to", statistics, settings, apps, the message and the
    long-work screen, the import question. What the screens share is `Ctx` (`ctx.rs`: storage,
    settings and the settings being edited, the stores, the browser, the reading session, the

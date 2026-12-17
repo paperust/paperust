@@ -113,8 +113,8 @@ pub(crate) enum Kind {
 /// What happens to the screen on top.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Event {
-    /// A button: pressed, released, repeated or held. Never the Back key or holding Power,
-    /// which the shell turns into [`Event::Back`] and sleep.
+    /// A button: pressed, released, repeated or held. Never a short release of Back or
+    /// holding Power, which the shell turns into [`Event::Back`] and sleep.
     Button(InputEvent),
     /// The Back key: the touch key below the screen.
     Back,
@@ -160,7 +160,9 @@ impl Event {
 }
 
 /// What a screen asks of the shell after an event. Every change of screen is drawn with a half
-/// refresh, unless it says otherwise.
+/// refresh, unless it says otherwise: [`Transition::Push`] gives its own, [`Transition::Start`]
+/// draws with a full one as every start does, and [`Transition::Work`] shows its message with a
+/// fast one.
 pub(crate) enum Transition {
     /// Nothing to show.
     Stay,

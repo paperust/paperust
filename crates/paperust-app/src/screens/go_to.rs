@@ -24,6 +24,8 @@ pub(crate) struct GoTo {
 impl GoTo {
     /// The screen of the open book laid out to its end, on the row of the current page.
     pub(crate) fn open(ctx: &mut Ctx) -> Result<Self, String> {
+        // Opened from the book menu, over the open book: never without one.
+        debug_assert!(ctx.book.is_some());
         let Some(reader) = ctx.book.as_deref_mut() else { return Err(String::new()) };
         reader.lay_out_all()?;
         let row = (reader.percent() + GO_TO_STEP_PERCENT / 2) / GO_TO_STEP_PERCENT;

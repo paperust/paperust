@@ -121,9 +121,10 @@ Key extension points:
 - **A new page element**: a `PageElement` variant in `crates/paperust-layout/src/page.rs`,
   its writing and reading in `page_store.rs`, drawing in `Reader::draw`. When the record format
   changes, raise `CACHE_VERSION` in `crates/paperust-app/src/library.rs`.
-- **A new screen**: a `State` variant in `shell.rs`, branches in `redraw`, `handle`, `tap`, `swipe`,
-  `back`, `idle`; a list goes through `ListState` and `Row`. Afterwards update `docs/NAVIGATION.md` and
-  `docs/navigation.html`.
+- **A new screen**: a module in `crates/paperust-app/src/screens/` with a type that implements
+  `Screen` (`event` returns a `Transition`, `draw` draws it), opened from the screen under it with
+  `Transition::Push`; a list goes through `ListState` and `Row`. Afterwards update
+  `docs/NAVIGATION.md` and `docs/navigation.html`.
 - **A new reading setting**: a row in `CHOICES` in `settings.rs` and a getter method; if it affects
   layout, a `RenderConfig` field (then the page cache is rebuilt by itself, by fingerprint).
 - **Page snapshot**: `testdata/golden/pages/<book>.txt` of paperust-formats is a snapshot of the

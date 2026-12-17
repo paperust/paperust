@@ -567,7 +567,8 @@ mod tests {
                 // The table itself, and the stored names of the settings' values; the tests of
                 // the files on a card in memory and those of the shell, modules of tests only.
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                if name == "strings.rs" || name == "storage_tests.rs" || name == "tests.rs" {
+                let shell_tests = path.ends_with("shell/tests.rs");
+                if name == "strings.rs" || name == "storage_tests.rs" || shell_tests {
                     continue;
                 }
                 let source = std::fs::read_to_string(&path).unwrap();

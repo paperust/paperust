@@ -4,7 +4,7 @@
 //! it each [`Step`] (button events, the time, news from the radio) and carries out the
 //! [`Effect`]s it returns: frames to show, requests to the radio, a firmware update.
 
-pub mod apps;
+mod apps;
 mod browser;
 mod calibre_password;
 mod clock_sleep;
