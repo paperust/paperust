@@ -266,6 +266,31 @@ fn holding_up_on_the_status_screen_makes_a_new_code_and_holding_power_starts_the
 }
 
 #[test]
+fn an_image_with_display_mode_only_refuses_remote_mode() {
+    let mut device = Device::new("only", Profile::Lite, Box::new(MemoryPlanes::default()));
+    let data = device.card.0.join(paperust_app::DATA_DIR);
+    let storage: Rc<dyn Storage> = Rc::new(StdStorage);
+    let mut config = ConfigFile::open(storage.clone(), &data, &mut |bytes| bytes.fill(1)).unwrap();
+    config.set_mode(Mode::Display).unwrap();
+    device.display.state_mut().config = Some(config);
+    device.display.state_mut().facts.remote_mode = false;
+
+    let text = device.call("GET", "/api/status").text();
+    assert!(text.contains("\"mode\":\"display\",\"modes\":[\"display\"]"), "{text}");
+    assert!(text.starts_with("{\"api\":\"paperust-remote-api\","), "{text}");
+    let refused = device.call("POST", "/api/mode?mode=remote");
+    assert_eq!((refused.status, refused.text().as_str()), (409, "This image has display mode only"));
+
+    // Holding Power shows the status screen instead of starting the reader.
+    let shown = device.fake().calls.len();
+    device.press(&[InputEvent::LongPress(Button::Power)]);
+    assert!(!device.display.restarting());
+    assert!(device.fake().calls.len() > shown, "the status screen again");
+    let reread = ConfigFile::open(storage, &data, &mut |_| unreachable!()).unwrap();
+    assert_eq!(reread.config().mode, Mode::Display);
+}
+
+#[test]
 fn the_lite_mirror_of_the_c3_keeps_what_a_client_watches() {
     let path = std::env::temp_dir().join(format!("paperust-remote-{}-lite.bin", std::process::id()));
     let mut device = Device::new("lite", Profile::Lite, Box::new(CardPlanes::new(path.clone())));

@@ -259,6 +259,12 @@ impl<H: Host> Runtime<H> {
         Self { host, core: Core { app, renderer, request: None, update: None } }
     }
 
+    /// The host, the application and the renderer back: the remote image takes them apart
+    /// after the update at start, to bring its link up or to run display mode instead.
+    pub fn into_parts(self) -> (H, Shell, Renderer<'static>) {
+        (self.host, self.core.app, self.core.renderer)
+    }
+
     pub fn host(&self) -> &H {
         &self.host
     }

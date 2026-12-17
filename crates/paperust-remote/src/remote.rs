@@ -43,6 +43,8 @@ pub struct Facts {
     pub version: String,
     /// Reads the free memory now.
     pub heap: fn() -> Heap,
+    /// Whether the image has remote mode: the C3 image has display mode only.
+    pub remote_mode: bool,
 }
 
 /// The network the remote image holds for its whole life.
@@ -226,6 +228,11 @@ pub struct Remote<H> {
 impl<H: Host> Remote<H> {
     pub fn new(inner: H, state: State) -> Self {
         Self { inner, state, server: None }
+    }
+
+    /// The board and the state back: the device brings its link up after the update at start.
+    pub fn into_parts(self) -> (H, State) {
+        (self.inner, self.state)
     }
 
     /// Serves the remote API on `server`.

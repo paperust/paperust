@@ -357,6 +357,11 @@ impl<H: Host> Display<H> {
                 let code = code(&self.server);
                 self.core.show_status(&mut self.host, &code);
             }
+            InputEvent::LongPress(Button::Power) if !self.core.state.facts.remote_mode => {
+                log::info!("display: this image has display mode only");
+                let code = code(&self.server);
+                self.core.show_status(&mut self.host, &code);
+            }
             InputEvent::LongPress(Button::Power) => {
                 // The reader, from the next start on.
                 let switched = self.core.state.config.as_mut().map(|config| config.set_mode(Mode::Remote));
@@ -486,15 +491,20 @@ impl PlaneSource for StoredPlanes<'_> {
     }
 }
 
-/// The status screen: what a client needs to connect, and the buttons.
-fn draw_status(renderer: &mut Renderer<'static>, state: &State, code: &str, port: u16) {
+/// The status screen: what a client needs to connect, and the buttons. Without a `code` yet
+/// (the link still comes up), the line of the code is left out.
+pub fn draw_status(renderer: &mut Renderer<'static>, state: &State, code: &str, port: u16) {
     renderer.set_orientation(Orientation::Portrait);
     renderer.clear_screen(Color::White);
     let margin = 24;
     let line = renderer.line_height(builtin::UI);
     let small = renderer.line_height(builtin::SMALL);
     let mut y = margin;
-    renderer.draw_text(builtin::UI, margin, y, "Paperust remote display", true, Style::Bold);
+    let title = match state.mode {
+        Mode::Display => "Paperust remote display",
+        Mode::Remote => "Paperust remote",
+    };
+    renderer.draw_text(builtin::UI, margin, y, title, true, Style::Bold);
     y += line + 6;
     renderer.fill_rect(margin, y, renderer.screen_width() - 2 * margin, 1, Color::Black);
     y += line;
@@ -515,7 +525,9 @@ fn draw_status(renderer: &mut Renderer<'static>, state: &State, code: &str, port
         }
         None => lines.push(("No network yet".into(), true)),
     }
-    lines.push((format!("Access code: {code}"), true));
+    if !code.is_empty() {
+        lines.push((format!("Access code: {code}"), true));
+    }
     if let Some(Some(percent)) = state.power.battery {
         lines.push((format!("Battery: {percent} %"), false));
     }
@@ -526,7 +538,14 @@ fn draw_status(renderer: &mut Renderer<'static>, state: &State, code: &str, port
         y += line + 8;
     }
     y += line;
-    for hint in ["Power: this screen", "Hold Power: the reader", "Hold Up here: a new access code"] {
+    let hints: &[&str] = match state.mode {
+        Mode::Remote => &["The reader starts in a moment"],
+        Mode::Display if state.facts.remote_mode => {
+            &["Power: this screen", "Hold Power: the reader", "Hold Up here: a new access code"]
+        }
+        Mode::Display => &["Power: this screen", "Hold Up here: a new access code", "Display mode only on this device"],
+    };
+    for &hint in hints {
         renderer.draw_text(builtin::SMALL, margin, y, hint, true, Style::Regular);
         y += small + 4;
     }

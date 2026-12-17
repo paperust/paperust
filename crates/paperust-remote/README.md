@@ -50,7 +50,13 @@ and runs in the simulator as on the device.
   is complete and checked. Power shows the status screen (on the X4 Pro the frame
   comes back after 10 s), holding Power starts the reader (remote mode, after a restart),
   holding Up on the status screen makes a new access code; `GET /api/events?after=N&wait=MS`
-  tells clients every button. At a critical battery it sleeps.
+  tells clients every button. At a critical battery it sleeps. An image with display mode only
+  (`Facts::remote_mode` false, the C3) refuses `POST /api/mode mode=remote` with 409 and shows
+  the status screen when Power is held; `/api/status` lists the `modes` it has.
+- `display::draw_status`, the status screen, also drawn by the firmware while its link comes up
+  and, in remote mode, before the reader starts.
+- `API` (`paperust-remote-api`), the `api` field of `/api/status`: `just fw` checks that no normal
+  image contains it.
 - The page at `/` (`assets/remote.html`, gzipped by `build.rs` and named by a hash for
   `If-None-Match`): it asks for the access code, mirrors the screen (long polls of the PackBits
   frame), sends buttons (a click, a long press when held or with Shift, the keyboard), taps and
@@ -98,7 +104,7 @@ address and the lock, the status, every frame format and the ETag, a wait for th
 for idle, refused input, sleep and wake, the mode kept in `remote.txt`, the C3 mirror.
 `src/display_tests.rs` does the same for display mode: the status screen, mono frames raw and
 packed, refused frames, gray frames from memory and from a file, the buttons and the events, a
-new code and the switch to remote mode. The PNG
+new code and the switch to remote mode, and an image with display mode only. The PNG
 is read back with its CRCs checked and its zlib stream inflated by
 `miniz_oxide`.
 
@@ -114,8 +120,9 @@ frame), [paperust-fonts](https://github.com/paperust/paperust-fonts) (`Style`),
 [paperust-web](../paperust-web) (the access code gate).
 
 Used by the simulator (`bins/paperust-sim`, `--remote PORT`; `just sim-remote`, and `just
-remote-smoke` with the client in `tools/remote`). The firmware images (the feature `remote`)
-come with a later change.
+remote-smoke` with the client in `tools/remote`) and by the firmware's remote images (the
+feature `remote` of `firmware/paperust-fw`, `just fw-remote`), which add the board, the link at
+start and the mDNS name.
 
 ## Documentation
 

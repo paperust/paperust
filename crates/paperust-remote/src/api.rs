@@ -131,16 +131,18 @@ pub(crate) fn status(state: &State) -> String {
     };
     format!(
         concat!(
-            "{{\"board\":\"{}\",\"image\":{},\"version\":{},\"mode\":\"{}\",\"uptime_s\":{},",
+            "{{\"api\":\"{}\",\"board\":\"{}\",\"image\":{},\"version\":{},\"mode\":\"{}\",\"modes\":{},\"uptime_s\":{},",
             "\"heap\":{{\"free\":{},\"largest\":{},\"psram_free\":{}}},",
             "\"battery\":{{\"percent\":{},\"external\":{}}},\"link\":{},\"frame\":{},",
             "\"idle\":{},\"asleep\":{},\"light\":{{\"brightness\":{},\"warmth\":{}}},",
             "\"touch\":{},\"buttons\":{},\"queued\":{}}}"
         ),
+        crate::API,
         facts.board.name(),
         quoted(&facts.image),
         quoted(&facts.version),
         state.mode.name(),
+        if facts.remote_mode { "[\"remote\",\"display\"]" } else { "[\"display\"]" },
         state.now_ms() / 1000,
         heap.free,
         heap.largest,
@@ -216,6 +218,9 @@ fn mode(state: &mut State, request: &Request) -> Response {
     };
     if mode == state.mode {
         return json(200, &format!("{{\"mode\":\"{}\"}}", mode.name()));
+    }
+    if mode == Mode::Remote && !state.facts.remote_mode {
+        return Response::text(409, "This image has display mode only");
     }
     let Some(config) = &mut state.config else {
         return Response::text(503, "No configuration on the card");

@@ -39,6 +39,7 @@ fn facts(board: Board) -> Facts {
         image: "paperust-sim".into(),
         version: concat!(env!("CARGO_PKG_VERSION"), "+remote").into(),
         heap: Heap::default,
+        remote_mode: true,
     }
 }
 

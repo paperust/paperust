@@ -190,6 +190,7 @@ pub(crate) fn facts(board: Board) -> Facts {
         image: format!("paperust-{}", board.firmware_tag()),
         version: "0.0.0+remote".into(),
         heap: || Heap { free: 100, largest: 50, psram_free: 0 },
+        remote_mode: true,
     }
 }
 

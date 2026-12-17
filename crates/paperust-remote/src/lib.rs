@@ -30,6 +30,10 @@ pub use mirror::{Mirror, Profile};
 pub use remote::{CRITICAL_BATTERY, Facts, Heap, InputError, Link, LinkKind, MAX_QUEUED, Mode, Remote, State};
 pub use server::{REMOTE_PORT, Server};
 
+/// The name of the API, in `/api/status`. The normal images must not contain it: a check of
+/// `just fw` looks for it.
+pub const API: &str = "paperust-remote-api";
+
 #[cfg(test)]
 mod api_tests;
 #[cfg(test)]
