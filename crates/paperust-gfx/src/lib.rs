@@ -585,6 +585,19 @@ impl<'a, 'f> View<'a, 'f> {
         })
     }
 
+    /// The panel point of logical `(x, y)`, on the screen or not, with the steps on the panel of
+    /// one pixel to the right and one pixel down: a run of pixels is mapped by adding a step
+    /// rather than by mapping each. Points off the screen map to points off the panel.
+    fn panel_steps(&self, x: i32, y: i32) -> ((i32, i32), (i32, i32), (i32, i32)) {
+        let (panel_width, panel_height) = (self.panel_width, self.panel_height);
+        match self.orientation {
+            Orientation::LandscapeCounterClockwise => ((x, y), (1, 0), (0, 1)),
+            Orientation::Portrait => ((y, panel_height - 1 - x), (0, -1), (1, 0)),
+            Orientation::LandscapeClockwise => ((panel_width - 1 - x, panel_height - 1 - y), (-1, 0), (0, -1)),
+            Orientation::PortraitInverted => ((panel_width - 1 - y, x), (0, 1), (-1, 0)),
+        }
+    }
+
     /// The part of a logical rectangle on the screen, in panel coordinates; `None` when none
     /// of it is.
     pub fn panel_rect(&self, x: i32, y: i32, width: i32, height: i32) -> Option<Rect> {
@@ -1023,6 +1036,8 @@ impl<'a, 'f> Canvas<'a, 'f> {
                 }
                 last_row = Some(source_y);
             }
+            // The row's pixels by steps from its left end, as glyphs are drawn.
+            let ((start_x, start_y), right, _) = self.view.panel_steps(x, screen_y);
             for dx in dx_start..dx_end {
                 let bmp_x = source(dx, width) as usize;
                 let level = (row[bmp_x >> 2] >> (6 - ((bmp_x & 3) << 1))) & 0x3;
@@ -1032,7 +1047,7 @@ impl<'a, 'f> Canvas<'a, 'f> {
                     RenderMode::GrayscaleLsb if level == 1 => Color::White,
                     _ => continue,
                 };
-                self.put(x + dx, screen_y, color);
+                self.framebuffer.set(start_x + dx * right.0, start_y + dx * right.1, color);
             }
         }
     }
@@ -1103,14 +1118,20 @@ impl<'a, 'f> Canvas<'a, 'f> {
         let top = baseline - i32::from(glyph.top);
         self.mark(left, top, width, height);
         let ink = if black { Color::Black } else { Color::White };
+        // The pixels are mapped by steps from the glyph's corner; the framebuffer ignores the
+        // ones off the panel, which are the ones off the screen.
+        let ((corner_x, corner_y), right, down) = self.view.panel_steps(left, top);
+        let mode = self.mode;
+        let framebuffer = &mut *self.framebuffer;
         for row in 0..height {
+            let (row_x, row_y) = (corner_x + row * down.0, corner_y + row * down.1);
             for column in 0..width {
                 let position = (row * width + column) as usize;
                 let color = if two_bit {
                     let byte = bitmap[position / 4];
                     // Stored values are inverted: 3 in the file is background.
                     let level = 3 - ((byte >> ((3 - position % 4) * 2)) & 0x3);
-                    match self.mode {
+                    match mode {
                         RenderMode::Bw if level < 3 => ink,
                         RenderMode::GrayscaleMsb if level == 1 || level == 2 => Color::White,
                         RenderMode::GrayscaleLsb if level == 1 => Color::White,
@@ -1121,7 +1142,7 @@ impl<'a, 'f> Canvas<'a, 'f> {
                 } else {
                     continue;
                 };
-                self.put(left + column, top + row, color);
+                framebuffer.set(row_x + column * right.0, row_y + column * right.1, color);
             }
         }
     }
@@ -1269,6 +1290,28 @@ mod tests {
         }
         assert_eq!(canvas.dirty().len(), MAX_DIRTY);
         assert!(drawn.iter().all(|&(x, y)| covered(canvas.dirty(), x, y)));
+    }
+
+    #[test]
+    fn steps_map_the_pixels_to_panel_points_as_to_panel_does() {
+        // Glyphs and bitmap rows are mapped by steps from a corner: the same panel points as
+        // `to_panel` on the screen, and points off the panel off it.
+        let renderer = Renderer::new(Framebuffer::new(37, 21));
+        let mut next = generator();
+        for orientation in ORIENTATIONS {
+            let view = renderer.view(orientation);
+            for _ in 0..500 {
+                let (x, y) = (next(60) - 10, next(60) - 10);
+                let ((corner_x, corner_y), right, down) = view.panel_steps(x, y);
+                let (column, row) = (next(12), next(12));
+                let panel = (corner_x + column * right.0 + row * down.0, corner_y + column * right.1 + row * down.1);
+                let on_panel = (0..37).contains(&panel.0) && (0..21).contains(&panel.1);
+                match view.to_panel(x + column, y + row) {
+                    Some(mapped) => assert_eq!(panel, mapped, "{orientation:?} ({x}, {y}) + ({column}, {row})"),
+                    None => assert!(!on_panel, "{orientation:?} ({x}, {y}) + ({column}, {row}) lands on {panel:?}"),
+                }
+            }
+        }
     }
 
     #[test]
