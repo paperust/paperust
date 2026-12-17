@@ -8,6 +8,7 @@ use paperust_hal::RefreshMode;
 
 use super::Shell;
 use crate::Action;
+use crate::error::AppError;
 use crate::reader::Reader;
 use crate::screens::book_menu::{BookAction, BookMenu};
 use crate::screens::draw_working;
@@ -86,15 +87,20 @@ impl Shell {
                 let opening = Opening::Book { from_home: self.home_opening };
                 self.finish_opening(renderer, Box::new(reader), opening)
             }
-            Err(message) => self.not_opened(renderer, &source, &message),
+            Err(error) => self.not_opened(renderer, &source, &error),
         }
     }
 
     /// A book that does not open is not offered again among the recent ones.
-    fn not_opened(&mut self, renderer: &mut Renderer, source: &paperust_formats::BookSource, message: &str) -> Action {
+    fn not_opened(
+        &mut self,
+        renderer: &mut Renderer,
+        source: &paperust_formats::BookSource,
+        error: &AppError,
+    ) -> Action {
         let _ = self.ctx.recent.forget(source);
         self.ctx.browser.refresh();
-        self.show_error(renderer, message)
+        self.show_error(renderer, error)
     }
 
     /// Ends the work of opening a book and shows its page.
@@ -103,22 +109,28 @@ impl Shell {
             match reader.open_step() {
                 Ok(true) => {}
                 Ok(false) => break Ok(()),
-                Err(message) => break Err(message),
+                Err(error) => break Err(error),
             }
         };
         match opened {
             Ok(()) => self.opened(renderer, reader, opening),
-            Err(message) => self.failed_opening(renderer, &reader, opening, &message),
+            Err(error) => self.failed_opening(renderer, &reader, opening, &error),
         }
     }
 
     /// A book that did not open.
-    fn failed_opening(&mut self, renderer: &mut Renderer, reader: &Reader, opening: Opening, message: &str) -> Action {
+    fn failed_opening(
+        &mut self,
+        renderer: &mut Renderer,
+        reader: &Reader,
+        opening: Opening,
+        error: &AppError,
+    ) -> Action {
         match opening {
             Opening::Book { from_home } => {
                 let source = reader.source().clone();
                 self.home_opening = from_home;
-                let action = self.not_opened(renderer, &source, message);
+                let action = self.not_opened(renderer, &source, error);
                 self.home_opening = false;
                 action
             }
@@ -129,7 +141,7 @@ impl Shell {
                 self.show_alone(Box::new(Home));
                 self.redraw(renderer, RefreshMode::Full)
             }
-            Opening::Settings => self.show_error(renderer, message),
+            Opening::Settings => self.show_error(renderer, error),
         }
     }
 
@@ -170,7 +182,7 @@ impl Shell {
             let source = source.clone();
             work = match self.ctx.begin_reader(&source, renderer) {
                 Ok(reader) => Work::Open(Box::new(reader), Opening::Settings),
-                Err(message) => return self.show_error(renderer, &message),
+                Err(error) => return self.show_error(renderer, &error),
             };
         }
         let thousandths =
@@ -188,10 +200,10 @@ impl Shell {
                 }
                 Ok(true) => {}
                 Ok(false) => return self.finish_work(renderer, work),
-                Err(message) => {
+                Err(error) => {
                     return match work {
-                        Work::Open(reader, opening) => self.failed_opening(renderer, &reader, opening, &message),
-                        _ => self.show_error(renderer, &message),
+                        Work::Open(reader, opening) => self.failed_opening(renderer, &reader, opening, &error),
+                        _ => self.show_error(renderer, &error),
                     };
                 }
             }
@@ -214,7 +226,7 @@ impl Shell {
         self.ctx.book = Some(reader);
         let go_to = match GoTo::open(&mut self.ctx) {
             Ok(go_to) => go_to,
-            Err(message) => return self.show_error(renderer, &message),
+            Err(error) => return self.show_error(renderer, &error),
         };
         self.show_alone(Box::new(Reading));
         self.nav.push(Box::new(BookMenu::on(&self.ctx, BookAction::GoTo)));

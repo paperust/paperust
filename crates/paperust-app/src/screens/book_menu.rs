@@ -7,6 +7,7 @@ use paperust_hal::RefreshMode;
 use paperust_platform::Button;
 
 use crate::ctx::{Ctx, note_progress};
+use crate::error::AppError;
 use crate::list::{ListState, Row};
 use crate::reader::Reader;
 use crate::screens::go_to::GoTo;
@@ -261,7 +262,7 @@ impl Screen for BookMenu {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let Some(reader) = ctx.book.as_deref() else { return Ok(Drawn::Frame) };
         let language = ctx.settings.language();
         let t = |text: Text| text.get(language);

@@ -14,6 +14,7 @@ use paperust_platform::{Button, InputEvent};
 use paperust_ui::{KeyboardHit, KeyboardState, KeyboardView, Theme};
 
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::list::{ListState, Row};
 use crate::screens::{self, Drawn, Event, Kind, Transition};
 use crate::strings::{Language, Text};
@@ -454,7 +455,7 @@ impl screens::Screen for Networks {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         Networks::draw(self, renderer, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }

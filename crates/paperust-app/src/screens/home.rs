@@ -9,6 +9,7 @@ use paperust_platform::{Button, InputEvent};
 use paperust_ui::HomeHit;
 
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::screens::apps::Apps;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
@@ -61,7 +62,7 @@ impl Screen for Home {
         Home::choice(hit, ctx)
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         ctx.draw_home(renderer);
         Ok(Drawn::Frame)
     }

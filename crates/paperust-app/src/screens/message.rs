@@ -5,6 +5,7 @@ use paperust_gfx::Renderer;
 use paperust_platform::{Button, InputEvent};
 
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 
 /// An error message; Up, Down, Power, a tap or Back returns to the library, or home if the book
@@ -32,7 +33,7 @@ impl Screen for Message {
     }
 
     /// The message stays as the shell drew it.
-    fn draw(&mut self, _: &mut Renderer, _: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, _: &mut Renderer, _: &mut Ctx) -> Result<Drawn, AppError> {
         Ok(Drawn::Frame)
     }
 }
@@ -51,7 +52,7 @@ impl Screen for Working {
     }
 
     /// The message stays as the shell drew it, with its progress.
-    fn draw(&mut self, _: &mut Renderer, _: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, _: &mut Renderer, _: &mut Ctx) -> Result<Drawn, AppError> {
         Ok(Drawn::Frame)
     }
 }

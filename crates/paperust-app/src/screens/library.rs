@@ -8,6 +8,7 @@ use paperust_platform::Button;
 
 use crate::browser::Opened;
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 
 /// The library on the screen; the browser itself is [`Ctx::browser`], which keeps its folder
@@ -57,7 +58,7 @@ impl Screen for Library {
         if moved { Transition::Redraw(RefreshMode::Fast) } else { Transition::Stay }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         ctx.browser.draw(renderer, &ctx.footer, ctx.settings.language());
         Ok(Drawn::Frame)
     }

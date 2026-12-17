@@ -13,6 +13,7 @@ use paperust_ui::Theme;
 
 use super::{AppDirection, AppInput, Context, Random};
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 use crate::strings::Text;
 
@@ -672,7 +673,7 @@ impl Screen for Game2048App {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         Ok(self.render(renderer, &ctx.app_context()))
     }
 

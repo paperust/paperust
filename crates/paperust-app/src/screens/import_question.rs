@@ -7,6 +7,7 @@ use paperust_hal::RefreshMode;
 use paperust_platform::{Button, Color, InputEvent};
 
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 use crate::strings::Text;
 
@@ -52,7 +53,7 @@ impl Screen for ImportQuestion {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let t = |text: Text| text.get(ctx.settings.language());
         renderer.clear_screen(Color::White);
         paperust_ui::draw_dialog(

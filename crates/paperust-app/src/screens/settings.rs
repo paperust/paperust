@@ -13,6 +13,7 @@ use paperust_platform::Button;
 use crate::browser::Browser;
 use crate::calibre_password::PasswordScreen;
 use crate::ctx::{Ctx, library_root};
+use crate::error::AppError;
 use crate::firmware_update::UpdateScreen;
 use crate::list::{ListState, Row};
 use crate::networks::Networks;
@@ -259,7 +260,7 @@ impl Screen for SettingsScreen {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let rows: Vec<Row> = (0..rows(ctx.has_front_light))
             .filter_map(|row| action_at(row, ctx.has_front_light))
             .map(|action| Self::item(ctx, action))

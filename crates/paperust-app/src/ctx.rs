@@ -209,7 +209,7 @@ impl Ctx {
         &mut self,
         source: &paperust_formats::BookSource,
         renderer: &mut Renderer,
-    ) -> Result<Reader, String> {
+    ) -> Result<Reader, crate::error::AppError> {
         let font = self.reader_font(renderer);
         Reader::begin(Rc::clone(&self.storage), source, &self.data_root, renderer, &self.settings, &font)
     }

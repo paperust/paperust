@@ -9,6 +9,7 @@ mod browser;
 mod calibre_password;
 mod clock_sleep;
 mod ctx;
+mod error;
 mod firmware_update;
 mod fonts;
 mod import;

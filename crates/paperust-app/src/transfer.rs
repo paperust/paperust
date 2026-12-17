@@ -28,6 +28,7 @@ use paperust_platform::{Button, Color, InputEvent};
 use paperust_ui::{KeyboardView, QR_PADDING, QR_SIZE, Theme};
 
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::list::{ListState, MARGIN, Row};
 use crate::networks::{KeyboardInput, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
 use crate::screens::{self, Drawn, Event, Kind, Transition, draw_message};
@@ -1816,7 +1817,7 @@ impl screens::Screen for Transfer {
         transition
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         Transfer::draw(self, renderer, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }

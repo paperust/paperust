@@ -30,6 +30,7 @@ use paperust_hal::RefreshMode;
 use paperust_platform::{Button, Color, InputEvent};
 
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::firmware_update::FirmwareResult;
 use crate::shell::Work;
 use crate::transfer::{NetEvent, Service};
@@ -45,7 +46,7 @@ pub(crate) trait Screen: Any {
     fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition;
 
     /// Draws the screen into the framebuffer. An error is shown as a message instead.
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String>;
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError>;
 
     /// How the screen is held: lists stay in portrait, the page of a book turns with the
     /// settings. Touch points are mapped with the orientation of the screen drawn last.
@@ -184,7 +185,7 @@ pub(crate) enum Transition {
     /// Open a book, chosen at home or in the library.
     OpenBook { source: BookSource, from_home: bool },
     /// An error message instead of the screen; the open book closes.
-    Error(String),
+    Error(AppError),
     /// Long work announced by a message, which the shell does.
     Work(Work),
     /// Sleep now: asked for before, refused by [`Screen::prepare_sleep`], and ready now.

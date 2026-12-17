@@ -8,6 +8,7 @@ use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
 
 use crate::ctx::{Ctx, note_progress};
+use crate::error::AppError;
 use crate::screens::book_menu::{BookAction, BookMenu};
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 
@@ -75,7 +76,7 @@ impl Screen for Reading {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let Some(reader) = ctx.book.as_deref_mut() else { return Ok(Drawn::Frame) };
         reader.battery = ctx.battery;
         reader.draw(renderer)?;

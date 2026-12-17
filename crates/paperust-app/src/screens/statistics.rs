@@ -5,6 +5,7 @@ use paperust_gfx::Renderer;
 use paperust_platform::Button;
 
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::list::{ListState, Row};
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 use crate::stats;
@@ -35,7 +36,7 @@ impl Screen for Statistics {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let Some(reader) = ctx.book.as_deref() else { return Ok(Drawn::Frame) };
         let language = ctx.settings.language();
         let t = |text: Text| text.get(language);

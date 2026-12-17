@@ -7,6 +7,7 @@ use paperust_hal::RefreshMode;
 use paperust_platform::Button;
 
 use crate::ctx::{Ctx, note_progress};
+use crate::error::AppError;
 use crate::list::{ListState, Row};
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 use crate::strings::Text;
@@ -23,10 +24,10 @@ pub(crate) struct GoTo {
 
 impl GoTo {
     /// The screen of the open book laid out to its end, on the row of the current page.
-    pub(crate) fn open(ctx: &mut Ctx) -> Result<Self, String> {
+    pub(crate) fn open(ctx: &mut Ctx) -> Result<Self, AppError> {
         // Opened from the book menu, over the open book: never without one.
         debug_assert!(ctx.book.is_some());
-        let Some(reader) = ctx.book.as_deref_mut() else { return Err(String::new()) };
+        let Some(reader) = ctx.book.as_deref_mut() else { return Err(AppError::NoBook) };
         reader.lay_out_all()?;
         let row = (reader.percent() + GO_TO_STEP_PERCENT / 2) / GO_TO_STEP_PERCENT;
         Ok(Self { list: ListState::at(row.min(GO_TO_ROWS - 1)) })
@@ -81,7 +82,7 @@ impl Screen for GoTo {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let Some(reader) = ctx.book.as_deref() else { return Ok(Drawn::Frame) };
         let t = |text: Text| text.get(ctx.settings.language());
         let rows: Vec<Row> = (0..GO_TO_ROWS)

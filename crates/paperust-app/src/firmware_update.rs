@@ -20,6 +20,7 @@ use paperust_platform::{Button, Color, InputEvent};
 use paperust_ui::Theme;
 
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::list::MARGIN;
 use crate::screens::{self, Drawn, Event, Kind, Transition};
 use crate::strings::{Language, Text};
@@ -252,7 +253,7 @@ impl screens::Screen for UpdateScreen {
         transition
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         UpdateScreen::draw(self, renderer, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }

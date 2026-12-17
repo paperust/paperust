@@ -25,6 +25,7 @@ use paperust_platform::{Button, InputEvent};
 use paperust_ui::KeyboardView;
 
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::list::{ListState, Row};
 use crate::networks::{KeyboardInput, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
 use crate::screens::{self, Drawn, Event, Kind, Transition};
@@ -300,7 +301,7 @@ impl screens::Screen for PasswordScreen {
         transition
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         PasswordScreen::draw(self, renderer, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }

@@ -42,7 +42,7 @@ pub enum Opened {
     /// A book to read.
     Book(BookSource),
     /// The entry could not be opened.
-    Failed(String),
+    Failed(crate::error::AppError),
     Nothing,
 }
 
@@ -277,7 +277,7 @@ impl Browser {
     fn open_zip(&mut self, zip: PathBuf, expected: Option<Format>) -> Opened {
         let archive = match ZipArchive::open(&zip) {
             Ok(archive) => archive,
-            Err(error) => return Opened::Failed(format!("cannot open the archive: {error}")),
+            Err(error) => return Opened::Failed(crate::error::AppError::Archive(error)),
         };
         if let Some(entry) = expected.and_then(|format| single_book(&archive, format)) {
             return Opened::Book(BookSource::zip_entry(zip, entry.name.clone()));

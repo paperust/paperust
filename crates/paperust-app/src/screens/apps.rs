@@ -8,6 +8,7 @@ use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
 
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::list::{ListState, Row};
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 use crate::strings::Text;
@@ -89,7 +90,7 @@ impl Screen for Apps {
         }
     }
 
-    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let t = |text: Text| text.get(ctx.settings.language());
         let mut rows = vec![Row::new(t(Text::Back))];
         rows.extend(crate::apps::APPS.iter().map(|name| Row::new(*name)));

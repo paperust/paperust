@@ -10,6 +10,8 @@ use std::sync::Arc;
 use paperust_fonts::{EpdFont, FontFamily};
 use paperust_hal::storage::Storage;
 
+use crate::error::{AppError, FontFault};
+
 /// Folder of the families, in the reader's folder on the card.
 pub const FONTS_DIR: &str = "fonts";
 /// Families listed; the rest are not offered.
@@ -60,18 +62,18 @@ pub fn list(storage: &dyn Storage, data_root: &Path) -> Vec<String> {
 
 /// Reads a font file into one buffer of its size, allocated once and checked, so that a file
 /// too large for the memory left is an error rather than an abort.
-fn read_font(storage: &dyn Storage, path: &Path) -> Result<EpdFont<'static>, String> {
-    let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
-    let file = storage.open(path).map_err(|error| failed(&error))?;
-    let size = storage.metadata(path).map_err(|error| failed(&error))?.len;
+fn read_font(storage: &dyn Storage, path: &Path) -> Result<EpdFont<'static>, AppError> {
+    let failed = |fault| AppError::Font(path.to_path_buf(), fault);
+    let file = storage.open(path).map_err(|error| failed(FontFault::Io(error)))?;
+    let size = storage.metadata(path).map_err(|error| failed(FontFault::Io(error)))?.len;
     if size > MAX_FONT_BYTES {
-        return Err(failed(&"too large"));
+        return Err(failed(FontFault::TooLarge));
     }
     let mut bytes = Vec::new();
-    bytes.try_reserve_exact(size as usize).map_err(|error| failed(&error))?;
+    bytes.try_reserve_exact(size as usize).map_err(|error| failed(FontFault::NoMemory(error)))?;
     // A file that grew since: read no more than was reserved.
-    file.take(size).read_to_end(&mut bytes).map_err(|error| failed(&error))?;
-    EpdFont::from_shared(Arc::new(bytes)).map_err(|error| failed(&error))
+    file.take(size).read_to_end(&mut bytes).map_err(|error| failed(FontFault::Io(error)))?;
+    EpdFont::from_shared(Arc::new(bytes)).map_err(|error| failed(FontFault::Format(error)))
 }
 
 /// The reader font a book is laid out and drawn with.
@@ -93,8 +95,8 @@ pub struct Loaded {
 
 /// Loads a family. Without a usable `regular.epdfont` it is an error; a bold face that does
 /// not load is left out, and bold text falls back to the regular face.
-pub fn load(storage: &dyn Storage, data_root: &Path, name: &str) -> Result<Loaded, String> {
-    let dir = family_dir(data_root, name).ok_or_else(|| format!("not a font name: {name}"))?;
+pub fn load(storage: &dyn Storage, data_root: &Path, name: &str) -> Result<Loaded, AppError> {
+    let dir = family_dir(data_root, name).ok_or_else(|| AppError::Font(name.into(), FontFault::Name))?;
     let regular = read_font(storage, &dir.join(REGULAR))?;
     let mut family = FontFamily::new(regular);
     family.bold = read_font(storage, &dir.join(BOLD)).ok();

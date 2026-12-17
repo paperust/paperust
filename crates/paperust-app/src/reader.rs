@@ -20,6 +20,7 @@ use paperust_layout::{ContentParser, FontMeasure, PageElement, RenderConfig, Sec
 use paperust_platform::Color;
 
 use crate::Plane;
+use crate::error::{AppError, WorkFile};
 use crate::fonts::ReaderFont;
 use crate::library::{BookFiles, Bookmark, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, Position, bookmark_label};
 use crate::page_store::PageStore;
@@ -115,7 +116,7 @@ impl Reader {
         renderer: &Renderer,
         settings: &Settings,
         font: &ReaderFont,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, AppError> {
         // The page is laid out for the reading orientation, whatever the screen shows now.
         let (panel_width, panel_height) =
             (i32::from(renderer.framebuffer().width()), i32::from(renderer.framebuffer().height()));
@@ -135,7 +136,7 @@ impl Reader {
             viewport_height: (screen_height - MARGIN_TOP - MARGIN_BOTTOM) as u16,
         };
         let files = BookFiles::new(storage, data_root, source, &config, &font.key);
-        let cache_error = |error: std::io::Error| format!("cache: {error}");
+        let cache_error = |error| AppError::Io(WorkFile::Cache, error);
 
         // Pages laid out before are used if they belong to this file and these settings.
         let cached = files
@@ -191,7 +192,7 @@ impl Reader {
     }
 
     /// Does a part of the work of opening the book. Returns whether more is left.
-    pub fn open_step(&mut self) -> Result<bool, String> {
+    pub fn open_step(&mut self) -> Result<bool, AppError> {
         let Some(opening) = self.opening else { return Ok(false) };
         if let Some(Target { chapter, permille, page }) = opening.target {
             if !self.complete && self.sections.len() <= chapter.saturating_add(1) {
@@ -203,7 +204,7 @@ impl Reader {
         self.opening = None;
         self.extend_to_lookahead()?;
         if self.store.is_empty() {
-            return Err(Text::EmptyBook.get(self.language).to_string());
+            return Err(AppError::EmptyBook);
         }
         self.current = self.current.min(self.store.len() - 1);
         Ok(false)
@@ -219,13 +220,13 @@ impl Reader {
     }
 
     /// Lays out one batch of pages towards the end of the book. Returns whether more is left.
-    pub fn lay_out_step(&mut self) -> Result<bool, String> {
+    pub fn lay_out_step(&mut self) -> Result<bool, AppError> {
         self.extend_step(BATCH_PAGES)
     }
 
     /// The page at `permille` thousandths into a chapter, laying out the book to the end of the
     /// chapter first; `None` if the book has no such chapter.
-    fn find_in_chapter(&mut self, chapter: usize, permille: u32) -> Result<Option<usize>, String> {
+    fn find_in_chapter(&mut self, chapter: usize, permille: u32) -> Result<Option<usize>, AppError> {
         while !self.complete && self.sections.len() <= chapter.saturating_add(1) {
             self.extend_step(BATCH_PAGES)?;
         }
@@ -252,13 +253,13 @@ impl Reader {
     }
 
     /// Lays out one batch of up to `batch_pages` pages. Returns whether there is more to lay out.
-    fn extend_step(&mut self, batch_pages: u32) -> Result<bool, String> {
+    fn extend_step(&mut self, batch_pages: u32) -> Result<bool, AppError> {
         if self.complete {
             return Ok(false);
         }
         if self.parser.is_none() {
             let parser = paperust_formats::open(&self.source, self.config.clone(), self.files.dir())
-                .map_err(|error| format!("cannot open: {error}"))?;
+                .map_err(AppError::BookGone)?;
             self.parser = Some(parser);
         }
         let Some(parser) = self.parser.as_mut() else { return Ok(false) };
@@ -283,38 +284,38 @@ impl Reader {
             &mut || false,
         );
         if let Some(error) = failure {
-            return Err(format!("cache: {error}"));
+            return Err(AppError::Io(WorkFile::Cache, error));
         }
         // The pages must be on the card before anything refers to them: the device can go to
         // sleep at any moment, and a file that is only open loses what was appended.
         if self.store.len() != before.0 {
-            self.store.sync().map_err(|error| format!("cache: {error}"))?;
+            self.store.sync().map_err(|error| AppError::Io(WorkFile::Cache, error))?;
         }
         if !parsed {
-            return Err(Text::CannotReadBook.get(self.language).to_string());
+            return Err(AppError::Unreadable);
         }
         // Chapters found so far; the parser counts pages from the start of the book. It reports
         // them from the first one on, with titles that can still be growing.
         let found = parser.sections();
         if found.len() >= self.sections.len() && found != self.sections.as_slice() {
             self.sections = found.to_vec();
-            self.files.write_sections(&self.sections).map_err(|error| format!("cache: {error}"))?;
+            self.files.write_sections(&self.sections).map_err(|error| AppError::Io(WorkFile::Cache, error))?;
         }
         if !parser.has_more_content() {
             self.complete = true;
             self.parser = None;
             self.skip_pages = 0;
-            self.files.write_cache_state(true).map_err(|error| format!("cache: {error}"))?;
+            self.files.write_cache_state(true).map_err(|error| AppError::Io(WorkFile::Cache, error))?;
             return Ok(false);
         }
         if before == (self.store.len(), self.skip_pages) {
-            return Err("pagination made no progress".to_string());
+            return Err(AppError::Layout);
         }
         Ok(true)
     }
 
     /// Lays out pages until the current page has pages ahead of it, or the book ends.
-    fn extend_to_lookahead(&mut self) -> Result<(), String> {
+    fn extend_to_lookahead(&mut self) -> Result<(), AppError> {
         while !self.complete && self.store.len() <= self.current + LOOKAHEAD_PAGES {
             self.extend_step(BATCH_PAGES)?;
         }
@@ -322,7 +323,7 @@ impl Reader {
     }
 
     /// Uses idle time to lay out more of the book. Returns whether there is more to do.
-    pub fn idle(&mut self) -> Result<bool, String> {
+    pub fn idle(&mut self) -> Result<bool, AppError> {
         self.extend_step(IDLE_BATCH_PAGES)
     }
 
@@ -339,7 +340,7 @@ impl Reader {
     }
 
     /// Goes to the next or the previous page. Returns `Ok(false)` at either end of the book.
-    pub fn turn(&mut self, forward: bool) -> Result<bool, String> {
+    pub fn turn(&mut self, forward: bool) -> Result<bool, AppError> {
         if forward {
             if self.current + 1 >= self.store.len() {
                 // The reader caught up with the layout: lay out more now.
@@ -363,7 +364,7 @@ impl Reader {
     /// Jumps to the start of the next chapter, or of the current one and then the previous one.
     /// Returns `Ok(false)` and stays on the page if there is no such chapter, or if the next
     /// chapter is not laid out yet and a short search does not reach it.
-    pub fn jump_chapter(&mut self, forward: bool) -> Result<bool, String> {
+    pub fn jump_chapter(&mut self, forward: bool) -> Result<bool, AppError> {
         let current = self.current as u32;
         let target = if forward {
             let next = |sections: &[Section]| sections.iter().map(|section| section.page).find(|page| *page > current);
@@ -412,20 +413,20 @@ impl Reader {
     }
 
     /// Lays out the book to its end.
-    pub fn lay_out_all(&mut self) -> Result<(), String> {
+    pub fn lay_out_all(&mut self) -> Result<(), AppError> {
         while self.extend_step(BATCH_PAGES)? {}
         Ok(())
     }
 
     /// Lays out the whole book and goes to a percent of its pages.
-    pub fn go_to_percent(&mut self, percent: usize) -> Result<(), String> {
+    pub fn go_to_percent(&mut self, percent: usize) -> Result<(), AppError> {
         self.lay_out_all()?;
         self.current = self.page_at_percent(percent);
         self.extend_to_lookahead()
     }
 
     /// Goes to a page that is laid out. Returns `Ok(false)` for a page that is not.
-    pub fn go_to(&mut self, page: usize) -> Result<bool, String> {
+    pub fn go_to(&mut self, page: usize) -> Result<bool, AppError> {
         if page >= self.store.len() {
             return Ok(false);
         }
@@ -468,7 +469,7 @@ impl Reader {
 
     /// Removes the bookmark of the current page, or adds one. Returns `Ok(false)` when the
     /// bookmarks are full.
-    pub fn toggle_bookmark(&mut self) -> Result<bool, String> {
+    pub fn toggle_bookmark(&mut self) -> Result<bool, AppError> {
         let mut bookmarks = self.bookmarks.clone();
         if let Some(index) = self.bookmark_here() {
             bookmarks.remove(index);
@@ -488,15 +489,15 @@ impl Reader {
             let at = bookmarks.partition_point(|other| other.order() <= bookmark.order());
             bookmarks.insert(at, bookmark);
         }
-        self.files.write_bookmarks(&bookmarks).map_err(|error| format!("bookmarks: {error}"))?;
+        self.files.write_bookmarks(&bookmarks).map_err(|error| AppError::Io(WorkFile::Bookmarks, error))?;
         self.bookmarks = bookmarks;
         Ok(true)
     }
 
     /// The first words of a page that fit in `limit` bytes with a space between them; at least
     /// one word, which can be longer.
-    fn page_words(&mut self, page: usize, limit: usize) -> Result<Vec<String>, String> {
-        let page = self.store.load(page).map_err(|error| format!("cache: {error}"))?;
+    fn page_words(&mut self, page: usize, limit: usize) -> Result<Vec<String>, AppError> {
+        let page = self.store.load(page).map_err(AppError::CacheCorrupt)?;
         let mut words: Vec<String> = Vec::new();
         let mut length = 0;
         for word in page.lines().flat_map(|(line, ..)| line.words.iter()) {
@@ -512,7 +513,7 @@ impl Reader {
     }
 
     /// The first words of the current page.
-    fn page_label(&mut self) -> Result<String, String> {
+    fn page_label(&mut self) -> Result<String, AppError> {
         let mut label = self.page_words(self.current, MAX_BOOKMARK_LABEL_BYTES)?.join(" ");
         if label.is_empty() {
             label = format!("{PAGE_LABEL_PREFIX}{}]", self.current + 1);
@@ -523,7 +524,7 @@ impl Reader {
     /// The page near `guess` that holds the start of a label: the place in the chapter is only
     /// as exact as a page, and a word at the very start of a page can move to its neighbour.
     /// The guess stays when no page near it has the words.
-    fn find_words_near(&mut self, guess: usize, label: &str) -> Result<usize, String> {
+    fn find_words_near(&mut self, guess: usize, label: &str) -> Result<usize, AppError> {
         if label.starts_with(PAGE_LABEL_PREFIX) {
             return Ok(guess);
         }
@@ -577,7 +578,7 @@ impl Reader {
 
     /// Goes to a bookmark. A bookmark made in another layout is found by its chapter and the
     /// distance into it, and then remembers the page of this layout.
-    pub fn go_to_bookmark(&mut self, index: usize) -> Result<bool, String> {
+    pub fn go_to_bookmark(&mut self, index: usize) -> Result<bool, AppError> {
         let Some(bookmark) = self.bookmarks.get(index).cloned() else { return Ok(false) };
         let found = match (bookmark.exact, bookmark.chapter) {
             (false, Some((chapter, permille))) => self.find_in_chapter(chapter, permille)?,
@@ -621,7 +622,7 @@ impl Reader {
     /// Draws one picture of the current page for a grayscale frame, as `ReaderState` of the C++
     /// firmware does: a grayscale plane starts black (no bits set) and gets the page drawn in
     /// that plane's mode.
-    pub fn draw_plane(&mut self, renderer: &mut Renderer, plane: Plane) -> Result<(), String> {
+    pub fn draw_plane(&mut self, renderer: &mut Renderer, plane: Plane) -> Result<(), AppError> {
         match plane {
             Plane::Bw => self.draw(renderer),
             Plane::BwWithoutImages => {
@@ -642,13 +643,13 @@ impl Reader {
         }
     }
 
-    pub fn draw(&mut self, renderer: &mut Renderer) -> Result<(), String> {
+    pub fn draw(&mut self, renderer: &mut Renderer) -> Result<(), AppError> {
         self.draw_on(renderer, Color::White, true)
     }
 
     /// Draws the current page and the status bar on a cleared screen.
-    fn draw_on(&mut self, renderer: &mut Renderer, background: Color, with_pictures: bool) -> Result<(), String> {
-        let page = self.store.load(self.current).map_err(|error| format!("cache: {error}"))?;
+    fn draw_on(&mut self, renderer: &mut Renderer, background: Color, with_pictures: bool) -> Result<(), AppError> {
+        let page = self.store.load(self.current).map_err(AppError::CacheCorrupt)?;
         renderer.clear_screen(background);
         self.pictures = None;
         for element in &page.elements {

@@ -21,6 +21,7 @@ use paperust_hal::storage::Storage;
 use paperust_platform::{Button, InputEvent, Limits, Profile};
 
 use crate::ctx::Ctx;
+use crate::error::AppError;
 use crate::library::book_dir;
 use crate::screens::home::Home;
 use crate::screens::import_question::ImportQuestion;
@@ -286,7 +287,7 @@ impl Shell {
                 self.bw_drawn = true;
                 Action::RefreshGray { mode, pictures }
             }
-            Err(message) => self.show_error(renderer, &message),
+            Err(error) => self.show_error(renderer, &error),
         }
     }
 
@@ -303,11 +304,12 @@ impl Shell {
     }
 
     /// Shows an error message in place of every screen; the open book closes.
-    fn show_error(&mut self, renderer: &mut Renderer, message: &str) -> Action {
+    fn show_error(&mut self, renderer: &mut Renderer, error: &AppError) -> Action {
         // The reading session ends without the place of a book the error closed.
         self.ctx.book = None;
         self.ctx.end_session();
-        draw_message(renderer, Text::CannotRead.get(self.ctx.settings.language()), message);
+        let language = self.ctx.settings.language();
+        draw_message(renderer, Text::CannotRead.get(language), &error.message(language));
         self.show_alone(Box::new(Message { home: self.home_opening }));
         Action::Refresh(RefreshMode::Half)
     }
@@ -412,7 +414,7 @@ impl Shell {
                 self.home_opening = false;
                 action
             }
-            Transition::Error(message) => self.show_error(renderer, &message),
+            Transition::Error(error) => self.show_error(renderer, &error),
             Transition::Work(work) => self.show_work(renderer, work),
             // Saved (or given up) after sleep was refused: sleep now, as asked.
             Transition::Sleep => self.fall_asleep(renderer),
