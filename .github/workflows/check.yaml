@@ -82,11 +82,15 @@ jobs:
 
   firmware:
     runs-on: ubuntu-latest
-    # X4 Pro (ESP32-S3) and one image for the X3 and the X4 (ESP32-C3).
+    # X4 Pro (ESP32-S3) and one image for the X3 and the X4 (ESP32-C3), each normal and remote
+    # (docs/REMOTE.md). `just fw` checks that a normal image holds none of the remote code.
     strategy:
       fail-fast: false
       matrix:
         board: [x4pro, xteink-c3]
+        image: [normal, remote]
+    env:
+      NAME: paperust-${{ matrix.board }}${{ matrix.image == 'remote' && '-remote' || '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -149,18 +153,18 @@ jobs:
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
-      - name: Build the ${{ matrix.board }} image in Docker
+      - name: Build the ${{ matrix.image }} ${{ matrix.board }} image in Docker
         working-directory: paperust
-        run: just fw ${{ matrix.board }}
+        run: just ${{ matrix.image == 'remote' && 'fw-remote' || 'fw' }} ${{ matrix.board }}
       # The application slots of the partition table are 0x640000 bytes.
       - name: Report the image size
         working-directory: paperust
         run: |
-          size=$(stat -c %s out/fw/paperust-${{ matrix.board }}.bin)
+          size=$(stat -c %s "out/fw/$NAME.bin")
           slot=$((0x640000))
-          echo "paperust-${{ matrix.board }}.bin: $size bytes, $((size * 100 / slot)) % of the application slot" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "$NAME.bin: $size bytes, $((size * 100 / slot)) % of the application slot" | tee -a "$GITHUB_STEP_SUMMARY"
           test "$size" -le "$slot"
       - uses: actions/upload-artifact@v7
         with:
-          name: paperust-${{ matrix.board }}
-          path: paperust/out/fw/paperust-${{ matrix.board }}.bin
+          name: ${{ env.NAME }}
+          path: paperust/out/fw/${{ env.NAME }}.bin

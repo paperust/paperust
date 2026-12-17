@@ -10,6 +10,23 @@
 
 use esp_idf_svc::sys;
 
+/// The version of the image, in the descriptor, the footer and the status of the web server:
+/// a literal, which `format!` takes into its string as it did before the remote image.
+#[cfg(not(feature = "remote"))]
+macro_rules! version {
+    () => {
+        env!("CARGO_PKG_VERSION")
+    };
+}
+/// The version of the remote image: the suffix `+remote` tells it apart (docs/REMOTE.md, 5.1).
+#[cfg(feature = "remote")]
+macro_rules! version {
+    () => {
+        concat!(env!("CARGO_PKG_VERSION"), "+remote")
+    };
+}
+pub(crate) use version;
+
 /// The descriptor of the image named `name` (`paperust-<board tag>`, checked by the caller with
 /// `app_name_names_board`).
 pub const fn app_desc(name: &str) -> sys::esp_app_desc_t {
@@ -17,7 +34,7 @@ pub const fn app_desc(name: &str) -> sys::esp_app_desc_t {
     // valid value; the reserved fields stay zero, as ESP-IDF leaves them.
     let mut desc: sys::esp_app_desc_t = unsafe { core::mem::zeroed() };
     desc.magic_word = sys::ESP_APP_DESC_MAGIC_WORD;
-    desc.version = c_str(env!("CARGO_PKG_VERSION"));
+    desc.version = c_str(version!());
     desc.project_name = c_str(name);
     desc.idf_ver = c_str(sys::const_format::formatcp!(
         "v{}.{}.{}",

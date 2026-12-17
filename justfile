@@ -128,21 +128,31 @@ fw_c3_env := "-e MCU=esp32c3 -e 'ESP_IDF_SDKCONFIG_DEFAULTS=sdkconfig.defaults;s
 # Extra firmware features, comma-separated, such as `rollback-test` (see firmware/paperust-fw/Cargo.toml).
 fw_extra := env("PAPERUST_FW_FEATURES", "")
 fw_extra_arg := if fw_extra == "" { "" } else { "," + fw_extra }
-fw_c3_build := "bash -c 'cargo build --release --target riscv32imc-esp-espidf --no-default-features --features xteink-c3" + fw_extra_arg + " && espflash save-image --chip esp32c3 --flash-size 16mb --partition-table partitions.csv target/riscv32imc-esp-espidf/release/paperust-fw-c3 target/paperust-xteink-c3.bin'"
+# The name of the API the remote crate embeds: a normal image must not contain it.
+remote_marker := "paperust-remote-api"
+fw_remote_features := ",remote" + fw_extra_arg
 
 # Build the firmware in Docker and write the application image to out/fw/paperust-<board>.bin.
 # Boards: x4pro (ESP32-S3), xteink-c3 (X3 and X4 on ESP32-C3, one image for both).
-fw board="x4pro":
+fw board="x4pro": (_fw board fw_extra_arg "")
+
+# The remote image (docs/REMOTE.md), version `<version>+remote`, to out/fw/paperust-<board>-remote.bin;
+# on xteink-c3 display mode only.
+fw-remote board="x4pro": (_fw board fw_remote_features "-remote")
+
+_fw board features suffix:
     mkdir -p out/fw
     # Named volumes start root-owned; the image builds as user `esp`.
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
       chown esp:esp /work/firmware/paperust-fw/target /work/firmware/paperust-fw/.embuild /home/esp/.cargo/registry
     docker run --rm {{fw_mounts}} {{ if board == "xteink-c3" { fw_c3_env } else { "" } }} -w /work/firmware/paperust-fw {{fw_image}} \
-      {{ if board == "xteink-c3" { fw_c3_build } else { "bash -c 'cargo build --release --no-default-features --features " + board + fw_extra_arg + " && espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv target/xtensa-esp32s3-espidf/release/paperust-fw target/paperust-" + board + ".bin'" } }}
+      {{ if board == "xteink-c3" { "bash -c 'cargo build --release --target riscv32imc-esp-espidf --no-default-features --features xteink-c3" + features + " && espflash save-image --chip esp32c3 --flash-size 16mb --partition-table partitions.csv target/riscv32imc-esp-espidf/release/paperust-fw-c3 target/paperust-xteink-c3" + suffix + ".bin'" } else { "bash -c 'cargo build --release --no-default-features --features " + board + features + " && espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv target/xtensa-esp32s3-espidf/release/paperust-fw target/paperust-" + board + suffix + ".bin'" } }}
     # The build user cannot write to the bind mount on every host; copy the image out as root.
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
-      bash -c 'cp /work/firmware/paperust-fw/target/paperust-{{board}}.bin /work/out/fw/ && chown {{uid}} /work/out/fw/paperust-{{board}}.bin'
-    ls -l out/fw/paperust-{{board}}.bin
+      bash -c 'cp /work/firmware/paperust-fw/target/paperust-{{board}}{{suffix}}.bin /work/out/fw/ && chown {{uid}} /work/out/fw/paperust-{{board}}{{suffix}}.bin'
+    # The remote code is in the remote image and nowhere else.
+    {{ if suffix == "" { "! LC_ALL=C grep -qa " + remote_marker } else { "LC_ALL=C grep -qa " + remote_marker } }} out/fw/paperust-{{board}}{{suffix}}.bin
+    ls -l out/fw/paperust-{{board}}{{suffix}}.bin
 
 # Write the Rust image to the spare slot app1 and boot it. The C++ firmware in app0 stays intact.
 flash-app1 board="x4pro":

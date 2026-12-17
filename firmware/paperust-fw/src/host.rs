@@ -178,6 +178,11 @@ impl<Card> Host for X4Pro<Card> {
 
     fn pass(&mut self) {
         self.confirmation.poll();
+        // The held link of the remote image and its mDNS name.
+        #[cfg(feature = "remote")]
+        if let Some(radio) = self.radio.as_mut() {
+            radio.tend();
+        }
         if self.last_report.elapsed() >= REPORT_EVERY {
             self.last_report = Instant::now();
             // SAFETY: plain queries of allocator statistics.
@@ -198,5 +203,16 @@ impl<Card> Host for X4Pro<Card> {
                 self.external_power.signals()
             );
         }
+    }
+}
+
+#[cfg(feature = "remote")]
+impl<Card> crate::remote::RemoteBoard for X4Pro<Card> {
+    fn held_radio(&mut self) -> Option<&mut net::Radio> {
+        self.radio.as_mut()
+    }
+
+    fn first_screen(&self) {
+        self.confirmation.first_screen();
     }
 }

@@ -212,6 +212,23 @@ fn a_paperust_image_for_this_board_passes_with_or_without_the_tag() {
     }
 }
 
+/// The remote image (docs/REMOTE.md, 5.1) keeps the descriptor name and the tag of the board
+/// and only adds `+remote` to the version. The rules do not depend on the running image, so a
+/// normal image installs the remote one and the remote image installs the normal one.
+#[test]
+fn the_remote_image_and_the_normal_one_install_each_other() {
+    let remote = verify(&paperust(APP_NAME, "1.2.3+remote", MATCHING)).unwrap();
+    let Firmware::Paperust { version } = remote.firmware else { panic!("{remote:?}") };
+    assert_eq!(version.as_str(), "1.2.3+remote");
+    // Run from the remote image: the same rules, built from the same name and tag.
+    let rules = ImageRules::for_board(Board::X4Pro, MATCHING.as_bytes()).unwrap();
+    let normal = paperust(APP_NAME, VERSION, MATCHING);
+    assert!(verify_image(&normal[..], normal.len() as u64, &rules).is_ok());
+    // A remote image for another board is refused as any image for another board.
+    let other = paperust("paperust-xteink_c3", "1.2.3+remote", "PAPYRIX-BOARD-V1:xteink_c3;");
+    assert_eq!(firmware(&other), Err(ImageError::BadBoard));
+}
+
 #[test]
 fn a_paperust_image_for_another_board_is_refused_even_with_this_boards_tag() {
     for name in ["paperust-xteink_c3", "paperust-x4pro2", "paperust-", "paperust", "paperust-fw", "paperustx4pro"] {

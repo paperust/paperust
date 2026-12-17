@@ -150,7 +150,7 @@ impl Host for Device {
             unsafe { sys::esp_wifi_sta_get_rssi(&mut rssi) };
         }
         Status {
-            version: env!("CARGO_PKG_VERSION").into(),
+            version: crate::app_desc::version!().into(),
             ip: self.ip.to_string(),
             access_point: self.access_point,
             rssi,
@@ -175,6 +175,23 @@ pub struct Radio {
     page: (i32, i32),
     card: &'static str,
     boot: Instant,
+    /// The link the remote image holds: see [`Radio::hold_link`].
+    #[cfg(feature = "remote")]
+    held: Option<Held>,
+}
+
+/// What the remote image keeps on its held link: the mDNS advertisement of its API.
+#[cfg(feature = "remote")]
+struct Held {
+    /// The link is followed by [`Radio::tend`] (display mode), not by the shell's news.
+    follow: bool,
+    /// The service advertised; its address is set when the advertiser starts.
+    service: paperust_net::mdns::ServiceInfo,
+    advertiser: Option<paperust_net::mdns::Advertiser>,
+    /// When the advertiser could not start, to try again later.
+    failed: Option<Instant>,
+    /// The printer runs its own responder on the mDNS port meanwhile.
+    printing: bool,
 }
 
 impl Radio {
@@ -201,6 +218,8 @@ impl Radio {
             page,
             card,
             boot,
+            #[cfg(feature = "remote")]
+            held: None,
         })
     }
 
@@ -371,6 +390,11 @@ impl Radio {
         self.localsend.stop();
         self.printer.stop();
         self.time.stop();
+        // The remote image keeps its link: only the services stop.
+        #[cfg(feature = "remote")]
+        if self.held.is_some() {
+            return;
+        }
         if !matches!(self.link, Link::Off) {
             let _ = self.wifi.stop();
         }
@@ -607,6 +631,14 @@ impl Radio {
             Link::Station { ip, lost_at: None } | Link::Hotspot { ip } => Some(ip),
             _ => None,
         };
+        // The printer's responder takes the mDNS port: the remote image's pauses.
+        #[cfg(feature = "remote")]
+        if let Some(held) = &mut self.held {
+            held.printing = wanted && ip.is_some();
+            if held.printing {
+                held.advertiser = None;
+            }
+        }
         let (card, wifi, (page_width, page_height)) = (self.card, &self.wifi, self.page);
         let hotspot = matches!(self.link, Link::Hotspot { .. });
         let update = self.printer.step(wanted && ip.is_some(), || {
@@ -646,6 +678,112 @@ impl Radio {
             }
         };
         Some(NetEvent::Printer(status))
+    }
+}
+
+/// The remote image (docs/REMOTE.md, 3.1): the link it holds for its whole life.
+#[cfg(feature = "remote")]
+impl Radio {
+    /// Blocks until a scan is done: the networks heard, strongest first.
+    pub fn scan_now(&mut self) -> Vec<ScannedNetwork> {
+        if let Some(NetEvent::ScanDone(networks)) = self.request(NetRequest::Scan) {
+            return networks;
+        }
+        loop {
+            match self.poll() {
+                Some(NetEvent::ScanDone(networks)) => return networks,
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    }
+
+    /// Blocks until the network `ssid` is joined, or not within [`CONNECT_TIMEOUT`]: its
+    /// address.
+    pub fn connect_now(&mut self, ssid: &[u8], password: &[u8]) -> Option<Ipv4Addr> {
+        let request = NetRequest::Connect { ssid: ssid.to_vec(), password: password.to_vec() };
+        if self.request(request).is_some() {
+            return None;
+        }
+        loop {
+            match self.poll() {
+                Some(NetEvent::Connected { .. }) => return self.station_ip(),
+                Some(NetEvent::Failed) => return None,
+                Some(_) => {}
+                None => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
+    }
+
+    /// Keeps the link from now on: [`NetRequest::Stop`] stops the services only, and a lost
+    /// station is joined again every [`RECONNECT_EVERY`]. `follow` when no shell polls the
+    /// radio (display mode): [`Radio::tend`] follows the link then. `service` is advertised
+    /// over mDNS while the link is up.
+    pub fn hold_link(&mut self, follow: bool, service: paperust_net::mdns::ServiceInfo) {
+        self.held = Some(Held { follow, service, advertiser: None, failed: None, printing: false });
+    }
+
+    /// The MAC address of the station, for the mDNS name.
+    pub fn mac(&self) -> Option<[u8; 6]> {
+        self.wifi.sta_netif().get_mac().ok()
+    }
+
+    /// One step of the held link, from the board's pass: follows the link in display mode,
+    /// and runs the mDNS advertisement while the link is up and the printer does not run.
+    pub fn tend(&mut self) {
+        if self.held.as_ref().is_some_and(|held| held.follow)
+            && let Some(event) = self.poll()
+        {
+            log::info!("remote: {event:?}");
+        }
+        let up = match self.link {
+            Link::Station { ip, lost_at: None } => Some((ip, false)),
+            Link::Hotspot { ip } => Some((ip, true)),
+            _ => None,
+        };
+        let netif = match up {
+            Some((_, true)) => self.wifi.ap_netif(),
+            _ => self.wifi.sta_netif(),
+        };
+        let netmask = netif.get_ip_info().ok().map(|info| {
+            let bits = u32::from(info.subnet.mask.0.min(32));
+            Ipv4Addr::from(u32::MAX.checked_shl(32 - bits).unwrap_or(0))
+        });
+        let Some(held) = &mut self.held else { return };
+        let Some((ip, _)) = up.filter(|_| !held.printing) else {
+            held.advertiser = None;
+            return;
+        };
+        if held.advertiser.as_ref().is_some_and(|_| held.service.ip != ip) {
+            // A new address from DHCP: advertise it.
+            held.advertiser = None;
+        }
+        if held.advertiser.is_none() && held.failed.is_none_or(|at| at.elapsed() >= RECONNECT_EVERY) {
+            use paperust_net::mdns::{self, Advertiser, Responder};
+            held.service.ip = ip;
+            held.service.netmask = netmask.unwrap_or(Ipv4Addr::new(255, 255, 255, 0));
+            let advertiser = Advertiser::new(
+                Responder::new(held.service.clone()),
+                std::net::SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, mdns::PORT),
+                Some(ip),
+                std::net::SocketAddrV4::new(mdns::GROUP, mdns::PORT),
+            );
+            match advertiser {
+                Ok(advertiser) => {
+                    advertiser.announce(false);
+                    log::info!("remote: mDNS {}.local on {ip}", held.service.host);
+                    held.advertiser = Some(advertiser);
+                    held.failed = None;
+                }
+                Err(error) => {
+                    log::warn!("remote: no mDNS yet: {error}");
+                    held.failed = Some(Instant::now());
+                }
+            }
+        }
+        if let Some(advertiser) = &held.advertiser {
+            advertiser.poll();
+        }
     }
 }
 

@@ -12,6 +12,8 @@ mod light;
 mod net;
 mod power;
 mod probe_io;
+#[cfg(feature = "remote")]
+mod remote;
 mod touch;
 mod update;
 mod wall_clock;
@@ -43,6 +45,7 @@ use paperust_hal::Clock;
 use paperust_hal::storage::StdStorage;
 use paperust_platform::touch::{RawTouch, TouchConfig, TouchTracker};
 use paperust_platform::{Board, Button, ButtonTracker, Framebuffer, InputEvent};
+#[cfg(not(feature = "remote"))]
 use paperust_runtime::Runtime;
 use probe_io::{GpioProbeIo, ProbePins};
 
@@ -175,7 +178,7 @@ fn main() -> Result<(), sys::EspError> {
     power::release_sleep_holds();
 
     let (width, height) = BOARD.panel_size();
-    log::info!("Paperust {} on {} ({width}x{height})", env!("CARGO_PKG_VERSION"), BOARD.name());
+    log::info!("Paperust {} on {} ({width}x{height})", app_desc::version!(), BOARD.name());
     log::info!("image {APP_NAME}, tag {}", String::from_utf8_lossy(&PAPYRIX_BOARD_TAG));
     // SAFETY: a plain query.
     let reset_reason = unsafe { sys::esp_reset_reason() };
@@ -348,7 +351,7 @@ fn main() -> Result<(), sys::EspError> {
     for (id, family) in builtin::families() {
         renderer.insert_font(*id, family.clone());
     }
-    let footer = format!("Paperust {} {}", env!("CARGO_PKG_VERSION"), BOARD.name());
+    let footer = format!("Paperust {} {}", app_desc::version!(), BOARD.name());
     // The card through the FAT file system the VFS mounts at `SD_ROOT`.
     let mut app = Shell::new(std::rc::Rc::new(StdStorage), SD_ROOT, footer);
     app.set_touch_screen(has_touch);
@@ -385,24 +388,48 @@ fn main() -> Result<(), sys::EspError> {
         shown_at: Instant::now(),
         last_report: Instant::now(),
     };
-    let mut runtime = Runtime::new(board, app, renderer);
-    if card_mounted {
-        update::forced_at_start(&mut runtime, std::path::Path::new(SD_ROOT), &update_rules);
+    // The remote image: the radio from the start, for the link it holds (docs/REMOTE.md).
+    #[cfg(feature = "remote")]
+    {
+        let mut board = board;
+        let page = (i32::from(width.min(height)), i32::from(width.max(height)));
+        match net::Radio::new(peripherals.modem, SD_ROOT, page, boot) {
+            Ok(radio) => board.radio = Some(radio),
+            Err(error) => log::error!("wifi: no driver: {error}"),
+        }
+        app.set_battery(battery::last().percentage);
+        let options = remote::Options {
+            board: BOARD,
+            image: APP_NAME,
+            profile: paperust_remote::Profile::Full,
+            remote_mode: true,
+            max_parked: 4,
+            planes: Box::new(paperust_remote::MemoryPlanes::default()),
+            card_mounted,
+        };
+        remote::run(board, app, renderer, &update_rules, options)
     }
-    runtime.app_mut().set_battery(battery::last().percentage);
-    // The first screen, and long work at start, such as finding the place in the last book,
-    // with its progress.
-    runtime.start();
-    // The reader is up and drew its first screen; a new image is confirmed a while later.
-    runtime.host().confirmation.first_screen();
+    #[cfg(not(feature = "remote"))]
+    {
+        let mut runtime = Runtime::new(board, app, renderer);
+        if card_mounted {
+            update::forced_at_start(&mut runtime, std::path::Path::new(SD_ROOT), &update_rules);
+        }
+        runtime.app_mut().set_battery(battery::last().percentage);
+        // The first screen, and long work at start, such as finding the place in the last book,
+        // with its progress.
+        runtime.start();
+        // The reader is up and drew its first screen; a new image is confirmed a while later.
+        runtime.host().confirmation.first_screen();
 
-    // The radio of the file transfer screen; off until the screen asks for it.
-    // The printer's page is the screen in portrait.
-    let page = (i32::from(width.min(height)), i32::from(width.max(height)));
-    match net::Radio::new(peripherals.modem, SD_ROOT, page, boot) {
-        Ok(radio) => runtime.host_mut().radio = Some(radio),
-        Err(error) => log::error!("wifi: no driver: {error}"),
+        // The radio of the file transfer screen; off until the screen asks for it.
+        // The printer's page is the screen in portrait.
+        let page = (i32::from(width.min(height)), i32::from(width.max(height)));
+        match net::Radio::new(peripherals.modem, SD_ROOT, page, boot) {
+            Ok(radio) => runtime.host_mut().radio = Some(radio),
+            Err(error) => log::error!("wifi: no driver: {error}"),
+        }
+        runtime.host_mut().last_report = Instant::now();
+        runtime.run()
     }
-    runtime.host_mut().last_report = Instant::now();
-    runtime.run()
 }

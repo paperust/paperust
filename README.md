@@ -79,6 +79,11 @@ page.
 - **System:** firmware update from `/firmware.bin` or `/force_update.bin` with image checks and
   rollback, a one-time import of the PapyriX settings and Wi-Fi networks on the first start, the PC
   simulator.
+- **Remote image:** a separate image (`paperust-<board>-remote.bin`, version `+remote`) that
+  serves an API and a page on port 8080: in remote mode the reader runs, mirrored to a browser and
+  driven by its buttons or a test script; in display mode the device shows pictures a browser or
+  a script sends. The X3 and X4 image has display mode only. The normal images hold none of it.
+  See [Remote image](https://paperust-site.paperust.workers.dev/guides/remote/).
 
 Paperust keeps its data in `/.config/paperust/`, so it can share an SD card with PapyriX. It keeps
 no compatibility with PapyriX data: on the first start it imports the PapyriX settings and saved
@@ -208,9 +213,18 @@ nix develop -c just bless   # rewrite the snapshots that support it (the image f
 ## Building the firmware
 
 ```sh
-nix develop -c just fw x4pro       # X4 Pro (ESP32-S3) -> out/fw/paperust-x4pro.bin
-nix develop -c just fw xteink-c3   # X3 + X4 (ESP32-C3) -> out/fw/paperust-xteink-c3.bin
+nix develop -c just fw x4pro              # X4 Pro (ESP32-S3) -> out/fw/paperust-x4pro.bin
+nix develop -c just fw xteink-c3          # X3 + X4 (ESP32-C3) -> out/fw/paperust-xteink-c3.bin
+nix develop -c just fw-remote x4pro       # the remote image -> out/fw/paperust-x4pro-remote.bin
+nix develop -c just fw-remote xteink-c3   # display mode only -> out/fw/paperust-xteink-c3-remote.bin
 ```
+
+The remote image ([docs/REMOTE.md](docs/REMOTE.md)) is the same firmware with the Cargo feature
+`remote`: the same descriptor name and board tag, the version `<version>+remote`, so either
+image installs the other like any update. `just fw` fails if a normal image contains the name of
+the remote API (`paperust-remote-api`), and `just fw-remote` if the remote image does not. To
+check a built image as the updater of a board does:
+`cargo run -p paperust-platform --example verify_image -- x4pro out/fw/paperust-x4pro-remote.bin`.
 
 The firmware is a separate Cargo workspace (`firmware/paperust-fw`) on Rust `std` over ESP-IDF
 (`esp-idf-svc`), built in the `espressif/idf-rust` Docker image with the library checkouts mounted
@@ -235,7 +249,7 @@ Script steps and all screens: [docs/NAVIGATION.md](docs/NAVIGATION.md) and
 
 The simulator also runs the remote image (crates/paperust-remote,
 [docs/REMOTE.md](docs/REMOTE.md)): the reader, or display mode, driven over HTTP from a browser
-or a test, on real time. The firmware images of it come with a later change.
+or a test, on real time, as the firmware's remote image does on a device.
 
 ```sh
 nix develop -c just sim-remote 8080 x4pro   # the page and the API on http://127.0.0.1:8080/
@@ -271,9 +285,11 @@ pull requests. The library repositories are private, so both jobs check them out
 with `SIBLINGS_TOKEN` (a fine-grained token with read access to their contents):
 
 - `host`: `nix develop -c sh -c 'just siblings && just check'`;
-- `firmware`: `just fw x4pro` and `just fw xteink-c3` in Docker, each image uploaded as an
-  artifact (`paperust-x4pro`, `paperust-xteink-c3`) with its share of the application slot in the
-  job summary; an image larger than the slot fails the job.
+- `firmware`: `just fw` and `just fw-remote` for `x4pro` and `xteink-c3` in Docker, each image
+  uploaded as an artifact (`paperust-x4pro`, `paperust-xteink-c3`, `paperust-x4pro-remote`,
+  `paperust-xteink-c3-remote`) with its share of the application slot in the job summary; an image
+  larger than the slot, a normal image with the remote code or a remote image without it fails
+  the job.
 
 The CI of each library repository checks out the other libraries and the `tools/siblings` folder of
 this repository and installs the same configuration.

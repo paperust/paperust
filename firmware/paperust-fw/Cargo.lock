@@ -1074,6 +1074,7 @@ dependencies = [
  "paperust-hal",
  "paperust-net",
  "paperust-platform",
+ "paperust-remote",
  "paperust-runtime",
  "paperust-web",
 ]
@@ -1128,6 +1129,24 @@ version = "0.0.0"
 dependencies = [
  "embedded-hal 1.0.0",
  "paperust-drivers",
+]
+
+[[package]]
+name = "paperust-remote"
+version = "0.0.0"
+dependencies = [
+ "log",
+ "miniz_oxide",
+ "paperust-app",
+ "paperust-builtin-fonts",
+ "paperust-epd",
+ "paperust-fonts",
+ "paperust-gfx",
+ "paperust-hal",
+ "paperust-net",
+ "paperust-platform",
+ "paperust-runtime",
+ "paperust-web",
 ]
 
 [[package]]

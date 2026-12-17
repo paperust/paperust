@@ -4,10 +4,11 @@ Design of a separate "remote" image of the firmware, built with the Cargo featur
 two uses: the reader as an external e-ink display, and tests on real hardware. Owner's decisions
 of 2026-12-17: a separate image, installed and left like any update; the normal image holds none
 of its code and opens none of its ports; the first version has a display mode and a remote (test)
-mode. Steps 1 to 8 of the plan (section 9) are built: the crate, the routes of both modes, the
-page and the simulator's `--remote`. The firmware images (steps 9 and 10) and the C3 measurement
-(step 0) are not yet. Where the build departs from the design, the text below says how it was
-built.
+mode. Steps 1 to 10 of the plan (section 9) are built: the crate, the routes of both modes, the
+page, the simulator's `--remote` and the firmware images (`just fw-remote`; the C3 image has
+display mode only). Not yet: the C3 measurement (step 0), the heap scenario and the fuzz target,
+and any check on a device. Where the build departs from the design, the text below says how it
+was built.
 
 ## 1. Summary
 
@@ -42,7 +43,7 @@ built.
 | `crates/paperust-runtime` | `Host::keeps_awake(&self) -> bool { false }`; `Runtime::auto_sleep` skips `Step::IdleSleep` while it is true |
 | `crates/paperust-web` | the code gate (`Access`, `same_secret`, the cookie, `MAX_WRONG_CODES`) moved to a public module `access`, used by both servers |
 | paperust-net (sibling repo) | `http::read_request` made public next to `write_response`; reason phrases 202, 204, 409, 413, 415, 429, 503; `Budgeted` moved from `firmware/paperust-fw/src/net.rs` (already the N2 target). General, so D1 holds |
-| `firmware/paperust-fw` | feature `remote = ["dep:paperust-remote"]`; glue in `src/remote.rs` behind `cfg(feature = "remote")`: the descriptor version, the link at start, the board facts (heap, MAC), the mode switch in `main.rs` and `c3/main.rs`; `net::Radio::hold_link` |
+| `firmware/paperust-fw` | feature `remote = ["dep:paperust-remote"]`; glue in `src/remote.rs` behind `cfg(feature = "remote")`: the link at start, the board facts (heap, MAC), the mode switch, called from `main.rs` and `c3/main.rs`; the version macro of `app_desc.rs`; `net::Radio::hold_link` and `Radio::tend`. As built, `Facts` is a struct, not a trait, with `remote_mode: false` on the C3 |
 | `bins/paperust-sim` | `--remote PORT`, `--remote-mode`, `--remote-code`: the same decorator over `SimBoard` on 127.0.0.1 |
 | `tools/remote/` | `paperust_remote.py` (standard library only) and `example_test.py` |
 
@@ -174,6 +175,22 @@ the C3 at start instead of on demand) and `hold_link(true)`:
 
 A lost station is retried every `RECONNECT_EVERY` (5 s) without falling back to the hotspot, so
 a test rig keeps its address. Parked requests are closed when the link drops.
+
+As built (`firmware/paperust-fw/src/remote.rs`, `net.rs`): the update at start from
+`/force_update.bin` runs first, on the wrapped board, so the image can be left even when no
+network comes up; then the status screen without a code ("No network yet"), then the bring-up.
+Steps 1 and 2 repeat every 5 s until a link is up (with `hotspot=never`, until a saved network
+joins; with `hotspot=always` the saved networks are not tried). `remote.txt` is opened only once
+the radio is on, so that a new code comes from a truly random hardware generator; its mode and
+hotspot are read before. Then `Radio::hold_link(follow, service)`: `Radio::stop` keeps `wifi`
+and `link` and stops only the services; `Radio::tend`, called from the board's `Host::pass`,
+follows the link in display mode (where no shell polls the radio) and runs the mDNS responder
+while the link is up and the printer is not wanted, restarting it on a new address. The host
+name is `APP_NAME` with `_` as `-` plus the MAC suffix (`paperust-x4pro-1a2b`,
+`paperust-xteink-c3-1a2b`); the API accepts `Host` as the IP or that name, with or without
+`:8080`. In remote mode the status screen with the code stays 5 s or until a button, then the
+reader starts; display mode starts on its own status screen. A missing card or `remote.txt`
+that cannot be written leaves a code made for this start only.
 
 ### 3.2 HTTP: our core, a second port
 
@@ -307,7 +324,8 @@ On the X4 Pro all frame-sized blocks are in PSRAM; nothing above is a constraint
 
 Proposal:
 - **X4 Pro:** both modes, the full mirror with gray planes.
-- **C3:** display mode in full (it needs less than the normal reader with a book open). Remote
+- **C3:** display mode in full (it needs less than the normal reader with a book open); as
+  built, display mode only (section 10, decision 3), the radio started at start and kept. Remote
   mode with the RLE mirror, shipped only after the device measurement (plan, step 0): if the
   free heap with the radio up cannot hold the last column of the third row, remote mode on the C3
   is for text books only (the D8 rule "the book is unloaded while the radio is on" cannot apply:
@@ -321,14 +339,14 @@ JSON bodies; errors are `text/plain`. All routes but the first two need the code
 | --- | --- | --- |
 | `GET /` | | the page (gzip, `ETag`, 304), as paperust-web serves `app.html` |
 | `POST /` | form `code=CODE` (the page's sign-in; `Origin`, when sent, must be the device) | 303 to `/` with the cookie, or to `/?wrong`; 403 from another origin. `GET /?code=` only serves the page |
-| `GET /api/status` | | 200 `{board, image, version, mode, uptime_s, heap: {free, largest, psram_free}, battery: {percent, external}, link: {kind, ssid, ip}, frame: {seq, width, height, panel, gray, gray_dropped, refresh, orientation, kept}, idle, asleep, light: {brightness, warmth}, touch, buttons, queued}` |
+| `GET /api/status` | | 200 `{api: "paperust-remote-api", board, image, version, mode, modes: ["remote", "display"] (["display"] on the C3), uptime_s, heap: {free, largest, psram_free}, battery: {percent, external}, link: {kind, ssid, ip}, frame: {seq, width, height, panel, gray, gray_dropped, refresh, orientation, kept}, idle, asleep, light: {brightness, warmth}, touch, buttons, queued}` |
 | `GET /api/frame` | `format=png\|raw\|rle\|pgm` (png; raw or rle only on the C3, 415 otherwise), `after=SEQ`, `wait=MS` (≤ 30000) | 200 the frame with `X-Paperust-Seq`, `-Width`, `-Height` (the panel), `-Gray`, `-Refresh`, `-Orientation` and `ETag: "<seq>"`; with `after`, parked until `seq > SEQ`; 204 on timeout; 304 for `If-None-Match: "<seq>"`; 404 before the first frame; 410 when the C3 dropped it (not watched) |
 | `POST /api/input` | form `events=up,down-hold,tap:240:400` (2.6 grammar, input steps only; 64 events wait at most, a repeat is at most 1000 and parsing stops at the room left) | 202 `{queued, seq}`; 400 bad step; 409 in display mode, asleep, or a tap without touch; 429 queue full |
 | `GET /api/idle` | `wait=MS` | 200 `{idle: true, seq}` once idle (2.2); 204 on timeout; 409 in display mode |
 | `GET /api/events` | `after=N`, `wait=MS` | display mode: 200 `{next, events: ["press:power", "release:power", "long:up", ...]}` since the `N`th; 204 on timeout; 409 in remote mode |
 | `POST /api/display` | multipart field `frame`; `format=raw\|rle` (raw), `gray=0\|1`, `refresh=full\|half\|fast` (full), `orientation=portrait\|landscape` (portrait, for the mirror) | 200 `{seq}` after the refresh; 400 no frame or a bad parameter; 409 in remote mode; 413 wrong size; 415 unknown format; without the code 401 before any of the upload is read. A gray frame replaces the stored one only once complete and checked |
 | `POST /api/wake` | | 202 `{restarting}`, then a restart if asleep; 409 if awake |
-| `POST /api/mode` | form `mode=display\|remote` | 202, then a restart; 200 if already in it; 503 without `remote.txt` |
+| `POST /api/mode` | form `mode=display\|remote` | 202, then a restart; 200 if already in it; 409 for `remote` on an image with display mode only (the C3); 503 without `remote.txt` |
 | `POST /api/restart` | | 202, then a restart once the answer is sent |
 
 Every answer has `Cache-Control: no-store` and `Connection: close`; 405 for a known path with
@@ -376,6 +394,12 @@ device; long presses are a held click or Shift.
   `just fw-remote BOARD` that names the file `paperust-<board>-remote.bin`; each image is checked
   by `verify_image` with the board's rules (a small example binary of paperust-platform), and the
   normal image must not contain the marker string the remote crate embeds (`paperust-remote-api`).
+  As built: `just fw-remote` passes the feature through a private recipe `_fw` that `just fw`
+  shares; the marker is `paperust_remote::API`, the `api` field of `/api/status`, and `_fw`
+  greps for it (absent from a normal image, present in a remote one), locally and in CI. The
+  install rules are tested on the host (`the_remote_image_and_the_normal_one_install_each_other`
+  in paperust-platform); the example `verify_image` checks a built image by hand, not in CI (the
+  firmware job has no host toolchain).
 
 ## 9. Plan
 
@@ -394,8 +418,11 @@ fuzz target of step 8.
 7. The page.
 8. Sim `--remote`, the integration test, `tools/remote`, `just remote-smoke`, the heap scenario.
 9. Firmware, X4 Pro: feature `remote`, the version suffix, `net::Radio::hold_link`, bring-up and
-   mDNS, `just fw-remote`, the CI matrix and the marker check. Checked on the device.
-10. Firmware, C3: display mode; remote mode if step 0 allows.
+   mDNS, `just fw-remote`, the CI matrix and the marker check. Checked on the device. (Built;
+   not yet checked on a device.)
+10. Firmware, C3: display mode; remote mode if step 0 allows. (Built with display mode only: the
+   image starts in display mode whatever `remote.txt` says, `POST /api/mode mode=remote` answers
+   409 and holding Power shows the status screen. Not yet checked on a device.)
 
 **Docs, in the same change sets:** this file (kept as the design, then the reference);
 `README.md` (features, the remote image, `just fw-remote`, `just remote-smoke`, the crate in the

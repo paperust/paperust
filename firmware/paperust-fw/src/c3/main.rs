@@ -20,6 +20,9 @@ mod kept_frame;
 mod net;
 #[path = "../probe_io.rs"]
 mod probe_io;
+#[cfg(feature = "remote")]
+#[path = "../remote.rs"]
+mod remote;
 #[path = "../update.rs"]
 mod update;
 #[path = "../wall_clock.rs"]
@@ -55,6 +58,7 @@ use paperust_gfx::Renderer;
 use paperust_hal::storage::StdStorage;
 use paperust_platform::{Board, Framebuffer};
 use paperust_platform::{xteink_c3, xteink_c3_power};
+#[cfg(not(feature = "remote"))]
 use paperust_runtime::Runtime;
 use probe_io::{GpioProbeIo, ProbePins};
 
@@ -126,7 +130,7 @@ fn main() -> Result<(), sys::EspError> {
     latch.set_high()?;
     power::release_sleep_holds();
 
-    log::info!("Paperust {} for X3 and X4 (ESP32-C3), image {APP_NAME}", env!("CARGO_PKG_VERSION"));
+    log::info!("Paperust {} for X3 and X4 (ESP32-C3), image {APP_NAME}", app_desc::version!());
     // SAFETY: a plain query.
     let reset_reason = unsafe { sys::esp_reset_reason() };
     log::info!(
@@ -274,7 +278,7 @@ fn main() -> Result<(), sys::EspError> {
     for (id, family) in builtin::families() {
         renderer.insert_font(*id, family.clone());
     }
-    let footer = format!("Paperust {} {}", env!("CARGO_PKG_VERSION"), board.name());
+    let footer = format!("Paperust {} {}", app_desc::version!(), board.name());
     // The card through the FAT file system the VFS mounts at `SD_ROOT`.
     let mut app = Shell::new(std::rc::Rc::new(StdStorage), SD_ROOT, footer);
     app.set_touch_screen(false);
@@ -314,22 +318,50 @@ fn main() -> Result<(), sys::EspError> {
         shown_at: Instant::now(),
         last_report: Instant::now(),
     };
-    let mut runtime = Runtime::new(host, app, renderer);
-    // The update at start from `force_update.bin`, as on X4 Pro.
-    if card_mounted {
-        update::forced_at_start(&mut runtime, std::path::Path::new(SD_ROOT), &update_rules);
+    // The remote image, display mode only: the radio from the start, for the link it holds
+    // (docs/REMOTE.md). Display mode never asks for the radio, so the board keeps it.
+    #[cfg(feature = "remote")]
+    {
+        let mut host = host;
+        match net::Radio::new(peripherals.modem, SD_ROOT, host.page, boot) {
+            Ok(radio) => host.radio = Some(radio),
+            Err(error) => log::error!("wifi: no driver: {error}"),
+        }
+        log_heap("with the radio");
+        host.read = host.sensors.read(boot.elapsed().as_millis() as u32);
+        app.set_battery(host.read.0.percentage);
+        // Gray planes wait on the card: no PSRAM for three planes.
+        let planes = std::path::Path::new(SD_ROOT).join(paperust_app::DATA_DIR).join("remote-planes.bin");
+        let options = remote::Options {
+            board,
+            image: APP_NAME,
+            profile: paperust_remote::Profile::Lite,
+            remote_mode: false,
+            max_parked: 2,
+            planes: Box::new(paperust_remote::CardPlanes::new(planes)),
+            card_mounted,
+        };
+        remote::run(host, app, renderer, &update_rules, options)
     }
-    let host = runtime.host_mut();
-    host.read = host.sensors.read(boot.elapsed().as_millis() as u32);
-    let battery = host.read.0.percentage;
-    runtime.app_mut().set_battery(battery);
-    runtime.start();
-    // A new image is confirmed a while after its first screen.
-    runtime.host().confirmation.first_screen();
-    log_heap("with the first screen");
+    #[cfg(not(feature = "remote"))]
+    {
+        let mut runtime = Runtime::new(host, app, renderer);
+        // The update at start from `force_update.bin`, as on X4 Pro.
+        if card_mounted {
+            update::forced_at_start(&mut runtime, std::path::Path::new(SD_ROOT), &update_rules);
+        }
+        let host = runtime.host_mut();
+        host.read = host.sensors.read(boot.elapsed().as_millis() as u32);
+        let battery = host.read.0.percentage;
+        runtime.app_mut().set_battery(battery);
+        runtime.start();
+        // A new image is confirmed a while after its first screen.
+        runtime.host().confirmation.first_screen();
+        log_heap("with the first screen");
 
-    // Reserved for the radio driver, which takes it through `Modem::steal` when it starts.
-    let _modem = peripherals.modem;
-    runtime.host_mut().last_report = Instant::now();
-    runtime.run()
+        // Reserved for the radio driver, which takes it through `Modem::steal` when it starts.
+        let _modem = peripherals.modem;
+        runtime.host_mut().last_report = Instant::now();
+        runtime.run()
+    }
 }

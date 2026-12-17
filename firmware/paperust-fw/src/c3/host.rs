@@ -211,5 +211,21 @@ impl<Card> Host for XteinkC3<Card> {
 
     fn pass(&mut self) {
         self.confirmation.poll();
+        // The held link of the remote image and its mDNS name.
+        #[cfg(feature = "remote")]
+        if let Some(radio) = self.radio.as_mut() {
+            radio.tend();
+        }
+    }
+}
+
+#[cfg(feature = "remote")]
+impl<Card> crate::remote::RemoteBoard for XteinkC3<Card> {
+    fn held_radio(&mut self) -> Option<&mut net::Radio> {
+        self.radio.as_mut()
+    }
+
+    fn first_screen(&self) {
+        self.confirmation.first_screen();
     }
 }

@@ -61,6 +61,10 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
   images carry the tag too, only so that the PapyriX updater installs them. `app_name_names_board`
   and `tag_names_board` check both names at build time. `write_update` verifies the image while
   writing the same bytes to an `UpdateSlot` and activates the slot only if all of it passed.
+  The remote image keeps the descriptor name and the tag and adds `+remote` to the version, so
+  the normal and the remote image install each other. The example `verify_image` checks a built
+  image as the updater of a board does:
+  `cargo run -p paperust-platform --example verify_image -- x4pro out/fw/paperust-x4pro.bin`.
 
 ## Limits and security
 

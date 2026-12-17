@@ -17,6 +17,10 @@ xteink-c3 = []
 # the next start goes back to the other slot (`PAPERUST_FW_FEATURES=rollback-test just fw x4pro`).
 # Never for release.
 rollback-test = []
+# The remote image (docs/REMOTE.md): the reader driven and mirrored from a browser on port
+# 8080, or display mode; on the C3 display mode only. Version `<version>+remote`, file
+# `paperust-<board>-remote.bin` (`just fw-remote`). Never in the normal images.
+remote = ["dep:paperust-remote"]
 
 [[bin]]
 name = "paperust-fw"
@@ -40,6 +44,7 @@ paperust-builtin-fonts = { path = "../../crates/paperust-builtin-fonts" }
 paperust-gfx = { path = "../../crates/paperust-gfx" }
 paperust-hal = { path = "../../crates/paperust-hal" }
 paperust-platform = { path = "../../crates/paperust-platform" }
+paperust-remote = { path = "../../crates/paperust-remote", optional = true }
 paperust-runtime = { path = "../../crates/paperust-runtime" }
 paperust-web = { path = "../../crates/paperust-web" }
 # Libraries of the sibling repositories: a tag or rev is pinned when they are published. The
