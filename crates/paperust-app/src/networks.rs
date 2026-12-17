@@ -71,7 +71,7 @@ impl RowSource for SavedRows<'_> {
     fn row(&self, index: usize, row: &mut Row) {
         match index.checked_sub(1).map(|index| self.saved.get(index)) {
             None => row.label.push_str(self.back),
-            Some(Some(credential)) => row.label.push_str(&String::from_utf8_lossy(&credential.ssid)),
+            Some(Some(credential)) => row.label.push_str(&shown_text(&credential.ssid)),
             Some(None) => row.label.push_str(self.add),
         }
     }
@@ -437,7 +437,7 @@ impl Networks {
             }
             Screen::Actions { ssid, list } => {
                 let rows = [Text::Back, Text::EditNetwork, Text::MoveUp, Text::MoveDown, Text::ForgetNetwork].map(t);
-                let title = String::from_utf8_lossy(ssid);
+                let title = shown_text(ssid);
                 list.draw(renderer, theme, notice.unwrap_or(&title), &rows, "", t(Text::HintOpen));
             }
             Screen::Name { view, .. } | Screen::Password { view, .. } => draw_keyboard(renderer, theme, view, language),
@@ -511,6 +511,17 @@ mod tests {
         short(networks, Button::Down);
         short(networks, Button::Down);
         short(networks, Button::Power);
+    }
+
+    #[test]
+    fn a_name_that_is_not_utf8_reads_the_same_in_the_list_title_and_question() {
+        // A cut three-byte sequence: `from_utf8_lossy` made one U+FFFD of it, the renderer two.
+        let ssid = b"ab\xE2\x82".to_vec();
+        let saved = [Credential { ssid: ssid.clone(), password: Vec::new() }];
+        let mut row = Row::default();
+        SavedRows { back: "", saved: &saved, add: "" }.row(1, &mut row);
+        assert_eq!(row.label, "ab\u{FFFD}\u{FFFD}");
+        assert_eq!(shown_text(&ssid), row.label, "the title of its actions and the question");
     }
 
     #[test]

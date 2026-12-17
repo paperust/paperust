@@ -33,7 +33,7 @@ use crate::ctx::Ctx;
 use crate::error::AppError;
 use crate::networks::{KeyboardInput, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
 use crate::screens::{self, Drawn, Event, Kind, Transition, draw_message};
-use crate::strings::{Language, Text};
+use crate::strings::{Language, Text, shown_text};
 use crate::wifi::{MAX_SSID_BYTES, WifiStore};
 
 /// Name of the hotspot the reader creates (`AP_SSID` in C++).
@@ -96,7 +96,7 @@ impl std::fmt::Debug for NetRequest {
 /// A network heard by a scan (`hal::WifiNetwork`).
 #[derive(Clone, PartialEq, Eq)]
 pub struct ScannedNetwork {
-    /// The name as broadcast: any bytes, shown lossily.
+    /// The name as broadcast: any bytes, shown as the renderer decodes them (`shown_text`).
     pub ssid: Vec<u8>,
     /// Signal strength in dBm.
     pub rssi: i8,
@@ -337,7 +337,7 @@ impl RowSource for ScannedRows<'_> {
         match index.checked_sub(1).map(|index| self.found.get(index)) {
             None => row.label.push_str(self.back),
             Some(Some(network)) => {
-                row.label.push_str(&String::from_utf8_lossy(&network.ssid));
+                row.label.push_str(&shown_text(&network.ssid));
                 // The lock of `wifiEntry` is a "*" after the signal.
                 let lock = if network.secured { " *" } else { "" };
                 let _ = write!(row.note, "{}%{lock}", signal_percent(network.rssi));
@@ -1365,9 +1365,7 @@ impl Transfer {
                 list.draw(renderer, theme, t(title), &rows, "", t(Text::HintOpen));
             }
             Phase::Password { entry, .. } => draw_keyboard(renderer, theme, &entry.0, language),
-            Phase::Connecting { ssid, .. } => {
-                draw_message(renderer, t(Text::Connecting), &String::from_utf8_lossy(ssid))
-            }
+            Phase::Connecting { ssid, .. } => draw_message(renderer, t(Text::Connecting), &shown_text(ssid)),
             Phase::JoinFailed { .. } => draw_message(renderer, t(Text::ConnectionFailed), t(Text::HintReturn)),
             Phase::SavePrompt { yes, .. } => {
                 renderer.set_orientation(Orientation::Portrait);
@@ -1857,6 +1855,14 @@ mod tests {
 
     fn network(ssid: &[u8], rssi: i8, secured: bool) -> ScannedNetwork {
         ScannedNetwork { ssid: ssid.to_vec(), rssi, secured }
+    }
+
+    #[test]
+    fn a_found_name_that_is_not_utf8_shows_a_mark_per_broken_byte() {
+        let found = [network(b"ab\xE2\x82", -50, false)];
+        let mut row = Row::default();
+        ScannedRows { back: "", found: &found, scan: "" }.row(1, &mut row);
+        assert_eq!(row.label, "ab\u{FFFD}\u{FFFD}", "as the renderer draws the bytes, and the network screens");
     }
 
     #[test]
