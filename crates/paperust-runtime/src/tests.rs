@@ -14,7 +14,7 @@ use paperust_hal::storage::StdStorage;
 use paperust_hal::{Clock, RefreshMode};
 use paperust_platform::{Button, Framebuffer, InputEvent};
 
-use super::{Host, MAX_NET_EVENTS, Power, Runtime};
+use super::{Host, MAX_NET_EVENTS, Power, Runtime, Screen};
 
 /// What the loop did on the host.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,7 +84,7 @@ impl Clock for Scripted {
     }
 }
 
-impl Host for Scripted {
+impl Screen for Scripted {
     fn grayscale(&self) -> bool {
         self.grayscale
     }
@@ -111,7 +111,9 @@ impl Host for Scripted {
     fn light(&mut self, light: paperust_app::Light) {
         self.calls.push(Call::Light(light.brightness));
     }
+}
 
+impl Host for Scripted {
     fn sleep(&mut self, clock: Option<paperust_app::ClockFrame>) {
         self.calls.push(Call::Sleep { clock: clock.is_some() });
     }
@@ -157,7 +159,7 @@ impl Host for Scripted {
         self.calls.push(Call::Serve);
     }
 
-    fn ota(&mut self, _: &Path, progress: &mut dyn FnMut(&mut Self, u64, u64)) -> FirmwareResult {
+    fn ota(&mut self, _: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
         self.calls.push(Call::Ota);
         progress(self, 50_000, 100_000);
         progress(self, 100_000, 100_000);

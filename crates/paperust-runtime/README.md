@@ -24,9 +24,9 @@ radio rules are written once, here, and tested on the PC.
   firmware update it asked for (`Host::ota`, with the progress on the screen, and
   `Host::restart` after a written image).
 - Frames: the front light gets `Shell::front_light` before every frame but the sleep screen
-  (`Host::light`); a page with anti-aliased text goes to a panel with grayscale waveforms as
+  (`Screen::light`); a page with anti-aliased text goes to a panel with grayscale waveforms as
   `FrameRef::Gray4` of paperust-epd, its planes drawn by the application when the panel asks
-  for them, to any other panel as `FrameRef::Mono` (`Host::grayscale`, `Host::show`). The light
+  for them, to any other panel as `FrameRef::Mono` (`Screen::grayscale`, `Screen::show`). The light
   goes off (or starts its fade to off) when the shell falls asleep, before the sleep screen is
   drawn. After the sleep screen, `Host::sleep`, with the clock for a timer wake only when the
   screen was shown.
@@ -41,6 +41,11 @@ radio rules are written once, here, and tested on the PC.
 - The simulator, which a script drives instead of time, calls the parts of a pass itself:
   `Runtime::start`, `Runtime::handle`, `Runtime::drive_radio`, `Runtime::clock`,
   `Runtime::auto_sleep`.
+
+`Screen` is the part of `Host` a frame needs (the panel and the front light): every host is
+one, and the progress of an update is drawn on the `Screen` that `Host::ota` hands back, so that a
+host that decorates another (the remote image) can stand in front of the panel during the update
+too.
 
 `Host` is here rather than in [paperust-hal](../paperust-hal): it speaks the application's
 types (`NetRequest`, `NetEvent`, `Light`, `ClockFrame`, `FirmwareResult`), and hal sits below the

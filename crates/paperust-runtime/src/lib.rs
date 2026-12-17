@@ -21,11 +21,9 @@ use paperust_platform::InputEvent;
 /// LocalSend progress cannot hold the loop. Requests of the application always go through.
 pub const MAX_NET_EVENTS: usize = 8;
 
-/// The board under the loop: the firmware of a chip, the simulator, or a test.
-///
-/// The methods are called from the one thread of the loop. [`Clock::now_ms`] is the clock the
-/// application times the reading and the auto-sleep with.
-pub trait Host: Clock {
+/// The panel and the front light of a board: what a frame of the application needs. Every
+/// [`Host`] is one; the progress of a firmware update is drawn on it ([`Host::ota`]).
+pub trait Screen {
     /// Whether the panel has grayscale waveforms: [`Action::RefreshGray`] goes to it as
     /// [`FrameRef::Gray4`], to any other panel as [`FrameRef::Mono`] in its refresh mode.
     fn grayscale(&self) -> bool;
@@ -39,7 +37,13 @@ pub trait Host: Clock {
     /// Gives the front light this level, before every frame but the sleep screen and after
     /// every step of the loop that may change it. A board without a light ignores it.
     fn light(&mut self, light: Light);
+}
 
+/// The board under the loop: the firmware of a chip, the simulator, or a test.
+///
+/// The methods are called from the one thread of the loop. [`Clock::now_ms`] is the clock the
+/// application times the reading and the auto-sleep with.
+pub trait Host: Clock + Screen {
     /// Sleeps after the sleep screen was shown: the light, already given the shell's level of
     /// sleep (off) before the screen, is made sure to be off, the panel and the card go down, and the device wakes as a new start when Power is held. With `clock` (the clock on
     /// battery in "Power saving", and only when the sleep screen was shown), a timer also wakes
@@ -80,9 +84,10 @@ pub trait Host: Clock {
     fn serve(&mut self, app: &mut Shell);
 
     /// Updates the firmware from the image at `image`: verifies it while writing it to the spare
-    /// slot, calling `progress` with the host, the bytes written and the total. The simulator
+    /// slot, calling `progress` with the screen to draw it on (the host itself, or what a
+    /// decorating host puts in front of it), the bytes written and the total. The simulator
     /// only verifies it.
-    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut Self, u64, u64)) -> FirmwareResult;
+    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult;
 
     /// Restarts into the image [`Host::ota`] wrote, once its result was read. The simulator
     /// goes on.
@@ -140,6 +145,16 @@ impl Core {
     /// Carries out a frame of the application: the light, then the panel; after the sleep
     /// screen, sleep.
     fn apply<H: Host>(&mut self, host: &mut H, action: Action) {
+        let shown = self.frame(host, action);
+        if action == Action::Sleep {
+            // After a failed refresh the panel may not show the clock, so only Power wakes.
+            host.sleep(self.app.sleep_clock().filter(|_| shown.is_ok()));
+        }
+    }
+
+    /// The light, then the panel, for a frame of the application; whether the panel took it
+    /// (`Ok` when there was nothing to show).
+    fn frame(&mut self, host: &mut dyn Screen, action: Action) -> Result<(), PanelError> {
         // The light follows the application before the frame. The sleep screen does not set it,
         // but the shell is asleep by then and the radio's pass before the screen has already
         // given the light its level of sleep (off, or a fade to off with smooth light); the
@@ -150,7 +165,7 @@ impl Core {
         let orientation = self.renderer.orientation();
         let inverted = self.app.inverted();
         let mode = match action {
-            Action::None => return,
+            Action::None => return Ok(()),
             Action::Refresh(mode) => mode,
             Action::Sleep => RefreshMode::Full,
             // Inverted, a page with anti-aliased text goes black and white: the grayscale
@@ -158,8 +173,7 @@ impl Core {
             Action::RefreshGray { mode, pictures } if host.grayscale() && !inverted => {
                 let planes = &mut Planes { app: &mut self.app, renderer: &mut self.renderer };
                 // A failed frame is logged by the host; the next one goes on as usual.
-                let _ = host.show(FrameRef::Gray4 { planes, pictures }, mode, orientation);
-                return;
+                return host.show(FrameRef::Gray4 { planes, pictures }, mode, orientation);
             }
             Action::RefreshGray { mode, .. } => mode,
         };
@@ -173,10 +187,7 @@ impl Core {
         if inverted {
             self.renderer.framebuffer_mut().invert();
         }
-        if action == Action::Sleep {
-            // After a failed refresh the panel may not show the clock, so only Power wakes.
-            host.sleep(self.app.sleep_clock().filter(|_| shown.is_ok()));
-        }
+        shown
     }
 }
 
@@ -402,9 +413,10 @@ impl<H: Host> Runtime<H> {
     /// restart into it.
     fn update(&mut self, image: &Path) {
         let Self { host, core } = self;
-        let result = host.ota(image, &mut |host, done, total| {
+        let result = host.ota(image, &mut |screen, done, total| {
             let shown = core.step(Step::FirmwareProgress { done, total });
-            core.apply(host, shown);
+            // A progress frame never sleeps; a failed one is logged by the host.
+            let _ = core.frame(screen, shown);
         });
         let shown = core.step(Step::FirmwareFinished(result));
         core.apply(host, shown);

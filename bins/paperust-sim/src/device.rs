@@ -14,7 +14,7 @@ use paperust_gfx::{Orientation, Renderer};
 use paperust_hal::storage::StdStorage;
 use paperust_hal::{Clock, RefreshMode};
 use paperust_platform::{Board, Button, Framebuffer, InputEvent};
-use paperust_runtime::{Host, Power, Runtime};
+use paperust_runtime::{Host, Power, Runtime, Screen};
 
 pub struct Device {
     runtime: Runtime<SimBoard>,
@@ -159,7 +159,7 @@ impl Clock for SimBoard {
     }
 }
 
-impl Host for SimBoard {
+impl Screen for SimBoard {
     /// The simulated panel has grayscale waveforms.
     fn grayscale(&self) -> bool {
         true
@@ -192,7 +192,9 @@ impl Host for SimBoard {
     fn light(&mut self, light: Light) {
         self.light = light;
     }
+}
 
+impl Host for SimBoard {
     fn sleep(&mut self, clock: Option<ClockFrame>) {
         self.asleep = true;
         self.sleep_clock = clock;
@@ -250,7 +252,7 @@ impl Host for SimBoard {
     fn serve(&mut self, _: &mut Shell) {}
 
     /// The image is verified as the firmware verifies it, but nothing is written.
-    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut Self, u64, u64)) -> FirmwareResult {
+    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
         let (result, len) = firmware_result(self.board, image);
         progress(self, len, len);
         result

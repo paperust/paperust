@@ -16,7 +16,7 @@ use paperust_gfx::Orientation;
 use paperust_hal::{Clock, RefreshMode};
 use paperust_platform::InputEvent;
 use paperust_platform::firmware::ImageRules;
-use paperust_runtime::{Host, Power};
+use paperust_runtime::{Host, Power, Screen};
 
 use crate::{BUTTON_SAMPLE_MS, POWER_HELD, REPEAT_WAITING, TOUCH_IGNORED};
 use crate::{battery, clock, clock_wake, light, net, power, update};
@@ -66,7 +66,7 @@ impl<Card> Clock for X4Pro<Card> {
     }
 }
 
-impl<Card> Host for X4Pro<Card> {
+impl<Card> Screen for X4Pro<Card> {
     fn grayscale(&self) -> bool {
         self.panel.supports_grayscale()
     }
@@ -91,7 +91,9 @@ impl<Card> Host for X4Pro<Card> {
     fn light(&mut self, light: Light) {
         self.front_light.show(light);
     }
+}
 
+impl<Card> Host for X4Pro<Card> {
     fn sleep(&mut self, clock: Option<ClockFrame>) {
         // A deep sleep is a start: a new image past its first screen is confirmed first.
         self.confirmation.before_restart();
@@ -160,7 +162,7 @@ impl<Card> Host for X4Pro<Card> {
         net::serve(self.radio.as_mut(), app);
     }
 
-    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut Self, u64, u64)) -> FirmwareResult {
+    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
         log::info!("update: {}", image.display());
         // ESP-IDF refuses an update from a pending image.
         self.confirmation.before_restart();

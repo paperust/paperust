@@ -17,7 +17,7 @@ use paperust_platform::battery::Status;
 use paperust_platform::firmware::ImageRules;
 use paperust_platform::xteink_c3_power::{self, PowerSigns};
 use paperust_platform::{Board, InputEvent};
-use paperust_runtime::{Host, Power};
+use paperust_runtime::{Host, Power, Screen};
 
 use crate::{C3Clock, SD_ROOT, buttons, clock_wake, log_heap, net, panel, power, spi, supply, update};
 
@@ -66,7 +66,7 @@ impl<Card> Clock for XteinkC3<Card> {
     }
 }
 
-impl<Card> Host for XteinkC3<Card> {
+impl<Card> Screen for XteinkC3<Card> {
     fn grayscale(&self) -> bool {
         self.panel.supports_grayscale()
     }
@@ -90,7 +90,9 @@ impl<Card> Host for XteinkC3<Card> {
 
     /// No front light on X3 and X4.
     fn light(&mut self, _: Light) {}
+}
 
+impl<Card> Host for XteinkC3<Card> {
     fn sleep(&mut self, clock: Option<ClockFrame>) {
         // A deep sleep is a start: a new image past its first screen is confirmed first.
         self.confirmation.before_restart();
@@ -193,7 +195,7 @@ impl<Card> Host for XteinkC3<Card> {
         net::serve(self.radio.as_mut(), app);
     }
 
-    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut Self, u64, u64)) -> FirmwareResult {
+    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
         log::info!("update: {}", image.display());
         // ESP-IDF refuses an update from a pending image.
         self.confirmation.before_restart();
