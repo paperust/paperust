@@ -89,7 +89,7 @@ impl Shell {
                 self.show_work(renderer, Work::Open(Box::new(reader), Opening::Book { back }))
             }
             Ok(reader) => self.finish_opening(renderer, Box::new(reader), Opening::Book { back }, back),
-            Err(error) => self.not_opened(renderer, &source, &error, back),
+            Err(error) => self.not_opened(renderer, &source, error, back),
         }
     }
 
@@ -98,7 +98,7 @@ impl Shell {
         &mut self,
         renderer: &mut Renderer,
         source: &paperust_formats::BookSource,
-        error: &AppError,
+        error: AppError,
         back: Return,
     ) -> Action {
         let _ = self.ctx.recent.forget(source);
@@ -124,7 +124,7 @@ impl Shell {
         };
         match opened {
             Ok(()) => self.opened(renderer, reader, opening, on_error),
-            Err(error) => self.failed_opening(renderer, &reader, opening, &error),
+            Err(error) => self.failed_opening(renderer, &reader, opening, error),
         }
     }
 
@@ -134,7 +134,7 @@ impl Shell {
         renderer: &mut Renderer,
         reader: &Reader,
         opening: Opening,
-        error: &AppError,
+        error: AppError,
     ) -> Action {
         match opening {
             Opening::Book { back } => {
@@ -189,7 +189,7 @@ impl Shell {
             let source = source.clone();
             work = match self.ctx.begin_reader(&source, renderer) {
                 Ok(reader) => Work::Open(Box::new(reader), Opening::Settings),
-                Err(error) => return self.show_error(renderer, &error, Return::Library),
+                Err(error) => return self.show_error(renderer, error, Return::Library),
             };
         }
         let thousandths =
@@ -209,8 +209,8 @@ impl Shell {
                 Ok(false) => return self.finish_work(renderer, work),
                 Err(error) => {
                     return match work {
-                        Work::Open(reader, opening) => self.failed_opening(renderer, &reader, opening, &error),
-                        _ => self.show_error(renderer, &error, Return::Library),
+                        Work::Open(reader, opening) => self.failed_opening(renderer, &reader, opening, error),
+                        _ => self.show_error(renderer, error, Return::Library),
                     };
                 }
             }
@@ -234,7 +234,7 @@ impl Shell {
         self.ctx.book = Some(reader);
         let go_to = match GoTo::open(&mut self.ctx) {
             Ok(go_to) => go_to,
-            Err(error) => return self.show_error(renderer, &error, Return::Library),
+            Err(error) => return self.show_error(renderer, error, Return::Library),
         };
         self.show_alone(Box::new(Reading));
         self.nav.push(Box::new(BookMenu::on(&self.ctx, BookAction::GoTo)));

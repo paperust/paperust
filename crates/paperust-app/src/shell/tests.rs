@@ -10,6 +10,7 @@ use crate::screens::message::{Return, Working};
 use crate::screens::settings::SettingsScreen;
 use crate::settings::{Setting, Settings, SleepScreen};
 use crate::stats;
+use crate::strings::Text;
 use crate::transfer::Transfer;
 
 use crate::library::RecentBook;
@@ -1381,6 +1382,27 @@ fn an_error_found_during_long_work_is_shown() {
     settle(&mut shell, &mut renderer, shown);
     assert!(shell.message_home() == Some(false));
     assert!(shell.ctx.last_book.load().is_none(), "an empty book is not the last one");
+}
+
+/// An error message is drawn again when the shell draws again, as at a wake: not left to what
+/// the framebuffer holds, such as the sleep screen.
+#[test]
+fn an_error_message_is_drawn_again_at_a_wake() {
+    let root = card("error-wake");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    let shown =
+        shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("empty.txt")), Return::Library);
+    assert_eq!(shown, Action::Refresh(RefreshMode::Half));
+    assert!(shell.message_home() == Some(false));
+    let message = renderer.framebuffer().clone();
+    assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(Button::Power), clock()), Action::Sleep);
+    assert!(*renderer.framebuffer() != message, "the sleep screen");
+    assert_eq!(shell.start(&mut renderer, clock()), Action::Refresh(RefreshMode::Full));
+    assert!(shell.top() == Kind::Message);
+    assert!(*renderer.framebuffer() == message, "the message again");
+    std::fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

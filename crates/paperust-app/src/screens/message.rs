@@ -1,12 +1,13 @@
-//! The screens that are alone on the stack and draw nothing of their own: an error message and
-//! the message of long work, both drawn by the shell when they come.
+//! The screens that are alone on the stack: an error message, and the message of long work,
+//! which the shell draws with its progress as the work goes on.
 
 use paperust_gfx::Renderer;
 use paperust_platform::{Button, InputEvent};
 
 use crate::ctx::Ctx;
 use crate::error::AppError;
-use crate::screens::{Drawn, Event, Kind, Screen, Transition};
+use crate::screens::{Drawn, Event, Kind, Screen, Transition, draw_message};
+use crate::strings::Text;
 
 /// Where an error message returns to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,9 +18,11 @@ pub(crate) enum Return {
     Library,
 }
 
-/// An error message; Up, Down, Power, a tap or Back returns to where it says.
+/// An error message under "Cannot read", in the language of the interface; Up, Down, Power, a
+/// tap or Back returns to where it says.
 #[derive(Debug)]
 pub(crate) struct Message {
+    pub(crate) error: AppError,
     pub(crate) back: Return,
 }
 
@@ -40,8 +43,9 @@ impl Screen for Message {
         }
     }
 
-    /// The message stays as the shell drew it.
-    fn draw(&mut self, _: &mut Renderer, _: &mut Ctx) -> Result<Drawn, AppError> {
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+        let language = ctx.settings.language();
+        draw_message(renderer, Text::CannotRead.get(language), &self.error.message(language));
         Ok(Drawn::Frame)
     }
 }

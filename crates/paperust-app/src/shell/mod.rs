@@ -28,8 +28,7 @@ use crate::screens::import_question::ImportQuestion;
 use crate::screens::library::Library;
 use crate::screens::message::{Message, Return};
 use crate::screens::reading::Reading;
-use crate::screens::{Drawn, Event, Kind, Nav, Screen, Transition, draw_message};
-use crate::strings::Text;
+use crate::screens::{Drawn, Event, Kind, Nav, Screen, Transition};
 use crate::transfer::{CalibreStatus, LocalSendStatus, NetEvent, NetRequest, PrinterStatus, Service};
 use crate::{Action, Plane};
 
@@ -273,7 +272,7 @@ impl Shell {
                 self.bw_drawn = true;
                 Action::RefreshGray { mode, pictures }
             }
-            Err(error) => self.show_error(renderer, &error, on_error),
+            Err(error) => self.show_error(renderer, error, on_error),
         }
     }
 
@@ -291,14 +290,12 @@ impl Shell {
 
     /// Shows an error message in place of every screen, which returns to `back`; the open book
     /// closes.
-    fn show_error(&mut self, renderer: &mut Renderer, error: &AppError, back: Return) -> Action {
+    fn show_error(&mut self, renderer: &mut Renderer, error: AppError, back: Return) -> Action {
         // The reading session ends without the place of a book the error closed.
         self.ctx.book = None;
         self.ctx.end_session();
-        let language = self.ctx.settings.language();
-        draw_message(renderer, Text::CannotRead.get(language), &error.message(language));
-        self.show_alone(Box::new(Message { back }));
-        Action::Refresh(RefreshMode::Half)
+        self.show_alone(Box::new(Message { error, back }));
+        self.redraw(renderer, RefreshMode::Half)
     }
 
     /// Shows the home screen, its book read again.
@@ -401,7 +398,7 @@ impl Shell {
                 let back = if self.nav.top().kind() == Kind::Home { Return::Home } else { Return::Library };
                 self.open_book(renderer, source, back)
             }
-            Transition::Error(error) => self.show_error(renderer, &error, Return::Library),
+            Transition::Error(error) => self.show_error(renderer, error, Return::Library),
             Transition::Work(work) => self.show_work(renderer, work),
             // Saved (or given up) after sleep was refused: sleep now, as asked.
             Transition::Sleep => self.fall_asleep(renderer),
