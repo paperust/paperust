@@ -430,7 +430,7 @@ fn the_settings_open_the_saved_networks_and_return() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, UP);
-    let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+    let edited = shell.ctx.edited.as_ref().expect("not in the settings");
     let row = settings_wifi_row(edited);
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
@@ -438,7 +438,7 @@ fn the_settings_open_the_saved_networks_and_return() {
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
     assert!(matches!(&shell.state, State::Page(page, ..) if matches!(**page, Page::Networks(_))));
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
-    assert!(matches!(shell.state, State::Settings(None, ..)));
+    assert!(matches!(shell.state, State::Settings(None, _)));
     assert_eq!(shell.menu_selection(), Some(row), "back on the row of the networks");
 }
 
@@ -450,7 +450,7 @@ fn the_settings_hand_a_firmware_update_to_the_platform() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, UP);
-    let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+    let edited = shell.ctx.edited.as_ref().expect("not in the settings");
     let row = settings_update_row(edited);
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
@@ -470,7 +470,7 @@ fn the_settings_hand_a_firmware_update_to_the_platform() {
     press(&mut shell, &mut renderer, UP);
     assert!(matches!(&shell.state, State::Page(..)));
     assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Half));
-    assert!(matches!(shell.state, State::Settings(None, ..)));
+    assert!(matches!(shell.state, State::Settings(None, _)));
     assert_eq!(shell.menu_selection(), Some(row), "back on the row of the update");
 
     // A success: the screen says so and stays for the restart.
@@ -498,7 +498,7 @@ fn a_step_returns_the_request_before_its_frame_and_the_update_after_it() {
 
     // The update screen of the settings: Power hands the image over after its frame.
     press(&mut shell, &mut renderer, UP);
-    let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+    let edited = shell.ctx.edited.as_ref().expect("not in the settings");
     let row = settings_update_row(edited);
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
@@ -534,7 +534,7 @@ fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
     assert!(!shell.calibre_password().is_set());
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, UP);
-    let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+    let edited = shell.ctx.edited.as_ref().expect("not in the settings");
     let row = settings_calibre_row(edited);
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
@@ -565,7 +565,7 @@ fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
     assert_eq!(crate::CalibrePassword::load(&StdStorage, &shell.ctx.data_root).as_bytes(), b"ab");
     assert_eq!(shell.calibre_password().as_bytes(), b"ab");
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
-    assert!(matches!(shell.state, State::Settings(None, ..)));
+    assert!(matches!(shell.state, State::Settings(None, _)));
     assert_eq!(shell.menu_selection(), Some(row), "back on the row of the password");
     assert_eq!(shell.calibre_password().as_bytes(), b"ab");
     assert!(!format!("{:?}", shell.calibre_password()).contains("ab"));
@@ -611,7 +611,7 @@ fn home_comes_first_and_leads_everywhere() {
 
     // Up: the settings, which return home.
     press(&mut shell, &mut renderer, UP);
-    assert!(matches!(shell.state, State::Settings(None, ..)));
+    assert!(matches!(shell.state, State::Settings(None, _)));
     assert!(!shell.in_book_menu());
     press(&mut shell, &mut renderer, Button::Back);
     assert!(matches!(shell.state, State::Home));
@@ -928,7 +928,8 @@ fn the_dark_theme_inverts_the_screens_and_switches_with_a_full_refresh() {
     start(&mut shell, &mut renderer);
     assert!(!shell.inverted(), "light by default");
     shell.go_home(&mut renderer);
-    shell.state = State::Settings(None, ListState::at(0), shell.ctx.settings.clone());
+    shell.ctx.edited = Some(shell.ctx.settings.clone());
+    shell.state = State::Settings(None, ListState::at(0));
     // The theme row: a full refresh at each switch, shown at once while being edited.
     assert_eq!(shell.choose_in_settings(&mut renderer, THEME_ROW + 1), Action::Refresh(RefreshMode::Full));
     assert!(shell.inverted());
@@ -1044,7 +1045,7 @@ fn the_library_starts_at_the_books_folder() {
     }
     assert_eq!(shell.ctx.folders_available, ["books"], "hidden folders are not offered");
     press(&mut shell, &mut renderer, POWER);
-    let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+    let edited = shell.ctx.edited.as_ref().expect("not in the settings");
     assert_eq!(edited.books_folder(), "", "after the last folder, the whole card");
     press(&mut shell, &mut renderer, Button::Back);
     leave_book(&mut shell, &mut renderer);
@@ -1090,7 +1091,7 @@ fn a_font_family_from_the_card_lays_the_book_out() {
         press(&mut shell, &mut renderer, UP);
     }
     press(&mut shell, &mut renderer, POWER);
-    let State::Settings(_, _, edited) = &shell.state else { panic!("not in the settings") };
+    let edited = shell.ctx.edited.as_ref().expect("not in the settings");
     assert_eq!(edited.font_family(), "Big");
     while shell.menu_selection() != Some(SETTINGS_BACK) {
         press(&mut shell, &mut renderer, UP);
@@ -2254,13 +2255,16 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
     assert_eq!(edited.light_timer_ms(), None);
     let mut half_minute = edited.clone();
     half_minute.step_light(2);
-    shell.state = State::Settings(None, ListState::at(0), edited);
+    shell.ctx.edited = Some(edited);
+    shell.state = State::Settings(None, ListState::at(0));
     let typed = now();
     assert_eq!(shell.idle_sleep(&mut renderer, typed + 600_000), Action::None);
     assert_eq!(shell.front_light().brightness, 40, "no timer while edited");
-    shell.state = State::Settings(None, ListState::at(0), half_minute);
+    shell.ctx.edited = Some(half_minute);
+    shell.state = State::Settings(None, ListState::at(0));
     shell.idle_sleep(&mut renderer, typed + 600_001);
     assert_eq!(shell.front_light().brightness, 0, "the edited 30 s");
+    shell.ctx.edited = None;
     shell.state = reader;
     press(&mut shell, &mut renderer, DOWN);
 

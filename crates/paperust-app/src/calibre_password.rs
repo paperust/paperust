@@ -19,12 +19,15 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use paperust_gfx::Renderer;
+use paperust_hal::RefreshMode;
 use paperust_hal::storage::{Storage, backup_path};
 use paperust_platform::{Button, InputEvent};
 use paperust_ui::KeyboardView;
 
+use crate::ctx::Ctx;
 use crate::list::{ListState, Row};
-use crate::networks::{KeyboardInput, Outcome, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
+use crate::networks::{KeyboardInput, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
+use crate::screens::{self, Drawn, Event, Transition};
 use crate::strings::{Language, Text};
 use crate::wifi::{base64_decode, base64_encode};
 
@@ -167,60 +170,64 @@ impl PasswordScreen {
     }
 
     /// The Back key.
-    pub fn back(&mut self) -> Outcome {
+    pub fn back(&mut self) -> Transition {
         self.notice = None;
         match self.screen {
-            Screen::Menu(_) => Outcome::Leave,
+            Screen::Menu(_) => Transition::Pop,
             Screen::Keyboard(_) => {
                 self.screen = Screen::Menu(ListState::at(ROW_SET));
-                Outcome::Redraw
+                Transition::Redraw(RefreshMode::Fast)
             }
         }
     }
 
-    pub fn handle(&mut self, event: InputEvent, language: Language) -> Outcome {
+    pub fn handle(&mut self, event: InputEvent, language: Language) -> Transition {
         let rows = self.rows();
         match &mut self.screen {
             Screen::Menu(list) => match event {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                    if list.step(button == Button::Down, rows) { Outcome::Redraw } else { Outcome::Nothing }
+                    if list.step(button == Button::Down, rows) {
+                        Transition::Redraw(RefreshMode::Fast)
+                    } else {
+                        Transition::Stay
+                    }
                 }
                 InputEvent::Release { button: Button::Power | Button::Confirm, long: false } => {
                     let row = list.selected;
                     self.choose(row, language)
                 }
-                _ => Outcome::Nothing,
+                _ => Transition::Stay,
             },
             Screen::Keyboard(view) => match keyboard_button(view, event) {
-                KeyboardInput::Moved => Outcome::Redraw,
+                KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
                 KeyboardInput::Press => self.press_key(language),
                 KeyboardInput::Back => self.back(),
-                KeyboardInput::Nothing => Outcome::Nothing,
+                KeyboardInput::Nothing => Transition::Stay,
             },
         }
     }
 
     /// A tap at a point of the screen, in screen coordinates.
-    pub fn tap(&mut self, renderer: &Renderer, x: i32, y: i32, language: Language) -> Outcome {
+    pub fn tap(&mut self, renderer: &Renderer, x: i32, y: i32, language: Language) -> Transition {
         match &mut self.screen {
             Screen::Menu(list) => match list.row_at(y) {
                 Some(row) => {
                     list.selected = row;
                     self.choose(row, language)
                 }
-                None => Outcome::Nothing,
+                None => Transition::Stay,
             },
             Screen::Keyboard(view) => match keyboard_tap(view, renderer, x, y) {
-                KeyboardInput::Moved => Outcome::Redraw,
+                KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
                 KeyboardInput::Press => self.press_key(language),
                 KeyboardInput::Back => self.back(),
-                KeyboardInput::Nothing => Outcome::Nothing,
+                KeyboardInput::Nothing => Transition::Stay,
             },
         }
     }
 
-    fn choose(&mut self, row: usize, language: Language) -> Outcome {
+    fn choose(&mut self, row: usize, language: Language) -> Transition {
         self.notice = None;
         match row {
             0 => return self.back(),
@@ -235,16 +242,16 @@ impl PasswordScreen {
                 }
                 Err(_) => self.notice = Some(Text::SaveFailed),
             },
-            _ => return Outcome::Nothing,
+            _ => return Transition::Stay,
         }
-        Outcome::Redraw
+        Transition::Redraw(RefreshMode::Fast)
     }
 
     /// The key under the cursor: a character, Backspace or Confirm, which keeps the password.
-    fn press_key(&mut self, language: Language) -> Outcome {
-        let Screen::Keyboard(view) = &mut self.screen else { return Outcome::Nothing };
+    fn press_key(&mut self, language: Language) -> Transition {
+        let Screen::Keyboard(view) = &mut self.screen else { return Transition::Stay };
         if !view.confirm_key() {
-            return Outcome::Redraw;
+            return Transition::Redraw(RefreshMode::Fast);
         }
         // The keyboard holds no more than MAX_PASSWORD_BYTES; saving refuses more all the same.
         match CalibrePassword::save(&*self.storage, &self.data_root, view.input()) {
@@ -254,7 +261,7 @@ impl PasswordScreen {
             }
             Err(_) => view.set_title(Text::SaveFailed.get(language)),
         }
-        Outcome::Redraw
+        Transition::Redraw(RefreshMode::Fast)
     }
 
     pub fn draw(&mut self, renderer: &mut Renderer, language: Language) {
@@ -275,6 +282,26 @@ impl PasswordScreen {
     }
 }
 
+impl screens::Screen for PasswordScreen {
+    fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
+        let language = ctx.shown_settings().language();
+        let transition = match event {
+            Event::Button(event) => self.handle(event, language),
+            Event::Back => self.back(),
+            Event::Tap { x, y } => self.tap(renderer, x, y, language),
+            _ => return Transition::Stay,
+        };
+        // Every change of the password passes here, so the platform never misses one.
+        ctx.calibre_password = self.password().clone();
+        transition
+    }
+
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+        PasswordScreen::draw(self, renderer, ctx.shown_settings().language());
+        Ok(Drawn::Frame)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,7 +317,7 @@ mod tests {
         dir
     }
 
-    fn short(screen: &mut PasswordScreen, button: Button) -> Outcome {
+    fn short(screen: &mut PasswordScreen, button: Button) -> Transition {
         screen.handle(InputEvent::Press(button), EN);
         screen.handle(InputEvent::Release { button, long: false }, EN)
     }
@@ -407,7 +434,7 @@ mod tests {
         let Screen::Keyboard(view) = &mut screen.screen else { panic!("no keyboard") };
         assert_eq!(view.input(), b"k");
         view.append_char(b'x');
-        assert_eq!(screen.back(), Outcome::Redraw);
+        assert!(matches!(screen.back(), Transition::Redraw(RefreshMode::Fast)));
         assert_eq!(CalibrePassword::load(&StdStorage, &root).as_bytes(), b"k", "unchanged");
         // The keyboard takes no more than the longest password.
         short(&mut screen, Button::Power);
@@ -423,7 +450,7 @@ mod tests {
         short(&mut screen, Button::Power);
         assert!(!screen.password().is_set());
         assert!(!root.join(FILE).exists());
-        assert_eq!(screen.back(), Outcome::Leave);
+        assert!(matches!(screen.back(), Transition::Pop));
     }
 
     /// Presses Confirm of the keyboard: held Up climbs to the control row, Down steps to it.

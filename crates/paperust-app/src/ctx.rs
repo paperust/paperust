@@ -33,6 +33,9 @@ pub(crate) struct Ctx {
     /// The platform's clock at the event being handled, in milliseconds.
     pub(crate) now_ms: u64,
     pub(crate) settings: Settings,
+    /// The settings being edited on the settings screen and the screens opened from it; they
+    /// apply when the settings screen is left.
+    pub(crate) edited: Option<Settings>,
     /// The reader font family from the card by name: in the renderer, or `None` if it did not
     /// load, so that it is not read again until the settings screen lists the fonts.
     pub(crate) card_font: Option<(String, Option<ReaderFont>)>,
@@ -65,6 +68,11 @@ pub(crate) struct Ctx {
 }
 
 impl Ctx {
+    /// The settings the screens show: those being edited, so that a change shows at once.
+    pub(crate) fn shown_settings(&self) -> &Settings {
+        self.edited.as_ref().unwrap_or(&self.settings)
+    }
+
     /// The context of a card whose data folder `data_root` is already in place, with the
     /// settings and the Calibre password read from it.
     pub(crate) fn new(storage: Rc<dyn Storage>, sd_root: PathBuf, footer: String) -> Self {
@@ -76,6 +84,7 @@ impl Ctx {
             last_book: LastBook::new(Rc::clone(&storage), &data_root, &sd_root),
             browser: Browser::with_library(Rc::clone(&storage), &sd_root, &library, &data_root),
             settings,
+            edited: None,
             recent: RecentBooks::new(Rc::clone(&storage), &data_root, &sd_root),
             stats: stats::Store::new(Rc::clone(&storage), &data_root, &sd_root),
             storage,

@@ -9,21 +9,15 @@
 //! with the radio.
 
 use paperust_gfx::Renderer;
+use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
 use paperust_ui::{KeyboardHit, KeyboardState, KeyboardView, Theme};
 
+use crate::ctx::Ctx;
 use crate::list::{ListState, Row};
+use crate::screens::{self, Drawn, Event, Transition};
 use crate::strings::{Language, Text};
 use crate::wifi::{MAX_NETWORKS, MAX_SSID_BYTES, WifiStore};
-
-/// What the screen wants after an event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    Nothing,
-    Redraw,
-    /// Back to the settings.
-    Leave,
-}
 
 /// Rows of the actions of a network, after "Back".
 const ACTION_EDIT: usize = 1;
@@ -174,10 +168,10 @@ impl Networks {
     }
 
     /// The Back key.
-    pub fn back(&mut self, language: Language) -> Outcome {
+    pub fn back(&mut self, language: Language) -> Transition {
         self.notice = None;
         match std::mem::replace(&mut self.screen, Screen::Saved(ListState::at(0))) {
-            Screen::Saved(_) => return Outcome::Leave,
+            Screen::Saved(_) => return Transition::Pop,
             Screen::Actions { ssid, .. } => {
                 let row = self.row_of(&ssid);
                 self.back_to_saved(row);
@@ -197,10 +191,10 @@ impl Networks {
             }
             Screen::Forget { ssid, .. } => self.screen = Screen::Actions { ssid, list: ListState::at(ACTION_FORGET) },
         }
-        Outcome::Redraw
+        Transition::Redraw(RefreshMode::Fast)
     }
 
-    pub fn handle(&mut self, event: InputEvent, language: Language) -> Outcome {
+    pub fn handle(&mut self, event: InputEvent, language: Language) -> Transition {
         let short = |button| event == InputEvent::Release { button, long: false };
         let choose = short(Button::Power) || short(Button::Confirm);
         match &mut self.screen {
@@ -210,56 +204,60 @@ impl Networks {
                     _ => ACTION_ROWS,
                 };
                 let (Screen::Saved(list) | Screen::Actions { list, .. }) = &mut self.screen else {
-                    return Outcome::Nothing;
+                    return Transition::Stay;
                 };
                 match event {
                     InputEvent::Press(button @ (Button::Up | Button::Down))
                     | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
-                        if list.step(button == Button::Down, rows) { Outcome::Redraw } else { Outcome::Nothing }
+                        if list.step(button == Button::Down, rows) {
+                            Transition::Redraw(RefreshMode::Fast)
+                        } else {
+                            Transition::Stay
+                        }
                     }
                     _ if choose => {
                         let row = list.selected;
                         self.choose(row, language)
                     }
-                    _ => Outcome::Nothing,
+                    _ => Transition::Stay,
                 }
             }
             Screen::Name { view, .. } | Screen::Password { view, .. } => match keyboard_button(view, event) {
-                KeyboardInput::Moved => Outcome::Redraw,
+                KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
                 KeyboardInput::Press => self.press_key(language),
                 KeyboardInput::Back => self.back(language),
-                KeyboardInput::Nothing => Outcome::Nothing,
+                KeyboardInput::Nothing => Transition::Stay,
             },
             Screen::Forget { yes, .. } => match event {
                 InputEvent::Press(Button::Up | Button::Left) => {
                     *yes = true;
-                    Outcome::Redraw
+                    Transition::Redraw(RefreshMode::Fast)
                 }
                 InputEvent::Press(Button::Down | Button::Right) => {
                     *yes = false;
-                    Outcome::Redraw
+                    Transition::Redraw(RefreshMode::Fast)
                 }
                 _ if choose => self.answer_forget(language),
-                _ => Outcome::Nothing,
+                _ => Transition::Stay,
             },
         }
     }
 
     /// A tap at a point of the screen, in screen coordinates.
-    pub fn tap(&mut self, renderer: &Renderer, x: i32, y: i32, language: Language) -> Outcome {
+    pub fn tap(&mut self, renderer: &Renderer, x: i32, y: i32, language: Language) -> Transition {
         match &mut self.screen {
             Screen::Saved(list) | Screen::Actions { list, .. } => match list.row_at(y) {
                 Some(row) => {
                     list.selected = row;
                     self.choose(row, language)
                 }
-                None => Outcome::Nothing,
+                None => Transition::Stay,
             },
             Screen::Name { view, .. } | Screen::Password { view, .. } => match keyboard_tap(view, renderer, x, y) {
-                KeyboardInput::Moved => Outcome::Redraw,
+                KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
                 KeyboardInput::Press => self.press_key(language),
                 KeyboardInput::Back => self.back(language),
-                KeyboardInput::Nothing => Outcome::Nothing,
+                KeyboardInput::Nothing => Transition::Stay,
             },
             Screen::Forget { ssid, yes } => {
                 let theme = Theme::light();
@@ -274,14 +272,14 @@ impl Networks {
                     *yes = false;
                     self.answer_forget(language)
                 } else {
-                    Outcome::Nothing
+                    Transition::Stay
                 }
             }
         }
     }
 
     /// Power on a row of the list or of the actions.
-    fn choose(&mut self, row: usize, language: Language) -> Outcome {
+    fn choose(&mut self, row: usize, language: Language) -> Transition {
         self.notice = None;
         if row == 0 {
             return self.back(language);
@@ -319,17 +317,17 @@ impl Networks {
                         }
                     }
                     ACTION_FORGET => self.screen = Screen::Forget { ssid, yes: false },
-                    _ => return Outcome::Nothing,
+                    _ => return Transition::Stay,
                 }
             }
-            _ => return Outcome::Nothing,
+            _ => return Transition::Stay,
         }
-        Outcome::Redraw
+        Transition::Redraw(RefreshMode::Fast)
     }
 
     /// The key under the cursor: a character, Backspace or Confirm (`handleEditSsid`,
     /// `handleEditPassword`).
-    fn press_key(&mut self, language: Language) -> Outcome {
+    fn press_key(&mut self, language: Language) -> Transition {
         let screen = std::mem::replace(&mut self.screen, Screen::Saved(ListState::at(0)));
         self.screen = match screen {
             Screen::Name { original, mut view } => {
@@ -368,16 +366,16 @@ impl Networks {
             }
             other => other,
         };
-        Outcome::Redraw
+        Transition::Redraw(RefreshMode::Fast)
     }
 
-    fn answer_forget(&mut self, _language: Language) -> Outcome {
-        let Screen::Forget { ssid, yes } = &self.screen else { return Outcome::Nothing };
+    fn answer_forget(&mut self, _language: Language) -> Transition {
+        let Screen::Forget { ssid, yes } = &self.screen else { return Transition::Stay };
         let ssid = ssid.clone();
         if !*yes {
             self.notice = None;
             self.screen = Screen::Actions { ssid, list: ListState::at(ACTION_FORGET) };
-            return Outcome::Redraw;
+            return Transition::Redraw(RefreshMode::Fast);
         }
         let row = self.row_of(&ssid);
         if self.store.remove(&ssid) {
@@ -387,7 +385,7 @@ impl Networks {
         } else {
             self.notice = Some(Text::SaveFailed);
         }
-        Outcome::Redraw
+        Transition::Redraw(RefreshMode::Fast)
     }
 
     /// The selected row of a list, for tests.
@@ -441,6 +439,23 @@ impl Networks {
     }
 }
 
+impl screens::Screen for Networks {
+    fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
+        let language = ctx.shown_settings().language();
+        match event {
+            Event::Button(event) => self.handle(event, language),
+            Event::Back => self.back(language),
+            Event::Tap { x, y } => self.tap(renderer, x, y, language),
+            _ => Transition::Stay,
+        }
+    }
+
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+        Networks::draw(self, renderer, ctx.shown_settings().language());
+        Ok(Drawn::Frame)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,7 +471,7 @@ mod tests {
 
     const EN: Language = Language::English;
 
-    fn short(networks: &mut Networks, button: Button) -> Outcome {
+    fn short(networks: &mut Networks, button: Button) -> Transition {
         networks.handle(InputEvent::Press(button), EN);
         networks.handle(InputEvent::Release { button, long: false }, EN)
     }
@@ -522,7 +537,7 @@ mod tests {
         short(&mut networks, Button::Down);
         short(&mut networks, Button::Power);
         assert_eq!(networks.store().credentials()[0].ssid, b"cafe");
-        assert_eq!(networks.back(EN), Outcome::Redraw);
+        assert!(matches!(networks.back(EN), Transition::Redraw(RefreshMode::Fast)));
         assert_eq!(networks.selected(), Some(1), "back on the moved network");
 
         // Edit it: the name and the password come filled in.
@@ -553,7 +568,7 @@ mod tests {
         assert_eq!(networks.store().credentials().len(), 1);
 
         // Back from the list leaves; a fresh screen reads the file.
-        assert_eq!(networks.back(EN), Outcome::Leave);
+        assert!(matches!(networks.back(EN), Transition::Pop));
         assert_eq!(Networks::new(Rc::new(StdStorage), &root).store().credentials().len(), 1);
     }
 
@@ -588,7 +603,7 @@ mod tests {
         networks.tap(&renderer, key.x + 1, key.y + 1, EN);
         let Screen::Name { view, .. } = &networks.screen else { panic!() };
         assert_eq!(view.input(), b"n7n", "the name came filled in, then n");
-        assert_eq!(networks.back(EN), Outcome::Redraw);
+        assert!(matches!(networks.back(EN), Transition::Redraw(RefreshMode::Fast)));
         for _ in 0..3 {
             short(&mut networks, Button::Down);
         }

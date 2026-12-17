@@ -14,12 +14,14 @@ use paperust_builtin_fonts as builtin;
 
 use paperust_fonts::Style;
 use paperust_gfx::Renderer;
+use paperust_hal::RefreshMode;
 use paperust_hal::storage::Storage;
 use paperust_platform::{Button, Color, InputEvent};
 use paperust_ui::Theme;
 
+use crate::ctx::Ctx;
 use crate::list::MARGIN;
-use crate::networks::Outcome;
+use crate::screens::{self, Drawn, Event, Transition};
 use crate::strings::{Language, Text};
 
 /// The image the settings update from, at the root of the card (`PAPYRIX_FIRMWARE_FILE`).
@@ -88,14 +90,14 @@ impl UpdateScreen {
         self.phase = Phase::Ready { found: self.storage.is_file(&self.file) };
     }
 
-    pub fn back(&mut self) -> Outcome {
-        if self.busy() { Outcome::Nothing } else { Outcome::Leave }
+    pub fn back(&mut self) -> Transition {
+        if self.busy() { Transition::Stay } else { Transition::Pop }
     }
 
-    pub fn handle(&mut self, event: InputEvent) -> Outcome {
+    pub fn handle(&mut self, event: InputEvent) -> Transition {
         let pressed = matches!(event, InputEvent::Release { long: false, .. });
         if !pressed || self.busy() {
-            return Outcome::Nothing;
+            return Transition::Stay;
         }
         let run = matches!(event, InputEvent::Release { button: Button::Power | Button::Confirm, .. });
         match self.phase {
@@ -103,14 +105,14 @@ impl UpdateScreen {
             Phase::Ended(_) | Phase::NoFile => self.ready(),
             Phase::Ready { found: true } if run => self.start(),
             // Three buttons have no Back: the others leave, as Back of C++ does.
-            Phase::Ready { .. } => return Outcome::Leave,
-            Phase::Updating { .. } => return Outcome::Nothing,
+            Phase::Ready { .. } => return Transition::Pop,
+            Phase::Updating { .. } => return Transition::Stay,
         }
-        Outcome::Redraw
+        Transition::Redraw(RefreshMode::Fast)
     }
 
     /// A tap starts, or goes on after a failure, as Power does.
-    pub fn tap(&mut self) -> Outcome {
+    pub fn tap(&mut self) -> Transition {
         self.handle(InputEvent::Release { button: Button::Power, long: false })
     }
 
@@ -219,6 +221,39 @@ pub fn forced_end(result: FirmwareResult, removed: bool) -> ForcedEnd {
     }
 }
 
+impl screens::Screen for UpdateScreen {
+    fn event(&mut self, event: Event, _: &Renderer, ctx: &mut Ctx) -> Transition {
+        let transition = match event {
+            Event::Button(event) => self.handle(event),
+            Event::Back => self.back(),
+            Event::Tap { .. } => self.tap(),
+            // The bar, now and then.
+            Event::FirmwareProgress { done, total } => {
+                return if self.progress(done, total) {
+                    Transition::Redraw(RefreshMode::Fast)
+                } else {
+                    Transition::Stay
+                };
+            }
+            Event::FirmwareFinished(result) => {
+                self.finished(result);
+                return Transition::Redraw(RefreshMode::Half);
+            }
+            _ => return Transition::Stay,
+        };
+        // Every request passes here, so the platform never misses one however the page is left.
+        if let Some(file) = self.take_request() {
+            ctx.firmware_request = Some(file);
+        }
+        transition
+    }
+
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+        UpdateScreen::draw(self, renderer, ctx.shown_settings().language());
+        Ok(Drawn::Frame)
+    }
+}
+
 /// The notice of the update at start (`showEmergencyUpdateNotice`): drawn once before the
 /// platform writes, with no progress.
 pub fn draw_notice(renderer: &mut Renderer, language: Language) {
@@ -262,7 +297,7 @@ mod tests {
         root
     }
 
-    fn short(screen: &mut UpdateScreen, button: Button) -> Outcome {
+    fn short(screen: &mut UpdateScreen, button: Button) -> Transition {
         screen.handle(InputEvent::Press(button));
         screen.handle(InputEvent::Release { button, long: false })
     }
@@ -272,13 +307,13 @@ mod tests {
         let root = card("flow");
         let mut screen = UpdateScreen::new(Rc::new(StdStorage), &root);
         assert_eq!(screen.phase, Phase::Ready { found: false });
-        assert_eq!(short(&mut screen, Button::Power), Outcome::Leave, "nothing to update from");
+        assert!(matches!(short(&mut screen, Button::Power), Transition::Pop), "nothing to update from");
         std::fs::write(root.join(FILE), vec![0u8; 3000]).unwrap();
         let mut screen = UpdateScreen::new(Rc::new(StdStorage), &root);
         assert_eq!(screen.phase, Phase::Ready { found: true });
         // The image goes before Power: the screen says so, any button goes on.
         std::fs::remove_file(root.join(FILE)).unwrap();
-        assert_eq!(short(&mut screen, Button::Power), Outcome::Redraw);
+        assert!(matches!(short(&mut screen, Button::Power), Transition::Redraw(RefreshMode::Fast)));
         assert_eq!(screen.phase, Phase::NoFile);
         assert_eq!(screen.take_request(), None);
         std::fs::write(root.join(FILE), vec![0u8; 3000]).unwrap();
@@ -289,8 +324,8 @@ mod tests {
         assert_eq!(screen.take_request(), Some(root.join(FILE)));
         assert_eq!(screen.take_request(), None, "asked once");
         assert!(screen.busy());
-        assert_eq!(screen.back(), Outcome::Nothing, "no leaving while it writes");
-        assert_eq!(short(&mut screen, Button::Power), Outcome::Nothing);
+        assert!(matches!(screen.back(), Transition::Stay), "no leaving while it writes");
+        assert!(matches!(short(&mut screen, Button::Power), Transition::Stay));
         assert!(screen.progress(200, 3000), "past 5 %");
         assert!(!screen.progress(300, 3000));
         assert!(screen.progress(3000, 3000));
@@ -298,8 +333,8 @@ mod tests {
         assert!(!screen.busy());
         short(&mut screen, Button::Up);
         assert_eq!(screen.phase, Phase::Ready { found: true });
-        assert_eq!(screen.back(), Outcome::Leave);
-        assert_eq!(short(&mut screen, Button::Down), Outcome::Leave);
+        assert!(matches!(screen.back(), Transition::Pop));
+        assert!(matches!(short(&mut screen, Button::Down), Transition::Pop));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

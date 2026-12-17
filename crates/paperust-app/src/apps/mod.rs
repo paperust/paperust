@@ -6,14 +6,14 @@ pub mod game2048;
 
 use std::path::Path;
 
-use paperust_gfx::Renderer;
-use paperust_hal::RefreshMode;
 use paperust_hal::storage::Storage;
+use paperust_platform::{Button, InputEvent};
 
+use crate::screens::{Event, Screen};
 use crate::strings::Language;
 
-/// Input an application gets, in the terms of the C++ buttons: the shell maps the buttons of
-/// the board onto them (a short Power press is `Center`).
+/// Input an application gets, in the terms of the C++ buttons: [`input`] maps the events of
+/// its screen onto them (a short Power press is `Center`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppInput {
     Up,
@@ -44,18 +44,6 @@ pub enum AppDirection {
     Right,
 }
 
-/// What the shell does after an input.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AppAction {
-    Nothing,
-    Redraw,
-    /// Leave for the Apps screen; the application has saved what it keeps.
-    Exit,
-    /// Go to sleep, which was refused before because the save failed and is now done or
-    /// given up.
-    Sleep,
-}
-
 /// What an application knows of the device.
 #[derive(Debug, Clone, Copy)]
 pub struct Context<'a> {
@@ -66,22 +54,37 @@ pub struct Context<'a> {
     pub has_touch: bool,
 }
 
-/// A mini-application (`miniapps::App`).
-pub trait MiniApp: std::fmt::Debug {
-    /// `renderer` is the screen as last drawn, for the touch areas.
-    fn handle(&mut self, input: AppInput, renderer: &Renderer, context: &Context) -> AppAction;
-    /// Draws the screen and tells how to refresh the panel.
-    fn draw(&mut self, renderer: &mut Renderer, context: &Context) -> RefreshMode;
-    /// Saves before the device sleeps (`prepareExit` to sleep). False keeps the device awake
-    /// with the application asking what to do; its answer then ends in [`AppAction::Sleep`].
-    fn prepare_sleep(&mut self, context: &Context) -> bool;
+/// The input of an application from an event of its screen: the buttons of the board, the
+/// Back key, a tap, and a swipe as an arrow from where it started, as in C++.
+pub(crate) fn input(event: &Event) -> Option<AppInput> {
+    let short = |button| event.is_short(button);
+    Some(match *event {
+        Event::Button(InputEvent::Press(Button::Up)) => AppInput::Up,
+        Event::Button(InputEvent::Press(Button::Down)) => AppInput::Down,
+        Event::Button(InputEvent::Press(Button::Left)) => AppInput::Left,
+        Event::Button(InputEvent::Press(Button::Right)) => AppInput::Right,
+        _ if short(Button::Power) || short(Button::Confirm) => AppInput::Center,
+        Event::Back => AppInput::Back,
+        Event::Tap { x, y } => AppInput::Tap { x, y },
+        Event::Swipe { from, to } => {
+            let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+            let direction = match (dx.abs() > dy.abs(), dx < 0, dy < 0) {
+                (true, true, _) => AppDirection::Left,
+                (true, false, _) => AppDirection::Right,
+                (false, _, true) => AppDirection::Up,
+                (false, _, false) => AppDirection::Down,
+            };
+            AppInput::Swipe { direction, x: from.0, y: from.1 }
+        }
+        _ => return None,
+    })
 }
 
 /// The applications of the Apps screen, in its order.
 pub const APPS: &[&str] = &["2048"];
 
 /// Starts the application `index` of [`APPS`].
-pub fn start(index: usize, context: &Context, seed: u64) -> Option<Box<dyn MiniApp>> {
+pub(crate) fn start(index: usize, context: &Context, seed: u64) -> Option<Box<dyn Screen>> {
     match index {
         0 => Some(Box::new(game2048::Game2048App::enter(context, seed))),
         _ => None,

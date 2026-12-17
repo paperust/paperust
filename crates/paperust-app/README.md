@@ -64,7 +64,7 @@ of the paperust repository drive the same `Shell`.
   `Shell::front_light` gives the level to set), Wi-Fi networks, the Calibre password, firmware
   update. Kept in `/.config/paperust/settings.txt`.
 - **Strings**: every text of the interface in English and Russian.
-- **Apps**: the 2048 game (`apps::game2048`, a `MiniApp`), and the entries File transfer, Calibre
+- **Apps**: the 2048 game (`apps::game2048`, a screen like any other), and the entries File transfer, Calibre
   Sync, LocalSend and Printer.
 - **Network screens**: saved Wi-Fi networks (`wifi`, at most eight, in the order they are
   tried), a scan, the hotspot `HOTSPOT_SSID` with its password (`secrets`, made once from

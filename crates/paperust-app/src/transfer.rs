@@ -27,9 +27,10 @@ use paperust_hal::storage::Storage;
 use paperust_platform::{Button, Color, InputEvent};
 use paperust_ui::{KeyboardView, QR_PADDING, QR_SIZE, Theme};
 
+use crate::ctx::Ctx;
 use crate::list::{ListState, MARGIN, Row};
 use crate::networks::{KeyboardInput, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
-use crate::screens::draw_message;
+use crate::screens::{self, Drawn, Event, Transition, draw_message};
 use crate::strings::{Language, Text};
 use crate::wifi::{MAX_SSID_BYTES, WifiStore};
 
@@ -228,15 +229,6 @@ pub enum NetEvent {
     /// The result of the sync the platform runs while [`crate::Shell::service`] is
     /// [`Service::Time`].
     Time(TimeStatus),
-}
-
-/// What the screen wants after an event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Outcome {
-    Nothing,
-    Redraw(RefreshMode),
-    /// Back to the app list; the shell stops the radio.
-    Leave,
 }
 
 /// A row of the mode list.
@@ -724,7 +716,7 @@ impl Transfer {
 
     /// Joined `ssid` at `ip`: the server screen, or the screen of Calibre or LocalSend. A typed
     /// password of a new network is saved without asking for those two, as C++ does.
-    fn joined(&mut self, ssid: Vec<u8>, ip: String, typed: Option<Secret>) -> Outcome {
+    fn joined(&mut self, ssid: Vec<u8>, ip: String, typed: Option<Secret>) -> Transition {
         let network = String::from_utf8_lossy(&ssid).into_owned();
         match (self.service, typed) {
             (Service::Web, Some(password)) if self.store.find(&ssid).is_none() => {
@@ -758,7 +750,7 @@ impl Transfer {
                 });
             }
         }
-        Outcome::Redraw(RefreshMode::Half)
+        Transition::Redraw(RefreshMode::Half)
     }
 
     /// Keeps the password typed for the new network `ssid`, without asking, and tries the
@@ -772,44 +764,44 @@ impl Transfer {
 
     /// Power on the time sync screen: a sync that failed is tried again, otherwise Power
     /// leaves as Back does.
-    fn time_power(&mut self) -> Outcome {
-        let Phase::Time(screen) = &mut self.phase else { return Outcome::Nothing };
+    fn time_power(&mut self) -> Transition {
+        let Phase::Time(screen) = &mut self.phase else { return Transition::Stay };
         if !screen.link || screen.clock != Clock::Failed {
             return self.back();
         }
         screen.clock = Clock::Syncing;
-        Outcome::Redraw(RefreshMode::Half)
+        Transition::Redraw(RefreshMode::Half)
     }
 
     /// Power on the LocalSend screen: a receiver that failed starts again, one that runs stops
     /// as Back does.
-    fn localsend_power(&mut self) -> Outcome {
-        let Phase::LocalSend(screen) = &mut self.phase else { return Outcome::Nothing };
+    fn localsend_power(&mut self) -> Transition {
+        let Phase::LocalSend(screen) = &mut self.phase else { return Transition::Stay };
         if !screen.link || !screen.failed {
             return self.back();
         }
         screen.failed = false;
-        Outcome::Redraw(RefreshMode::Half)
+        Transition::Redraw(RefreshMode::Half)
     }
 
     /// Power on the printer screen: a printout shown gives way to the printer's details, a
     /// printer that failed starts again, and one that runs stops as Back does.
-    fn printer_power(&mut self) -> Outcome {
-        let Phase::Printer(screen) = &mut self.phase else { return Outcome::Nothing };
+    fn printer_power(&mut self) -> Transition {
+        let Phase::Printer(screen) = &mut self.phase else { return Transition::Stay };
         if screen.showing.take().is_some() {
-            return Outcome::Redraw(RefreshMode::Half);
+            return Transition::Redraw(RefreshMode::Half);
         }
         if !screen.link || !screen.failed {
             return self.back();
         }
         screen.failed = false;
-        Outcome::Redraw(RefreshMode::Half)
+        Transition::Redraw(RefreshMode::Half)
     }
 
     /// A step through the printouts (`onButton`): from the details to the one last shown or
     /// the newest, then older or newer.
-    fn printer_step(&mut self, newer: bool) -> Outcome {
-        let Phase::Printer(screen) = &mut self.phase else { return Outcome::Nothing };
+    fn printer_step(&mut self, newer: bool) -> Transition {
+        let Phase::Printer(screen) = &mut self.phase else { return Transition::Stay };
         let last = screen.queue.len().checked_sub(1);
         let next = match screen.showing {
             None => last,
@@ -819,56 +811,56 @@ impl Transfer {
         match next {
             Some(index) if Some(index) != screen.showing => {
                 screen.showing = Some(index);
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
-            _ => Outcome::Nothing,
+            _ => Transition::Stay,
         }
     }
 
     /// Power on the Calibre screen: a session that is over starts again (`restartConnection`),
     /// one that runs stops as Back does.
-    fn calibre_power(&mut self) -> Outcome {
-        let Phase::Calibre(screen) = &mut self.phase else { return Outcome::Nothing };
+    fn calibre_power(&mut self) -> Transition {
+        let Phase::Calibre(screen) = &mut self.phase else { return Transition::Stay };
         if !screen.link || screen.status.active() {
             return self.back();
         }
         screen.status = Sync::Waiting;
         screen.library.clear();
         screen.books = 0;
-        Outcome::Redraw(RefreshMode::Half)
+        Transition::Redraw(RefreshMode::Half)
     }
 
     /// Back to the mode list on `mode`, with the radio off.
-    fn back_to_modes(&mut self, mode: Mode) -> Outcome {
+    fn back_to_modes(&mut self, mode: Mode) -> Transition {
         let row = self.modes().iter().position(|candidate| *candidate == mode).unwrap_or(0);
         self.phase = Phase::Modes(ListState::at(row));
         self.request = Some(NetRequest::Stop);
-        Outcome::Redraw(RefreshMode::Half)
+        Transition::Redraw(RefreshMode::Half)
     }
 
     /// Asks to join the saved network `index` (`connectToNetwork`).
-    fn connect(&mut self, index: usize) -> Outcome {
-        let Some(credential) = self.store.credentials().get(index) else { return Outcome::Nothing };
+    fn connect(&mut self, index: usize) -> Transition {
+        let Some(credential) = self.store.credentials().get(index) else { return Transition::Stay };
         self.request =
             Some(NetRequest::Connect { ssid: credential.ssid.clone(), password: credential.password.clone() });
         self.phase = Phase::Connecting { ssid: credential.ssid.clone(), from: Joining::Saved(index) };
-        Outcome::Redraw(RefreshMode::Half)
+        Transition::Redraw(RefreshMode::Half)
     }
 
     /// Asks to join a network of the scan list.
-    fn join(&mut self, ssid: Vec<u8>, password: Vec<u8>, typed: bool) -> Outcome {
+    fn join(&mut self, ssid: Vec<u8>, password: Vec<u8>, typed: bool) -> Transition {
         let typed = typed.then(|| Secret(password.clone()));
         self.request = Some(NetRequest::Connect { ssid: ssid.clone(), password });
         self.phase = Phase::Connecting { ssid, from: Joining::Scanned { typed } };
-        Outcome::Redraw(RefreshMode::Half)
+        Transition::Redraw(RefreshMode::Half)
     }
 
     /// A fresh scan (`startWifiScan`).
-    fn start_scan(&mut self) -> Outcome {
+    fn start_scan(&mut self) -> Transition {
         self.scan = Scan { networks: Vec::new(), status: ScanStatus::Scanning, retries: 0 };
         self.phase = Phase::Networks(ListState::at(1));
         self.request = Some(NetRequest::Scan);
-        Outcome::Redraw(RefreshMode::Half)
+        Transition::Redraw(RefreshMode::Half)
     }
 
     /// The row of a network in the scan list, or the first network.
@@ -877,23 +869,23 @@ impl Transfer {
     }
 
     /// Back to the scan list on the network `ssid`, as it was.
-    fn back_to_networks(&mut self, ssid: &[u8]) -> Outcome {
+    fn back_to_networks(&mut self, ssid: &[u8]) -> Transition {
         self.phase = Phase::Networks(ListState::at(self.network_row(ssid)));
-        Outcome::Redraw(RefreshMode::Half)
+        Transition::Redraw(RefreshMode::Half)
     }
 
-    fn choose(&mut self, row: usize, language: Language) -> Outcome {
+    fn choose(&mut self, row: usize, language: Language) -> Transition {
         match &self.phase {
             Phase::Modes(_) => match self.modes().get(row) {
-                Some(Mode::Back) => Outcome::Leave,
+                Some(Mode::Back) => Transition::Pop,
                 Some(Mode::Saved) => self.connect(0),
                 Some(Mode::Join) => self.start_scan(),
                 Some(Mode::Hotspot) => {
                     self.request = Some(NetRequest::StartHotspot);
                     self.phase = Phase::StartingHotspot;
-                    Outcome::Redraw(RefreshMode::Half)
+                    Transition::Redraw(RefreshMode::Half)
                 }
-                None => Outcome::Nothing,
+                None => Transition::Stay,
             },
             Phase::Networks(_) => {
                 let count = self.scan.networks.len();
@@ -903,7 +895,7 @@ impl Transfer {
                 if row == count + 1 {
                     return self.start_scan();
                 }
-                let Some(network) = self.scan.networks.get(row - 1) else { return Outcome::Nothing };
+                let Some(network) = self.scan.networks.get(row - 1) else { return Transition::Stay };
                 let ssid = network.ssid.clone();
                 // A saved network joins with its password (`handleWifiList`).
                 if let Some(credential) = self.store.find(&ssid) {
@@ -912,28 +904,28 @@ impl Transfer {
                 } else if network.secured {
                     let entry = PasswordEntry(keyboard(Text::EnterPassword, language, b"", true));
                     self.phase = Phase::Password { ssid, entry };
-                    Outcome::Redraw(RefreshMode::Half)
+                    Transition::Redraw(RefreshMode::Half)
                 } else {
                     self.join(ssid, Vec::new(), false)
                 }
             }
-            _ => Outcome::Nothing,
+            _ => Transition::Stay,
         }
     }
 
     /// The key under the cursor of the password keyboard: a character, Backspace or Confirm.
-    fn press_key(&mut self) -> Outcome {
-        let Phase::Password { ssid, entry } = &mut self.phase else { return Outcome::Nothing };
+    fn press_key(&mut self) -> Transition {
+        let Phase::Password { ssid, entry } = &mut self.phase else { return Transition::Stay };
         if !entry.0.confirm_key() {
-            return Outcome::Redraw(RefreshMode::Fast);
+            return Transition::Redraw(RefreshMode::Fast);
         }
         let (ssid, password) = (std::mem::take(ssid), entry.0.input().to_vec());
         self.join(ssid, password, true)
     }
 
     /// The answer to "Save Password?" (`handleSavePrompt`); then the server screen.
-    fn answer_save(&mut self, save: bool) -> Outcome {
-        let Phase::SavePrompt { ssid, password, ip, running, .. } = &mut self.phase else { return Outcome::Nothing };
+    fn answer_save(&mut self, save: bool) -> Transition {
+        let Phase::SavePrompt { ssid, password, ip, running, .. } = &mut self.phase else { return Transition::Stay };
         let (ssid, password, ip, running) =
             (std::mem::take(ssid), std::mem::take(password), std::mem::take(ip), *running);
         // When the store is full or cannot be written, the server starts anyway, as in C++.
@@ -942,11 +934,11 @@ impl Transfer {
         }
         let network = String::from_utf8_lossy(&ssid).into_owned();
         self.phase = Phase::Serving(Serving { network, password: None, ip, hotspot: false, running });
-        Outcome::Redraw(RefreshMode::Half)
+        Transition::Redraw(RefreshMode::Half)
     }
 
     /// A button event other than Back and holding Power.
-    pub fn handle(&mut self, event: InputEvent, language: Language) -> Outcome {
+    pub fn handle(&mut self, event: InputEvent, language: Language) -> Transition {
         let short_power = event == InputEvent::Release { button: Button::Power, long: false }
             || event == InputEvent::Release { button: Button::Confirm, long: false };
         let count = match &self.phase {
@@ -959,37 +951,37 @@ impl Transfer {
                 InputEvent::Press(button @ (Button::Up | Button::Down))
                 | InputEvent::Repeat(button @ (Button::Up | Button::Down)) => {
                     if list.step(button == Button::Down, count) {
-                        Outcome::Redraw(RefreshMode::Fast)
+                        Transition::Redraw(RefreshMode::Fast)
                     } else {
-                        Outcome::Nothing
+                        Transition::Stay
                     }
                 }
                 _ if short_power => {
                     let row = list.selected;
                     self.choose(row, language)
                 }
-                _ => Outcome::Nothing,
+                _ => Transition::Stay,
             },
             Phase::Password { entry, .. } => match keyboard_button(&mut entry.0, event) {
-                KeyboardInput::Moved => Outcome::Redraw(RefreshMode::Fast),
+                KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
                 KeyboardInput::Press => self.press_key(),
                 KeyboardInput::Back => self.back(),
-                KeyboardInput::Nothing => Outcome::Nothing,
+                KeyboardInput::Nothing => Transition::Stay,
             },
             Phase::SavePrompt { yes, .. } => match event {
                 InputEvent::Press(Button::Up | Button::Left) => {
                     *yes = true;
-                    Outcome::Redraw(RefreshMode::Fast)
+                    Transition::Redraw(RefreshMode::Fast)
                 }
                 InputEvent::Press(Button::Down | Button::Right) => {
                     *yes = false;
-                    Outcome::Redraw(RefreshMode::Fast)
+                    Transition::Redraw(RefreshMode::Fast)
                 }
                 _ if short_power => {
                     let save = *yes;
                     self.answer_save(save)
                 }
-                _ => Outcome::Nothing,
+                _ => Transition::Stay,
             },
             Phase::Calibre(_) if short_power => self.calibre_power(),
             Phase::LocalSend(_) if short_power => self.localsend_power(),
@@ -998,29 +990,29 @@ impl Transfer {
                 InputEvent::Press(Button::Up | Button::Left) => self.printer_step(false),
                 InputEvent::Press(Button::Down | Button::Right) => self.printer_step(true),
                 _ if short_power => self.printer_power(),
-                _ => Outcome::Nothing,
+                _ => Transition::Stay,
             },
             // Without a Back key on some boards, Power does what Back does here.
             _ if short_power => self.back(),
-            _ => Outcome::Nothing,
+            _ => Transition::Stay,
         }
     }
 
     /// The Back key: cancel, or leave (`handleModeSelect`, `handleWifiList`,
     /// `handlePasswordEntry`, `handleConnecting`, `handleSavePrompt`, `handleServerRunning`).
-    pub fn back(&mut self) -> Outcome {
+    pub fn back(&mut self) -> Transition {
         match &mut self.phase {
             // Back from a printout shows the printer's details.
             Phase::Printer(screen) if screen.showing.is_some() => {
                 screen.showing = None;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             Phase::Modes(_)
             | Phase::Serving(_)
             | Phase::Calibre(_)
             | Phase::LocalSend(_)
             | Phase::Printer(_)
-            | Phase::Time(_) => Outcome::Leave,
+            | Phase::Time(_) => Transition::Pop,
             Phase::Networks(_) => self.back_to_modes(Mode::Join),
             Phase::Password { ssid, .. } | Phase::JoinFailed { ssid } => {
                 let ssid = std::mem::take(ssid);
@@ -1039,7 +1031,7 @@ impl Transfer {
     }
 
     /// A tap at a point of the screen: a row of a list, a key, a button of the question.
-    pub fn tap(&mut self, renderer: &Renderer, x: i32, y: i32, language: Language) -> Outcome {
+    pub fn tap(&mut self, renderer: &Renderer, x: i32, y: i32, language: Language) -> Transition {
         let listed = !matches!(self.phase, Phase::Networks(_)) || self.scan.status == ScanStatus::Done;
         match &mut self.phase {
             Phase::Modes(list) | Phase::Networks(list) if listed => match list.row_at(y) {
@@ -1047,13 +1039,13 @@ impl Transfer {
                     list.selected = row;
                     self.choose(row, language)
                 }
-                None => Outcome::Nothing,
+                None => Transition::Stay,
             },
             Phase::Password { entry, .. } => match keyboard_tap(&mut entry.0, renderer, x, y) {
-                KeyboardInput::Moved => Outcome::Redraw(RefreshMode::Fast),
+                KeyboardInput::Moved => Transition::Redraw(RefreshMode::Fast),
                 KeyboardInput::Press => self.press_key(),
                 KeyboardInput::Back => self.back(),
-                KeyboardInput::Nothing => Outcome::Nothing,
+                KeyboardInput::Nothing => Transition::Stay,
             },
             Phase::SavePrompt { .. } => {
                 let layout = paperust_ui::confirmation_dialog_bounds(
@@ -1069,7 +1061,7 @@ impl Transfer {
                 } else if inside(layout.choices[1]) {
                     self.answer_save(false)
                 } else {
-                    Outcome::Nothing
+                    Transition::Stay
                 }
             }
             // A tap anywhere does what Power does.
@@ -1077,14 +1069,14 @@ impl Transfer {
             Phase::LocalSend(_) => self.localsend_power(),
             Phase::Printer(_) => self.printer_power(),
             Phase::Time(_) => self.time_power(),
-            _ => Outcome::Nothing,
+            _ => Transition::Stay,
         }
     }
 
     /// News from the radio (`updateConnection`, `startHotspot`, the link check and the scan
     /// check of `update`). Events that do not fit the screen, such as a late answer to a
     /// cancelled request, are ignored.
-    pub fn event(&mut self, event: NetEvent) -> Outcome {
+    pub fn net(&mut self, event: NetEvent) -> Transition {
         match (&mut self.phase, event) {
             (Phase::Networks(_), NetEvent::ScanDone(found)) if self.scan.status != ScanStatus::Done => {
                 let networks = scan_list(found);
@@ -1093,11 +1085,11 @@ impl Transfer {
                     self.scan.retries += 1;
                     self.scan.status = ScanStatus::Retrying;
                     self.request = Some(NetRequest::Scan);
-                    return Outcome::Redraw(RefreshMode::Half);
+                    return Transition::Redraw(RefreshMode::Half);
                 }
                 self.scan = Scan { networks, status: ScanStatus::Done, retries: 0 };
                 self.phase = Phase::Networks(ListState::at(1));
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             // The network that answered is tried first next time.
             (Phase::Connecting { ssid, from: Joining::Saved(_) }, NetEvent::Connected { ip }) => {
@@ -1128,16 +1120,16 @@ impl Transfer {
                 let ssid = std::mem::take(ssid);
                 self.phase = Phase::JoinFailed { ssid };
                 self.request = Some(NetRequest::Stop);
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             (Phase::SavePrompt { running, .. }, NetEvent::Lost) => {
                 *running = false;
-                Outcome::Nothing
+                Transition::Stay
             }
             (Phase::SavePrompt { running, ip, .. }, NetEvent::Connected { ip: new_ip }) => {
                 *running = true;
                 *ip = new_ip;
-                Outcome::Nothing
+                Transition::Stay
             }
             (Phase::StartingHotspot, NetEvent::HotspotStarted { ssid, ip }) => {
                 self.phase = match self.service {
@@ -1159,31 +1151,31 @@ impl Transfer {
                         running: true,
                     }),
                 };
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             (Phase::StartingHotspot, NetEvent::HotspotFailed | NetEvent::Failed | NetEvent::Lost) => {
                 self.phase = Phase::HotspotFailed;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             (Phase::Serving(serving), NetEvent::Lost) if serving.running => {
                 serving.running = false;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             // The link is back: C++ starts the server again.
             (Phase::Serving(serving), NetEvent::Connected { ip }) if !serving.running && !serving.hotspot => {
                 serving.ip = ip;
                 serving.running = true;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             (Phase::Serving(serving), NetEvent::HotspotStarted { ip, .. }) if !serving.running && serving.hotspot => {
                 serving.ip = ip;
                 serving.running = true;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             // The session ends with the link; the platform reports nothing more of it.
             (Phase::Calibre(screen), NetEvent::Lost) if screen.link => {
                 screen.link = false;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             // The link is back: Calibre is looked for again.
             (Phase::Calibre(screen), NetEvent::Connected { ip }) if !screen.link => {
@@ -1191,7 +1183,7 @@ impl Transfer {
                 screen.link = true;
                 screen.status = Sync::Waiting;
                 screen.library.clear();
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             (Phase::Calibre(screen), NetEvent::Calibre(status)) if screen.link && screen.status.active() => {
                 calibre_status(screen, status)
@@ -1199,45 +1191,45 @@ impl Transfer {
             (Phase::LocalSend(screen), NetEvent::Lost) if screen.link => {
                 screen.link = false;
                 screen.receiving = None;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             // The link is back: the receiver starts again.
             (Phase::LocalSend(screen), NetEvent::Connected { ip }) if !screen.link && !screen.hotspot => {
                 screen.ip = ip;
                 screen.link = true;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             (Phase::LocalSend(screen), NetEvent::HotspotStarted { ip, .. }) if !screen.link && screen.hotspot => {
                 screen.ip = ip;
                 screen.link = true;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             (Phase::LocalSend(screen), NetEvent::LocalSend(status)) => localsend_status(screen, status),
             (Phase::Printer(screen), NetEvent::Lost) if screen.link => {
                 screen.link = false;
                 screen.printing = false;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             (Phase::Printer(screen), NetEvent::Connected { ip }) if !screen.link && !screen.hotspot => {
                 screen.ip = ip;
                 screen.link = true;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             (Phase::Printer(screen), NetEvent::HotspotStarted { ip, .. }) if !screen.link && screen.hotspot => {
                 screen.ip = ip;
                 screen.link = true;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             (Phase::Printer(screen), NetEvent::Printer(status)) => printer_status(screen, status),
             // A sync under way is dropped with the link and runs again when it is back.
             (Phase::Time(screen), NetEvent::Lost) if screen.link => {
                 screen.link = false;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             (Phase::Time(screen), NetEvent::Connected { ip }) if !screen.link => {
                 screen.ip = ip;
                 screen.link = true;
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
             // The clock is set even if the screen let go of the sync meanwhile.
             (Phase::Time(screen), NetEvent::Time(status)) if screen.clock == Clock::Syncing => {
@@ -1245,9 +1237,9 @@ impl Transfer {
                     TimeStatus::Synced { utc_seconds } => Clock::Set(utc_seconds),
                     TimeStatus::Failed => Clock::Failed,
                 };
-                Outcome::Redraw(RefreshMode::Half)
+                Transition::Redraw(RefreshMode::Half)
             }
-            _ => Outcome::Nothing,
+            _ => Transition::Stay,
         }
     }
 
@@ -1423,11 +1415,11 @@ fn draw_time(renderer: &mut Renderer, language: Language, screen: &TimeScreen, f
 
 /// News of a running session on the Calibre screen (`update` and the callbacks of
 /// `CalibreSyncState`).
-fn calibre_status(screen: &mut CalibreScreen, status: CalibreStatus) -> Outcome {
+fn calibre_status(screen: &mut CalibreScreen, status: CalibreStatus) -> Transition {
     match status {
         CalibreStatus::Connected { library } => {
             if screen.status == Sync::Connected && screen.library == library {
-                return Outcome::Nothing;
+                return Transition::Stay;
             }
             screen.library = library;
             screen.status = Sync::Connected;
@@ -1437,7 +1429,7 @@ fn calibre_status(screen: &mut CalibreScreen, status: CalibreStatus) -> Outcome 
             let same = matches!(&screen.status, Sync::Receiving { title: shown, .. } if *shown == title);
             screen.status = Sync::Receiving { title, received, total };
             if same {
-                return Outcome::Redraw(RefreshMode::Fast);
+                return Transition::Redraw(RefreshMode::Fast);
             }
         }
         // "Received N book(s)" while Calibre stays connected.
@@ -1446,28 +1438,28 @@ fn calibre_status(screen: &mut CalibreScreen, status: CalibreStatus) -> Outcome 
             screen.status = Sync::Connected;
         }
         // The shell forgets the book; nothing shows.
-        CalibreStatus::Deleted { .. } => return Outcome::Nothing,
+        CalibreStatus::Deleted { .. } => return Transition::Stay,
         CalibreStatus::NotFound => screen.status = Sync::NotFound,
         CalibreStatus::Disconnected => screen.status = Sync::Disconnected,
         CalibreStatus::Failed(failure) => screen.status = Sync::Failed(failure),
     }
-    Outcome::Redraw(RefreshMode::Half)
+    Transition::Redraw(RefreshMode::Half)
 }
 
 /// News of the printer on its screen (the `PrinterSink` callbacks). A printout stored is
 /// counted and shown even when it is told after the printer stopped; other news of a stopped
 /// printer is late and ignored.
-fn printer_status(screen: &mut PrinterScreen, status: PrinterStatus) -> Outcome {
+fn printer_status(screen: &mut PrinterScreen, status: PrinterStatus) -> Transition {
     let running = screen.link && !screen.failed;
     if !running && !matches!(status, PrinterStatus::Printed { .. }) {
-        return Outcome::Nothing;
+        return Transition::Stay;
     }
     match status {
-        PrinterStatus::Ready => return Outcome::Nothing,
+        PrinterStatus::Ready => return Transition::Stay,
         PrinterStatus::Printing => {
             if screen.printing || screen.showing.is_some() {
                 screen.printing = true;
-                return Outcome::Nothing;
+                return Transition::Stay;
             }
             screen.printing = true;
         }
@@ -1484,14 +1476,14 @@ fn printer_status(screen: &mut PrinterScreen, status: PrinterStatus) -> Outcome 
             let first = paths.first().map(|path| name(path)).unwrap_or_default();
             if let Some(index) = screen.queue.iter().position(|(_, kept)| *kept == first) {
                 screen.showing = Some(index);
-                return Outcome::Redraw(RefreshMode::Full);
+                return Transition::Redraw(RefreshMode::Full);
             }
         }
         PrinterStatus::PrintFailed => {
             screen.printing = false;
             screen.print_failed = true;
             if screen.showing.is_some() {
-                return Outcome::Nothing;
+                return Transition::Stay;
             }
         }
         PrinterStatus::Failed => {
@@ -1500,7 +1492,7 @@ fn printer_status(screen: &mut PrinterScreen, status: PrinterStatus) -> Outcome 
             screen.showing = None;
         }
     }
-    Outcome::Redraw(RefreshMode::Half)
+    Transition::Redraw(RefreshMode::Half)
 }
 
 /// The printer screen (`render` of `PrinterApp`): a printout centred on white with its hints,
@@ -1566,19 +1558,19 @@ fn draw_printer(renderer: &mut Renderer, language: Language, screen: &PrinterScr
 /// News of the receiver on the LocalSend screen (`serveClient` and `handleUpload`). A file
 /// stored is counted even when it is told after the receiver stopped (the link went, or a
 /// restart); other news of a stopped receiver is late and ignored.
-fn localsend_status(screen: &mut LocalSendScreen, status: LocalSendStatus) -> Outcome {
+fn localsend_status(screen: &mut LocalSendScreen, status: LocalSendStatus) -> Transition {
     let running = screen.link && !screen.failed;
     if !running && !matches!(status, LocalSendStatus::Received { .. }) {
-        return Outcome::Nothing;
+        return Transition::Stay;
     }
     match status {
-        LocalSendStatus::Ready => return Outcome::Nothing,
+        LocalSendStatus::Ready => return Transition::Stay,
         LocalSendStatus::Receiving { name, received, total } => {
             // The bar of the same file moves with a fast refresh.
             let same = matches!(&screen.receiving, Some((shown, ..)) if *shown == name);
             screen.receiving = Some((name, received, total));
             if same {
-                return Outcome::Redraw(RefreshMode::Fast);
+                return Transition::Redraw(RefreshMode::Fast);
             }
         }
         LocalSendStatus::Received { name, .. } => {
@@ -1596,7 +1588,7 @@ fn localsend_status(screen: &mut LocalSendScreen, status: LocalSendStatus) -> Ou
             screen.failed = true;
         }
     }
-    Outcome::Redraw(RefreshMode::Half)
+    Transition::Redraw(RefreshMode::Half)
 }
 
 /// The LocalSend screen (`render` of `LocalsendApp`): the title, then the file under way with
@@ -1793,6 +1785,42 @@ fn wifi_qr_escape(text: &str) -> String {
         out.push(c);
     }
     out
+}
+
+impl screens::Screen for Transfer {
+    fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
+        let language = ctx.shown_settings().language();
+        let transition = match event {
+            Event::Button(event) => self.handle(event, language),
+            Event::Back => self.back(),
+            Event::Tap { x, y } => self.tap(renderer, x, y, language),
+            Event::Net(event) => {
+                // The code of the web server is drawn when the link is up, as the radio's being
+                // on makes the device's generator truly random; it holds for the rest of the
+                // screen.
+                if self.access_code().is_empty()
+                    && matches!(event, NetEvent::Connected { .. } | NetEvent::HotspotStarted { .. })
+                {
+                    self.set_access_code(crate::secrets::access_code(&mut *ctx.random));
+                }
+                self.net(event)
+            }
+            _ => return Transition::Stay,
+        };
+        if let Some(request) = self.take_request() {
+            ctx.net_request = Some(request);
+        }
+        // Leaving turns the radio off.
+        if matches!(transition, Transition::Pop) {
+            ctx.net_request = Some(NetRequest::Stop);
+        }
+        transition
+    }
+
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+        Transfer::draw(self, renderer, ctx.shown_settings().language());
+        Ok(Drawn::Frame)
+    }
 }
 
 #[cfg(test)]

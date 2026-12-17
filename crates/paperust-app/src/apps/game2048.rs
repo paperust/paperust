@@ -11,7 +11,9 @@ use paperust_hal::RefreshMode;
 use paperust_hal::storage::{Storage, backup_path};
 use paperust_ui::Theme;
 
-use super::{AppAction, AppDirection, AppInput, Context, MiniApp, Random};
+use super::{AppDirection, AppInput, Context, Random};
+use crate::ctx::Ctx;
+use crate::screens::{Drawn, Event, Screen, Transition};
 use crate::strings::Text;
 
 /// The board and the score (`game2048::Game`).
@@ -420,31 +422,31 @@ impl Game2048App {
     }
 
     /// Carries out a step: the host's part of `handleEvent` in C++.
-    fn finish(&mut self, step: Step, context: &Context) -> AppAction {
+    fn finish(&mut self, step: Step, context: &Context) -> Transition {
         match step {
-            Step::Stay => AppAction::Redraw,
+            Step::Stay => Transition::Redraw(RefreshMode::Fast),
             Step::CloseMenu => {
                 self.menu_open = false;
-                AppAction::Redraw
+                Transition::Redraw(RefreshMode::Fast)
             }
             Step::Exit => {
                 self.exit_to_sleep = false;
-                if self.prepare_exit(context) { AppAction::Exit } else { AppAction::Redraw }
+                if self.prepare_exit(context) { Transition::Pop } else { Transition::Redraw(RefreshMode::Fast) }
             }
             Step::RetryExit => {
                 if !self.prepare_exit(context) {
-                    AppAction::Redraw
+                    Transition::Redraw(RefreshMode::Fast)
                 } else if self.exit_to_sleep {
-                    AppAction::Sleep
+                    Transition::Sleep
                 } else {
-                    AppAction::Exit
+                    Transition::Pop
                 }
             }
             Step::CancelExit => {
                 self.exit_to_sleep = false;
                 self.prompt = self.previous_prompt;
                 self.selected = if self.prompt == Prompt::Restart { 1 } else { 0 };
-                AppAction::Redraw
+                Transition::Redraw(RefreshMode::Fast)
             }
             Step::DiscardExit => {
                 if self.exit_to_sleep {
@@ -452,18 +454,18 @@ impl Game2048App {
                     self.dirty = false;
                     self.clear_pending = false;
                     self.ask(self.previous_prompt, 0);
-                    AppAction::Sleep
+                    Transition::Sleep
                 } else {
-                    AppAction::Exit
+                    Transition::Pop
                 }
             }
         }
     }
 
     /// A move of the board (`handleGameEvent` without a question).
-    fn slide(&mut self, direction: AppDirection, context: &Context) -> AppAction {
+    fn slide(&mut self, direction: AppDirection, context: &Context) -> Transition {
         if !self.has_game || !self.game.slide(direction) {
-            return AppAction::Nothing;
+            return Transition::Stay;
         }
         self.spawn();
         self.dirty = true;
@@ -474,7 +476,7 @@ impl Game2048App {
         } else if self.game.is_won() && !self.game.won_acknowledged {
             self.ask(Prompt::Win, 0);
         }
-        AppAction::Redraw
+        Transition::Redraw(RefreshMode::Fast)
     }
 
     /// The row of the question's list under a point.
@@ -486,7 +488,7 @@ impl Game2048App {
         bounds.contains(x, y).then(|| ((y - ROWS_TOP) / height) as usize).filter(|row| *row < count)
     }
 
-    fn handle_input(&mut self, input: AppInput, renderer: &Renderer, context: &Context) -> AppAction {
+    fn handle_input(&mut self, input: AppInput, renderer: &Renderer, context: &Context) -> Transition {
         let modal = self.prompt != Prompt::None;
         let (width, height) = (renderer.screen_width(), renderer.screen_height());
         let input = match input {
@@ -521,13 +523,13 @@ impl Game2048App {
                     (Some(_), _) => AppInput::Right,
                     (None, Some(0)) => AppInput::Back,
                     (None, Some(1)) => AppInput::Center,
-                    _ => return AppAction::Nothing,
+                    _ => return Transition::Stay,
                 }
             }
             AppInput::Swipe { direction, x, y } => {
                 let layout = paperust_ui::game2048_layout(width, height, context.has_touch);
                 if modal || self.menu_open || !layout.board.contains(x, y) {
-                    return AppAction::Nothing;
+                    return Transition::Stay;
                 }
                 match direction {
                     AppDirection::Left => AppInput::Left,
@@ -552,25 +554,25 @@ impl Game2048App {
                 }
                 AppInput::Up | AppInput::Left => (selected + count - 1) % count,
                 AppInput::Down | AppInput::Right => (selected + 1) % count,
-                _ => return AppAction::Nothing,
+                _ => return Transition::Stay,
             };
             if modal {
                 self.selected = moved;
             } else {
                 self.menu_selected = moved;
             }
-            return AppAction::Redraw;
+            return Transition::Redraw(RefreshMode::Fast);
         }
         match input {
             AppInput::Center => {
                 self.menu_open = true;
-                AppAction::Redraw
+                Transition::Redraw(RefreshMode::Fast)
             }
             AppInput::Left => self.slide(AppDirection::Left, context),
             AppInput::Up => self.slide(AppDirection::Up, context),
             AppInput::Down => self.slide(AppDirection::Down, context),
             AppInput::Right => self.slide(AppDirection::Right, context),
-            _ => AppAction::Nothing,
+            _ => Transition::Stay,
         }
     }
 
@@ -617,12 +619,10 @@ impl Game2048App {
     }
 }
 
-impl MiniApp for Game2048App {
-    fn handle(&mut self, input: AppInput, renderer: &Renderer, context: &Context) -> AppAction {
-        self.handle_input(input, renderer, context)
-    }
-
-    fn draw(&mut self, renderer: &mut Renderer, context: &Context) -> RefreshMode {
+impl Game2048App {
+    /// Draws the board or the question on it: a full refresh when the game opens, fast for
+    /// moves.
+    fn render(&mut self, renderer: &mut Renderer, context: &Context) -> Drawn {
         let restart = self.prompt == Prompt::Restart;
         if self.menu_open || (self.prompt != Prompt::None && !restart) {
             self.draw_options(renderer, context);
@@ -639,12 +639,14 @@ impl MiniApp for Game2048App {
         if restart {
             self.draw_restart(renderer, context);
         }
-        let refresh = if self.full_refresh { RefreshMode::Full } else { RefreshMode::Fast };
+        let drawn = if self.full_refresh { Drawn::Full } else { Drawn::Frame };
         self.full_refresh = false;
-        refresh
+        drawn
     }
 
-    fn prepare_sleep(&mut self, context: &Context) -> bool {
+    /// Saves before the device sleeps (`prepareExit` to sleep). False keeps the device awake
+    /// with the game asking what to do; its answer then ends in [`Transition::Sleep`].
+    fn save_for_sleep(&mut self, context: &Context) -> bool {
         // While the question of a failed save is open, only its answer goes on (`requestSleep`).
         if self.prompt == Prompt::ExitError {
             return false;
@@ -655,6 +657,23 @@ impl MiniApp for Game2048App {
             self.exit_to_sleep = false;
         }
         ready
+    }
+}
+
+impl Screen for Game2048App {
+    fn event(&mut self, event: Event, renderer: &Renderer, ctx: &mut Ctx) -> Transition {
+        match super::input(&event) {
+            Some(input) => self.handle_input(input, renderer, &ctx.app_context()),
+            None => Transition::Stay,
+        }
+    }
+
+    fn draw(&mut self, renderer: &mut Renderer, ctx: &mut Ctx) -> Result<Drawn, String> {
+        Ok(self.render(renderer, &ctx.app_context()))
+    }
+
+    fn prepare_sleep(&mut self, ctx: &mut Ctx) -> bool {
+        self.save_for_sleep(&ctx.app_context())
     }
 }
 
@@ -802,35 +821,35 @@ mod tests {
         let mut renderer = renderer();
         let mut app = Game2048App::enter(&context, 7);
         assert_eq!(app.game().occupied(), 2, "a new game has two tiles");
-        assert_eq!(app.draw(&mut renderer, &context), RefreshMode::Full);
-        assert_eq!(app.draw(&mut renderer, &context), RefreshMode::Fast);
+        assert_eq!(app.render(&mut renderer, &context), Drawn::Full);
+        assert_eq!(app.render(&mut renderer, &context), Drawn::Frame);
         // Moves stay in memory.
         let moved = DIRECTIONS.into_iter().any(|direction| {
             let swipe = AppInput::Swipe { direction, x: 240, y: 300 };
-            app.handle(swipe, &renderer, &context) == AppAction::Redraw
+            matches!(app.handle_input(swipe, &renderer, &context), Transition::Redraw(RefreshMode::Fast))
         });
         assert!(moved);
         assert!(!save_path(&root).exists(), "moves never write saves");
         let game = *app.game();
-        assert_eq!(app.handle(AppInput::Back, &renderer, &context), AppAction::Exit);
+        assert!(matches!(app.handle_input(AppInput::Back, &renderer, &context), Transition::Pop));
         assert_eq!(load(&StdStorage, &root), Load::Loaded(game), "leaving saves");
 
         // The menu: Resume closes it, New game asks, Yes clears the save.
         let mut app = Game2048App::enter(&context, 8);
         assert_eq!(*app.game(), game, "the saved game comes back");
-        app.handle(AppInput::Center, &renderer, &context);
+        app.handle_input(AppInput::Center, &renderer, &context);
         assert!(app.menu_open);
-        app.draw(&mut renderer, &context);
-        assert_eq!(app.handle(AppInput::Back, &renderer, &context), AppAction::Redraw);
+        app.render(&mut renderer, &context);
+        assert!(matches!(app.handle_input(AppInput::Back, &renderer, &context), Transition::Redraw(RefreshMode::Fast)));
         assert!(!app.menu_open, "Back closes the menu");
-        app.handle(AppInput::Center, &renderer, &context);
-        app.handle(AppInput::Down, &renderer, &context);
-        app.handle(AppInput::Center, &renderer, &context);
+        app.handle_input(AppInput::Center, &renderer, &context);
+        app.handle_input(AppInput::Down, &renderer, &context);
+        app.handle_input(AppInput::Center, &renderer, &context);
         assert_eq!(app.prompt, Prompt::Restart);
         assert_eq!(app.selected, 1, "No is marked");
-        app.draw(&mut renderer, &context);
+        app.render(&mut renderer, &context);
         let yes = paperust_ui::confirmation_dialog_bounds(&renderer, &Theme::light(), "Start a new game?").choices[0];
-        app.handle(AppInput::Tap { x: yes.x + 1, y: yes.y + 1 }, &renderer, &context);
+        app.handle_input(AppInput::Tap { x: yes.x + 1, y: yes.y + 1 }, &renderer, &context);
         assert_eq!(app.prompt, Prompt::None);
         assert!(!app.menu_open);
         assert_ne!(*app.game(), game);
@@ -841,8 +860,8 @@ mod tests {
         std::fs::write(save_path(&root), "junk").unwrap();
         let mut app = Game2048App::enter(&context, 9);
         assert_eq!(app.prompt, Prompt::LoadError);
-        app.draw(&mut renderer, &context);
-        assert_eq!(app.handle(AppInput::Back, &renderer, &context), AppAction::Exit);
+        app.render(&mut renderer, &context);
+        assert!(matches!(app.handle_input(AppInput::Back, &renderer, &context), Transition::Pop));
         assert_eq!(std::fs::read(save_path(&root)).unwrap(), b"junk");
     }
 
@@ -855,14 +874,20 @@ mod tests {
         // A file where the folder of saves goes: nothing can be written.
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(root.join("apps"), "").unwrap();
-        assert!(!app.prepare_sleep(&context), "save failure blocks sleep");
+        assert!(!app.save_for_sleep(&context), "save failure blocks sleep");
         assert_eq!(app.prompt, Prompt::ExitError);
-        assert_eq!(app.handle(AppInput::Back, &renderer, &context), AppAction::Redraw, "Cancel");
+        assert!(
+            matches!(app.handle_input(AppInput::Back, &renderer, &context), Transition::Redraw(RefreshMode::Fast)),
+            "Cancel"
+        );
         assert_eq!(app.prompt, Prompt::None);
-        assert_eq!(app.handle(AppInput::Back, &renderer, &context), AppAction::Redraw, "leaving fails");
+        assert!(
+            matches!(app.handle_input(AppInput::Back, &renderer, &context), Transition::Redraw(RefreshMode::Fast)),
+            "leaving fails"
+        );
         assert_eq!(app.prompt, Prompt::ExitError);
-        app.handle(AppInput::Down, &renderer, &context);
-        assert_eq!(app.handle(AppInput::Center, &renderer, &context), AppAction::Exit, "Discard leaves");
+        app.handle_input(AppInput::Down, &renderer, &context);
+        assert!(matches!(app.handle_input(AppInput::Center, &renderer, &context), Transition::Pop), "Discard leaves");
 
         // Refused on the way to sleep: holding Power again waits for the answer, which sleeps.
         let mut app =
@@ -870,11 +895,14 @@ mod tests {
         std::fs::create_dir_all(root.join("other")).unwrap();
         std::fs::write(root.join("other/apps"), "").unwrap();
         let other = Context { storage: &StdStorage, data_root: &root.join("other"), ..context };
-        assert!(!app.prepare_sleep(&other));
-        assert!(!app.prepare_sleep(&other), "the question stays");
+        assert!(!app.save_for_sleep(&other));
+        assert!(!app.save_for_sleep(&other), "the question stays");
         std::fs::remove_file(root.join("other/apps")).unwrap();
-        app.handle(AppInput::Up, &renderer, &other);
-        assert_eq!(app.handle(AppInput::Center, &renderer, &other), AppAction::Sleep, "Retry saves and sleeps");
+        app.handle_input(AppInput::Up, &renderer, &other);
+        assert!(
+            matches!(app.handle_input(AppInput::Center, &renderer, &other), Transition::Sleep),
+            "Retry saves and sleeps"
+        );
         assert!(save_path(&root.join("other")).exists());
     }
 
@@ -892,7 +920,7 @@ mod tests {
         cells[1] = 2;
         let game = Game { cells, score: 4, won_acknowledged: false };
         std::fs::write(save_path(&root), "cells=1 2 0 0 0 0 0 0 0 0 0 0 0 0 0 0\nscore=4\nwon=0\n").unwrap();
-        app.handle(AppInput::Center, &renderer, &context);
+        app.handle_input(AppInput::Center, &renderer, &context);
         assert_eq!(app.prompt, Prompt::None);
         assert_eq!(*app.game(), game);
         // A good backup under a broken save survives a save.
