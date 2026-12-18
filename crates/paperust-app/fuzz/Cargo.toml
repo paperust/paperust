@@ -1,0 +1,61 @@
+[package]
+name = "paperust-app-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+paperust-app = { path = ".." }
+# The parsers of paperust-formats are fuzzed there on their events; these targets lay their
+# events out as the reader does. A tag or rev is pinned when they are published (see
+# ../../../Cargo.toml).
+paperust-fonts = { git = "https://github.com/paperust/paperust-fonts" }
+paperust-formats = { git = "https://github.com/paperust/paperust-formats" }
+paperust-layout = { git = "https://github.com/paperust/paperust-layout" }
+
+# Its own workspace: the fuzz build needs instrumentation flags the crate must not get.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "book_txt"
+path = "fuzz_targets/book_txt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "book_markdown"
+path = "fuzz_targets/book_markdown.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "book_fb2"
+path = "fuzz_targets/book_fb2.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "book_html"
+path = "fuzz_targets/book_html.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "book_epub"
+path = "fuzz_targets/book_epub.rs"
+test = false
+doc = false
+bench = false

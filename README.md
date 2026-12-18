@@ -151,7 +151,7 @@ page; `just check-sync` in paperust-site checks that they agree.
 In this repository:
 
 ```text
-crates/paperust-app            the application: screens, reader, library, settings, apps, network screens
+crates/paperust-app            the application: screens, reader, library, settings, apps, network screens (fuzz/: fuzz targets)
 crates/paperust-runtime        the loop of the reader over the Host trait, for both chips and the simulator
 crates/paperust-ui             UI elements and widgets (the list, the dialog, the status line), the theme, the keyboard, the home and clock views, QR codes
 crates/paperust-gfx            the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
@@ -262,10 +262,11 @@ nix develop -c just remote-smoke            # tools/remote/example_test.py again
 - **Snapshots.** The goldens of every repository are committed snapshots that the tests compare
   with; there is no C++ oracle any more (architecture review, D2). The first ones were made from
   the PapyriX sources; a change that alters the output updates them on purpose.
-- **Fuzzing.** The parsers, the renderer and the web file manager are fuzzed with `just fuzz`:
-  the renderer and the web file manager here (`crates/paperust-gfx/fuzz`,
-  `crates/paperust-web/fuzz`), the parsers and the HTTP core in their repositories
-  (paperust-formats, paperust-image, paperust-net).
+- **Fuzzing.** The parsers, the paginator, the renderer and the web file manager are fuzzed with
+  `just fuzz`: here the books of every format opened and laid out to their end as the reader
+  does (`crates/paperust-app/fuzz`), the renderer (`crates/paperust-gfx/fuzz`) and the web file
+  manager (`crates/paperust-web/fuzz`); the events of the parsers and the HTTP core in their
+  repositories (paperust-formats, paperust-image, paperust-net).
 - **Heap.** `nix develop -c just heap` measures the peak heap of the simulator on the X3 and X4
   profiles and of the network sessions under valgrind massif; the table goes to
   `out/heap/heap.txt`.

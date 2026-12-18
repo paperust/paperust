@@ -717,7 +717,9 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   and EPUB also with a sink that reads every picture, with positions that never go back and runs
   within `MAX_RUN_BYTES` (`tests/events.rs`); the hostile books are read as events to their end
   (`tests/hostile.rs`). The fuzz targets of the formats pull events only: positions that never go
-  back, bounded runs, no panic.
+  back, bounded runs, no panic. The fuzz targets `book_txt`, `book_markdown`, `book_fb2`,
+  `book_html` and `book_epub` of paperust-app (`crates/paperust-app/fuzz`) open a book file with
+  `book::open` and lay it out with the paginator to its end, as the reader does.
 - **Paginator, on scripted events** with a monospace measure (`paperust-layout/tests/paginator.rs`):
   batch sizes 0, 1, 2, 5 and 50 give equal pages; every word is placed once and no line is wider
   than the viewport; styles and alignment; page breaks without empty pages; blocks left open;

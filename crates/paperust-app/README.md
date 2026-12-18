@@ -204,6 +204,10 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
   else refuses the file; a `papyrix-import.txt` of at most 1 KiB.
 - Wi-Fi and Calibre passwords are kept in base64 (not encryption, as the files say) and never
   go to the log: the `Debug` output of `NetRequest` and `CalibrePassword` leaves them out.
+- Fuzz targets (`fuzz/`, `just fuzz` at the repository root): `book_txt`, `book_markdown`,
+  `book_fb2`, `book_html` and `book_epub` write the input as a book file of that format, open it
+  with `book::open` and lay it out with the paginator to its end in batches of five pages (at
+  most 1000 pages), seeded with the test books of paperust-formats, the hostile ones among them.
 - `unsafe_code = "forbid"` for the whole workspace; there is no `unwrap` or `expect` outside the
   tests.
 

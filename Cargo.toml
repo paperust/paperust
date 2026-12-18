@@ -3,7 +3,7 @@ resolver = "3"
 members = ["bins/*", "crates/*"]
 # The firmware is a separate workspace: it needs the ESP toolchain and is built in Docker. The
 # fuzz targets are their own workspace, built with instrumentation by cargo-fuzz (`just fuzz`).
-exclude = ["firmware", "crates/paperust-gfx/fuzz", "crates/paperust-web/fuzz"]
+exclude = ["firmware", "crates/paperust-app/fuzz", "crates/paperust-gfx/fuzz", "crates/paperust-web/fuzz"]
 
 [workspace.package]
 version = "0.0.0"

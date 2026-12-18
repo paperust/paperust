@@ -49,13 +49,15 @@ siblings:
     cp tools/siblings/config.toml "$target"
     echo "$target"
 
-fuzz_targets := "bmp epdfont http"
+fuzz_targets := "bmp epdfont http book_txt book_markdown book_fb2 book_html book_epub"
 
 # cargo-fuzz wants nightly; RUSTC_BOOTSTRAP lets the stable rustc of the dev shell take its flags.
 # Without a sanitizer: the crates have no unsafe code, the fuzzer looks for panics, hangs and
 # memory growth (rss_limit_mb; libFuzzer checks single allocations only under a sanitizer).
 # Targets: bmp and epdfont (bitmaps and fonts from the card, through the renderer) in
-# crates/paperust-gfx/fuzz, http (the web file manager) in crates/paperust-web/fuzz. Findings land in
+# crates/paperust-gfx/fuzz, http (the web file manager) in crates/paperust-web/fuzz, and book_txt,
+# book_markdown, book_fb2, book_html and book_epub (a book file opened by `book::open` and laid out
+# by the paginator to its end) in crates/paperust-app/fuzz. Findings land in
 # <crate>/fuzz/artifacts/<target>, logs in <crate>/fuzz/logs.
 # Fuzz every target for SECONDS in parallel, or only the named ones (`just fuzz 60 bmp`).
 fuzz seconds="300" *targets=fuzz_targets:
@@ -65,6 +67,8 @@ fuzz seconds="300" *targets=fuzz_targets:
     for target in {{targets}}; do
       case $target in
         http) dir=crates/paperust-web/fuzz; seeds="" ;;
+        # The test books of paperust-formats, the hostile ones among them, seed the book targets.
+        book_*) dir=crates/paperust-app/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books {{siblings}}/paperust-formats/testdata/books/hostile" ;;
         # The test images of paperust-image and the built-in fonts seed the renderer targets.
         *) dir=crates/paperust-gfx/fuzz; seeds="{{siblings}}/paperust-image/testdata/images $root/crates/paperust-builtin-fonts/assets" ;;
       esac
