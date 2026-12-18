@@ -538,8 +538,6 @@ mod tests {
             "no book is open",
             "the page is stored",
             "pages.bin",
-            "pages",
-            "pages={pages}_",
             "cache.txt",
             "position.txt",
             "sections.txt",

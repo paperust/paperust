@@ -85,6 +85,11 @@ impl Shell {
         source: paperust_formats::BookSource,
         back: Return,
     ) -> Action {
+        // The book open now keeps its page file open: its reader goes first, with its place, so
+        // that the file is never open twice.
+        if let Some(reader) = self.ctx.book.take_if(|reader| *reader.source() == source) {
+            reader.save_position();
+        }
         match self.ctx.begin_reader(&source, renderer) {
             Ok(reader) if reader.is_opening() => {
                 self.show_work(renderer, Work::Open(Box::new(reader), Opening::Book { back }))

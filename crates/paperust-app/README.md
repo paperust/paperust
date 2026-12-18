@@ -97,21 +97,27 @@ of the paperust repository drive the same `Shell`.
 - **Reader**: pages laid out a few ahead and, while idle, to the end of the book, kept in a page
   cache per book on the card, so a book reopens at once on its page. The cache (`page_store`,
   format 4) is one append-only file, `pages.bin`, of parts: the pages of one file of the source
-  (one part for a plain book, one per EPUB document, a spine item). Its 64-byte header holds the
+  (one part for a plain book, one per EPUB document, a spine item). Its 1024-byte header holds the
   key (magic `PRPG`, format, book format, layout and parser versions, a key of the settings and
-  the font, a fingerprint of the book file) and two commit slots; then come records, each a
+  the font, a fingerprint of the book file) and two commit slots, each in a 512-byte sector of
+  its own (the last part end, the counts of pages and parts, a sequence number, whether the book
+  is laid out to its end, a hash); then come records, each a
   kind and length and an FNV-1a hash: a page (its start, the counts, the words as 4-byte spans
   and one arena of texts and picture paths, read with one allocation), or the end of a part (its
   spine, first page and count, the offset of the part end before it, an index of record offsets
   and page starts, and the anchors the table of contents points at). Pages are synced per
   batch; a part end is synced, then the slot that does not hold is written with it and synced,
-  so a torn slot is not taken. Opening follows the chain of part ends back from the slot (no
-  folder listing), walks the pages after them, and cuts off a torn tail; nothing is renamed.
+  so a torn slot is not taken. Opening follows the chain of part ends back from the later slot
+  (no folder listing), or from the earlier one when those part ends do not read, walks the
+  pages after them, and cuts off a torn tail and the part ends no slot commits; only damage
+  stops the walk, other errors of the card are returned; nothing is renamed.
   After a restart the layout of an EPUB book goes on at the document after the last part that
   ended (`book::open_at` with a `Resume`, `EventSource::seek_part`), with the first pages and
   anchors of those parts for the chapters, and drops only the pages after them that it lays out
-  again; other books start over and drop the pages stored. `cache.txt` notes the count of pages
-  of a book laid out to its end, and a page file with fewer is laid out on. A cache of format 2
+  again; other books start over and drop the pages stored. Whether a book is laid out to its end is
+  the slot's, committed with its last part; `complete` in `cache.txt` follows it. A book that
+  is open is closed before it is opened again, so its page file is never open twice. A cache of
+  format 2
   is not converted: the book is laid out again; chapter jumps, the table of contents,
   bookmarks, "Go to" in 5 % steps, reading statistics (time, sessions, progress, pages turned),
   reader fonts from the card. The place (`position.txt`, `pos=spine:byte`) and the
@@ -207,7 +213,8 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
 
 - `page_store` reads page records through a bounds-checked cursor: a truncated record, a hash
   that does not match, an unknown element kind or block style, an arena that the spans do not
-  fill, or a page record longer than 64 KiB (`MAX_PAGE_LEN`, never allocated) is an
+  fill, or a page record longer than 32 KiB (`MAX_PAGE_LEN`, a dozen times the longest page of
+  the test books; never allocated, and a buffer is reserved with `try_reserve_exact`) is an
   `io::Error`, not a panic; records are hashed in 256-byte pieces on the stack when the file is
   opened; a damaged record drops the cache of the book.
 - Recent books: `MAX_RECENT` (20), a file of at most 64 KiB; bookmarks: `MAX_BOOKMARKS` (50) per

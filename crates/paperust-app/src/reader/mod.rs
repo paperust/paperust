@@ -148,12 +148,12 @@ impl Reader {
             .cache_state()
             .and_then(|complete| Some((PageStore::open(&files.pages_path(), files.pages_key()).ok()?, complete)));
         let (store, complete, sections) = match cached {
-            Some((mut store, complete)) if !store.is_empty() => {
-                // Laid out to the end only with every page there.
-                let complete = complete && files.cached_pages().is_some_and(|pages| store.len() >= pages);
-                if complete && !store.is_finished() {
-                    // Laid out to the end, and the last index not written when the power went.
-                    store.finish(true, &mut |_| Vec::new()).map_err(cache_error)?;
+            Some((store, noted)) if !store.is_empty() => {
+                // Laid out to the end as the last commit of the page file says, made with the
+                // last pages; `cache.txt` follows it, and can lag after a power loss.
+                let complete = store.is_finished();
+                if complete != noted {
+                    files.write_cache_state(complete).map_err(cache_error)?;
                 }
                 (store, complete, files.sections())
             }
@@ -394,7 +394,7 @@ impl Reader {
             self.complete = true;
             self.parser = None;
             self.skip_pages = 0;
-            self.files.write_cache_complete(self.store.len()).map_err(cache_error)?;
+            self.files.write_cache_state(true).map_err(cache_error)?;
         } else if before == (self.store.len(), self.skip_pages) {
             return Err(AppError::Layout);
         }

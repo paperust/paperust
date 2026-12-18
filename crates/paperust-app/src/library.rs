@@ -194,28 +194,10 @@ impl BookFiles {
         let _ = self.storage.remove_durable(&self.meta_path());
     }
 
-    /// The count of pages of the book laid out to its end, as [`BookFiles::write_cache_complete`]
-    /// noted it: a page file with fewer is not complete, whatever `complete` says.
-    pub fn cached_pages(&self) -> Option<usize> {
-        read_value(&*self.storage, &self.meta_path(), "pages")?.parse().ok()
-    }
-
     pub fn write_cache_state(&self, complete: bool) -> io::Result<()> {
-        self.write_meta(complete, None)
-    }
-
-    /// Notes that the book is laid out to its end, in `pages` pages.
-    pub fn write_cache_complete(&self, pages: usize) -> io::Result<()> {
-        self.write_meta(true, Some(pages))
-    }
-
-    fn write_meta(&self, complete: bool, pages: Option<usize>) -> io::Result<()> {
         let mut content = format!("fingerprint={}\ncomplete={}\n", self.fingerprint, u8::from(complete));
         if self.on_events {
             content.push_str("events=1\n");
-        }
-        if let Some(pages) = pages {
-            content.push_str(&format!("pages={pages}\n"));
         }
         self.storage.write_durable(&self.meta_path(), content.as_bytes())
     }
@@ -669,11 +651,6 @@ mod tests {
         assert_eq!(BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "").cache_state(), Some(false));
         files.write_cache_state(true).unwrap();
         assert_eq!(BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "").cache_state(), Some(true));
-        assert_eq!(files.cached_pages(), None, "complete without its count of pages");
-        files.write_cache_complete(42).unwrap();
-        assert_eq!((files.cache_state(), files.cached_pages()), (Some(true), Some(42)));
-        files.write_cache_state(false).unwrap();
-        assert_eq!(files.cached_pages(), None);
 
         // Other settings or a changed file invalidate the cache; the folder stays the same.
         let other_settings = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(500), "");

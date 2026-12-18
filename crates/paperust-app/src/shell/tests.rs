@@ -920,6 +920,36 @@ fn the_sleep_screen_shows_the_cover() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// Opening the book that is open (the platform can ask for it, as can a recent row): its reader
+/// and its page file go first, with the place, so that the file is never open twice.
+#[test]
+fn opening_the_open_book_closes_it_first() {
+    let root = card("reopen-open");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    let source = paperust_formats::BookSource::file(root.join("novel.fb2"));
+    shell.open_book(&mut renderer, source.clone(), Return::Library);
+    while shell.settle(&mut renderer) != Action::None {}
+    for _ in 0..6 {
+        press(&mut shell, &mut renderer, DOWN);
+    }
+    let (page, _) = shell.reading_position().unwrap();
+    assert!(page > 0);
+    let shown = shell.page_and_bookmarks().0;
+
+    shell.open_book(&mut renderer, source, Return::Library);
+    while shell.settle(&mut renderer) != Action::None {}
+    assert_eq!(shell.reading_position().unwrap().0, page, "the place of the reader before");
+    assert_eq!(shell.page_and_bookmarks().0, shown);
+    // Read on, and back, from the page file opened again.
+    while shell.idle() {}
+    let (_, total) = shell.reading_position().unwrap();
+    press(&mut shell, &mut renderer, UP);
+    assert_eq!(shell.reading_position().unwrap(), (page - 1, total));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn the_sleep_screen_shows_the_custom_image_or_falls_back() {
     let root = card("sleep-custom");
