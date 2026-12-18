@@ -67,7 +67,7 @@ These rules are part of every task. Breaking any of them is a reason to stop and
   `SystemTime` in logic are not.
 - Memory: input from a file always has a limit. Any string, list or buffer that depends on
   the book's content is limited by a constant with a comment (samples: `MAX_SECTIONS`,
-  `MAX_SECTION_TITLE_BYTES`, `EventLimit` in `fb2.rs`, the 64 MiB limit in zip decompression). A file on
+  `MAX_SECTION_TITLE_BYTES`, `EventLimit` in `fb2/mod.rs`, the 64 MiB limit in zip decompression). A file on
   the card is treated as hostile: no `unwrap` on file data, no unchecked indexes.
 - No `unsafe` in the library crates. In `firmware/`, only calls into `esp_idf_svc::sys` with a `SAFETY` comment.
 - New dependencies come only from table 4.4 in `PLAN.md`. For any other, ask.
@@ -119,9 +119,9 @@ Key extension points:
   of `Format::of_name`. The sample is `text.rs` of paperust-formats; [DOC_IR.md](DOC_IR.md) has
   the design. The formats not moved yet implement `paperust_layout::ContentParser` themselves
   (`parse_pages(measure, on_page, max_pages, should_abort)`, `has_more_content`, `progress`,
-  `sections`), as `fb2.rs` does.
+  `sections`), as `html/chapter.rs` does.
   The parser must give the same pages for any batch size (`max_pages` 1, 2, 5, 0);
-  the sample test for this is `batch size` in `tests/fb2.rs`.
+  the sample test for this is `batch_size_does_not_change_pages` in `tests/fb2.rs`.
 - **A new page element**: a `PageElement` variant in `crates/paperust-layout/src/page.rs`,
   its writing and reading in `page_store.rs`, drawing in `Reader::draw`. When the record format
   changes, raise `CACHE_VERSION` in `crates/paperust-app/src/library.rs`.
@@ -229,7 +229,7 @@ already writes correct sums (it uses `zipfile` from Python).
 
 **Goal.** In text books words are hyphenated as in FB2.
 
-**Read.** `crates/paperust-formats/src/fb2.rs` (how the language from `<lang>` gets into
+**Read.** `crates/paperust-formats/src/fb2/mod.rs` (how the language from `<lang>` gets into
 `Hyphenator::for_language`), `crates/paperust-layout/src/plain_text.rs`,
 `crates/paperust-formats/src/markdown/mod.rs`, `lib/ScriptDetector` in C++.
 
@@ -238,7 +238,7 @@ already writes correct sums (it uses `zipfile` from Python).
    4 KiB of text it counts letters by script; Cyrillic → `ru`, Latin → `en`, otherwise `None`.
    The Ukrainian-only letters (U+0457, U+0456, U+0454, U+0491) → `uk`, if there is a trie for it in `assets/hyphenation`.
 2. `PlainTextParser` and `MarkdownParser` call it on the first block read and create
-   the hyphenator the same way as `Fb2Parser`.
+   the hyphenator the same way as the FB2 parser (now `Fb2Source`).
 
 **Acceptance.** Unit tests of the function. Golden: `testdata/golden/pages/reference.txt.txt` and
 `reference.md.txt` **must not change**: C++ in `reader-test` does not enable hyphenation for them.
@@ -257,7 +257,7 @@ configuration hash); otherwise old pages stay.
 **Goal.** The base for EPUB and HTML: text with `&nbsp;`, `&mdash;` and unclosed tags is readable.
 
 **Read.** `lib/Html5/Html5Normalizer.cpp` (383 lines), its tests `test/unit/html5`,
-how `fb2.rs` uses `quick-xml` and `EventLimit`.
+how `fb2/mod.rs` uses `quick-xml` and `EventLimit`.
 
 **Do.**
 1. `crates/paperust-formats/src/html/entities.rs`: a table of named entities (take the list
@@ -281,8 +281,9 @@ there is no panic and the output is no longer than `4 × input + 64` bytes.
 **Goal.** An XHTML chapter turns into pages the same way as in C++.
 
 **Read.** `lib/Epub/ChapterHtmlSlimParser.cpp` (1583 lines, the main file), its tests in
-`test/unit/epub`, `lib/PageCache/EpubChapterParser.cpp`, `fb2.rs` in full (the sample for structure:
-state, `flush_word_bounded`, layout of long paragraphs in full lines, `pending_text`).
+`test/unit/epub`, `lib/PageCache/EpubChapterParser.cpp`, and the FB2 filler of the time (`fb2.rs`,
+since replaced by `fb2/mod.rs` on the document events; the sample for structure: state,
+`flush_word_bounded`, layout of long paragraphs in full lines, `pending_text`).
 
 **Do.**
 1. `html/chapter.rs`: `HtmlChapterParser`, implementing `ContentParser` over an `impl Read`.
@@ -482,7 +483,8 @@ match (images are marked in the `reader-test` output; look at the format). The i
 ### I6. FB2 images — O
 
 **Read.** `lib/Fb2/src/Fb2.cpp` (how the cover `<binary>` is found by offset), `Base64Decoder.h`;
-`crates/paperust-formats/src/fb2.rs`, `html/images.rs` and `add_image` in `html/chapter.rs`.
+`crates/paperust-formats/src/fb2/mod.rs` and `fb2_binary.rs`, `html/images.rs` and `add_image` in
+`html/chapter.rs`.
 
 **Do.** C++ skips FB2 images ("Skip images in v1"), so there is no golden: this is
 an extension. `<image l:href="#id">` in the body: find `<binary id="id">` (they are at the end of the file; the offset

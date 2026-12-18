@@ -81,7 +81,9 @@ Rules:
   style tag splits a word, and its old filler split the word there too). When layout
   learns words of mixed style, it follows `glue`; no source changes.
 - **A run is at most `MAX_RUN_BYTES` (256) bytes.** A source cuts longer text into runs at
-  character boundaries, at a space when it can, and tags each piece with its own position, so
+  character boundaries (except FB2, which keeps its old filler's cut of a word after 200 bytes,
+  inside a character if one is there: layout decodes the pieces leniently, as it drew them before;
+  fixing it changes pages and goes with a version bump), at a space when it can, and tags each piece with its own position, so
   that the page of any word is found by a binary search over the positions of the pages (D5).
   It also bounds the paginator's copy of a run. The paginator checks the size in debug builds;
   plain text emits one word of about 100 bytes per run.
@@ -158,7 +160,7 @@ and D5 only starts storing it.
   is tagged with the markup it stands for. FB2: the file or archive entry transcoded to UTF-8
   (from Windows-1251 and the other encodings its declaration names) without the byte order mark,
   as the XML reader reads it; a run at the first byte of its word (a reference such as `&amp;` at
-  its `&`, the text of a CDATA section at its `<`), other events at their markup (a `TitleStart`
+  its `&`, a word of a CDATA section at its own bytes, as other text), other events at their markup (a `TitleStart`
   at the word before it, when a word right before `<title>` belongs to the title). An offset in
   the decoded stream lets every parser say
   exactly where a word is in what it reads, whatever the encoding, and a cut piece of a run
@@ -257,7 +259,8 @@ the at most 8 events one piece of markup makes wait in a fixed queue. A read err
 markup leaves the source where it was: the next pull opens the book again and skips to the end of
 the last markup read, so a book that got shorter is an error at every pull, and broken markup fails
 again where it is. `should_abort` is polled once per 256 elements and texts, as often as the old
-filler polled it, and before and after a picture is converted.
+filler polled it, once per 64 KiB of a skipped element (a binary of megabytes; the old filler
+read it without a poll), and before, during and after a picture is converted.
 
 Measured with the FB2 scenarios of `just heap`, which this change adds (the same novel as a
 1.2 MB FB2 book of 40 titled sections and a bold word every fifth paragraph, opened cold and warm,
@@ -274,17 +277,18 @@ being laid out, the converter for pictures); the cold and reference figures move
 with the sampling, as above (in the same two runs the EPUB novel, whose code did not change,
 moved by +1.9 and −6.3 KiB). Exact is the heap at each frame the simulator draws (counted with an
 allocator, every scenario above and the plain text, Markdown and EPUB ones): equal to `main` at
-every frame but one, the first page of an FB2 book while the rest is laid out in idle time, 406
-bytes more (278 with pictures), mostly the larger parser struct (`Paginated<Fb2Source>` is 904
-bytes in the 64-bit simulator, the old parser 712). It was 606 bytes more before the source lent the word it reads instead of copying it,
-kept a placeholder in the markup buffer, held its event queue in two arrays of 8 and kept its
+every frame but one, the first page of an FB2 book while the rest is laid out in idle time, 398
+bytes more (68 to 196 with pictures; measured again after the review fixes), mostly the larger parser struct (`Paginated<Fb2Source>` is 904
+bytes in the 64-bit simulator, the old parser 712). It was 606 bytes more before the source lent
+the word it reads instead of copying it, kept a placeholder in the markup buffer, held its event queue in two arrays of 8 and kept its
 language as bytes, and before the paginator kept its step queue inline and its picture and mark
 in fewer bytes; plain text and Markdown now equal `main` at every frame (they were 56 bytes
-above). The C3 firmware image grows by 6,624 bytes (4,685,488 to 4,692,112, both built on the
-same day): about 1.6 KiB the paginator's new events and picture placement, 1.2 KiB more in the
-FB2 source than in the filler, 1.5 KiB the `dyn Write` that `PictureBytes` writes into (the
-vtable of a `BufWriter<File>`), the rest inlining in the HTML filler. Formatting the errors of
-the XML reader took another 10 KiB until the source dropped their messages.
+above). The C3 firmware image grows by 5,024 bytes (4,685,488 to 4,690,512, both built on the
+same day): about 1.6 KiB the paginator's new events and picture placement, 1.5 KiB more in the
+FB2 source than in the filler, the rest inlining in the HTML filler. Three things were cut on the
+way: formatting the errors of the XML reader (10 KiB; errors carry their kind only), a
+`dyn io::Write` over a `BufWriter<File>` for the picture bytes (1.5 KiB; they go to a callback),
+and `#[inline(never)]` on the conversion of the image cache was tried and dropped (48 bytes).
 
 ## Resumability
 
@@ -308,7 +312,8 @@ costs no open file handle between batches on the device.
 A failing source or `should_abort` returns false with the queue and the source where they were;
 a later call goes on (tested in `paperust-layout/tests/paginator.rs`). The error of the source is
 kept: `Paginator::last_error` (and `Paginated::last_error`) returns it until the next batch, so
-the app can tell a read error from an abort.
+the app can tell a read error from an abort. A source that stopped for `should_abort` (an error of
+kind `Interrupted`, below) leaves none.
 
 `EventSource::next_event_or_abort(should_abort)` is the pull of a paginator that can be asked to
 stop: a source whose next event can take long (a picture converted through the sink, a long
@@ -345,9 +350,14 @@ is paperust-image, wired by the app. The traits are in paperust-doc:
 pub enum Picture { Shown(Image), TooSmall, Missing }
 
 pub trait PictureBytes {
-    /// The picture as the file it is (a JPEG, a PNG). `InvalidData`: broken for good; any other
-    /// error (a failing card, `Interrupted` after `should_abort`) may pass on a later try.
-    fn write_to(&mut self, out: &mut dyn io::Write, should_abort: &mut dyn FnMut() -> bool) -> io::Result<()>;
+    /// The picture as the file it is (a JPEG, a PNG), piece by piece to `out`. `InvalidData`:
+    /// broken for good; any other error (a failing card, `Interrupted` after `should_abort`) may
+    /// pass on a later try.
+    fn write_to(
+        &mut self,
+        out: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+        should_abort: &mut dyn FnMut() -> bool,
+    ) -> io::Result<()>;
 }
 
 pub trait ImageSink {
@@ -362,14 +372,19 @@ pub trait ImageSink {
 The parser knows nothing of the page: the sink is built with the page size (the viewport of the
 `RenderConfig`), so the size does not pass through the parser. A source with a sink emits
 `Image` for a shown picture, nothing for one too small to see, and its placeholder (`Marker`) for
-a missing one; it asks again for a picture whose conversion was stopped. The sink of FB2 is
+a missing one; it asks again for a picture whose conversion was stopped, also when the sink took
+the stop for a failure (the source watches `should_abort` for the sink, so a caller that says
+stop once is heard). The sink of FB2 is
 `PageImages` of paperust-formats (`html/images.rs`), the `ImageCache` the HTML filler uses: it
 converts to a 2-bit BMP that fits the page, caches it as `<hash>.bmp` in the book's folder (or
-marks it `.failed`), gives up on the pictures of a part after failures one after another (until
+marks it `.failed`: a picture that is broken, of another type than JPEG, PNG and BMP by its first
+bytes, or longer than `MAX_IMAGE_FILE_BYTES`, which the sink stops copying), gives up on the pictures of a part after failures one after another (until
 `start_part`), and returns `Image { handle: ImageHandle(hash), width, height }`. The paginator
 places the picture (see `Image` above) and names its file with `Paginated::with_image_names`
 (`bmp_path` of the book's folder and the handle), so it knows nothing of files. `PictureBytes` of
-FB2 decodes the base64 of its `<binary>` from the book (`fb2_binary::extract`) into the converter.
+FB2 decodes the base64 of its `<binary>` from the book (`fb2_binary::extract`); the index of the
+binaries (the hash of each id and where it starts, built at the first picture) that cannot be built
+is a transient failure, so a failing card marks no picture as broken.
 The sink moves into the app once formats stops depending on layout and image (after HTML/EPUB).
 
 ## How the four fillers map onto the Paginator
@@ -386,7 +401,7 @@ pages of the formats it affects and bumps the version (see below).
 | Inline style | regular | bold, italic, inline code italic | `<strong>`, `<emphasis>` | CSS and `<b>`, `<i>` |
 | More than 512 words | the block is laid out and the paragraph goes on in a fresh block, which indents again (option `Cut`) | at the end of a line of the file (`SoftBreak`), complete lines only, the last line waits (option `LongBlocks::KeepLastLine`) | complete lines only, checked as the words come, with a mark that moves on after each layout (option `LongBlocks::MovingMark`) | as FB2 |
 | Spacing | after a block with words; none after a 512-word piece that ends exactly at a blank line | after every block | after every block; `<empty-line/>`, the end of a title and the edges of poems, cites and epigraphs add a line (`EmptyLine`) | `skip_paragraph_spacing`, box insets above and below |
-| Page breaks | none | none | every `<section>` but the first (`PageBreak`) | every spine item; CSS `page-break-*` later |
+| Page breaks | none | none | every `<section>` but the first of the body (`PageBreak`, which starts a page unless the page is still empty) | every spine item; CSS `page-break-*` later |
 | Pictures | none | `[Image]` marker | `Image` through the sink, placed by the paginator; `[Image: alt]` (`Marker`) when missing | `Image` through the sink, placement of `add_image` |
 | Chapters | none | headers with words (`Chapter`), page of their first line | sections (`ChapterStart`), named by their first title (`TitleStart`, `TitleEnd`) | TOC entries by anchor, or headings |
 | Anchors | none | none | none | ids bound to the page of the next word |
@@ -468,8 +483,9 @@ stay valid. A page cache keys on `RenderConfig::cache_key` (with `LAYOUT_VERSION
   could repeat or lose a line at the seam. The app therefore uses the cached pages of a Markdown
   book only when the book is laid out to its end (`BookFiles::cache_state` of paperust-app, tested
   in `cache_is_valid_only_for_the_same_book_and_settings`); a book not laid out to its end is laid
-  out again, from the chapter and the place in it that were saved. The cost is small, as
-  continuing parses from the start anyway; it goes with page cache v2 (B4), which keys on the
+  out again, from the chapter and the place in it that were saved (since the FB2 slice only a
+  cache of the old filler: those of the events are marked and continued, see FB2). The cost is
+  small, as continuing parses from the start anyway; it goes with page cache v2 (B4), which keys on the
   format. In the golden trace of the simulator 9 of 465 cases differ. Three show the old batch
   dependence, all in `long.md` of the harness (a header, a quote with a lazy line and a code
   fence, 120 times), where the old page count was 46 to 48 depending on the batches and is now 45,
@@ -500,15 +516,20 @@ stay valid. A page cache keys on `RenderConfig::cache_key` (with `LAYOUT_VERSION
   for (a section or the end of the book after the limit), with the same pages. A mutation check
   (nine changes of the new path, such as an empty line after a title, `KeepLastLine` for
   `MovingMark`, a picture too small shown, progress altered) was caught by the test every time.
-  As with Markdown, the app lays a partial FB2 cache out again instead of continuing it
-  (`BookFiles::cache_state`, tested with an FB2 file and a zipped `.FB2` entry). The golden trace
-  of the simulator now has 635 cases, 170 of them on a card of FB2 books (`images.fb2` plain and
-  zipped, the reference zipped, `scripts.fb2`, a Windows-1251 book, a long book); 11 differ from
-  `main`, all because an FB2 book not laid out to its end is laid out again when it is opened: the
-  progress of opening the book (1 to 3 frames, after a restart or when the book is opened again)
-  and then the same frames, or once a page count that is lower (`2 / 5+` instead of `2 / 10+`)
-  because fewer pages are laid out yet. A simulator built without that rule reproduces all 11
-  cases of `main` frame for frame. The digests of the test stay in `tests/fb2.rs` (94 inputs,
+  As with Markdown, the app lays a partial FB2 cache of the old filler out again instead of
+  continuing it. Caches that the events made are continued, for both formats: `cache.txt` notes
+  `events=1` for text, Markdown and FB2 books, and `BookFiles::cache_state` lays out again only an
+  unmarked partial cache of Markdown or FB2 (tested with old and new caches, a Markdown file, an
+  entry `.MD`, an FB2 file and an entry `.FB2`). The golden trace of the simulator now has 635
+  cases, 170 of them on a card of FB2 books (`images.fb2` plain and zipped, the reference zipped,
+  `scripts.fb2`, a Windows-1251 book, a long book). Before the marker, 11 differed from `main`,
+  all because an FB2 book not laid out to its end was laid out again when opened (the progress of
+  opening it, 1 to 3 frames, or once a lower page count, `2 / 5+` instead of `2 / 10+`); a
+  simulator built without the rule reproduced all 11 frame for frame. With the marker the FB2
+  cases equal `main`, and 6 cases differ the other way: they reopen a Markdown book not laid out
+  to its end after a restart, which `main` lays out again (the Markdown slice's rule, shown in its
+  9 cases above) and which this change continues from its marked cache; each trace is `main`'s
+  without the 2 or 10 frames of the opening progress. The digests of the test stay in `tests/fb2.rs` (94 inputs,
   six layouts, four schedules); the snapshots `reference.fb2.txt` and `scripts.fb2.txt` did not
   change.
 - **Risks left as they were** (the old filler had both; the differential test shows them as

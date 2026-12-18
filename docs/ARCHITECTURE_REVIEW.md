@@ -705,7 +705,8 @@ both images.
    `PageBreak`, titles that name them (`TitleStart`, `TitleEnd`), `EmptyLine`, placeholders as
    `Marker`, pictures converted through the new `ImageSink` and placed by the paginator, and the
    option `LongBlocks::MovingMark`; its pages are the same with the same exception, and its
-   partial caches are laid out again too. HTML/EPUB keeps its own filler until its slice.
+   partial caches of the old filler are laid out again too; caches that the events made are
+   marked in `cache.txt` and continued. HTML/EPUB keeps its own filler until its slice.
 2. `SourcePos` in the page records, bookmarks and the table of contents (D5); migration of the
    saved positions.
 3. Page cache v2: per chapter, checkpoints, an index (B3, B4).
