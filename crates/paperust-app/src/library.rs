@@ -15,17 +15,21 @@ use paperust_hal::storage::Storage;
 use paperust_layout::Section;
 
 use crate::book::RenderConfig;
+use crate::page_store::PagesKey;
 
 /// Bumped when the layout or the cached files change in a way that makes old caches wrong or
 /// incomplete. Version 2 added the chapter starts (`sections.txt`), version 3 their titles,
 /// version 4 the pictures of EPUB books, version 5 those of FB2 books, version 6 the layout key
 /// of explicit fields and the header of `pages.bin`. Changes of the layout and of the parsers
 /// have versions of their own ([`paperust_layout::LAYOUT_VERSION`],
-/// [`paperust_formats::PARSER_VERSION`]), and so has the record of `pages.bin`
-/// ([`crate::page_store`]). The positions in the source (D5) changed `pages.bin` (format 2),
-/// `position.txt` and `bookmarks.txt` without this version: the files of the older form are read
-/// once to convert them (`crate::reader`), which needs to know whether the cached pages were laid
-/// out with the current settings, that is the fingerprint of this version.
+/// [`paperust_formats::PARSER_VERSION`]), and so have the page files ([`crate::page_store`]).
+/// The positions in the source (D5) changed `pages.bin` (format 2), `position.txt` and
+/// `bookmarks.txt` without this version: the files of the older form are read once to convert
+/// them (`crate::reader`), which needs to know whether the cached pages were laid out with the
+/// current settings, that is the fingerprint of this version. Page cache v2 (format 3, the files
+/// of the `pages` folder in place of `pages.bin`) kept it for the same reason: an old page file
+/// does not open, so the book is laid out again, and a place of the form before the positions
+/// still learns whether its page was of these settings.
 const CACHE_VERSION: u32 = 6;
 
 /// A position in the source as the files of a book keep it: `spine:byte`.
@@ -74,6 +78,8 @@ pub struct BookFiles {
     resumable: bool,
     /// The pages come from the document events and the paginator, which the cache notes.
     on_events: bool,
+    /// What the pages depend on, field by field, as the page files state it.
+    pages_key: PagesKey,
 }
 
 impl BookFiles {
@@ -102,7 +108,25 @@ impl BookFiles {
         let format = Format::of_name(&source.name());
         let resumable = !matches!(format, Some(Format::Markdown | Format::Fb2 | Format::Html | Format::Epub));
         let on_events = format.is_some();
-        Self { storage, dir, fingerprint, resumable, on_events }
+        let mut settings = config.cache_key().to_le_bytes().to_vec();
+        settings.extend_from_slice(font_key.as_bytes());
+        let mut file = size.to_le_bytes().to_vec();
+        file.extend_from_slice(&modified.to_le_bytes());
+        let pages_key = PagesKey {
+            book_format: match format {
+                None => 0,
+                Some(Format::Text) => 1,
+                Some(Format::Markdown) => 2,
+                Some(Format::Fb2) => 3,
+                Some(Format::Html) => 4,
+                Some(Format::Epub) => 5,
+            },
+            layout: paperust_layout::LAYOUT_VERSION,
+            parser: paperust_formats::PARSER_VERSION,
+            settings: fnv1a64(&settings),
+            source: fnv1a64(&file),
+        };
+        Self { storage, dir, fingerprint, resumable, on_events, pages_key }
     }
 
     pub fn dir(&self) -> &Path {
@@ -114,14 +138,20 @@ impl BookFiles {
         &*self.storage
     }
 
-    pub fn pages_path(&self) -> PathBuf {
+    /// The folder of the page files ([`crate::page_store`]).
+    pub fn pages_dir(&self) -> PathBuf {
+        self.dir.join("pages")
+    }
+
+    /// The page file of the firmware before page cache v2, removed when the pages are made again.
+    pub fn old_pages_path(&self) -> PathBuf {
         self.dir.join("pages.bin")
     }
 
-    /// The key `pages.bin` is written with: pages of another book file or other settings do not
-    /// open, even when `cache.txt` is lost or out of step with them.
-    pub fn pages_key(&self) -> u64 {
-        fnv1a64(self.fingerprint.as_bytes())
+    /// The key the page files are written with: pages of another book file or other settings do
+    /// not open, even when `cache.txt` is lost or out of step with them.
+    pub fn pages_key(&self) -> PagesKey {
+        self.pages_key
     }
 
     fn meta_path(&self) -> PathBuf {
@@ -160,6 +190,12 @@ impl BookFiles {
     /// complete or not: their page numbers hold now.
     pub fn same_layout(&self) -> bool {
         read_value(&*self.storage, &self.meta_path(), "fingerprint").is_some_and(|stored| stored == self.fingerprint)
+    }
+
+    /// Forgets the cached pages, so that the book is laid out again when it opens: a page of
+    /// them did not read back. A failed removal leaves them as they are.
+    pub fn forget_cache(&self) {
+        let _ = self.storage.remove_durable(&self.meta_path());
     }
 
     pub fn write_cache_state(&self, complete: bool) -> io::Result<()> {

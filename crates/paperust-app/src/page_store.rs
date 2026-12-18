@@ -1,260 +1,420 @@
-//! Pages of a book kept in a file, so that only the page on screen is in memory.
+//! Pages of a book kept on the card, so that only the page on screen is in memory.
 //!
-//! The file survives between sessions: [`PageStore::open`] finds the pages laid out before.
-//! Whether they still match the book and the layout settings is the caller's business.
+//! The pages of a book are in a folder of its own, one file per part of the book: the pages of
+//! one file of the source ([`SourcePos::spine`]: a document of the spine of an EPUB book; a book
+//! of one file has one part). A part file is named by the number of its first page in the book
+//! and its spine, `<first>-<spine>`, with the extension `new` while its pages are laid out and
+//! `bin` once all of them are and its index is written. So the listing of the folder gives every
+//! part with its first page, and [`PageStore::open`] reads at most two files to check them.
+//! Whether the pages still match the book and the layout settings is decided by the caller's
+//! [`PagesKey`], which every file carries.
 //!
-//! File layout: a 16-byte header, then one record per page, appended as the book is paginated.
-//! The header is the magic `PRPG`, the u16 little-endian format version, two zero bytes and the
-//! u64 little-endian key of the layout the pages belong to (the caller's, for example from
-//! [`crate::book::RenderConfig::cache_key`] and the book's identity): a file of another format or
-//! another layout does not open. A record is a u32 little-endian payload length and the payload:
-//! the start of the page in the source ([`Page::start`], u16 spine and u32 byte), u16 element
-//! count, then for every element a u8 kind, i16 x and i16 y. A line (kind 0) goes on with u8
-//! block style, u16 word count and for every word u16 x, u8 font style, u16 text length and the
-//! text; a picture (kind 1) with u16 width, u16 height, u16 path length and the path. All
-//! numbers are little-endian. Record offsets are kept in memory; the start of a page is read
-//! from its record alone, six bytes, to find the page that holds a position
-//! ([`PageStore::page_holding`]) without the memory of a start per page.
+//! A part file (format 3; all numbers little-endian):
+//! - a 40-byte header: the magic `PRPG`, the u16 format version, the u8 format of the book, a
+//!   zero byte, the u16 spine of the part, two zero bytes, the u32 layout version, the u32 parser
+//!   version, the u64 key of the layout settings and the font, the u64 fingerprint of the book
+//!   file ([`PagesKey`]) and the u32 number of the part's first page in the book. A file of
+//!   another format, book, layout or place does not open;
+//! - a record per page, appended as the part is laid out: a u32 length, the u32 FNV-1a hash of
+//!   the rest of the record (a damaged page does not read, and a power loss in the middle of an
+//!   index is not taken for pages), then the start of the page
+//!   ([`Page::start`], u16 spine and u32 byte), u16 count of elements, u16 count of words, the
+//!   elements, the words and the arena. A line is u8 kind 0, i16 x, i16 y, u8 block style and the
+//!   u16 count of its words, which come in the order of the lines; a picture is u8 kind 1, i16 x,
+//!   i16 y, u16 width, u16 height and the u16 length of its path. A word is its u16 x and a u16 of
+//!   its font style (the two high bits) and the length of its text. The arena holds the text of
+//!   every word, then the path of every picture, one after the other, so a page is read with one
+//!   allocation and drawn from the bytes as they are ([`PageView`]);
+//! - once the part is laid out to its end: the index, for every page the u32 offset of its record
+//!   and its start (six bytes, as in the record); the anchors of the part, a u64 hash of an id and
+//!   the u32 page of the part it is on each ([`PageStore::finish`]); and a 16-byte trailer, the
+//!   u32 offset of the index, u32 count of pages, u32 count of anchors and the magic `PRPX`.
 //!
-//! Format 2 put the start of the page into the record and dropped the word indexes of each line
-//! (format 1), which counted words inside one block and meant nothing outside the layout.
+//! The offsets of the records of a part without an index are kept in memory (four bytes a page);
+//! a part with one costs nothing: its index is read where a page is needed, and the start of a
+//! page is read from it alone, six bytes, to find the page that holds a position
+//! ([`PageStore::page_holding`]). At most one part file is open between calls.
+//!
+//! Durability, as for the other files of the card (D7): the records of a part are appended to its
+//! `new` file and synced after every batch ([`PageStore::sync`]); a record that a power loss cut
+//! short is dropped when the file is opened again. The index is appended and synced before the
+//! file is renamed to `bin`, so a `bin` file is whole. A part left without its index by a power
+//! loss is a `new` file again and gets its index once its pages are laid out again.
+//!
+//! Format 3 (page cache v2) replaced the one `pages.bin` of format 2: the arena with the words
+//! as spans (format 2 had each word with its text, and gave each its own allocation), the index
+//! (format 2 found its records by walking the file, a seek per page) and the files per part, and
+//! a header that names what the pages depend on field by field.
 
-use std::fs::File;
+use std::cell::RefCell;
+use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::path::Path;
-
-use paperust_fonts::Style;
+use std::path::{Path, PathBuf};
 
 use paperust_doc::SourcePos;
-use paperust_layout::{BlockStyle, LineWord, Page, PageElement, TextLine};
+use paperust_fonts::Style;
+use paperust_layout::{BlockStyle, Page, PageElement};
 
 const BLOCK_STYLES: [BlockStyle; 4] = [BlockStyle::Justified, BlockStyle::Left, BlockStyle::Center, BlockStyle::Right];
 const FONT_STYLES: [Style; 4] = [Style::Regular, Style::Bold, Style::Italic, Style::BoldItalic];
 const MAGIC: &[u8; 4] = b"PRPG";
-/// Changes with the header or the record encoding.
-const FORMAT_VERSION: u16 = 2;
-const HEADER_LEN: u64 = 16;
-/// The record length and the start of the page.
-const START_LEN: usize = 4 + 6;
-/// The shortest record after its length: the start and the count of elements.
-const MIN_RECORD_LEN: u32 = START_LEN as u32 - 4 + 2;
+const TRAILER_MAGIC: &[u8; 4] = b"PRPX";
+/// Changes with the header, the record or the index.
+pub const FORMAT_VERSION: u16 = 3;
+const HEADER_LEN: u32 = 40;
+const TRAILER_LEN: u32 = 16;
+/// An entry of the index: the offset of a record and the start of its page.
+const INDEX_ENTRY_LEN: u32 = 4 + START_LEN as u32;
+const ANCHOR_LEN: u32 = 12;
+const START_LEN: usize = 6;
+/// The start of the page and its two counts.
+const PAGE_HEAD_LEN: usize = START_LEN + 4;
+/// The length and the hash before the page of a record.
+const RECORD_HEAD: u32 = 8;
+const LINE_LEN: usize = 8;
+const IMAGE_LEN: usize = 11;
+const WORD_LEN: usize = 4;
 const KIND_LINE: u8 = 0;
 const KIND_IMAGE: u8 = 1;
+/// The longest text of a word: the low bits of its second field.
+const MAX_WORD_BYTES: usize = 0x3fff;
+/// Index entries read and written at a time when a part gets its index.
+const INDEX_CHUNK: usize = 64;
+/// The extension of a part laid out to its end, with its index, and of one still laid out.
+const DONE: &str = "bin";
+const GROWING: &str = "new";
 
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-fn encode(page: &Page) -> io::Result<Vec<u8>> {
-    let count = |len: usize| u16::try_from(len).map_err(|_| invalid("too many items for a page record"));
-    let mut out = Vec::new();
-    out.extend(page.start.spine.to_le_bytes());
-    out.extend(page.start.byte.to_le_bytes());
-    out.extend(count(page.elements.len())?.to_le_bytes());
-    for element in &page.elements {
-        let (line, x, y) = match element {
-            PageElement::Line { line, x, y } => (line, x, y),
-            PageElement::Image { path, x, y, width, height } => {
-                out.push(KIND_IMAGE);
-                out.extend(x.to_le_bytes());
-                out.extend(y.to_le_bytes());
-                out.extend(width.to_le_bytes());
-                out.extend(height.to_le_bytes());
-                out.extend(count(path.len())?.to_le_bytes());
-                out.extend(path.as_bytes());
-                continue;
-            }
-        };
-        out.push(KIND_LINE);
-        out.extend(x.to_le_bytes());
-        out.extend(y.to_le_bytes());
-        out.push(BLOCK_STYLES.iter().position(|style| *style == line.style).unwrap_or(0) as u8);
-        out.extend(count(line.words.len())?.to_le_bytes());
-        for word in &line.words {
-            out.extend(word.x.to_le_bytes());
-            out.push(FONT_STYLES.iter().position(|style| *style == word.style).unwrap_or(0) as u8);
-            out.extend(count(word.text.len())?.to_le_bytes());
-            out.extend(&word.text);
-        }
-    }
-    Ok(out)
+fn not_found() -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, "no such page")
 }
 
-/// Cursor over a record that fails instead of reading past the end.
-struct Reader<'a>(&'a [u8]);
-
-impl Reader<'_> {
-    fn take(&mut self, len: usize) -> io::Result<&[u8]> {
-        if self.0.len() < len {
-            return Err(invalid("page record is truncated"));
-        }
-        let (head, tail) = self.0.split_at(len);
-        self.0 = tail;
-        Ok(head)
-    }
-
-    fn u8(&mut self) -> io::Result<u8> {
-        Ok(self.take(1)?[0])
-    }
-
-    fn u16(&mut self) -> io::Result<u16> {
-        let bytes = self.take(2)?;
-        Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
-    }
-
-    fn u32(&mut self) -> io::Result<u32> {
-        let bytes = self.take(4)?;
-        Ok(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
-    }
+fn u16_at(bytes: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes(*bytes.get(at..)?.first_chunk()?))
 }
 
-fn decode(record: &[u8]) -> io::Result<Page> {
-    let mut reader = Reader(record);
-    let start = SourcePos::new(reader.u16()?, reader.u32()?);
-    let element_count = reader.u16()?;
-    let mut page = Page { start, ..Page::default() };
-    for _ in 0..element_count {
-        let kind = reader.u8()?;
-        let x = reader.u16()? as i16;
-        let y = reader.u16()? as i16;
-        match kind {
-            KIND_LINE => {}
-            KIND_IMAGE => {
-                let width = reader.u16()?;
-                let height = reader.u16()?;
-                let len = usize::from(reader.u16()?);
-                let path =
-                    String::from_utf8(reader.take(len)?.to_vec()).map_err(|_| invalid("picture path is not UTF-8"))?;
-                page.elements.push(PageElement::Image { path, x, y, width, height });
-                continue;
-            }
-            _ => return Err(invalid("unknown page element")),
-        }
-        let style = *BLOCK_STYLES.get(usize::from(reader.u8()?)).ok_or_else(|| invalid("unknown block style"))?;
-        let word_count = reader.u16()?;
-        let mut words = Vec::with_capacity(usize::from(word_count).min(256));
-        for _ in 0..word_count {
-            let word_x = reader.u16()?;
-            let word_style =
-                *FONT_STYLES.get(usize::from(reader.u8()?)).ok_or_else(|| invalid("unknown font style"))?;
-            let len = usize::from(reader.u16()?);
-            words.push(LineWord { text: reader.take(len)?.to_vec(), x: word_x, style: word_style });
-        }
-        page.elements.push(PageElement::Line { line: TextLine { words, style }, x, y });
-    }
-    Ok(page)
+fn u32_at(bytes: &[u8], at: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(*bytes.get(at..)?.first_chunk()?))
 }
 
-/// Append-only file of pages with random access by page number.
-pub struct PageStore {
-    file: File,
-    /// Offset of every record, and the end of the last one.
-    offsets: Vec<u64>,
+/// 32-bit FNV-1a: the check of a record.
+fn check(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0x811c_9dc5, |hash, byte| (hash ^ u32::from(*byte)).wrapping_mul(0x0100_0193))
 }
 
-impl PageStore {
-    /// Creates an empty store for the layout `key`, replacing a previous file.
-    pub fn create(path: &Path, key: u64) -> io::Result<Self> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let mut file = File::options().read(true).write(true).create(true).truncate(true).open(path)?;
+fn start_at(bytes: &[u8], at: usize) -> Option<SourcePos> {
+    Some(SourcePos::new(u16_at(bytes, at)?, u32_at(bytes, at + 2)?))
+}
+
+/// What the pages of a book depend on, as every page file states it in its header: pages of
+/// another book file, other settings or another version of the layout or the parsers do not
+/// open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PagesKey {
+    /// The format of the book (a version of one parser can then change only its own pages).
+    pub book_format: u8,
+    /// [`paperust_layout::LAYOUT_VERSION`] and [`paperust_formats::PARSER_VERSION`].
+    pub layout: u32,
+    pub parser: u32,
+    /// The layout settings and the font ([`crate::book::RenderConfig::cache_key`]).
+    pub settings: u64,
+    /// The book file: its size and time of modification.
+    pub source: u64,
+}
+
+impl PagesKey {
+    fn header(&self, spine: u16, first: u32) -> [u8; HEADER_LEN as usize] {
         let mut header = [0; HEADER_LEN as usize];
         header[..4].copy_from_slice(MAGIC);
         header[4..6].copy_from_slice(&FORMAT_VERSION.to_le_bytes());
-        header[8..].copy_from_slice(&key.to_le_bytes());
-        file.write_all(&header)?;
-        Ok(Self { file, offsets: vec![HEADER_LEN] })
+        header[6] = self.book_format;
+        header[8..10].copy_from_slice(&spine.to_le_bytes());
+        header[12..16].copy_from_slice(&self.layout.to_le_bytes());
+        header[16..20].copy_from_slice(&self.parser.to_le_bytes());
+        header[20..28].copy_from_slice(&self.settings.to_le_bytes());
+        header[28..36].copy_from_slice(&self.source.to_le_bytes());
+        header[36..40].copy_from_slice(&first.to_le_bytes());
+        header
     }
 
-    /// Opens an existing store of the layout `key`; a file of another format or another key is
-    /// refused as invalid data. Records are found by walking the file; a record cut short by a
-    /// power loss during an append is dropped.
-    pub fn open(path: &Path, key: u64) -> io::Result<Self> {
-        let mut file = File::options().read(true).write(true).open(path)?;
-        let size = file.metadata()?.len();
+    /// Reads the header of a part file and checks that it is the header of this part.
+    fn check(&self, file: &mut File, spine: u16, first: u32) -> io::Result<()> {
         let mut header = [0; HEADER_LEN as usize];
-        if size < HEADER_LEN {
-            return Err(invalid("page store without a header"));
+        file.seek(SeekFrom::Start(0))?;
+        file.read_exact(&mut header).map_err(|_| invalid("page file without a header"))?;
+        if header[..6] != self.header(spine, first)[..6] {
+            return Err(invalid("not a page file of this format"));
         }
-        file.read_exact(&mut header)?;
-        if &header[..4] != MAGIC || header[4..6] != FORMAT_VERSION.to_le_bytes() {
-            return Err(invalid("not a page store of this format"));
+        if header != self.header(spine, first) {
+            return Err(invalid("pages of another book, layout or place"));
         }
-        if header[8..] != key.to_le_bytes() {
-            return Err(invalid("pages of another layout"));
+        Ok(())
+    }
+}
+
+/// The pages of one part of the book in one file.
+#[derive(Debug)]
+struct Part {
+    /// The number of its first page in the book.
+    first: u32,
+    spine: u16,
+    count: u32,
+    /// The offset of every record and the end of the last, while the part has no index.
+    offsets: Option<Vec<u32>>,
+}
+
+impl Part {
+    fn name(&self) -> String {
+        part_name(self.first, self.spine, self.offsets.is_none())
+    }
+}
+
+fn part_name(first: u32, spine: u16, done: bool) -> String {
+    format!("{first}-{spine}.{}", if done { DONE } else { GROWING })
+}
+
+/// The first page, the spine and whether the part is laid out to its end, from a file name.
+fn parse_name(name: &str) -> Option<(u32, u16, bool)> {
+    let (stem, extension) = name.rsplit_once('.')?;
+    let (first, spine) = stem.split_once('-')?;
+    let plain = |digits: &str| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+    if !plain(first) || !plain(spine) {
+        return None;
+    }
+    let done = match extension {
+        DONE => true,
+        GROWING => false,
+        _ => return None,
+    };
+    Some((first.parse().ok()?, spine.parse().ok()?, done))
+}
+
+/// The part file open for reading or appending.
+struct OpenPart {
+    part: usize,
+    file: File,
+    /// Where the index starts, in a part that has one.
+    index_at: u32,
+    /// Written since it was last synced.
+    written: bool,
+}
+
+impl OpenPart {
+    fn close(mut self) -> io::Result<()> {
+        if self.written {
+            self.file.sync_all()?;
+            self.written = false;
         }
-        let mut offsets = vec![HEADER_LEN];
-        let mut position = HEADER_LEN;
-        while position + 4 <= size {
-            let mut length = [0; 4];
-            file.seek(SeekFrom::Start(position))?;
-            file.read_exact(&mut length)?;
-            let length = u32::from_le_bytes(length);
-            let end = position + 4 + u64::from(length);
-            // A record too short to hold a page is damaged, as one that ends past the file.
-            if end > size || length < MIN_RECORD_LEN {
+        Ok(())
+    }
+}
+
+/// The pages of a book in the files of its parts, with random access by page number.
+pub struct PageStore {
+    dir: PathBuf,
+    key: PagesKey,
+    parts: Vec<Part>,
+    /// At most one file stays open: a FAT file open on the device holds a buffer.
+    open: RefCell<Option<OpenPart>>,
+}
+
+impl PageStore {
+    /// Creates an empty store for the pages `key` in the folder `dir`, removing every file in it.
+    pub fn create(dir: &Path, key: PagesKey) -> io::Result<Self> {
+        clear_dir(dir)?;
+        fs::create_dir_all(dir)?;
+        Ok(Self { dir: dir.to_path_buf(), key, parts: Vec::new(), open: RefCell::new(None) })
+    }
+
+    /// Opens the pages `key` laid out before in the folder `dir`: the parts that follow each
+    /// other from the first page on, every one with its index but the last, which can be still
+    /// laid out (its records are found by walking the file; one cut short by a power loss is
+    /// dropped). Other files of the folder are removed. A first or last part of another format
+    /// or key is refused as invalid data; the parts between are checked when they are read.
+    pub fn open(dir: &Path, key: PagesKey) -> io::Result<Self> {
+        let mut found = Vec::new();
+        let mut stale = Vec::new();
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            match entry.file_name().to_str().and_then(parse_name) {
+                Some(part) => found.push(part),
+                None => stale.push(entry.path()),
+            }
+        }
+        // By first page; of two files of one part the one laid out to its end.
+        found.sort_unstable_by_key(|&(first, spine, done)| (first, spine, !done));
+        let mut store = Self { dir: dir.to_path_buf(), key, parts: Vec::new(), open: RefCell::new(None) };
+        let mut found = found.into_iter();
+        for (first, spine, done) in found.by_ref() {
+            let follows = match store.parts.last_mut() {
+                None => first == 0,
+                // A part without its index is the last; parts never go back.
+                Some(last) if last.offsets.is_none() && first > last.first && spine > last.spine => {
+                    last.count = first - last.first;
+                    true
+                }
+                Some(_) => false,
+            };
+            if !follows {
+                stale.push(dir.join(part_name(first, spine, done)));
                 break;
             }
-            offsets.push(end);
-            position = end;
+            if done {
+                store.parts.push(Part { first, spine, count: 0, offsets: None });
+                continue;
+            }
+            let path = dir.join(part_name(first, spine, false));
+            let offsets = walk(&path, &key, spine, first)?;
+            if offsets.len() < 2 {
+                // A part without a page is no part.
+                stale.push(path);
+                break;
+            }
+            let count = (offsets.len() - 1) as u32;
+            store.parts.push(Part { first, spine, count, offsets: Some(offsets) });
+            break;
         }
-        if position < size {
-            file.set_len(position)?;
+        stale.extend(found.map(|(first, spine, done)| dir.join(part_name(first, spine, done))));
+        for path in stale {
+            remove(&path)?;
         }
-        Ok(Self { file, offsets })
+        // The count of the last part laid out to its end is in its trailer; the file is checked
+        // when it opens, and so is the first part.
+        if let Some(last) = store.parts.last_mut()
+            && last.offsets.is_none()
+        {
+            last.count = read_trailer(&mut File::open(dir.join(last.name()))?)?.1;
+            store.with_file(store.parts.len() - 1, |_| Ok(()))?;
+        }
+        if !store.parts.is_empty() {
+            store.with_file(0, |_| Ok(()))?;
+        }
+        Ok(store)
     }
 
     /// Number of pages stored.
     pub fn len(&self) -> usize {
-        self.offsets.len() - 1
+        self.parts.last().map_or(0, |part| part.first as usize + part.count as usize)
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    pub fn append(&mut self, page: &Page) -> io::Result<()> {
-        let payload = encode(page)?;
-        let len = u32::try_from(payload.len()).map_err(|_| invalid("page record is too large"))?;
-        let end = self.offsets[self.offsets.len() - 1];
-        self.file.seek(SeekFrom::Start(end))?;
-        self.file.write_all(&len.to_le_bytes())?;
-        self.file.write_all(&payload)?;
-        self.offsets.push(end + 4 + u64::from(len));
-        Ok(())
+    /// Whether every part has its index ([`PageStore::finish`]).
+    pub fn is_finished(&self) -> bool {
+        self.parts.iter().all(|part| part.offsets.is_none())
     }
 
-    /// Makes the appended pages durable. A FAT file that stays open keeps its size in memory:
-    /// without this, pages appended since the last sync are lost when the device sleeps or
-    /// loses power.
-    pub fn sync(&mut self) -> io::Result<()> {
-        self.file.sync_all()
+    fn path(&self, part: &Part) -> PathBuf {
+        self.dir.join(part.name())
     }
 
-    /// Where the page `index` starts in the source ([`Page::start`]), read from its record.
-    pub fn start(&self, index: usize) -> io::Result<SourcePos> {
-        let Some(&offset) = self.offsets.get(index).filter(|_| index < self.len()) else {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "no such page"));
+    /// The part that holds the page `index`, and the page's number in it.
+    fn locate(&self, index: usize) -> io::Result<(usize, u32)> {
+        if index >= self.len() {
+            return Err(not_found());
+        }
+        let index = index as u32;
+        // The first part starts at page 0.
+        let part = self.parts.partition_point(|part| part.first <= index).checked_sub(1).ok_or_else(not_found)?;
+        Ok((part, index - self.parts[part].first))
+    }
+
+    /// Runs `work` on the file of `part`, opening it first if another one is open.
+    fn with_file<T>(&self, part: usize, work: impl FnOnce(&mut OpenPart) -> io::Result<T>) -> io::Result<T> {
+        let mut open = self.open.borrow_mut();
+        if open.as_ref().is_none_or(|open| open.part != part) {
+            if let Some(other) = open.take() {
+                other.close()?;
+            }
+            *open = Some(self.open_part(part)?);
+        }
+        match open.as_mut() {
+            Some(open) => work(open),
+            None => Err(not_found()),
+        }
+    }
+
+    /// Opens the file of a part. A part with an index has its header and trailer checked.
+    fn open_part(&self, index: usize) -> io::Result<OpenPart> {
+        let part = &self.parts[index];
+        let path = self.path(part);
+        if part.offsets.is_some() {
+            // Checked when it was made or walked.
+            let file = File::options().read(true).write(true).open(path)?;
+            return Ok(OpenPart { part: index, file, index_at: 0, written: false });
+        }
+        let mut file = File::open(path)?;
+        self.key.check(&mut file, part.spine, part.first)?;
+        let (index_at, count, _) = read_trailer(&mut file)?;
+        if count != part.count {
+            return Err(invalid("a page file of another length than its place"));
+        }
+        Ok(OpenPart { part: index, file, index_at, written: false })
+    }
+
+    /// Where the record of a page starts and ends in the file of its part.
+    fn record(&self, part: usize, page: u32) -> io::Result<(u32, u32)> {
+        let range = match &self.parts[part].offsets {
+            Some(offsets) => {
+                let at = page as usize;
+                offsets.get(at).zip(offsets.get(at + 1)).map(|(start, end)| (*start, *end)).ok_or_else(not_found)?
+            }
+            None => {
+                let last = page + 1 == self.parts[part].count;
+                self.with_file(part, |open| {
+                    // The entry of the page and the offset of the next record, or the index.
+                    let mut entry = [0; INDEX_ENTRY_LEN as usize + 4];
+                    let length = if last { INDEX_ENTRY_LEN as usize } else { entry.len() };
+                    open.file.seek(SeekFrom::Start(u64::from(open.index_at) + u64::from(page * INDEX_ENTRY_LEN)))?;
+                    open.file.read_exact(&mut entry[..length])?;
+                    let end = if last { open.index_at } else { u32_at(&entry, INDEX_ENTRY_LEN as usize).unwrap_or(0) };
+                    if end > open.index_at {
+                        return Err(invalid("a page record past the index"));
+                    }
+                    Ok((u32_at(&entry, 0).unwrap_or(0), end))
+                })?
+            }
         };
-        let mut bytes = [0; START_LEN];
-        let mut file = &self.file;
-        file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(&mut bytes)?;
-        let spine = u16::from_le_bytes([bytes[4], bytes[5]]);
-        Ok(SourcePos::new(spine, u32::from_le_bytes([bytes[6], bytes[7], bytes[8], bytes[9]])))
+        if range.0 < HEADER_LEN || range.1 < range.0.saturating_add(RECORD_HEAD + PAGE_HEAD_LEN as u32) {
+            return Err(invalid("a page record out of place"));
+        }
+        Ok(range)
+    }
+
+    /// Where the page `index` starts in the source ([`Page::start`]): from the index of its part,
+    /// or from its record.
+    pub fn start(&self, index: usize) -> io::Result<SourcePos> {
+        let (part, page) = self.locate(index)?;
+        let at = match &self.parts[part].offsets {
+            Some(offsets) => offsets.get(page as usize).map(|offset| u64::from(*offset + RECORD_HEAD)),
+            None => None,
+        };
+        self.with_file(part, |open| {
+            let at = at.unwrap_or(u64::from(open.index_at) + u64::from(page * INDEX_ENTRY_LEN) + 4);
+            let mut bytes = [0; START_LEN];
+            open.file.seek(SeekFrom::Start(at))?;
+            open.file.read_exact(&mut bytes)?;
+            start_at(&bytes, 0).ok_or_else(not_found)
+        })
     }
 
     /// The page that holds the word at `pos`, among the pages stored: the last that starts at
     /// or before it (the first page if none does), by binary search over the starts, which never
-    /// go back. `None` without pages. While the book is not laid out to its end, a later page
-    /// can hold it too, unless the last page stored starts after it.
+    /// go back. Only the part of the position's file is searched: every page of a part is of its
+    /// file. `None` without pages. While the book is not laid out to its end, a later page can
+    /// hold it too, unless the last page stored starts after it.
     pub fn page_holding(&self, pos: SourcePos) -> io::Result<Option<usize>> {
-        let (mut low, mut high) = (0, self.len());
-        if high == 0 {
-            return Ok(None);
-        }
-        // The first page that starts after `pos` is in `low..=high`.
+        let Some(part) = self.parts.partition_point(|part| part.spine <= pos.spine).checked_sub(1) else {
+            return Ok((!self.is_empty()).then_some(0));
+        };
+        let (first, count) = (self.parts[part].first as usize, self.parts[part].count as usize);
+        // The first page of the part that starts after `pos` is in `low..=high`.
+        let (mut low, mut high) = (first, first + count);
         while low < high {
             let middle = low + (high - low) / 2;
             if self.start(middle)? <= pos {
@@ -266,39 +426,542 @@ impl PageStore {
         Ok(Some(low.saturating_sub(1)))
     }
 
-    pub fn load(&mut self, index: usize) -> io::Result<Page> {
-        let (start, end) = match (self.offsets.get(index), self.offsets.get(index + 1)) {
-            (Some(start), Some(end)) => (*start, *end),
-            _ => return Err(io::Error::new(io::ErrorKind::NotFound, "no such page")),
-        };
-        let mut record = vec![0; (end - start) as usize];
-        self.file.seek(SeekFrom::Start(start))?;
-        self.file.read_exact(&mut record)?;
-        let stored_len = u32::from_le_bytes([record[0], record[1], record[2], record[3]]) as usize;
-        if stored_len != record.len() - 4 {
-            return Err(invalid("page record length does not match the index"));
+    /// Reads the page `index` into `page`, whose bytes are reused.
+    pub fn load(&self, index: usize, page: &mut PageBuf) -> io::Result<()> {
+        let (part, number) = self.locate(index)?;
+        let (start, end) = self.record(part, number)?;
+        let hash = self.with_file(part, |open| {
+            let mut head = [0; RECORD_HEAD as usize];
+            open.file.seek(SeekFrom::Start(u64::from(start)))?;
+            open.file.read_exact(&mut head)?;
+            let length = u32_at(&head, 0).unwrap_or(0);
+            if u64::from(length) + u64::from(RECORD_HEAD) != u64::from(end - start) {
+                return Err(invalid("page record length does not match the index"));
+            }
+            page.bytes.clear();
+            page.bytes.resize(length as usize, 0);
+            open.file.read_exact(&mut page.bytes)?;
+            Ok(u32_at(&head, 4).unwrap_or(0))
+        })?;
+        if check(&page.bytes) != hash {
+            return Err(invalid("page record is damaged"));
         }
-        decode(&record[4..])
+        page.parse()
+    }
+
+    /// Appends a page. A page of a later file of the source starts a new part; the part before
+    /// it waits for its index ([`PageStore::finish`]).
+    pub fn append(&mut self, page: &Page) -> io::Result<()> {
+        let mut record = Vec::new();
+        encode(page, &mut record)?;
+        let spine = page.start.spine;
+        let new_part = match self.parts.last() {
+            None => true,
+            Some(last) if last.offsets.is_none() => {
+                return Err(invalid("a page after the last part was laid out to its end"));
+            }
+            Some(last) => spine > last.spine,
+        };
+        if new_part {
+            let first = u32::try_from(self.len()).map_err(|_| invalid("too many pages"))?;
+            let part = Part { first, spine, count: 0, offsets: Some(vec![HEADER_LEN]) };
+            let mut file = File::options().read(true).write(true).create(true).truncate(true).open(self.path(&part))?;
+            file.write_all(&self.key.header(spine, first))?;
+            let mut open = self.open.borrow_mut();
+            if let Some(other) = open.take() {
+                other.close()?;
+            }
+            *open = Some(OpenPart { part: self.parts.len(), file, index_at: 0, written: true });
+            drop(open);
+            self.parts.push(part);
+        }
+        let index = self.parts.len() - 1;
+        let end = match &self.parts[index].offsets {
+            Some(offsets) => offsets.last().copied().unwrap_or(HEADER_LEN),
+            None => return Err(invalid("the part is laid out to its end")),
+        };
+        let new_end =
+            u32::try_from(u64::from(end) + record.len() as u64).map_err(|_| invalid("page file too large"))?;
+        self.with_file(index, |open| {
+            open.written = true;
+            open.file.seek(SeekFrom::Start(u64::from(end)))?;
+            open.file.write_all(&record)
+        })?;
+        let part = &mut self.parts[index];
+        if let Some(offsets) = part.offsets.as_mut() {
+            offsets.push(new_end);
+        }
+        part.count += 1;
+        Ok(())
+    }
+
+    /// Makes the appended pages durable. A FAT file that stays open keeps its size in memory:
+    /// without this, pages appended since the last sync are lost when the device sleeps or
+    /// loses power. A part file that another one replaced as the open file was synced then.
+    pub fn sync(&mut self) -> io::Result<()> {
+        if let Some(open) = self.open.borrow_mut().as_mut()
+            && open.written
+        {
+            open.file.sync_all()?;
+            open.written = false;
+        }
+        Ok(())
+    }
+
+    /// Writes the index of every part that is laid out to its end, which is every part before
+    /// the last, and the last too with `all` (the book is laid out to its end), and renames it to
+    /// a part with an index. `anchors` gives the anchors of a part by its spine: the hash of the
+    /// id and its page in the book.
+    pub fn finish(&mut self, all: bool, anchors: &mut dyn FnMut(u16) -> Vec<(u64, u32)>) -> io::Result<()> {
+        let last = if all { self.parts.len() } else { self.parts.len().saturating_sub(1) };
+        for index in 0..last {
+            let part = &self.parts[index];
+            if part.offsets.is_some() {
+                // Kept by the page in the part.
+                let anchors: Vec<(u64, u32)> = anchors(part.spine)
+                    .into_iter()
+                    .map(|(id, page)| (id, page.saturating_sub(part.first).min(part.count.saturating_sub(1))))
+                    .collect();
+                self.finish_part(index, &anchors)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish_part(&mut self, index: usize, anchors: &[(u64, u32)]) -> io::Result<()> {
+        let Some(offsets) = self.parts[index].offsets.as_deref() else { return Ok(()) };
+        let records = &offsets[..offsets.len() - 1];
+        let index_at = offsets[offsets.len() - 1];
+        self.with_file(index, |open| {
+            let file = &mut open.file;
+            let mut position = u64::from(index_at);
+            let mut chunk = Vec::with_capacity(INDEX_CHUNK * INDEX_ENTRY_LEN as usize);
+            for (number, offset) in records.iter().enumerate() {
+                let mut start = [0; START_LEN];
+                file.seek(SeekFrom::Start(u64::from(*offset + RECORD_HEAD)))?;
+                file.read_exact(&mut start)?;
+                chunk.extend(offset.to_le_bytes());
+                chunk.extend(start);
+                if (number + 1) % INDEX_CHUNK == 0 || number + 1 == records.len() {
+                    file.seek(SeekFrom::Start(position))?;
+                    file.write_all(&chunk)?;
+                    position += chunk.len() as u64;
+                    chunk.clear();
+                }
+            }
+            for (id, page) in anchors {
+                chunk.extend(id.to_le_bytes());
+                chunk.extend(page.to_le_bytes());
+            }
+            let anchor_count = u32::try_from(anchors.len()).map_err(|_| invalid("too many anchors"))?;
+            chunk.extend(index_at.to_le_bytes());
+            chunk.extend((records.len() as u32).to_le_bytes());
+            chunk.extend(anchor_count.to_le_bytes());
+            chunk.extend(TRAILER_MAGIC);
+            file.seek(SeekFrom::Start(position))?;
+            file.write_all(&chunk)?;
+            file.set_len(position + chunk.len() as u64)?;
+            file.sync_all()?;
+            open.written = false;
+            Ok(())
+        })?;
+        // Closed before the rename.
+        drop(self.open.borrow_mut().take());
+        let growing = self.path(&self.parts[index]);
+        self.parts[index].offsets = None;
+        let done = self.path(&self.parts[index]);
+        remove(&done)?;
+        fs::rename(growing, done)
+    }
+}
+
+/// The offset of the index of a part file with one, the count of its pages and of its anchors,
+/// from its trailer, which must fit the file.
+fn read_trailer(file: &mut File) -> io::Result<(u32, u32, u32)> {
+    let size = file.metadata()?.len();
+    if size < u64::from(HEADER_LEN + TRAILER_LEN) {
+        return Err(invalid("page file without its index"));
+    }
+    let mut trailer = [0; TRAILER_LEN as usize];
+    file.seek(SeekFrom::Start(size - u64::from(TRAILER_LEN)))?;
+    file.read_exact(&mut trailer)?;
+    let field = |at| u32_at(&trailer, at).unwrap_or(0);
+    let (index_at, count, anchors) = (field(0), field(4), field(8));
+    let end = u64::from(index_at)
+        + u64::from(count) * u64::from(INDEX_ENTRY_LEN)
+        + u64::from(anchors) * u64::from(ANCHOR_LEN)
+        + u64::from(TRAILER_LEN);
+    if &trailer[12..] != TRAILER_MAGIC || count == 0 || index_at < HEADER_LEN || end != size {
+        return Err(invalid("the index of a page file does not fit it"));
+    }
+    Ok((index_at, count, anchors))
+}
+
+/// Removes a file; one that is not there is removed already.
+fn remove(path: &Path) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
+}
+
+/// Removes every file of a folder, if it is there.
+fn clear_dir(dir: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            remove(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// The offsets of the records of a part file without an index, and the end of the last, found
+/// by walking the file. A record cut short by a power loss during an append, or one too short to
+/// hold a page, is dropped with what follows it, and so is every record at the end whose hash
+/// does not fit: records are synced before anything follows them, so what does not fit at the end
+/// is what a power loss left of an append or of the index.
+fn walk(path: &Path, key: &PagesKey, spine: u16, first: u32) -> io::Result<Vec<u32>> {
+    let mut file = File::options().read(true).write(true).open(path)?;
+    key.check(&mut file, spine, first)?;
+    let size = file.metadata()?.len().min(u64::from(u32::MAX));
+    let mut offsets = vec![HEADER_LEN];
+    let mut position = u64::from(HEADER_LEN);
+    while position + u64::from(RECORD_HEAD) <= size {
+        let mut head = [0; RECORD_HEAD as usize];
+        file.seek(SeekFrom::Start(position))?;
+        file.read_exact(&mut head)?;
+        let length = u32_at(&head, 0).unwrap_or(0);
+        let end = position + u64::from(RECORD_HEAD) + u64::from(length);
+        if end > size || (length as usize) < PAGE_HEAD_LEN {
+            break;
+        }
+        offsets.push(end as u32);
+        position = end;
+    }
+    let mut record = Vec::new();
+    while let [.., start, end] = offsets[..] {
+        let mut head = [0; RECORD_HEAD as usize];
+        file.seek(SeekFrom::Start(u64::from(start)))?;
+        file.read_exact(&mut head)?;
+        record.clear();
+        record.resize((end - start - RECORD_HEAD) as usize, 0);
+        file.read_exact(&mut record)?;
+        if u32_at(&head, 4) == Some(check(&record)) {
+            break;
+        }
+        offsets.pop();
+    }
+    let end = offsets.last().copied().map_or(u64::from(HEADER_LEN), u64::from);
+    if end < file.metadata()?.len() {
+        file.set_len(end)?;
+        file.sync_all()?;
+    }
+    Ok(offsets)
+}
+
+/// Writes the record of a page, its length and hash first, into `out`.
+fn encode(page: &Page, out: &mut Vec<u8>) -> io::Result<()> {
+    let count = |len: usize| u16::try_from(len).map_err(|_| invalid("too many items for a page record"));
+    let words = page.lines().map(|(line, ..)| line.words.len()).sum();
+    out.clear();
+    out.extend([0; RECORD_HEAD as usize]);
+    out.extend(page.start.spine.to_le_bytes());
+    out.extend(page.start.byte.to_le_bytes());
+    out.extend(count(page.elements.len())?.to_le_bytes());
+    out.extend(count(words)?.to_le_bytes());
+    for element in &page.elements {
+        match element {
+            PageElement::Line { line, x, y } => {
+                out.push(KIND_LINE);
+                out.extend(x.to_le_bytes());
+                out.extend(y.to_le_bytes());
+                out.push(BLOCK_STYLES.iter().position(|style| *style == line.style).unwrap_or(0) as u8);
+                out.extend(count(line.words.len())?.to_le_bytes());
+            }
+            PageElement::Image { path, x, y, width, height } => {
+                out.push(KIND_IMAGE);
+                out.extend(x.to_le_bytes());
+                out.extend(y.to_le_bytes());
+                out.extend(width.to_le_bytes());
+                out.extend(height.to_le_bytes());
+                out.extend(count(path.len())?.to_le_bytes());
+            }
+        }
+    }
+    for (line, ..) in page.lines() {
+        for word in &line.words {
+            if word.text.len() > MAX_WORD_BYTES {
+                return Err(invalid("a word too long for a page record"));
+            }
+            let style = FONT_STYLES.iter().position(|style| *style == word.style).unwrap_or(0) as u16;
+            out.extend(word.x.to_le_bytes());
+            out.extend((style << 14 | word.text.len() as u16).to_le_bytes());
+        }
+    }
+    for (line, ..) in page.lines() {
+        for word in &line.words {
+            out.extend(&word.text);
+        }
+    }
+    for element in &page.elements {
+        if let PageElement::Image { path, .. } = element {
+            out.extend(path.as_bytes());
+        }
+    }
+    let head = RECORD_HEAD as usize;
+    let length = u32::try_from(out.len() - head).map_err(|_| invalid("page record too large"))?;
+    let hash = check(&out[head..]);
+    out[..4].copy_from_slice(&length.to_le_bytes());
+    out[4..head].copy_from_slice(&hash.to_le_bytes());
+    Ok(())
+}
+
+/// A page read from the store: the bytes of its record, checked, kept to be read again.
+#[derive(Debug, Default)]
+pub struct PageBuf {
+    bytes: Vec<u8>,
+    /// Where the words, their texts and the paths of the pictures start.
+    words_at: usize,
+    arena_at: usize,
+    paths_at: usize,
+}
+
+impl PageBuf {
+    /// Checks the record: its counts, the kinds and styles, that the texts and paths fill the
+    /// arena exactly and that the paths are UTF-8.
+    fn parse(&mut self) -> io::Result<()> {
+        let truncated = || invalid("page record is truncated");
+        let bytes = &self.bytes;
+        let (elements, words) = (u16_at(bytes, 6).ok_or_else(truncated)?, u16_at(bytes, 8).ok_or_else(truncated)?);
+        let (mut at, mut line_words, mut path_bytes) = (PAGE_HEAD_LEN, 0usize, 0usize);
+        for _ in 0..elements {
+            match bytes.get(at) {
+                Some(&KIND_LINE) => {
+                    let line = bytes.get(at..at + LINE_LEN).ok_or_else(truncated)?;
+                    if usize::from(line[5]) >= BLOCK_STYLES.len() {
+                        return Err(invalid("unknown block style"));
+                    }
+                    line_words += usize::from(u16_at(line, 6).unwrap_or(0));
+                    at += LINE_LEN;
+                }
+                Some(&KIND_IMAGE) => {
+                    let image = bytes.get(at..at + IMAGE_LEN).ok_or_else(truncated)?;
+                    path_bytes += usize::from(u16_at(image, 9).unwrap_or(0));
+                    at += IMAGE_LEN;
+                }
+                Some(_) => return Err(invalid("unknown page element")),
+                None => return Err(truncated()),
+            }
+        }
+        if line_words != usize::from(words) {
+            return Err(invalid("the lines do not have the words of the page"));
+        }
+        let arena_at = at + WORD_LEN * usize::from(words);
+        let table = bytes.get(at..arena_at).ok_or_else(truncated)?;
+        let text: usize = table.as_chunks::<WORD_LEN>().0.iter().map(word_length).sum();
+        if bytes.len() != arena_at + text + path_bytes {
+            return Err(invalid("the texts do not fill the page record"));
+        }
+        (self.words_at, self.arena_at, self.paths_at) = (at, arena_at, arena_at + text);
+        // The elements end early only at a path that is not UTF-8.
+        if self.view().elements().count() != usize::from(elements) {
+            return Err(invalid("picture path is not UTF-8"));
+        }
+        Ok(())
+    }
+
+    /// The page as it is read.
+    pub fn view(&self) -> PageView<'_> {
+        PageView { bytes: &self.bytes, words_at: self.words_at, arena_at: self.arena_at, paths_at: self.paths_at }
+    }
+}
+
+/// The length of a word's text, from its entry.
+fn word_length(entry: &[u8; WORD_LEN]) -> usize {
+    usize::from(u16::from_le_bytes([entry[2], entry[3]])) & MAX_WORD_BYTES
+}
+
+/// A page of the store, read from the bytes of its record without copying them.
+#[derive(Clone, Copy)]
+pub struct PageView<'a> {
+    bytes: &'a [u8],
+    words_at: usize,
+    arena_at: usize,
+    paths_at: usize,
+}
+
+impl<'a> PageView<'a> {
+    /// Where the page starts in the source.
+    #[cfg(test)]
+    pub fn start(&self) -> SourcePos {
+        start_at(self.bytes, 0).unwrap_or_default()
+    }
+
+    /// The lines and pictures of the page.
+    pub fn elements(&self) -> Elements<'a> {
+        let left = u16_at(self.bytes, 6).unwrap_or(0);
+        Elements {
+            bytes: self.bytes,
+            left,
+            at: PAGE_HEAD_LEN,
+            word: self.words_at,
+            text: self.arena_at,
+            path: self.paths_at,
+        }
+    }
+
+    /// The words of the lines of the page, in order.
+    pub fn words(&self) -> impl Iterator<Item = Word<'a>> + use<'a> {
+        self.elements()
+            .flat_map(|element| match element {
+                Element::Line { words, .. } => Some(words),
+                Element::Image { .. } => None,
+            })
+            .flatten()
+    }
+
+    /// The block styles of the lines, which the page does not need to be drawn.
+    #[cfg(test)]
+    fn line_styles(&self) -> Vec<BlockStyle> {
+        let (mut at, mut styles) = (PAGE_HEAD_LEN, Vec::new());
+        for _ in 0..u16_at(self.bytes, 6).unwrap_or(0) {
+            if self.bytes[at] == KIND_LINE {
+                styles.push(BLOCK_STYLES[usize::from(self.bytes[at + 5])]);
+                at += LINE_LEN;
+            } else {
+                at += IMAGE_LEN;
+            }
+        }
+        styles
+    }
+
+    /// The page as the layout made it.
+    #[cfg(test)]
+    pub fn to_page(self) -> Page {
+        use paperust_layout::{LineWord, TextLine};
+        let mut styles = self.line_styles().into_iter();
+        let elements = self
+            .elements()
+            .map(|element| match element {
+                Element::Line { x, y, words } => {
+                    let style = styles.next().expect("a style per line");
+                    let words = words.map(|word| LineWord { text: word.text.to_vec(), x: word.x, style: word.style });
+                    PageElement::Line { line: TextLine { words: words.collect(), style }, x, y }
+                }
+                Element::Image { x, y, width, height, path } => {
+                    PageElement::Image { path: path.to_string(), x, y, width, height }
+                }
+            })
+            .collect();
+        Page { elements, start: self.start() }
+    }
+}
+
+/// An element of a page.
+pub enum Element<'a> {
+    Line {
+        x: i16,
+        y: i16,
+        words: Words<'a>,
+    },
+    /// A picture converted for the panel: the BMP file at `path`, drawn at its own size.
+    Image {
+        x: i16,
+        y: i16,
+        width: u16,
+        height: u16,
+        path: &'a str,
+    },
+}
+
+/// A word of a line and its horizontal position in the line.
+pub struct Word<'a> {
+    pub text: &'a [u8],
+    pub x: u16,
+    pub style: Style,
+}
+
+/// The elements of a page, in order.
+pub struct Elements<'a> {
+    bytes: &'a [u8],
+    left: u16,
+    /// Where the next element is, its first word, its first text and its path.
+    at: usize,
+    word: usize,
+    text: usize,
+    path: usize,
+}
+
+impl<'a> Iterator for Elements<'a> {
+    type Item = Element<'a>;
+
+    fn next(&mut self) -> Option<Element<'a>> {
+        self.left = self.left.checked_sub(1)?;
+        let bytes = self.bytes;
+        let kind = *bytes.get(self.at)?;
+        let (x, y) = (u16_at(bytes, self.at + 1)? as i16, u16_at(bytes, self.at + 3)? as i16);
+        if kind == KIND_LINE {
+            let count = usize::from(u16_at(bytes, self.at + 6)?);
+            let table = bytes.get(self.word..self.word + count * WORD_LEN)?;
+            let length: usize = table.as_chunks::<WORD_LEN>().0.iter().map(word_length).sum();
+            let arena = bytes.get(self.text..self.text + length)?;
+            (self.at, self.word, self.text) = (self.at + LINE_LEN, self.word + table.len(), self.text + length);
+            return Some(Element::Line { x, y, words: Words { table, arena } });
+        }
+        let (width, height) = (u16_at(bytes, self.at + 5)?, u16_at(bytes, self.at + 7)?);
+        let length = usize::from(u16_at(bytes, self.at + 9)?);
+        let path = std::str::from_utf8(bytes.get(self.path..self.path + length)?).ok()?;
+        (self.at, self.path) = (self.at + IMAGE_LEN, self.path + length);
+        Some(Element::Image { x, y, width, height, path })
+    }
+}
+
+/// The words of a line.
+pub struct Words<'a> {
+    table: &'a [u8],
+    arena: &'a [u8],
+}
+
+impl<'a> Iterator for Words<'a> {
+    type Item = Word<'a>;
+
+    fn next(&mut self) -> Option<Word<'a>> {
+        let (entry, table) = self.table.split_first_chunk::<WORD_LEN>()?;
+        let (text, arena) = self.arena.split_at_checked(word_length(entry))?;
+        (self.table, self.arena) = (table, arena);
+        let style = FONT_STYLES[usize::from(entry[3] >> 6)];
+        Some(Word { text, x: u16::from_le_bytes([entry[0], entry[1]]), style })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use paperust_layout::{LineWord, TextLine};
+
     use super::*;
 
-    fn page(seed: u16) -> Page {
+    /// A page of the file `spine` with a line of three words, a picture and an empty line.
+    fn page(seed: u16, spine: u16) -> Page {
         let word = |text: &str, x: u16, style| LineWord { text: text.as_bytes().to_vec(), x, style };
         let line = TextLine {
             words: vec![
                 word("Слово", 0, Style::Regular),
                 word("bold", 60 + seed, Style::Bold),
-                word("", 120, Style::Italic),
+                word("", 120, Style::BoldItalic),
             ],
             style: BlockStyle::Justified,
         };
         let last = TextLine { words: Vec::new(), style: BlockStyle::Center };
         Page {
-            start: SourcePos::new(seed / 3, u32::from(seed) * 1000 + 70_000),
+            start: SourcePos::new(spine, u32::from(seed) * 1000 + 70_000),
             elements: vec![
                 PageElement::Line { line, x: 0, y: seed as i16 },
                 PageElement::Image {
@@ -309,149 +972,371 @@ mod tests {
         }
     }
 
-    const KEY: u64 = 0x0123_4567_89ab_cdef;
+    const KEY: PagesKey =
+        PagesKey { book_format: 5, layout: 2, parser: 1, settings: 0x0123_4567_89ab_cdef, source: 77 };
 
-    fn temp_path(name: &str) -> std::path::PathBuf {
-        std::env::temp_dir().join(format!("paperust-store-{}-{name}", std::process::id())).join("pages.bin")
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("paperust-store-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir.join("pages")
+    }
+
+    fn load(store: &PageStore, index: usize) -> Page {
+        let mut buf = PageBuf::default();
+        store.load(index, &mut buf).unwrap();
+        buf.view().to_page()
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> =
+            fs::read_dir(dir).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        names
+    }
+
+    fn no_anchors(_: u16) -> Vec<(u64, u32)> {
+        Vec::new()
     }
 
     #[test]
     fn pages_round_trip_in_any_order() {
-        let path = temp_path("roundtrip");
-        let mut store = PageStore::create(&path, KEY).unwrap();
+        let dir = temp_dir("roundtrip");
+        let mut store = PageStore::create(&dir, KEY).unwrap();
         assert!(store.is_empty());
         for seed in 0..5 {
-            store.append(&page(seed)).unwrap();
+            store.append(&page(seed, 0)).unwrap();
         }
         assert_eq!(store.len(), 5);
         for seed in [4u16, 0, 2] {
-            assert_eq!(store.load(usize::from(seed)).unwrap(), page(seed));
+            assert_eq!(load(&store, usize::from(seed)), page(seed, 0));
         }
         // Appending after a load keeps earlier pages intact.
-        store.append(&page(9)).unwrap();
-        assert_eq!(store.load(5).unwrap(), page(9));
-        assert_eq!(store.load(1).unwrap(), page(1));
-        assert_eq!(store.load(6).unwrap_err().kind(), io::ErrorKind::NotFound);
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        store.append(&page(9, 0)).unwrap();
+        assert_eq!(load(&store, 5), page(9, 0));
+        assert_eq!(load(&store, 1), page(1, 0));
+        let mut buf = PageBuf::default();
+        assert_eq!(store.load(6, &mut buf).unwrap_err().kind(), io::ErrorKind::NotFound);
+        // The same once the part has its index.
+        store.finish(true, &mut no_anchors).unwrap();
+        assert_eq!(names(&dir), ["0-0.bin"]);
+        assert_eq!(load(&store, 5), page(9, 0));
+        assert_eq!(load(&store, 0), page(0, 0));
+        assert_eq!(store.start(3).unwrap(), page(3, 0).start);
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
-    fn reopening_finds_the_pages_and_drops_a_torn_record() {
-        let path = temp_path("reopen");
-        let mut store = PageStore::create(&path, KEY).unwrap();
-        for seed in 0..4 {
-            store.append(&page(seed)).unwrap();
+    fn every_file_of_the_source_is_a_part_with_its_index() {
+        let dir = temp_dir("parts");
+        let mut store = PageStore::create(&dir, KEY).unwrap();
+        // Parts of the spines 0, 2 (1 has no pages) and 3.
+        for (seed, spine) in [(0, 0), (1, 0), (2, 2), (3, 3), (4, 3), (5, 3)] {
+            store.append(&page(seed, spine)).unwrap();
+        }
+        store.sync().unwrap();
+        assert_eq!(names(&dir), ["0-0.new", "2-2.new", "3-3.new"]);
+        store.finish(false, &mut |spine| vec![(u64::from(spine) << 32 | 7, 0)]).unwrap();
+        assert_eq!(names(&dir), ["0-0.bin", "2-2.bin", "3-3.new"]);
+        for index in [5, 0, 3, 2, 1] {
+            assert_eq!(load(&store, index), page(index as u16, [0, 0, 2, 3, 3, 3][index]));
         }
         drop(store);
 
-        let mut store = PageStore::open(&path, KEY).unwrap();
-        assert_eq!(store.len(), 4);
-        assert_eq!(store.load(3).unwrap(), page(3));
-
-        // Simulate a power loss in the middle of the fifth append.
-        store.append(&page(4)).unwrap();
+        // Opened again: the parts with their indexes, and the last walked.
+        let mut store = PageStore::open(&dir, KEY).unwrap();
+        assert_eq!((store.len(), store.is_finished()), (6, false));
+        assert_eq!(load(&store, 2), page(2, 2));
+        assert_eq!(load(&store, 4), page(4, 3));
+        store.append(&page(6, 3)).unwrap();
+        store.append(&page(7, 5)).unwrap();
+        store.finish(true, &mut no_anchors).unwrap();
+        assert!(store.is_finished());
+        assert_eq!(names(&dir), ["0-0.bin", "2-2.bin", "3-3.bin", "7-5.bin"]);
+        assert!(store.append(&page(8, 5)).is_err(), "the book is laid out to its end");
         drop(store);
-        let size = std::fs::metadata(&path).unwrap().len();
-        File::options().write(true).open(&path).unwrap().set_len(size - 3).unwrap();
-        let mut store = PageStore::open(&path, KEY).unwrap();
-        assert_eq!(store.len(), 4, "the torn record is dropped");
-        store.append(&page(7)).unwrap();
-        assert_eq!(store.load(4).unwrap(), page(7));
-        assert!(PageStore::open(&temp_path("missing"), KEY).is_err());
-
-        // A record too short to have a start is dropped with what follows it.
-        drop(store);
-        let size = std::fs::metadata(&path).unwrap().len();
-        let mut file = File::options().append(true).open(&path).unwrap();
-        file.write_all(&[7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
-        file.write_all(&[0; 12]).unwrap();
-        drop(file);
-        let store = PageStore::open(&path, KEY).unwrap();
-        assert_eq!(store.len(), 5);
-        assert_eq!(std::fs::metadata(&path).unwrap().len(), size);
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn another_key_format_or_a_torn_header_does_not_open() {
-        let path = temp_path("header");
-        let mut store = PageStore::create(&path, KEY).unwrap();
-        store.append(&page(1)).unwrap();
-        drop(store);
-        let refused = |path: &Path, key| PageStore::open(path, key).err().map(|error| error.kind());
-        assert_eq!(refused(&path, KEY + 1), Some(io::ErrorKind::InvalidData));
-        let mut bytes = std::fs::read(&path).unwrap();
-        bytes[4] = 9; // format version
-        std::fs::write(&path, &bytes).unwrap();
-        assert_eq!(refused(&path, KEY), Some(io::ErrorKind::InvalidData));
-        // A file of the old format, records from the first byte.
-        std::fs::write(&path, &bytes[16..]).unwrap();
-        assert_eq!(refused(&path, KEY), Some(io::ErrorKind::InvalidData));
-        // A power loss while the header was written.
-        std::fs::write(&path, &bytes[..9]).unwrap();
-        assert_eq!(refused(&path, KEY), Some(io::ErrorKind::InvalidData));
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        let store = PageStore::open(&dir, KEY).unwrap();
+        assert_eq!(store.len(), 8);
+        let starts: Vec<SourcePos> = (0..8).map(|index| store.start(index).unwrap()).collect();
+        let pages: Vec<Page> = (0..8).map(|index| load(&store, index)).collect();
+        assert_eq!(starts, pages.iter().map(|page| page.start).collect::<Vec<_>>());
+        assert_eq!(pages[6], page(6, 3));
+        // The anchors of a part are behind its index.
+        let bytes = fs::read(dir.join("2-2.bin")).unwrap();
+        assert_eq!(&bytes[bytes.len() - 28..bytes.len() - 16], [7, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
     fn the_page_that_holds_a_position_is_found_by_the_starts() {
-        let path = temp_path("holding");
-        let mut store = PageStore::create(&path, KEY).unwrap();
+        let dir = temp_dir("holding");
+        let mut store = PageStore::create(&dir, KEY).unwrap();
         assert_eq!(store.page_holding(SourcePos::START).unwrap(), None);
-        // Starts 0:70000, 0:71000, 0:72000, 1:73000, ..., 3:79000; two pages at 3:80000.
-        for seed in 0..10 {
-            store.append(&page(seed)).unwrap();
+        // Spine 1: 71000, 72000, 73000; spine 3: 74000 to 79000, then two pages at 80000.
+        for seed in 1..4 {
+            store.append(&page(seed, 1)).unwrap();
         }
-        store.append(&page(10)).unwrap();
+        for seed in 4..11 {
+            store.append(&page(seed, 3)).unwrap();
+        }
         store.append(&Page { start: SourcePos::new(3, 80_000), ..Page::default() }).unwrap();
+        store.finish(false, &mut no_anchors).unwrap();
         let holding = |spine, byte| store.page_holding(SourcePos::new(spine, byte)).unwrap();
-        assert_eq!(store.start(4).unwrap(), SourcePos::new(1, 74_000));
-        assert_eq!(holding(0, 0), Some(0), "before the first start: the first page");
-        assert_eq!(holding(0, 70_000), Some(0));
-        assert_eq!(holding(0, 71_999), Some(1));
-        assert_eq!(holding(0, 4_000_000), Some(2), "the rest of file 0");
-        assert_eq!(holding(1, 74_000), Some(4));
-        assert_eq!(holding(3, 80_000), Some(11), "the last of equal starts");
-        assert_eq!(holding(9, 0), Some(11));
-        assert_eq!(store.start(12).unwrap_err().kind(), io::ErrorKind::NotFound);
-        // The same after the file is opened again.
+        assert_eq!(holding(0, 5), Some(0), "before the first start: the first page");
+        assert_eq!(holding(1, 71_000), Some(0));
+        assert_eq!(holding(1, 72_999), Some(1));
+        assert_eq!(holding(1, 4_000_000), Some(2), "the rest of file 1");
+        assert_eq!(holding(2, 0), Some(2), "a file without pages: the page before");
+        assert_eq!(holding(3, 0), Some(2), "before the first page of its part");
+        assert_eq!(holding(3, 74_500), Some(3));
+        assert_eq!(holding(3, 80_000), Some(10), "the last of equal starts");
+        assert_eq!(holding(9, 0), Some(10));
+        assert_eq!(store.start(11).unwrap_err().kind(), io::ErrorKind::NotFound);
         drop(store);
-        let store = PageStore::open(&path, KEY).unwrap();
-        assert_eq!(store.page_holding(SourcePos::new(1, 74_500)).unwrap(), Some(4));
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+        let store = PageStore::open(&dir, KEY).unwrap();
+        assert_eq!(store.page_holding(SourcePos::new(3, 75_500)).unwrap(), Some(4));
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
-    fn a_page_record_holds_its_start_and_no_word_indexes() {
-        // 6 bytes of start and 2 of count; a line of one word: kind, x, y, style, count, and
-        // the word: x, style, length, text.
+    fn reopening_drops_a_torn_record_and_what_does_not_follow() {
+        let dir = temp_dir("reopen");
+        let mut store = PageStore::create(&dir, KEY).unwrap();
+        for seed in 0..4 {
+            store.append(&page(seed, 0)).unwrap();
+        }
+        store.sync().unwrap();
+        drop(store);
+        let growing = dir.join("0-0.new");
+
+        // A power loss in the middle of the fifth append.
+        let mut store = PageStore::open(&dir, KEY).unwrap();
+        assert_eq!(store.len(), 4);
+        store.append(&page(4, 0)).unwrap();
+        drop(store);
+        let size = fs::metadata(&growing).unwrap().len();
+        File::options().write(true).open(&growing).unwrap().set_len(size - 3).unwrap();
+        let mut store = PageStore::open(&dir, KEY).unwrap();
+        assert_eq!(store.len(), 4, "the torn record is dropped");
+        store.append(&page(7, 0)).unwrap();
+        assert_eq!(load(&store, 4), page(7, 0));
+        drop(store);
+
+        // Garbage after the records, as a power loss leaves an index half written: a record
+        // length that fits, and bytes that do not hash to it.
+        let size = fs::metadata(&growing).unwrap().len();
+        let mut file = File::options().append(true).open(&growing).unwrap();
+        file.write_all(&[20, 0, 0, 0, 1, 2, 3, 4]).unwrap();
+        file.write_all(&[0; 20]).unwrap();
+        file.write_all(&[10, 0, 0, 0, 1, 2, 3, 4]).unwrap();
+        file.write_all(&[0; 10]).unwrap();
+        drop(file);
+        let store = PageStore::open(&dir, KEY).unwrap();
+        assert_eq!(store.len(), 5);
+        assert_eq!(fs::metadata(&growing).unwrap().len(), size);
+        drop(store);
+
+        // Files that do not follow the parts before them are removed: another part being laid
+        // out after one, a part after a gap, names of no part.
+        fs::write(dir.join("9-4.new"), b"x").unwrap();
+        fs::write(dir.join("20-9.bin"), b"x").unwrap();
+        fs::write(dir.join("notes.txt"), b"x").unwrap();
+        fs::write(dir.join("-1.bin"), b"x").unwrap();
+        let store = PageStore::open(&dir, KEY).unwrap();
+        assert_eq!(store.len(), 5);
+        assert_eq!(names(&dir), ["0-0.new"]);
+        drop(store);
+
+        // A part without pages is no part.
+        fs::write(&growing, KEY.header(0, 0)).unwrap();
+        let store = PageStore::open(&dir, KEY).unwrap();
+        assert!(store.is_empty());
+        assert!(names(&dir).is_empty());
+        assert!(PageStore::open(&temp_dir("missing"), KEY).is_err());
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_power_loss_while_a_part_gets_its_index_keeps_its_pages() {
+        let dir = temp_dir("finish");
+        let mut store = PageStore::create(&dir, KEY).unwrap();
+        for seed in 0..70 {
+            store.append(&page(seed, 0)).unwrap();
+        }
+        store.append(&page(70, 1)).unwrap();
+        store.sync().unwrap();
+        // Records of part 0 as they are before its index, then with all of it but the rename.
+        let records = fs::read(dir.join("0-0.new")).unwrap();
+        store.finish(false, &mut |_| vec![(1, 2), (3, 4)]).unwrap();
+        drop(store);
+        let whole = fs::read(dir.join("0-0.bin")).unwrap();
+        let expected: Vec<Page> = (0..71).map(|seed| page(seed, if seed < 70 { 0 } else { 1 })).collect();
+        // Every length of the file between the two: the index cut anywhere, or all of it.
+        for length in (records.len()..=whole.len()).step_by(7).chain([whole.len()]) {
+            let _ = fs::remove_file(dir.join("0-0.bin"));
+            fs::write(dir.join("0-0.new"), &whole[..length]).unwrap();
+            let mut store = PageStore::open(&dir, KEY).unwrap();
+            assert_eq!(store.len(), 70, "cut at {length}: the part laid out again from here on");
+            assert_eq!(fs::metadata(dir.join("0-0.new")).unwrap().len(), records.len() as u64);
+            assert_eq!(load(&store, 69), expected[69]);
+            assert!(!dir.join("1-1.new").exists(), "the part after it is laid out again");
+            store.append(&expected[70]).unwrap();
+            store.finish(true, &mut no_anchors).unwrap();
+            assert_eq!((0..71).map(|index| load(&store, index)).collect::<Vec<_>>(), expected);
+        }
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn another_key_format_or_a_torn_header_does_not_open() {
+        let dir = temp_dir("header");
+        let mut store = PageStore::create(&dir, KEY).unwrap();
+        store.append(&page(1, 0)).unwrap();
+        store.append(&page(2, 1)).unwrap();
+        store.finish(false, &mut no_anchors).unwrap();
+        drop(store);
+        let refused = |key| PageStore::open(&dir, key).err().map(|error| error.kind());
+        for key in [
+            PagesKey { book_format: 1, ..KEY },
+            PagesKey { layout: 3, ..KEY },
+            PagesKey { parser: 2, ..KEY },
+            PagesKey { settings: 1, ..KEY },
+            PagesKey { source: 1, ..KEY },
+        ] {
+            assert_eq!(refused(key), Some(io::ErrorKind::InvalidData), "{key:?}");
+        }
+        assert!(PageStore::open(&dir, KEY).is_ok());
+        let done = dir.join("0-0.bin");
+        let mut bytes = fs::read(&done).unwrap();
+        bytes[4] = 2; // format version
+        fs::write(&done, &bytes).unwrap();
+        assert_eq!(refused(KEY), Some(io::ErrorKind::InvalidData));
+        // A power loss while the header was written.
+        fs::write(dir.join("1-1.new"), &KEY.header(1, 1)[..9]).unwrap();
+        bytes[4] = 3;
+        fs::write(&done, &bytes).unwrap();
+        assert_eq!(refused(KEY), Some(io::ErrorKind::InvalidData));
+        // A part named for another place than its header.
+        fs::rename(dir.join("1-1.new"), dir.join("1-2.new")).unwrap();
+        fs::write(dir.join("1-2.new"), KEY.header(1, 1)).unwrap();
+        assert_eq!(refused(KEY), Some(io::ErrorKind::InvalidData));
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_damaged_index_or_page_does_not_read() {
+        let dir = temp_dir("damaged");
+        let mut store = PageStore::create(&dir, KEY).unwrap();
+        for seed in 0..3 {
+            store.append(&page(seed, 0)).unwrap();
+        }
+        store.append(&page(3, 1)).unwrap();
+        store.finish(true, &mut no_anchors).unwrap();
+        drop(store);
+        let done = dir.join("0-0.bin");
+        let bytes = fs::read(&done).unwrap();
+        let mut buf = PageBuf::default();
+
+        // A byte of a page.
+        let mut damaged = bytes.clone();
+        damaged[60] ^= 1;
+        fs::write(&done, &damaged).unwrap();
+        let store = PageStore::open(&dir, KEY).unwrap();
+        assert_eq!(store.load(0, &mut buf).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert!(store.load(1, &mut buf).is_ok());
+        drop(store);
+
+        // The count of the trailer: the part is not as long as the next one says.
+        let mut damaged = bytes.clone();
+        let count = damaged.len() - 12;
+        damaged[count] = 2;
+        fs::write(&done, &damaged).unwrap();
+        let refused = PageStore::open(&dir, KEY).err().map(|error| error.kind());
+        assert_eq!(refused, Some(io::ErrorKind::InvalidData));
+
+        // An offset of the index.
+        let mut damaged = bytes.clone();
+        let index_at = u32_at(&bytes, bytes.len() - 16).unwrap() as usize;
+        damaged[index_at + INDEX_ENTRY_LEN as usize] = 0;
+        fs::write(&done, &damaged).unwrap();
+        let store = PageStore::open(&dir, KEY).unwrap();
+        assert_eq!(store.load(1, &mut buf).unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert!(store.load(2, &mut buf).is_ok());
+        fs::remove_dir_all(dir.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_page_record_is_its_counts_spans_and_arena() {
+        // 6 bytes of start and 2 + 2 of counts; a line: kind, x, y, style, count; a picture:
+        // kind, x, y, width, height, path length; the two words: x and style with length; the
+        // arena: the texts, then the path.
         let page = Page {
-            elements: vec![PageElement::Line {
-                line: TextLine {
-                    words: vec![LineWord { text: b"ab".to_vec(), x: 3, style: Style::Bold }],
-                    style: BlockStyle::Left,
+            elements: vec![
+                PageElement::Line {
+                    line: TextLine {
+                        words: vec![
+                            LineWord { text: b"ab".to_vec(), x: 3, style: Style::Bold },
+                            LineWord { text: b"c".to_vec(), x: 0x0102, style: Style::BoldItalic },
+                        ],
+                        style: BlockStyle::Left,
+                    },
+                    x: 1,
+                    y: 2,
                 },
-                x: 1,
-                y: 2,
-            }],
+                PageElement::Image { path: "p".to_string(), x: -1, y: 5, width: 6, height: 7 },
+            ],
             start: SourcePos::new(0x0102, 0x0304_0506),
         };
-        let record = encode(&page).unwrap();
-        assert_eq!(record, [2, 1, 6, 5, 4, 3, 1, 0, 0, 1, 0, 2, 0, 1, 1, 0, 3, 0, 1, 2, 0, b'a', b'b']);
-        assert_eq!(decode(&record).unwrap(), page);
+        let mut record = Vec::new();
+        encode(&page, &mut record).unwrap();
+        let payload = [
+            2, 1, 6, 5, 4, 3, 2, 0, 2, 0, //
+            0, 1, 0, 2, 0, 1, 2, 0, //
+            1, 0xff, 0xff, 5, 0, 6, 0, 7, 0, 1, 0, //
+            3, 0, 2, 0x40, 2, 1, 1, 0xc0, //
+            b'a', b'b', b'c', b'p',
+        ];
+        assert_eq!(record[..4], (payload.len() as u32).to_le_bytes());
+        assert_eq!(record[4..8], check(&payload).to_le_bytes());
+        assert_eq!(record[8..], payload);
+        let mut buf = PageBuf { bytes: payload.to_vec(), ..PageBuf::default() };
+        buf.parse().unwrap();
+        assert_eq!(buf.view().to_page(), page);
+        assert_eq!(buf.view().start(), page.start);
     }
 
     #[test]
     fn damaged_records_are_reported() {
-        assert!(decode(&[0, 0, 0, 0, 0, 0, 1, 0, 0]).is_err());
-        assert!(decode(&[0, 0, 0, 0]).is_err(), "a start cut short");
-        let mut record = encode(&page(1)).unwrap();
-        record[13] = 9; // block style
-        assert!(decode(&record).is_err());
-        let mut record = encode(&page(1)).unwrap();
-        record[8] = 5; // element kind
-        assert!(decode(&record).is_err());
-        let record = encode(&page(1)).unwrap();
-        assert!(decode(&record[..record.len() - 1]).is_err());
+        let parse = |bytes: &[u8]| PageBuf { bytes: bytes.to_vec(), ..PageBuf::default() }.parse();
+        let mut record = Vec::new();
+        encode(&page(1, 0), &mut record).unwrap();
+        let payload = &record[RECORD_HEAD as usize..];
+        assert!(parse(payload).is_ok());
+        assert!(parse(&payload[..payload.len() - 1]).is_err(), "the arena cut short");
+        assert!(parse(&[0, 0, 0, 0]).is_err(), "a start cut short");
+        let damaged = |at: usize, value: u8| {
+            let mut bytes = payload.to_vec();
+            bytes[at] = value;
+            parse(&bytes).is_err()
+        };
+        assert!(damaged(PAGE_HEAD_LEN, 9), "element kind");
+        assert!(damaged(PAGE_HEAD_LEN + 5, 4), "block style");
+        assert!(damaged(8, 2), "word count");
+        assert!(damaged(PAGE_HEAD_LEN + 6, 2), "the words of a line");
+        // The path of the picture: not UTF-8.
+        let path = payload.len() - "/книга/images/1.bmp".len();
+        assert!(damaged(path + 1, 0xff));
+        // A page too large for a record, a word too long.
+        let long = Page {
+            elements: vec![PageElement::Line {
+                line: TextLine {
+                    words: vec![LineWord { text: vec![b'a'; MAX_WORD_BYTES + 1], x: 0, style: Style::Regular }],
+                    style: BlockStyle::Left,
+                },
+                x: 0,
+                y: 0,
+            }],
+            start: SourcePos::START,
+        };
+        assert!(encode(&long, &mut record).is_err());
     }
 }

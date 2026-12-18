@@ -1,9 +1,10 @@
 //! Reader: lays out a book in small steps, keeps the pages on the card and shows one page.
 //!
 //! Pages are laid out a few ahead of the reader and, while the device is idle, on to the end of
-//! the book. They stay in the book's working folder, so the next time the book opens at once on
-//! the page where the reader left it. A partly laid out book is continued by parsing it again
-//! from the start and dropping the pages that are already stored.
+//! the book. They stay in the book's working folder, one file per part of the book (a document of
+//! an EPUB book), so the next time the book opens at once on the page where the reader left it.
+//! A partly laid out book is continued by parsing it again from the start and dropping the pages
+//! that are already stored.
 //!
 //! The place of the reader and the bookmarks are positions in the source: the start of a page
 //! ([`paperust_layout::Page::start`]). In another layout (another font, other margins, a lost
@@ -22,7 +23,7 @@ use paperust_formats::BookSource;
 use paperust_gfx::{Canvas, FontId, Orientation, Renderer};
 use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
-use paperust_layout::{ContentParser, FontMeasure, PageElement, Section};
+use paperust_layout::{ContentParser, FontMeasure, Section};
 use paperust_platform::Color;
 use paperust_ui::{Status, StatusBar, Theme};
 
@@ -34,7 +35,7 @@ use crate::library::{
     BookFiles, Bookmark, LegacyPosition, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, SavedBookmarks, SavedPosition,
     bookmark_label, insert_bookmark,
 };
-use crate::page_store::PageStore;
+use crate::page_store::{Element, PageBuf, PageStore};
 use crate::settings::Settings;
 use crate::strings::{Language, Text};
 
@@ -144,13 +145,21 @@ impl Reader {
         // Pages laid out before are used if they belong to this file and these settings.
         let cached = files
             .cache_state()
-            .and_then(|complete| Some((PageStore::open(&files.pages_path(), files.pages_key()).ok()?, complete)));
+            .and_then(|complete| Some((PageStore::open(&files.pages_dir(), files.pages_key()).ok()?, complete)));
         let (store, complete, sections) = match cached {
-            Some((store, complete)) if !store.is_empty() => (store, complete, files.sections()),
+            Some((mut store, complete)) if !store.is_empty() => {
+                if complete && !store.is_finished() {
+                    // Laid out to the end, and the last index not written when the power went.
+                    store.finish(true, &mut |_| Vec::new()).map_err(cache_error)?;
+                }
+                (store, complete, files.sections())
+            }
             _ => {
-                // Pictures converted for another file or other settings must not be reused.
+                // Pictures converted for another file or other settings must not be reused, nor
+                // can the page file of the firmware before page cache v2 be read.
                 let _ = std::fs::remove_dir_all(files.dir().join(crate::book::IMAGES_DIR));
-                let store = PageStore::create(&files.pages_path(), files.pages_key()).map_err(cache_error)?;
+                let _ = std::fs::remove_file(files.old_pages_path());
+                let store = PageStore::create(&files.pages_dir(), files.pages_key()).map_err(cache_error)?;
                 // A place of the form before the positions keeps that its page is of another
                 // layout, which the new cache state hides.
                 if let Some(SavedPosition::Legacy(position)) = saved
@@ -371,6 +380,9 @@ impl Reader {
         if !parsed {
             return Err(AppError::Unreadable);
         }
+        let more = parser.has_more_content();
+        // The parts laid out to their end get their index.
+        self.store.finish(!more, &mut |_| Vec::new()).map_err(cache_error)?;
         // Chapters found so far; the parser counts pages from the start of the book. It reports
         // them from the first one on, with titles that can still be growing.
         let found = parser.sections();
@@ -378,7 +390,6 @@ impl Reader {
             self.sections = found.to_vec();
             self.files.write_sections(&self.sections).map_err(cache_error)?;
         }
-        let more = parser.has_more_content();
         if !more {
             self.complete = true;
             self.parser = None;
@@ -572,11 +583,12 @@ impl Reader {
     /// The first words of a page that fit in `limit` bytes with a space between them; at least
     /// one word, which can be longer.
     fn page_words(&mut self, page: usize, limit: usize) -> Result<Vec<String>, AppError> {
-        let page = self.store.load(page).map_err(AppError::CacheCorrupt)?;
+        let mut buf = PageBuf::default();
+        self.load(page, &mut buf)?;
         let mut words: Vec<String> = Vec::new();
         let mut length = 0;
-        for word in page.lines().flat_map(|(line, ..)| line.words.iter()) {
-            let word = String::from_utf8_lossy(&word.text).into_owned();
+        for word in buf.view().words() {
+            let word = String::from_utf8_lossy(word.text).into_owned();
             let added = if words.is_empty() { word.len() } else { word.len() + 1 };
             if !words.is_empty() && length + added > limit {
                 break;
@@ -606,12 +618,22 @@ impl Reader {
     /// All words of the current page.
     #[cfg(test)]
     pub fn page_text(&mut self) -> String {
-        let page = self.store.load(self.current).expect("the page is stored");
-        let words: Vec<String> = page
-            .lines()
-            .flat_map(|(line, ..)| line.words.iter().map(|word| String::from_utf8_lossy(&word.text).into_owned()))
-            .collect();
+        let mut buf = PageBuf::default();
+        self.store.load(self.current, &mut buf).expect("the page is stored");
+        let words: Vec<String> =
+            buf.view().words().map(|word| String::from_utf8_lossy(word.text).into_owned()).collect();
         words.join(" ")
+    }
+
+    /// Reads a page of the store. A page that does not read back makes the cache be laid out
+    /// again the next time the book opens.
+    fn load(&self, page: usize, buf: &mut PageBuf) -> Result<(), AppError> {
+        self.store.load(page, buf).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::InvalidData {
+                self.files.forget_cache();
+            }
+            AppError::CacheCorrupt(error)
+        })
     }
 
     /// Goes to a bookmark: to the page that holds its position, laying the book out to it.
@@ -666,27 +688,29 @@ impl Reader {
 
     /// Draws the current page and the status bar on a cleared screen.
     fn draw_on(&mut self, canvas: &mut Canvas, background: Color, with_pictures: bool) -> Result<(), AppError> {
-        let page = self.store.load(self.current).map_err(AppError::CacheCorrupt)?;
+        // One allocation for the page, freed with it: the page is not kept between frames.
+        let mut buf = PageBuf::default();
+        self.load(self.current, &mut buf)?;
         canvas.clear_screen(background);
         self.pictures = None;
-        for element in &page.elements {
+        for element in buf.view().elements() {
             match element {
-                PageElement::Line { line, x, y } => {
-                    for word in &line.words {
-                        let word_x = self.margin_side + i32::from(*x) + i32::from(word.x);
+                Element::Line { words, x, y } => {
+                    for word in words {
+                        let word_x = self.margin_side + i32::from(x) + i32::from(word.x);
                         canvas.draw_text(
                             self.font_id(),
                             word_x,
-                            MARGIN_TOP + i32::from(*y),
-                            &word.text,
+                            MARGIN_TOP + i32::from(y),
+                            word.text,
                             true,
                             word.style,
                         );
                     }
                 }
-                PageElement::Image { path, x, y, width, height } => {
-                    let (x, y) = (self.margin_side + i32::from(*x), MARGIN_TOP + i32::from(*y));
-                    let (width, height) = (i32::from(*width), i32::from(*height));
+                Element::Image { path, x, y, width, height } => {
+                    let (x, y) = (self.margin_side + i32::from(x), MARGIN_TOP + i32::from(y));
+                    let (width, height) = (i32::from(width), i32::from(height));
                     // The bounding box of all pictures, as `Page::getImageBoundingBox` gives it.
                     self.pictures = Some(match self.pictures {
                         None => (x, y, width, height),

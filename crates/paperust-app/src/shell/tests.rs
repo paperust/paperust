@@ -1786,7 +1786,7 @@ fn every_format_reopens_on_the_page_with_the_saved_word_in_any_layout() {
         let (start_now, _) = shell.page_bounds();
         drop(shell);
         for cached in std::fs::read_dir(root.join(".config/paperust/cache")).unwrap().flatten() {
-            std::fs::write(cached.path().join("pages.bin"), b"").unwrap();
+            lose_pages(&cached.path());
         }
         let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
         start(&mut shell, &mut renderer);
@@ -2007,12 +2007,21 @@ fn book_dir(root: &std::path::Path) -> PathBuf {
     dirs.pop().unwrap()
 }
 
+/// The page files of a book are gone, as after a power loss before they reached the card: the
+/// folder is there, empty.
+fn lose_pages(book: &std::path::Path) {
+    let pages = book.join("pages");
+    std::fs::remove_dir_all(&pages).unwrap();
+    std::fs::create_dir(&pages).unwrap();
+}
+
 /// Leaves the files of a book as the firmware before the positions left them: a page file of
 /// format 1, which does not open, and the place and the bookmarks as pages. `same_layout`
 /// keeps the layout of `cache.txt`, otherwise it is of other settings.
 fn write_old_state(dir: &std::path::Path, position: &str, bookmarks: &[&str], same_layout: bool) {
     let mut header = b"PRPG\x01\x00\x00\x00".to_vec();
     header.extend([0x5a; 8]);
+    let _ = std::fs::remove_dir_all(dir.join("pages"));
     std::fs::write(dir.join("pages.bin"), header).unwrap();
     let cache = std::fs::read_to_string(dir.join("cache.txt")).unwrap();
     let fingerprint = cache.lines().find_map(|line| line.strip_prefix("fingerprint=")).unwrap().to_string();
@@ -2064,6 +2073,7 @@ fn the_place_and_bookmarks_of_the_old_form_are_converted_once() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     assert_eq!(shell.reading_position().unwrap().0, 7, "the saved page");
+    assert!(!dir.join("pages.bin").exists(), "the page file before page cache v2 is removed");
     assert!(shell.page_and_bookmarks().0.starts_with(&words[7]));
     let position = std::fs::read_to_string(dir.join("position.txt")).unwrap();
     assert!(position.starts_with("pos=0:"), "converted: {position}");
@@ -2349,7 +2359,7 @@ fn a_lost_page_file_does_not_lose_the_place() {
 
     // The page file is gone, as after a power loss before it reached the card.
     for book in std::fs::read_dir(root.join(".config/paperust/cache")).unwrap().flatten() {
-        std::fs::write(book.path().join("pages.bin"), b"").unwrap();
+        lose_pages(&book.path());
     }
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
