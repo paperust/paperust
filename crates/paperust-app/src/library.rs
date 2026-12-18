@@ -52,8 +52,11 @@ pub struct BookFiles {
     dir: PathBuf,
     /// Identifies the book file and the layout settings the cached pages were made for.
     fingerprint: String,
-    /// Pages of a book not laid out to its end are continued (see [`BookFiles::cache_state`]).
+    /// Pages of a book not laid out to its end are continued (see [`BookFiles::cache_state`]),
+    /// whoever made them.
     resumable: bool,
+    /// The pages come from the document events and the paginator, which the cache notes.
+    on_events: bool,
 }
 
 impl BookFiles {
@@ -79,8 +82,10 @@ impl BookFiles {
         layout.extend_from_slice(&paperust_formats::PARSER_VERSION.to_le_bytes());
         layout.extend_from_slice(font_key.as_bytes());
         let fingerprint = format!("{CACHE_VERSION}:{size}:{modified}:{:016x}", fnv1a64(&layout));
-        let resumable = !matches!(Format::of_name(&source.name()), Some(Format::Markdown | Format::Fb2));
-        Self { storage, dir, fingerprint, resumable }
+        let format = Format::of_name(&source.name());
+        let resumable = !matches!(format, Some(Format::Markdown | Format::Fb2));
+        let on_events = matches!(format, Some(Format::Text | Format::Markdown | Format::Fb2));
+        Self { storage, dir, fingerprint, resumable, on_events }
     }
 
     pub fn dir(&self) -> &Path {
@@ -113,14 +118,15 @@ impl BookFiles {
     /// Whether the cached pages belong to this book and these settings, and if so whether the
     /// whole book is laid out.
     ///
-    /// The pages of a Markdown or FB2 book are used only when the whole book is laid out. Before
-    /// the document events, the fillers of these formats gave pages that depended on where their
-    /// batches ended (Markdown kept the words of the lines after a header, a quote line, a code
-    /// fence or a rule, which are dropped otherwise; FB2 dropped or restyled a title that started
-    /// right after the page limit, and could put the rest of a paragraph on the page of the next
-    /// section), and the reader continues a book by laying it out again from the start and
-    /// skipping the cached pages: continued with today's pages, such a cache could repeat or lose
-    /// a line at the seam. Their complete caches stay, as `PARSER_VERSION` does.
+    /// The pages of a Markdown or FB2 book not laid out to its end are used only if the document
+    /// events made them (`events=1` in `cache.txt`). Before the events, the fillers of these
+    /// formats gave pages that depended on where their batches ended (Markdown kept the words of
+    /// the lines after a header, a quote line, a code fence or a rule, which are dropped
+    /// otherwise; FB2 dropped or restyled a title that started right after the page limit, and
+    /// could put the rest of a paragraph on the page of the next section), and the reader
+    /// continues a book by laying it out again from the start and skipping the cached pages:
+    /// continued with today's pages, such a cache could repeat or lose a line at the seam. Their
+    /// complete caches stay, as `PARSER_VERSION` does.
     pub fn cache_state(&self) -> Option<bool> {
         let meta = self.meta_path();
         let storage = &*self.storage;
@@ -128,11 +134,15 @@ impl BookFiles {
             return None;
         }
         let complete = read_value(storage, &meta, "complete").as_deref() == Some("1");
-        (complete || self.resumable).then_some(complete)
+        let resumable = self.resumable || read_value(storage, &meta, "events").as_deref() == Some("1");
+        (complete || resumable).then_some(complete)
     }
 
     pub fn write_cache_state(&self, complete: bool) -> io::Result<()> {
-        let content = format!("fingerprint={}\ncomplete={}\n", self.fingerprint, u8::from(complete));
+        let mut content = format!("fingerprint={}\ncomplete={}\n", self.fingerprint, u8::from(complete));
+        if self.on_events {
+            content.push_str("events=1\n");
+        }
         self.storage.write_durable(&self.meta_path(), content.as_bytes())
     }
 
@@ -533,7 +543,8 @@ mod tests {
         std::fs::write(&source.path, "текст стал длиннее").unwrap();
         assert_eq!(BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "").cache_state(), None);
 
-        // The pages of a Markdown book are used only when it is laid out to its end.
+        // The pages of a Markdown book that the filler before the events made are used only when
+        // it is laid out to its end; those of the events are continued.
         std::fs::write(root.join("Книги/записки.md"), "# Глава\nтекст").unwrap();
         let markdown = BookFiles::new(
             Rc::new(StdStorage),
@@ -542,8 +553,16 @@ mod tests {
             &config(464),
             "",
         );
-        markdown.write_cache_state(false).unwrap();
+        let before_events = |files: &BookFiles, complete: u8| {
+            let content = format!("fingerprint={}\ncomplete={complete}\n", files.fingerprint);
+            files.storage.write_durable(&files.meta_path(), content.as_bytes()).unwrap();
+        };
+        before_events(&markdown, 0);
         assert_eq!(markdown.cache_state(), None);
+        before_events(&markdown, 1);
+        assert_eq!(markdown.cache_state(), Some(true));
+        markdown.write_cache_state(false).unwrap();
+        assert_eq!(markdown.cache_state(), Some(false));
         markdown.write_cache_state(true).unwrap();
         assert_eq!(markdown.cache_state(), Some(true));
         let in_archive = BookFiles::new(
@@ -553,18 +572,22 @@ mod tests {
             &config(464),
             "",
         );
-        in_archive.write_cache_state(false).unwrap();
+        before_events(&in_archive, 0);
         assert_eq!(in_archive.cache_state(), None);
+        in_archive.write_cache_state(false).unwrap();
+        assert_eq!(in_archive.cache_state(), Some(false));
         // So are those of an FB2 book, also one in an archive.
         std::fs::write(root.join("Книги/роман.fb2"), "<FictionBook/>").unwrap();
         for fb2 in
             [BookSource::file(root.join("Книги/роман.fb2")), BookSource::zip_entry(&source.path, "книги/роман.FB2")]
         {
             let fb2 = BookFiles::new(Rc::new(StdStorage), &data, &fb2, &config(464), "");
-            fb2.write_cache_state(false).unwrap();
+            before_events(&fb2, 0);
             assert_eq!(fb2.cache_state(), None);
-            fb2.write_cache_state(true).unwrap();
+            before_events(&fb2, 1);
             assert_eq!(fb2.cache_state(), Some(true));
+            fb2.write_cache_state(false).unwrap();
+            assert_eq!(fb2.cache_state(), Some(false));
         }
 
         // An entry of an archive has its own folder.

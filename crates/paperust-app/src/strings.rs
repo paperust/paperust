@@ -506,6 +506,8 @@ mod tests {
             "fingerprint",
             "complete",
             "fingerprint={}_complete={}_",
+            "events",
+            "events=1_",
             "layout_{}",
             "layout_{}_",
             "page",
