@@ -76,7 +76,10 @@ of the paperust repository drive the same `Shell`.
   as a book when it holds exactly one file of that format, any other archive like a folder.
 - **Book** (`book`): `book::open` pairs the events of a book (`open` of paperust-formats: the
   source of its format and the `Rules` of its page filling) with the `Paginator` of
-  paperust-layout and the reader's settings, as a `ContentParser`. With `show_images` the
+  paperust-layout and the reader's settings (`RenderConfig`: the font, the `LayoutSettings` of
+  the paginator and whether pictures are shown; `cache_key` hashes every field and
+  `LAYOUT_VERSION` of paperust-layout in a fixed order for the page cache), as a
+  `ContentParser`. With `show_images` the
   pictures of FB2 and EPUB books go to `PageImages`, the image sink: each picture is converted by
   paperust-image into a 2-bit BMP that fits the page and kept as `<hash>.bmp` in the book's
   `images` folder (`IMAGES_DIR`, `bmp_path`), or marked `<hash>.failed` when broken (not JPEG,
@@ -85,7 +88,12 @@ of the paperust repository drive the same `Shell`.
   The chapters of an EPUB book are the entries of its table of contents, given out as the
   paginator binds their pages: an entry with a fragment on the page of its anchor, others on the
   first page of their document, a book without a table of contents a chapter per document; the
-  other formats take theirs from their events.
+  other formats take theirs from their events. `book::cover` makes the cover of a book,
+  `cover.bmp` (1-bit, at most `CoverRequest`, the screen, in size), from the image `find_cover`
+  of paperust-formats finds first that converts, and reduces it to the home-screen thumbnail
+  `thumb.bmp` (at most 320 × 440), as the C++ firmware does; an EPUB book searches again until it
+  has a cover, the other formats leave `.cover.failed` after a search that found nothing, and a
+  cover that gives no thumbnail leaves `.thumb.failed`.
 - **Reader**: pages laid out a few ahead and, while idle, to the end of the book, kept in a page
   cache per book on the card (`page_store`: `pages.bin`, a header with the magic `PRPG`, the
   format version and the layout key, then one record per page), so a book reopens at once on its
@@ -164,12 +172,12 @@ list of imported PapyriX files, the sleep frame and its record) go through
 new one renamed into place, the backup removed) and are read back with `Storage::open_durable`,
 which falls back to the backup. Listings, fonts, thumbnails, pictures and the firmware image are
 read through it too. The sleep picture is converted between the `File`s of `Storage::open_std`
-and `create_std`, for which the covers of paperust-formats build the converter already; a
+and `create_std`, for which the covers (`book::cover`) build the converter already; a
 storage without them cannot convert it (the tests convert on a card in memory all the same).
 What stays on `std::fs`: the page cache `pages.bin` (`page_store`, a file read and written in
-place, rebuilt when lost), the pictures of a book in its `images/` folder (`book`) and the
-removal of that folder, and everything paperust-formats reads and writes itself (the books, the
-archive entries it unpacks, covers and thumbnails).
+place, rebuilt when lost), the pictures of a book in its `images/` folder, its cover and
+thumbnail (`book`) and the removal of the folder, and everything paperust-formats reads and
+writes itself (the books, the archive entries it unpacks, the copies of a cover image it finds).
 
 - `page_store` reads page records through a bounds-checked cursor: a truncated record, an
   unknown element kind, block style or font style, or a length that does not match the index is
@@ -294,7 +302,9 @@ moved onto the document events, after a differential test against its old page f
 `docs/DOC_IR.md`); they moved here from paperust-formats unchanged when the formats stopped
 laying out pages, and are not blessed. `tests/hostile.rs` lays out every hostile book of
 paperust-formats in batches of five pages, each within 60 s; `tests/epub.rs` and `tests/fb2.rs`
-also check the pictures, their files and the chapters.
+also check the pictures, their files and the chapters. `tests/cover.rs` makes covers and
+thumbnails of generated EPUB and FB2 books and compares them with what paperust-image converts
+of the image that should be found, and checks the marks and a stop at any point.
 
 The import tests put the settings file and hand-built `wifi.bin` files on a card in a temporary
 folder, run the import and check what it wrote; a scripted shell test answers the erase question

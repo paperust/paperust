@@ -22,8 +22,9 @@ use std::path::{Path, PathBuf};
 
 use common::{READER_SMALL, reader_family};
 use corpus::Book;
+use paperust_app::book::RenderConfig;
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, RenderConfig};
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure};
 
 fn base_config() -> RenderConfig {
     RenderConfig {

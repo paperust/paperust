@@ -162,10 +162,10 @@ impl Shell {
     /// the book if it has none yet (`generateCoverBmp`). False, drawing nothing, without one.
     fn draw_sleep_cover(&self, canvas: &mut Canvas, book: &paperust_formats::BookSource) -> bool {
         let (width, height) = (canvas.screen_width(), canvas.screen_height());
-        let request = paperust_formats::cover::CoverRequest { max_width: width, max_height: height };
+        let request = crate::book::cover::CoverRequest { max_width: width, max_height: height };
         let dir = book_dir(&self.ctx.data_root, book);
-        let paperust_formats::cover::CoverOutcome::Ready(path) =
-            paperust_formats::cover::book_cover(book, &dir, request, &mut || false)
+        let crate::book::cover::CoverOutcome::Ready(path) =
+            crate::book::cover::book_cover(book, &dir, request, &mut || false)
         else {
             return false;
         };

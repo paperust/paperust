@@ -14,11 +14,12 @@ use paperust_formats::BookSource;
 use paperust_gfx::{Canvas, FontId, Orientation, Renderer};
 use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
-use paperust_layout::{ContentParser, FontMeasure, PageElement, RenderConfig, Section};
+use paperust_layout::{ContentParser, FontMeasure, PageElement, Section};
 use paperust_platform::Color;
 use paperust_ui::{Status, StatusBar, Theme};
 
 use crate::Plane;
+use crate::book::RenderConfig;
 use crate::error::{AppError, WorkFile};
 use crate::fonts::ReaderFont;
 use crate::library::{BookFiles, Bookmark, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, Position, bookmark_label};

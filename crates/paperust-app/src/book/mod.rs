@@ -5,6 +5,8 @@
 //! The formats only emit events and the layout only lays them out; this module pairs the two
 //! with the reader's settings and folders, so that neither library depends on the other.
 
+mod config;
+pub mod cover;
 mod images;
 
 use std::io;
@@ -12,10 +14,9 @@ use std::path::Path;
 
 use paperust_doc::ImageSink;
 use paperust_formats::{BookEvents, BookSource, Chapters, EpubBook, OpenBook};
-use paperust_layout::{
-    ContentParser, LongBlocks, MAX_SECTIONS, Page, Paginated, Paginator, RenderConfig, Section, TextMeasure,
-};
+use paperust_layout::{ContentParser, LongBlocks, MAX_SECTIONS, Page, Paginated, Paginator, Section, TextMeasure};
 
+pub use config::RenderConfig;
 pub use images::{PageImages, bmp_path};
 
 /// The folder of a book's working folder that holds its pictures, converted for the page.
@@ -39,7 +40,7 @@ pub fn open(source: &BookSource, config: RenderConfig, work_dir: &Path) -> io::R
         paperust_formats::LongBlocks::MovingMark => LongBlocks::MovingMark,
         paperust_formats::LongBlocks::MarkAtSoftBreak => LongBlocks::MarkAtSoftBreak,
     };
-    let mut book = Paginated::new(events, config).with_long_blocks(long_blocks);
+    let mut book = Paginated::new(events, config.layout()).with_long_blocks(long_blocks);
     if rules.html_blocks {
         book = book.with_html_blocks();
     }
@@ -65,7 +66,7 @@ impl ContentParser for Book {
         should_abort: &mut dyn FnMut() -> bool,
     ) -> bool {
         // CSS lengths in em are lengths in lines of the font.
-        let width = self.book.paginator().config().viewport_width;
+        let width = self.book.paginator().settings().viewport_width;
         let em = u16::try_from(measure.line_height().max(0)).unwrap_or(u16::MAX);
         self.book.source_mut().set_em(em, width);
         let ok = self.book.parse_pages(measure, on_page, max_pages, should_abort);

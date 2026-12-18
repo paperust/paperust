@@ -6,7 +6,7 @@
 //! File layout: a 16-byte header, then one record per page, appended as the book is paginated.
 //! The header is the magic `PRPG`, the u16 little-endian format version, two zero bytes and the
 //! u64 little-endian key of the layout the pages belong to (the caller's, for example from
-//! [`paperust_layout::RenderConfig::cache_key`] and the book's identity): a file of another format or
+//! [`crate::book::RenderConfig::cache_key`] and the book's identity): a file of another format or
 //! another layout does not open. A record is a u32
 //! little-endian payload length and the payload: u16 element count, then for every element a u8
 //! kind, i16 x and i16 y. A line (kind 0) goes on with u8 block style, u32 first and last source

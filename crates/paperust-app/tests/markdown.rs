@@ -17,9 +17,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use common::{READER_SMALL, reader_family};
+use paperust_app::book::RenderConfig;
 use paperust_fonts::Style;
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, RenderConfig, Section};
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, Section};
 use paperust_text::Codepoints;
 
 fn testdata(path: &str) -> PathBuf {

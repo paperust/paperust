@@ -257,9 +257,9 @@ impl Shell {
         // `ReaderState` makes it in idle time.
         if self.thumbnail_tried.as_ref() != Some(&source) {
             let (max_width, max_height) = self.screen;
-            let request = paperust_formats::cover::CoverRequest { max_width, max_height };
+            let request = crate::book::cover::CoverRequest { max_width, max_height };
             let dir = book_dir(&self.ctx.data_root, &source);
-            let _ = paperust_formats::cover::book_thumbnail(&source, &dir, request, &mut || false);
+            let _ = crate::book::cover::book_thumbnail(&source, &dir, request, &mut || false);
             self.thumbnail_tried = Some(source);
         }
         false

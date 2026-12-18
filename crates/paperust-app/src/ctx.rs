@@ -307,7 +307,7 @@ impl Ctx {
     pub(crate) fn load_home(&mut self) {
         let previous = self.home.take();
         self.home = self.recent.first_present().map(|book| {
-            let thumbnail = book_dir(&self.data_root, &book.source).join(paperust_formats::cover::THUMBNAIL_FILE);
+            let thumbnail = book_dir(&self.data_root, &book.source).join(crate::book::cover::THUMBNAIL_FILE);
             // The title and author are read from the book again only when it changed, as the C++
             // metadata cache is checked against the file.
             let stamp = self.storage.metadata(&book.source.path).ok().and_then(|meta| Some((meta.len, meta.modified?)));

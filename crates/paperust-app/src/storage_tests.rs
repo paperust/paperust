@@ -8,8 +8,9 @@ use std::rc::Rc;
 
 use paperust_formats::BookSource;
 use paperust_hal::storage::{MemoryStorage, Storage};
-use paperust_layout::{BlockStyle, RenderConfig, Section};
+use paperust_layout::{BlockStyle, Section};
 
+use crate::book::RenderConfig;
 use crate::library::{BookFiles, Bookmark, LastBook, Position, RecentBook, RecentBooks};
 use crate::settings::Settings;
 

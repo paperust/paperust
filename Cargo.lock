@@ -415,7 +415,6 @@ version = "0.0.0"
 dependencies = [
  "miniz_oxide",
  "paperust-doc",
- "paperust-image",
  "paperust-text",
  "quick-xml",
 ]

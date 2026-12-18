@@ -11,7 +11,9 @@ use std::time::UNIX_EPOCH;
 
 use paperust_formats::{BookSource, Format};
 use paperust_hal::storage::Storage;
-use paperust_layout::{RenderConfig, Section};
+use paperust_layout::Section;
+
+use crate::book::RenderConfig;
 
 /// Bumped when the layout or the cached files change in a way that makes old caches wrong or
 /// incomplete. Version 2 added the chapter starts (`sections.txt`), version 3 their titles,

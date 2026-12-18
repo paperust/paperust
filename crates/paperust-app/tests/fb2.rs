@@ -20,9 +20,10 @@ use std::path::{Path, PathBuf};
 use common::reader_family;
 use corpus::Book;
 
+use paperust_app::book::RenderConfig;
 use paperust_fonts::Style;
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, PageElement, RenderConfig};
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, PageElement};
 use paperust_text::Codepoints;
 
 fn testdata(path: &str) -> PathBuf {

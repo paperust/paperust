@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use paperust_app::book::RenderConfig;
 use paperust_formats::{BookSource, FileKind, ZipArchive, single_book};
-use paperust_layout::{BlockStyle, FontMeasure, RenderConfig};
+use paperust_layout::{BlockStyle, FontMeasure};
 
 /// Time for one book in a debug build; the slowest takes a few seconds.
 const TIME_LIMIT: Duration = Duration::from_secs(60);

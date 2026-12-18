@@ -15,9 +15,10 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use common::{READER_SMALL, reader_family};
+use paperust_app::book::RenderConfig;
 use paperust_fonts::{FontFamily, Style};
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, RenderConfig};
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page};
 use paperust_text::Codepoints;
 
 fn base_config() -> RenderConfig {

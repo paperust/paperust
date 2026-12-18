@@ -564,6 +564,13 @@ mod tests {
             "{hash:016x}.failed",
             ".tmp_{hash:016x}.img",
             "{hash:016x}.bmp.part",
+            // The cover of a book and its thumbnail, the marks of a search that found nothing.
+            "cover.bmp",
+            "thumb.bmp",
+            ".cover.failed",
+            ".thumb.failed",
+            "{COVER_FILE}.part",
+            "{THUMBNAIL_FILE}.part",
             "cache: {error}",
             "cannot open: {error}",
             "bookmarks: {error}",

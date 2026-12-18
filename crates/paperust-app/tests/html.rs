@@ -9,9 +9,10 @@ mod corpus {
 
 use std::path::{Path, PathBuf};
 
+use paperust_app::book::RenderConfig;
 use paperust_fonts::Style;
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, RenderConfig, TextMeasure};
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, TextMeasure};
 use paperust_text::Codepoints;
 
 fn testdata(path: &str) -> PathBuf {
