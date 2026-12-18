@@ -1,4 +1,5 @@
-# A novel-sized EPUB for heap measurements: 40 chapters of about 25 KB of XHTML each.
+# A novel-sized EPUB for heap measurements: 40 chapters of about 25 KB of XHTML each; or, for a
+# name ending in .txt, the same chapters as plain text, paragraphs separated by blank lines.
 import random, zipfile, sys
 random.seed(7)
 words_en = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua".split()
@@ -6,6 +7,11 @@ words_ru = "лорем ипсум долор сит амет консектет�
 def para(n):
     ws = random.choice([words_en, words_ru])
     return " ".join(random.choice(ws) for _ in range(n)).capitalize() + "."
+if sys.argv[1].endswith(".txt"):
+    with open(sys.argv[1], "w", encoding="utf-8") as text:
+        for c in range(1, 41):
+            text.write(f"Chapter {c}\n\n" + "".join(f"{para(random.randint(40, 120))}\n\n" for _ in range(40)))
+    sys.exit()
 out = zipfile.ZipFile(sys.argv[1], "w", compression=zipfile.ZIP_DEFLATED)
 out.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", compress_type=zipfile.ZIP_STORED)
 out.writestr("META-INF/container.xml", '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')

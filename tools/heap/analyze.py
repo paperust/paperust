@@ -10,7 +10,7 @@ def category(what):
     if re.match(r"(alloc|core|std|hashbrown)::", label) or label.startswith(("malloc", "realloc", "calloc", "operator new", "(heap allocation")):
         return None
     # The simulator's own code, and what only it asks of the reader's crates: frames as PGM.
-    if label.startswith("paperust_sim::") or label.startswith("paperust_gfx::Renderer>::to_pgm"):
+    if label.startswith("paperust_sim::") or label.startswith(("paperust_gfx::Renderer>::to_pgm", "paperust_gfx::Canvas>::to_pgm")):
         return "sim"
     if re.match(r"(test|getopts|calibre_net|ipp_net|localsend_net|sntp_net|server|calibre|ipp|localsend)::", label):
         return "test"

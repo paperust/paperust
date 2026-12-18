@@ -1,6 +1,6 @@
 #!/bin/bash
 # Peak heap of the reader under valgrind massif: the simulator on the X3 and X4 profiles (home,
-# a novel opened cold and warm, pictures, FB2, the custom sleep image), its web server with a novel uploaded and
+# a novel opened cold and warm as EPUB and as plain text, pictures, FB2, the custom sleep image), its web server with a novel uploaded and
 # downloaded, the Calibre, LocalSend and IPP sessions of `paperust-net` against the fake peers of
 # their tests, and an upload session of `paperust-web`. Runs in the image of `tools/heap/Dockerfile` (`just heap`); the repository
 # is at /work, the sibling repositories at /paperust-* with their `[patch]` at /.cargo/config.toml,
@@ -17,6 +17,7 @@ SIM=/target/release/paperust-sim
 OUT=/out/massif
 rm -rf "$OUT"; mkdir -p "$OUT"
 python3 /work/tools/heap/genbook.py /tmp/novel.epub
+python3 /work/tools/heap/genbook.py /tmp/novel.txt
 mkdir -p /tmp/pictures
 python3 /work/tools/heap/genimage.py /tmp/pictures
 fresh() { rm -rf /tmp/card /tmp/frames; mkdir -p /tmp/card /tmp/frames; [ $# -eq 0 ] || cp "$@" /tmp/card/; }
@@ -28,6 +29,9 @@ for board in x3 x4; do
   run_sim "$board-home" $board ""
   run_sim "$board-novel-cold" $board "power,power,idle,down,down,down"
   run_sim "$board-novel-warm" $board "power,power,down,down,down-hold,down"
+  fresh /tmp/novel.txt
+  run_sim "$board-txt-cold" $board "power,power,idle,down,down,down"
+  run_sim "$board-txt-warm" $board "power,power,down,down,down-hold,down"
   fresh /paperust-formats/testdata/books/images.epub
   run_sim "$board-images-epub" $board "power,power,idle,down,down,down,down"
   fresh /paperust-formats/testdata/books/reference.fb2
