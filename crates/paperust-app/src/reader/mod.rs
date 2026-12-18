@@ -146,9 +146,11 @@ impl Reader {
         // Pages laid out before are used if they belong to this file and these settings.
         let cached = files
             .cache_state()
-            .and_then(|complete| Some((PageStore::open(&files.pages_dir(), files.pages_key()).ok()?, complete)));
+            .and_then(|complete| Some((PageStore::open(&files.pages_path(), files.pages_key()).ok()?, complete)));
         let (store, complete, sections) = match cached {
             Some((mut store, complete)) if !store.is_empty() => {
+                // Laid out to the end only with every page there.
+                let complete = complete && files.cached_pages().is_some_and(|pages| store.len() >= pages);
                 if complete && !store.is_finished() {
                     // Laid out to the end, and the last index not written when the power went.
                     store.finish(true, &mut |_| Vec::new()).map_err(cache_error)?;
@@ -156,11 +158,9 @@ impl Reader {
                 (store, complete, files.sections())
             }
             _ => {
-                // Pictures converted for another file or other settings must not be reused, nor
-                // can the page file of the firmware before page cache v2 be read.
+                // Pictures converted for another file or other settings must not be reused.
                 let _ = std::fs::remove_dir_all(files.dir().join(crate::book::IMAGES_DIR));
-                let _ = std::fs::remove_file(files.old_pages_path());
-                let store = PageStore::create(&files.pages_dir(), files.pages_key()).map_err(cache_error)?;
+                let store = PageStore::create(&files.pages_path(), files.pages_key()).map_err(cache_error)?;
                 // A place of the form before the positions keeps that its page is of another
                 // layout, which the new cache state hides.
                 if let Some(SavedPosition::Legacy(position)) = saved
@@ -394,7 +394,7 @@ impl Reader {
             self.complete = true;
             self.parser = None;
             self.skip_pages = 0;
-            self.files.write_cache_state(true).map_err(cache_error)?;
+            self.files.write_cache_complete(self.store.len()).map_err(cache_error)?;
         } else if before == (self.store.len(), self.skip_pages) {
             return Err(AppError::Layout);
         }
@@ -634,6 +634,12 @@ impl Reader {
     #[cfg(test)]
     pub fn page_bounds(&self) -> (SourcePos, Option<SourcePos>) {
         (self.store.start(self.current).expect("the page is stored"), self.store.start(self.current + 1).ok())
+    }
+
+    /// Where the layout goes on after the parts of the page file that ended.
+    #[cfg(test)]
+    pub fn store_resume(&self) -> Option<(u16, u32, usize)> {
+        self.store.resume()
     }
 
     /// The file of the source the layout started at, when it went on after parts laid out before.

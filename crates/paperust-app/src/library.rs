@@ -4,6 +4,7 @@
 //! Everything lives under `/.config/paperust` in small text files of `key=value` lines, written through
 //! a temporary file so that a power loss leaves the previous version.
 
+use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -138,17 +139,12 @@ impl BookFiles {
         &*self.storage
     }
 
-    /// The folder of the page files ([`crate::page_store`]).
-    pub fn pages_dir(&self) -> PathBuf {
-        self.dir.join("pages")
-    }
-
-    /// The page file of the firmware before page cache v2, removed when the pages are made again.
-    pub fn old_pages_path(&self) -> PathBuf {
+    /// The page file ([`crate::page_store`]).
+    pub fn pages_path(&self) -> PathBuf {
         self.dir.join("pages.bin")
     }
 
-    /// The key the page files are written with: pages of another book file or other settings do
+    /// The key the page file is written with: pages of another book file or other settings do
     /// not open, even when `cache.txt` is lost or out of step with them.
     pub fn pages_key(&self) -> PagesKey {
         self.pages_key
@@ -198,10 +194,28 @@ impl BookFiles {
         let _ = self.storage.remove_durable(&self.meta_path());
     }
 
+    /// The count of pages of the book laid out to its end, as [`BookFiles::write_cache_complete`]
+    /// noted it: a page file with fewer is not complete, whatever `complete` says.
+    pub fn cached_pages(&self) -> Option<usize> {
+        read_value(&*self.storage, &self.meta_path(), "pages")?.parse().ok()
+    }
+
     pub fn write_cache_state(&self, complete: bool) -> io::Result<()> {
+        self.write_meta(complete, None)
+    }
+
+    /// Notes that the book is laid out to its end, in `pages` pages.
+    pub fn write_cache_complete(&self, pages: usize) -> io::Result<()> {
+        self.write_meta(true, Some(pages))
+    }
+
+    fn write_meta(&self, complete: bool, pages: Option<usize>) -> io::Result<()> {
         let mut content = format!("fingerprint={}\ncomplete={}\n", self.fingerprint, u8::from(complete));
         if self.on_events {
             content.push_str("events=1\n");
+        }
+        if let Some(pages) = pages {
+            content.push_str(&format!("pages={pages}\n"));
         }
         self.storage.write_durable(&self.meta_path(), content.as_bytes())
     }
@@ -225,11 +239,17 @@ impl BookFiles {
     }
 
     pub fn write_sections(&self, sections: &[Section]) -> io::Result<()> {
-        let content: String = sections
-            .iter()
+        // Built at its size: a book of hundreds of chapters writes this while it is laid out.
+        let digits = |page: u32| page.checked_ilog10().unwrap_or(0) as usize + 1;
+        let size = sections.iter().map(|section| digits(section.page) + section.title.len() + 2).sum();
+        let mut content = String::with_capacity(size);
+        for section in sections {
+            // Writing to a `String` does not fail.
+            let _ = write!(content, "{}\t", section.page);
             // A title is one line of the file.
-            .map(|section| format!("{}\t{}\n", section.page, section.title.replace(['\t', '\n', '\r'], " ")))
-            .collect();
+            content.extend(section.title.chars().map(|c| if matches!(c, '\t' | '\n' | '\r') { ' ' } else { c }));
+            content.push('\n');
+        }
         self.storage.write_durable(&self.sections_path(), content.as_bytes())
     }
 
@@ -649,6 +669,11 @@ mod tests {
         assert_eq!(BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "").cache_state(), Some(false));
         files.write_cache_state(true).unwrap();
         assert_eq!(BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "").cache_state(), Some(true));
+        assert_eq!(files.cached_pages(), None, "complete without its count of pages");
+        files.write_cache_complete(42).unwrap();
+        assert_eq!((files.cache_state(), files.cached_pages()), (Some(true), Some(42)));
+        files.write_cache_state(false).unwrap();
+        assert_eq!(files.cached_pages(), None);
 
         // Other settings or a changed file invalidate the cache; the folder stays the same.
         let other_settings = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(500), "");

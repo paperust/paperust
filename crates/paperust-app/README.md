@@ -96,20 +96,23 @@ of the paperust repository drive the same `Shell`.
   cover that gives no thumbnail leaves `.thumb.failed`.
 - **Reader**: pages laid out a few ahead and, while idle, to the end of the book, kept in a page
   cache per book on the card, so a book reopens at once on its page. The cache (`page_store`,
-  format 3) is a folder `pages/` with a file per part of the book (one for a plain book, one per
-  EPUB document), `<first page>-<spine>.new` while it grows and `.bin` once laid out to its end.
-  A file has a 40-byte header (magic `PRPG`, format, book format, spine, layout and parser
-  versions, a key of the settings and the font, a fingerprint of the book file and the first
-  page), a record per page (a length, an FNV-1a hash, the start of the page, the counts, the
-  words as 4-byte spans and one arena of texts and picture paths, read with one allocation) and,
-  in a `.bin` file, an index of record offsets and page starts, the anchors the table of
-  contents points at, and a trailer with the magic `PRPX`. A `.new` file is synced per batch,
-  and walked on open, dropping a torn tail; it gets its index and is renamed after a sync, so a
-  `.bin` file is whole. After a restart the layout of an EPUB book goes on at the document
-  after the last `.bin` file (`book::open_at` with a `Resume`, `EventSource::seek_part`), with
-  the first pages and anchors of those files for the chapters, and drops only the pages of the
-  `.new` file it lays out again; other books start over and drop the pages stored. Caches of
-  format 2 (`pages.bin`) are not converted: they are removed and the book is laid out again; chapter jumps, the table of contents,
+  format 4) is one append-only file, `pages.bin`, of parts: the pages of one file of the source
+  (one part for a plain book, one per EPUB document, a spine item). Its 64-byte header holds the
+  key (magic `PRPG`, format, book format, layout and parser versions, a key of the settings and
+  the font, a fingerprint of the book file) and two commit slots; then come records, each a
+  kind and length and an FNV-1a hash: a page (its start, the counts, the words as 4-byte spans
+  and one arena of texts and picture paths, read with one allocation), or the end of a part (its
+  spine, first page and count, the offset of the part end before it, an index of record offsets
+  and page starts, and the anchors the table of contents points at). Pages are synced per
+  batch; a part end is synced, then the slot that does not hold is written with it and synced,
+  so a torn slot is not taken. Opening follows the chain of part ends back from the slot (no
+  folder listing), walks the pages after them, and cuts off a torn tail; nothing is renamed.
+  After a restart the layout of an EPUB book goes on at the document after the last part that
+  ended (`book::open_at` with a `Resume`, `EventSource::seek_part`), with the first pages and
+  anchors of those parts for the chapters, and drops only the pages after them that it lays out
+  again; other books start over and drop the pages stored. `cache.txt` notes the count of pages
+  of a book laid out to its end, and a page file with fewer is laid out on. A cache of format 2
+  is not converted: the book is laid out again; chapter jumps, the table of contents,
   bookmarks, "Go to" in 5 % steps, reading statistics (time, sessions, progress, pages turned),
   reader fonts from the card. The place (`position.txt`, `pos=spine:byte`) and the
   bookmarks (`bookmarks.txt`) are kept as positions in the source (`SourcePos` of paperust-doc,
@@ -197,15 +200,16 @@ which falls back to the backup. Listings, fonts, thumbnails, pictures and the fi
 read through it too. The sleep picture is converted between the `File`s of `Storage::open_std`
 and `create_std`, for which the covers (`book::cover`) build the converter already; a
 storage without them cannot convert it (the tests convert on a card in memory all the same).
-What stays on `std::fs`: the page cache `pages/` (`page_store`, files appended to and renamed,
-with one of them open at a time, rebuilt when lost), the pictures of a book in its `images/` folder, its cover and
+What stays on `std::fs`: the page cache `pages.bin` (`page_store`, a file appended to and open
+while the book is, rebuilt when lost), the pictures of a book in its `images/` folder, its cover and
 thumbnail (`book`) and the removal of the folder, and everything paperust-formats reads and
 writes itself (the books, the archive entries it unpacks, the copies of a cover image it finds).
 
 - `page_store` reads page records through a bounds-checked cursor: a truncated record, a hash
   that does not match, an unknown element kind or block style, an arena that the spans do not
-  fill, or a length that does not match the index is an `io::Error`, not a panic; a damaged
-  record drops the cache of the book.
+  fill, or a page record longer than 64 KiB (`MAX_PAGE_LEN`, never allocated) is an
+  `io::Error`, not a panic; records are hashed in 256-byte pieces on the stack when the file is
+  opened; a damaged record drops the cache of the book.
 - Recent books: `MAX_RECENT` (20), a file of at most 64 KiB; bookmarks: `MAX_BOOKMARKS` (50) per
   book, labels of `MAX_BOOKMARK_LABEL_BYTES` (63), a file of at most 64 KiB; a position that does
   not parse, and in a file of the older form a page number above 1 000 000, is a damaged line.
@@ -235,11 +239,11 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
   `book_fb2_images` and `book_epub_images` do the same with the pictures converted. A book laid
   out to its end must have its chapters on its pages or at its end (an FB2 section with no words
   at the end of the book starts one past its last page; the reader stays put for it).
-  `book_pages` reads the page cache from damaged files (`fuzz_page_files`): a growing or a
-  finished part, with or without a valid header, after a whole part or not, with the record
-  hashes set right so that the input reaches the record parser, or a single record; every page
-  is loaded and its words walked, the starts searched and the parts before a resumed layout
-  read.
+  `book_pages` reads the page cache from damaged files (`fuzz_page_files`): a page file with
+  parts of every kind or none, with the input appended or written over it, with the hashes of
+  the records and the slots set right so that the input reaches the parsers behind them, or a
+  single record; every page is loaded and its words walked, the starts searched, the parts
+  before a resumed layout read, and a page appended and committed.
 - `unsafe_code = "forbid"` for the whole workspace; there is no `unwrap` or `expect` outside the
   tests.
 

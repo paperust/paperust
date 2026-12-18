@@ -2007,12 +2007,10 @@ fn book_dir(root: &std::path::Path) -> PathBuf {
     dirs.pop().unwrap()
 }
 
-/// The page files of a book are gone, as after a power loss before they reached the card: the
-/// folder is there, empty.
+/// The page file of a book is gone, as after a power loss before it reached the card: the file
+/// is there, empty.
 fn lose_pages(book: &std::path::Path) {
-    let pages = book.join("pages");
-    std::fs::remove_dir_all(&pages).unwrap();
-    std::fs::create_dir(&pages).unwrap();
+    std::fs::write(book.join("pages.bin"), b"").unwrap();
 }
 
 /// Leaves the files of a book as the firmware before the positions left them: a page file of
@@ -2021,7 +2019,6 @@ fn lose_pages(book: &std::path::Path) {
 fn write_old_state(dir: &std::path::Path, position: &str, bookmarks: &[&str], same_layout: bool) {
     let mut header = b"PRPG\x01\x00\x00\x00".to_vec();
     header.extend([0x5a; 8]);
-    let _ = std::fs::remove_dir_all(dir.join("pages"));
     std::fs::write(dir.join("pages.bin"), header).unwrap();
     let cache = std::fs::read_to_string(dir.join("cache.txt")).unwrap();
     let fingerprint = cache.lines().find_map(|line| line.strip_prefix("fingerprint=")).unwrap().to_string();
@@ -2073,7 +2070,8 @@ fn the_place_and_bookmarks_of_the_old_form_are_converted_once() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     assert_eq!(shell.reading_position().unwrap().0, 7, "the saved page");
-    assert!(!dir.join("pages.bin").exists(), "the page file before page cache v2 is removed");
+    let header = std::fs::read(dir.join("pages.bin")).unwrap();
+    assert_eq!(header[4..6], crate::page_store::FORMAT_VERSION.to_le_bytes(), "the old page file is made again");
     assert!(shell.page_and_bookmarks().0.starts_with(&words[7]));
     let position = std::fs::read_to_string(dir.join("position.txt")).unwrap();
     assert!(position.starts_with("pos=0:"), "converted: {position}");
@@ -2458,23 +2456,17 @@ fn a_restart_goes_on_laying_out_an_epub_book_in_the_document_it_stopped_in() {
     for _ in 0..10 {
         press(&mut shell, &mut renderer, DOWN);
     }
-    // The power goes: the parts laid out to their end have their index, the last does not.
+    // The power goes: the parts laid out to their end have ended, the last has not.
     drop(shell);
-    let mut names: Vec<String> = std::fs::read_dir(book_dir(&root).join("pages"))
-        .unwrap()
-        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .collect();
-    names.sort_by_key(|name| name.split('-').next().unwrap().parse::<u32>().unwrap());
-    assert!(names.len() >= 3 && names.last().unwrap().ends_with(".new"), "{names:?}");
-    assert!(names[..names.len() - 1].iter().all(|name| name.ends_with(".bin")), "{names:?}");
-    let last: u16 = names[names.len() - 2].split(['-', '.']).nth(1).unwrap().parse().unwrap();
 
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     assert_eq!(shell.reading_position().unwrap().0, 10);
-    // The layout goes on in the document after the last part with an index.
+    let (part, first, skip) = shell.ctx.book.as_ref().unwrap().store_resume().expect("parts that ended");
+    assert!(part >= 2 && first > 0 && skip > 0, "{part} {first} {skip}");
+    // The layout goes on in the document after the last part that ended.
     shell.idle();
-    assert_eq!(shell.ctx.book.as_ref().unwrap().resumed_part(), Some(last + 1));
+    assert_eq!(shell.ctx.book.as_ref().unwrap().resumed_part(), Some(part));
     assert_eq!(all_pages(&mut shell, &mut renderer), (pages, chapters));
     std::fs::remove_dir_all(&root).unwrap();
 }
