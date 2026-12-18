@@ -83,8 +83,8 @@ impl BookFiles {
         layout.extend_from_slice(font_key.as_bytes());
         let fingerprint = format!("{CACHE_VERSION}:{size}:{modified}:{:016x}", fnv1a64(&layout));
         let format = Format::of_name(&source.name());
-        let resumable = !matches!(format, Some(Format::Markdown | Format::Fb2));
-        let on_events = matches!(format, Some(Format::Text | Format::Markdown | Format::Fb2));
+        let resumable = !matches!(format, Some(Format::Markdown | Format::Fb2 | Format::Html | Format::Epub));
+        let on_events = format.is_some();
         Self { storage, dir, fingerprint, resumable, on_events }
     }
 
@@ -118,12 +118,13 @@ impl BookFiles {
     /// Whether the cached pages belong to this book and these settings, and if so whether the
     /// whole book is laid out.
     ///
-    /// The pages of a Markdown or FB2 book not laid out to its end are used only if the document
-    /// events made them (`events=1` in `cache.txt`). Before the events, the fillers of these
-    /// formats gave pages that depended on where their batches ended (Markdown kept the words of
-    /// the lines after a header, a quote line, a code fence or a rule, which are dropped
+    /// The pages of a Markdown, FB2, HTML or EPUB book not laid out to its end are used only if
+    /// the document events made them (`events=1` in `cache.txt`). Before the events, the fillers
+    /// of these formats gave pages that depended on where their batches ended (Markdown kept the
+    /// words of the lines after a header, a quote line, a code fence or a rule, which are dropped
     /// otherwise; FB2 dropped or restyled a title that started right after the page limit, and
-    /// could put the rest of a paragraph on the page of the next section), and the reader
+    /// could put the rest of a paragraph on the page of the next section; HTML broke the lines of
+    /// the rest of a block anew in the next batch when the limit fell within it), and the reader
     /// continues a book by laying it out again from the start and skipping the cached pages:
     /// continued with today's pages, such a cache could repeat or lose a line at the seam. Their
     /// complete caches stay, as `PARSER_VERSION` does.
@@ -576,18 +577,24 @@ mod tests {
         assert_eq!(in_archive.cache_state(), None);
         in_archive.write_cache_state(false).unwrap();
         assert_eq!(in_archive.cache_state(), Some(false));
-        // So are those of an FB2 book, also one in an archive.
+        // So are those of an FB2, HTML or EPUB book, also one in an archive.
         std::fs::write(root.join("Книги/роман.fb2"), "<FictionBook/>").unwrap();
-        for fb2 in
-            [BookSource::file(root.join("Книги/роман.fb2")), BookSource::zip_entry(&source.path, "книги/роман.FB2")]
-        {
-            let fb2 = BookFiles::new(Rc::new(StdStorage), &data, &fb2, &config(464), "");
-            before_events(&fb2, 0);
-            assert_eq!(fb2.cache_state(), None);
-            before_events(&fb2, 1);
-            assert_eq!(fb2.cache_state(), Some(true));
-            fb2.write_cache_state(false).unwrap();
-            assert_eq!(fb2.cache_state(), Some(false));
+        std::fs::write(root.join("Книги/страница.html"), "<p>текст</p>").unwrap();
+        std::fs::write(root.join("Книги/книга.epub"), "PK").unwrap();
+        for book in [
+            BookSource::file(root.join("Книги/роман.fb2")),
+            BookSource::zip_entry(&source.path, "книги/роман.FB2"),
+            BookSource::file(root.join("Книги/страница.html")),
+            BookSource::zip_entry(&source.path, "книги/страница.xhtml"),
+            BookSource::file(root.join("Книги/книга.epub")),
+        ] {
+            let book = BookFiles::new(Rc::new(StdStorage), &data, &book, &config(464), "");
+            before_events(&book, 0);
+            assert_eq!(book.cache_state(), None);
+            before_events(&book, 1);
+            assert_eq!(book.cache_state(), Some(true));
+            book.write_cache_state(false).unwrap();
+            assert_eq!(book.cache_state(), Some(false));
         }
 
         // An entry of an archive has its own folder.
