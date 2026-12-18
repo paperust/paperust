@@ -447,31 +447,37 @@ append-only file, `pages.bin`, of parts: the pages of one file of the source
 (`SourcePos::spine`), so one part for a plain book and one per EPUB document (spine item).
 Format 4 (`page_store::FORMAT_VERSION`):
 
-- a 64-byte header: the key (magic `PRPG`, format, book format, `LAYOUT_VERSION`,
+- a 1024-byte header: the key (magic `PRPG`, format, book format, `LAYOUT_VERSION`,
   `PARSER_VERSION`, a 64-bit key of the layout settings and the font from
   `RenderConfig::cache_key` over explicit fields, a 64-bit fingerprint of the book file) and two
-  16-byte commit slots, A and B: the offset of the last part end, the count of pages and of
-  parts it ends, a sequence number and a hash. The valid slot with the later sequence holds;
+  16-byte commit slots, A at byte 32 and B at byte 512, so that a 512-byte sector torn by a power
+  loss loses one at most: the offset of the last part end, the count of pages and of parts it
+  ends, a sequence number, a flag for a book laid out to its end, and a hash. The valid slot
+  with the later sequence holds, or the other when the part ends it names do not read;
 - records, each a kind and a 24-bit length, an FNV-1a hash, then the rest:
   - a page: the start (six bytes), the counts of elements and words, the elements (a line: x,
     y, block style, its count of words; a picture: x, y, size, the length of its path), each
     word as a 4-byte span (x, font style and length), and one arena of the word texts and the
     paths. A page is read with one allocation into a `PageBuf` and drawn from its bytes
-    (`PageView`), where format 2 allocated every word; a page longer than 64 KiB is damage;
+    (`PageView`), where format 2 allocated every word; a page longer than 32 KiB (a dozen times
+    the longest page of the test books) is damage;
   - a part end, once the part is laid out to its end: its spine, the count of its anchors, its
     first page, its count of pages, the offset of the part end before it, then the index (per
     page the offset of its record and its start, 10 bytes) and the anchors the table of
     contents points at (a 64-bit hash of the id and the page in the part, 12 bytes).
 
 Durability (D7): pages are appended and synced after every batch. A part ends by appending its
-end (its record head written last), a sync, then the slot that does not hold, with the next
-sequence number, and a sync: a power loss leaves the slot before, or a torn slot that does not
-hash and is not taken. Opening follows the chain of part ends back from the slot that holds,
-checking each by its hash, then walks the records after the last page of the last part that
-ended by their lengths, verifies the last ones by their hashes backwards until one holds (what
-was synced before it holds too), and cuts the rest off: a record cut short, or a part end that
-was never committed. Hashes are taken in 256-byte pieces on the stack, never over an
-allocation. Nothing is renamed or removed, so the FAT of the card does not see a rename that a
+end, a sync, then the slot that does not hold, with the next sequence number, and a sync: a
+power loss leaves the slot before, or a torn slot that does not hash and is not taken. The
+slot, not the order of the writes, makes a part end count, as a card may write sectors in any
+order. Opening follows the chain of part ends back from the slot that holds, checking each by
+its hash, then walks the pages after the last page of the last part that ended by the lengths
+of their records, counting them as it goes, verifies the last ones by their hashes backwards
+until one holds (what was synced before it holds too), and cuts the file after that page or
+after the committed part end, whichever is later: a record cut short and the part ends no slot
+commits go. Only damage stops the walk; another error of the card is returned. Hashes are
+taken in 256-byte pieces on the stack, never over an allocation. The book is laid out to its
+end when the slot says so, in the same commit as its last part; `cache.txt` follows it. Nothing is renamed or removed, so the FAT of the card does not see a rename that a
 power loss could leave half done, and a book takes one file: a file per part (format 3, never
 released) cost a cluster per chapter, 1.3 MB for a 40-chapter book of 0.2 MB of pages on a card
 with 32 KiB clusters, and a listing of the folder to open. Memory: 16 bytes a part, and the
@@ -490,8 +496,7 @@ app opens the book at the document after the last part that ended (`book::open_a
 anchors of those with any, for the chapters of the table of contents), and drops only the pages
 after them, which it lays out again. The paginator counts its pages from there; the chapters
 of the table of contents see one view of the parts that ended and the paginator
-(`book::Layout`). `cache.txt` notes the count of pages of a book laid out to its end, and a page
-file with fewer is laid out on. The pages and the chapters are those of the whole layout:
+(`book::Layout`). The pages and the chapters are those of the whole layout:
 `tests/epub_parts.rs` of the app resumes every EPUB book of the corpus at its documents (every
 one of a short book, a sample of a long one) in three layouts (426 resumed layouts) and
 compares. Plain text, Markdown, FB2 and HTML have one part and start over as before.

@@ -756,23 +756,29 @@ both images.
 3. Page cache v2: per chapter, checkpoints, an index (B3, B4).
    Done in part 2026-12-18 ([DOC_IR.md](DOC_IR.md), "Page cache v2"): B4 entirely, B3 at the
    start of each EPUB document (spine item). The cache is one append-only file, `pages.bin`,
-   format 4, of parts (one for a plain book, one per EPUB document): a 64-byte header with the
+   format 4, of parts (one for a plain book, one per EPUB document): a 1024-byte header with the
    magic, the format, the book format, the layout and parser versions, a key of the settings and
-   the font over explicit fields, a fingerprint of the book file, and two 16-byte commit slots;
+   the font over explicit fields, a fingerprint of the book file, and two 16-byte commit slots in
+   512-byte sectors of their own, so that a torn sector loses one at most;
    a record per page with a hash, the words as 4-byte spans and one arena of their texts, read
    with one allocation; and, once a part is laid out to its end, a part end with its index of
    records and page starts, the anchors of the table of contents and the offset of the part end
    before it. A part end is synced, then the slot not in use is written with a later sequence
    number and synced; opening follows the chain of part ends back from the valid slot with the
-   later sequence, walks the pages after them and cuts a torn tail off. Nothing is renamed, so
+   later sequence (from the other slot when those part ends do not read), walks the pages after
+   them counting them as it goes, and cuts off a torn tail and the part ends no slot commits;
+   only damage stops the walk, other errors of the card are returned. Nothing is renamed, so
    a power loss cannot leave a rename half done in the FAT, and opening lists no folder. A first
    version kept a file per part (format 3, never released), dropped for those reasons and for a
    cluster per chapter (1.3 MB for a 40-chapter book of 0.2 MB of pages on 32 KiB clusters). A
-   test cuts the file at every length while pages are appended and a part ends, and tears the
-   slot at every byte: the pages synced before stay, and the layout goes on to the same pages.
-   Records longer than the limits (64 KiB a page) are damage and never allocated; hashes are
-   taken in 256-byte pieces. `cache.txt` notes the count of pages of a book laid out to its
-   end, and a shorter page file is laid out on. After a restart the layout of an EPUB book goes
+   test cuts the file at every length while pages are appended and a part ends, tears the rest
+   of the last 512-byte sector, tears the slot at every byte and its whole sector: the pages
+   synced before stay, and the layout goes on to the same pages. Records longer than the limits
+   (32 KiB a page, a dozen times the longest page of the test books) are damage and never
+   allocated, and a page buffer is reserved with `try_reserve_exact`; hashes are taken in
+   256-byte pieces. Whether the book is laid out to its end is in the slot, committed with its
+   last part, and `complete` in `cache.txt` follows it. Opening the book that is open closes
+   its reader first, so the page file is never open twice. After a restart the layout of an EPUB book goes
    on at the document after the last part that ended (`EventSource::seek_part` of paperust-doc,
    implemented by `HtmlSource`; `book::open_at` with the first pages of the parts before it and
    the anchors of those with any, for the chapters) and lays out again only the pages after
@@ -780,22 +786,25 @@ both images.
    the same: the page digests of every format did not change, and `tests/epub_parts.rs` resumes
    every EPUB book of the corpus at its documents (every one of a short book, a sample of a long
    one) in three layouts (426 resumed layouts) with the pages and chapters of the whole layout.
-   The golden trace (949 cases, 24 new ones with a 40-chapter EPUB book, restarts in the middle
-   of the layout and settings changes) differs only in 13 of the new restart cases, each where a
+   The golden trace (`tools/golden`, against 1366c99 of `main` built with the libraries of its
+   time; 949 cases, 24 new ones with a 40-chapter EPUB book, restarts in the middle of the
+   layout and settings changes) differs only in 13 of the new restart cases, each where a
    restart now resumes at the chapter: the first batch after it counts from the start of the
    chapter, not of the book, so a few pages fewer or more are known at first (the status line
    shows "13+" for "15+", and the book menu lists one chapter more or fewer while they are laid
    out). Allocations per page turn, measured over `Shell::handle` with a counting allocator in
    the simulator (generated EPUB and TXT novels laid out to their end, and a 300-document EPUB
    book): 136 to 168 (56 to 62 KB) on `main`, 12 to 14 (49 to 55 KB) now, on the X4 Pro and the
-   X3. Peak heap (`just heap`, and once a 300-document EPUB book on the X3) is 7 to 14 KiB lower
+   X3. Peak heap (`just heap`, and once a 300-document EPUB book on the X3) is 6 to 14 KiB lower
    when a book is laid out cold (2.1 KiB for the 300 documents) and 21 to 22 KiB lower when it
-   opens warm (8.6 KiB); it is 0.1 to 0.3 KiB higher in five scenarios of small books (the
+   opens warm (8.6 KiB); a plain-text book of about 2000 pages cut in half as by a power loss
+   opens with 118.1 KiB on the X3 against 132.0 on `main`, the walk keeping four bytes a page and
+   no copy of the tail; it is 0.1 to 0.3 KiB higher in five scenarios of small books (the
    reference FB2, the books with pictures), where the peak falls on another word of the layout,
    while the store keeps 16 bytes a part and the offsets of the part being laid out, against the
    offsets of every page `main` kept (8 bytes a page). The part table grows by a quarter and
    `sections.txt` is written from a buffer of its size, so that a book of hundreds of chapters
-   stays below `main`. The C3 image is 12.1 KiB larger than `main` (4,702,864 bytes against
+   stays below `main`. The C3 image is 12.9 KiB larger than `main` (4,703,744 bytes against
    4,690,512, one build with the same libraries): the store, its commit and recovery, the
    resume and the chapters over parts that ended. On the card a book takes one file, 5 to 6 %
    smaller than `main`'s (the reference books 40.4 to 40.7 KB for 42.4 to 42.6 KB, a 1.9 MB
