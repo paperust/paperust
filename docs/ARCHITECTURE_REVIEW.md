@@ -512,8 +512,9 @@ both images.
    statistics, Wi-Fi, the Calibre and hotspot passwords, the 2048 save, the import and its list, the
    move of the old data folder, the sleep picture, frame and record, font families and files,
    listings, thumbnails, page pictures and the firmware file. Kept on `std::fs`: `PageStore`
-   (`pages.bin`, read and written in place, a cache rebuilt when lost; it moves with page cache v2,
-   B3) and the removal of the book's `images/`; what paperust-formats reads and writes itself
+   (`pages.bin`, read and written in place, a cache rebuilt when lost; since page cache v2 the
+   folder `pages/`, files appended to, synced and renamed, one open at a time, as `Storage` has
+   neither append nor long-lived handles) and the removal of the book's `images/`; what paperust-formats reads and writes itself
    (books, the archive entries it unpacks, the copies of a cover image it finds; the covers,
    thumbnails and pictures are the app's since D4, still on `std::fs`); paperust-web, which
    serves any file of the card on the server thread through the upload helpers of paperust-net;
@@ -753,6 +754,44 @@ both images.
    pages near a guess are tried nearest first), which drops two stable-sort instantiations of
    9.0 KiB.
 3. Page cache v2: per chapter, checkpoints, an index (B3, B4).
+   Done in part 2026-12-18 ([DOC_IR.md](DOC_IR.md), "Page cache v2"): B4 entirely, B3 at the
+   start of each EPUB document. The cache is a folder `pages/` with a file per part of the book
+   (one for a plain book, one per EPUB document), format 3: a 40-byte header with the magic, the
+   format, the book format, the layout and parser versions, a key of the settings and the font
+   over explicit fields and a fingerprint of the book file; a record per page with a hash, the
+   words as 4-byte spans and one arena of their texts, read with one allocation; and, once the
+   part is laid out to its end, an index of the records and page starts, the anchors of the table
+   of contents and a trailer, after which the file is synced and renamed from `.new` to `.bin`.
+   After a restart the layout of an EPUB book goes on at the document after the last `.bin`
+   file (`EventSource::seek_part` of paperust-doc, implemented by `HtmlSource`; `book::open_at`
+   with the first pages and anchors of the parts before it for the chapters) and lays out again
+   only the pages of the `.new` part. A cache of format 2 is removed and the book laid out again,
+   once. The pages are the same: the page digests of every format did not change, and
+   `tests/epub_parts.rs` resumes every EPUB book of the corpus at its documents in three layouts
+   (426 resumed layouts) with the pages and chapters of the whole layout. The golden trace (949
+   cases, 24 new ones with a 40-chapter EPUB book, restarts in the middle of the layout and
+   settings changes) differs only in 13 of the new restart cases, each where a restart now
+   resumes at the chapter: the first batch after it counts from the start of the chapter, not of
+   the book, so a few pages fewer or more are known at first (the status line shows "13+" for
+   "15+", and the book menu lists one chapter more or fewer while they are laid out). Allocations
+   per page turn, measured over `Shell::handle` with a counting allocator in the simulator (a
+   generated EPUB and TXT novel laid out to its end): 136 to 167 (56 to 62 KB) on `main`, 13 to 15
+   (50 to 54 KB) now, on the X4 Pro and the X3. Peak heap (`just heap`) is 6 to 13 KiB lower when
+   a book is laid out cold and 19 to 22 KiB lower when it opens warm; it is 0.1 to 0.4 KiB higher
+   in the five scenarios of small books (the reference FB2, the books with pictures): the store
+   keeps its folder path, its key and its list of parts (12 bytes a part), and the reader is 0.1
+   KiB larger, against the offsets of every page `main` kept (8 bytes a page). The C3 image is
+   18.4 KiB larger than `main` (4,709,312 bytes against 4,690,512, one build with the same
+   libraries): the part files, their index, the walk of a growing file, the streamed records,
+   the resume and the chapters over finished parts; two sorts were replaced by an insertion sort
+   and a linear search to save 7.6 KiB. On the card a book takes 4 to 6 % fewer bytes (the
+   reference books 40.7 to 41.2 KB for 42.7 to 43.1 KB, a 1.9 MB novel 1.82 MB), but every part
+   is a file: on a FAT card with 32 KiB clusters a 40-chapter EPUB book of 0.2 MB of pages takes
+   1.3 MB. What is left of B3, with the plan in DOC_IR.md: laying out the chapter of the place
+   first after a settings change, with the page numbers of the chapters before it unknown until
+   idle time lays them out (the UI then shows the page in the chapter and percents), and
+   checkpoints at block starts inside a file, so that a restart resumes in the middle of a long
+   chapter or of a plain-text or FB2 book.
 4. Layout: leftover pixels, widows and orphans, keep-with-next, headings by size steps (B5); CSS
    cascade and properties (B6).
 5. ZIP index opened once (B9); `Limits` (B11).

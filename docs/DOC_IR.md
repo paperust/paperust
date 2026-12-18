@@ -421,9 +421,9 @@ From them:
   cost 8 bytes per chapter of the list the reader holds (a `Section` is 16 bytes on riscv32,
   24 with it, for up to `MAX_SECTIONS` = 1000 chapters) and holding each chapter back until its
   first word was placed. Search and footnotes can add them when they read them.
-- The page cache of the app (`page_store`, format 2) stores the start in each record (six bytes,
-  read alone for a binary search, not kept in memory; a record too short to hold one is dropped
-  with what follows, as a torn one); `position.txt` is `pos=spine:byte`, the start of the
+- The page cache of the app (`page_store`, format 2; format 3 since page cache v2, below) stores
+  the start in each record (six bytes, read alone for a binary search, not kept in memory; a
+  record too short to hold one is dropped with what follows, as a torn one); `position.txt` is `pos=spine:byte`, the start of the
   current page; `bookmarks.txt` has a line `positions` (a file that lost it is still read when
   its first line is a bookmark), then `spine:byte<TAB>label`. Opening a book lays it out until
   the last page laid out starts after the saved position (or the book ends), then shows the page
@@ -440,27 +440,89 @@ From them:
   answer as `guess=1` before that, so an open cut short (or a failed write of the converted
   place) converts the same way the next time. The start of the page found is saved.
 
-### From a page record, after a restart (D5, B3)
+### Page cache v2: parts, and the start of a file as a checkpoint (B3, B4)
 
-Not built yet; this is how the IR supports it. Greedy line breaking is a function of the block:
-the same words from the same block start give the same lines, and the 512-word pieces are cut
-from the block start too. So a page can be laid out again from the start of the block that holds
-its first line:
+Built 2026-12-18 (stage 3, step 3, slices a and b). The page cache of the app is a folder
+`pages/` with a file per part of the book: a file of the source (`SourcePos::spine`), so one for
+a plain book and one per EPUB document. Format 3 (`page_store::FORMAT_VERSION`):
 
-1. A source offers **checkpoints at block starts**: `checkpoint() -> Checkpoint` and
-   `seek(&Checkpoint)`. A checkpoint is the `SourcePos` of a `BlockStart` and the little state a
-   parser needs there: for plain text the encoding, the language and the direction; for markup
-   the stack of open elements and styles (B3: "spine, byte, stack of open styles").
-2. Page cache v2 (B4) stores for every page its first `SourcePos` and the checkpoint of the block
-   its first line belongs to; one file per chapter (spine item) makes a relayout start at the
-   current chapter.
-3. To resume at page N, the app seeks the source to that checkpoint and runs the paginator with
-   a target `SourcePos`: lines before it are laid out and dropped, the page starts at the first
-   line whose first word is at or after it, at `y = 0`.
+- the name is `<first page>-<spine>.new` while the part grows and `.bin` once it is laid out to
+  its end, so the listing of the folder gives every part and the pages before it;
+- a 40-byte header: magic `PRPG`, format, book format, spine, `LAYOUT_VERSION`,
+  `PARSER_VERSION`, a 64-bit key of the layout settings and the font (`RenderConfig::cache_key`,
+  over explicit fields), a 64-bit fingerprint of the book file (size and modification time) and
+  the first page;
+- a record per page: a u32 length and an FNV-1a hash of the payload; then the start (six
+  bytes), the counts of elements and words, the elements (a line: x, y, block style, its count
+  of words; a picture: x, y, size, the length of its path), each word as a 4-byte span (x, font
+  style and length), and one arena of the word texts and the paths. A page is read with one
+  allocation into a `PageBuf` and drawn from its bytes (`PageView`), where format 2 allocated
+  every word;
+- in a `.bin` file, after the records: the index (per page the offset of its record and its
+  start, 10 bytes), the anchors of the part that the table of contents points at (a 64-bit hash
+  of the id and the page in the part, 12 bytes) and a 16-byte trailer (offset of the index,
+  count of pages and of anchors, magic `PRPX`).
 
-The paginator needs a `start_at(SourcePos)` mode for step 3; the start of each page is in the
-page record already (D5), and page cache v2 can keep it in its index instead. Nothing in the
-events has to change.
+Durability (D7): a `.new` file is appended to and synced after every batch; when it is opened
+again it is walked by the record lengths and checked backwards by the hashes, so a record cut
+short, and anything a power loss left after it (a partial index looks like garbage), is dropped.
+A part gets its index and trailer, is synced and only then renamed to `.bin`, so a `.bin` file is
+whole; the rename replaces nothing, and a `.new` left beside its `.bin` is removed. Memory: 12
+bytes per part, and the offsets of the parts still growing (four bytes a page); the index of a
+finished part is read where a page is needed. At most one part file is open.
+
+**The start of a file is a checkpoint.** Each document of an EPUB book starts afresh: a block of
+its own, left to right, no open element or style of the document before, a new page. So
+`EventSource::seek_part(spine)` (paperust-doc; before the first pull) is a checkpoint that needs
+no state of the source, only the spine: `HtmlSource` reads the package as before, emits the
+book's language and then the events from that document on, counting progress from the bytes of
+the documents before it; the default is `Unsupported` past the first file. After a restart the
+app opens the book at the document after the last `.bin` part (`book::open_at` with a `Resume`:
+that spine, the first page after the finished parts, and their first pages and anchors for the
+chapters of the table of contents), and drops only the pages of the `.new` part it lays out
+again. The paginator counts its pages from there; the chapters of the table of contents see one
+view of the finished parts and the paginator (`book::Layout`). The pages and the chapters are
+those of the whole layout: `tests/epub_parts.rs` of the app resumes every EPUB book of the corpus
+at its documents in three layouts (426 resumed layouts) and compares. Plain text, Markdown, FB2
+and HTML have one part and start over as before.
+
+### Still to do: checkpoints inside a file, and laying out the current chapter first (B3)
+
+What page cache v2 does not do yet: resume inside a long file (a plain-text book, an FB2 book, a
+long EPUB document), and after a settings change lay out the chapter of the place first, with
+the others in idle time. The plan, in two independent steps:
+
+1. **Out of order parts (EPUB, needs nothing new in the sources).** After a settings change open
+   the book at the part of the place (`seek_part`), show the page that holds the place as soon as
+   its part is laid out, then lay out the parts from the first one in idle time and go on after
+   the current one. The part files are named by spine with their first page unknown
+   (`?-<spine>.new`) until the parts before them are finished; their pages then get numbers, a
+   rename. The reader keeps its place as (part, page in part) while numbers are unknown, and the
+   UI copes with them: the status line shows the page in the chapter and the chapter ("3/12 ·
+   ch. 21") or the percent of the book by source bytes; the table of contents shows the chapters
+   whose pages are known and the others without a number; "Go to" by percent goes by source
+   bytes (`EventSource::progress`); bookmarks are positions already (D5); the recent list and
+   the statistics take the percent. The golden trace changes where these screens show a total
+   ("N+" in place of a number).
+2. **Checkpoints inside a file (all formats).** A source offers `checkpoint() -> Option<Checkpoint>`
+   at a `BlockStart` and `seek(&Checkpoint)`: the `SourcePos` of the block and the little state
+   a parser needs there, kept in a few bytes: plain text none (the encoding and the language are
+   of the book, the direction of each paragraph is found again); Markdown the container stack
+   (list and quote nesting, a code fence), offered at top-level blocks only; FB2 the stack of
+   open elements (body, section depth, title, epigraph, poem, cite) and the section counter;
+   HTML the stack of open elements with their computed style and the list counters, offered at
+   shallow depth only, outside tables and `pre`. The paginator needs a `start_at` mode: greedy
+   line breaking is a function of the block (the same words from the same block start give the
+   same lines, and the 512-word pieces are cut from the block start), so a page can be laid out
+   again from the block that holds its first line, dropping the lines before the page; what the
+   HTML rules carry across blocks (pending space below, collapsed margins) goes into the
+   checkpoint. Page cache v2 keeps, per page in the index, the checkpoint of the block of its
+   first line (a few bytes more per entry; the format goes to 4). A restart then lays out again
+   from the last page of the `.new` part, whatever the format, and slice 1 works for every
+   format with chapter-sized parts cut at checkpoints.
+
+Each step keeps the pages: the digest tests take a resumed layout at every checkpoint, as
+`tests/epub_parts.rs` does at every document now.
 
 ## The image sink
 
@@ -586,6 +648,12 @@ and the cache key of the settings are unchanged.
 The goal is identical page breaks for every format, so that existing page caches and snapshots
 stay valid. A page cache keys on `RenderConfig::cache_key` of the app (with `LAYOUT_VERSION`) and on
 `PARSER_VERSION` of paperust-formats; neither changes while pages stay identical.
+
+Page cache v2 (format 3) kept the pages too and changed only the files: a folder `pages/` with a
+file per part, a header with the key, records with spans and an arena, an index at the end
+("Page cache v2", above). A cache of format 2 (`pages.bin`) is not converted: it is removed and
+the book is laid out again, once (from the start; `LAYOUT_VERSION`, `PARSER_VERSION` and the
+cache version 6 stay, for the same reason as below). The page digests did not change.
 
 D5 kept the pages and changed only the page record: it holds the start of the page now, and no
 word indexes. The record format of `pages.bin` went from 1 to 2 (`page_store::FORMAT_VERSION`), so
@@ -748,8 +816,8 @@ so are the sections reported after each batch; the digests of the tests now incl
   take as options (above). If a format cannot be identical (for example if two formats are made
   to share one long-paragraph rule), that change set bumps `PARSER_VERSION`, says why, and
   blesses the snapshots it changes. `PARSER_VERSION` covers all formats, so such a bump lays out
-  every cached book again; page cache v2 (B4) can key on the format (`fmt` in its header) so that
-  a bump costs only that format.
+  every cached book again; page cache v2 has the book format in its header, so a version per
+  format (not there yet) would cost only that format.
 - **Progress** (`ContentParser::progress`, the bar of the work screen) is not part of the cache.
   Plain text keeps it exactly; later formats may report it at another granularity.
 
