@@ -36,12 +36,49 @@ pub const IMAGES_DIR: &str = "images";
 /// [`paperust_formats::open`]) and, with `show_images`, the pictures of an FB2 or EPUB book,
 /// converted for the page into its [`IMAGES_DIR`] folder.
 pub fn open(source: &BookSource, config: RenderConfig, work_dir: &Path) -> io::Result<Box<dyn ContentParser>> {
+    Ok(Box::new(open_at(source, config, work_dir, None)?))
+}
+
+/// Where the layout of a book goes on after the parts laid out before: at the file `part` of
+/// the source ([`paperust_doc::EventSource::seek_part`]), on the page `first_page`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Resume {
+    pub part: u16,
+    pub first_page: u32,
+    /// What the chapters of the table of contents need of the parts before it.
+    pub done: DoneParts,
+}
+
+/// The parts of a book laid out before the layout resumed, as the chapters of an EPUB table of
+/// contents need them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DoneParts {
+    /// The spine and the first page of each part, in order.
+    pub starts: Vec<(u16, u32)>,
+    /// The anchors the table of contents points at: the spine, the [`anchor_id`] of the id, and
+    /// the page.
+    pub anchors: Vec<(u16, u64, u32)>,
+}
+
+/// An anchor id as the page files keep it: its 64-bit FNV-1a hash. Ids are unique within one
+/// file of the book, and only those of the table of contents are kept.
+pub fn anchor_id(id: &str) -> u64 {
+    crate::library::fnv1a64(id.as_bytes())
+}
+
+/// Opens the book as [`open`] does, starting at `resume` if it is given: from that file of the
+/// source on, with the pages before it laid out before. A source that cannot start there (any
+/// but an EPUB book, past its first document) is [`io::ErrorKind::Unsupported`].
+pub fn open_at(source: &BookSource, config: RenderConfig, work_dir: &Path, resume: Option<Resume>) -> io::Result<Book> {
     let pictures = config.show_images && source.format().is_some_and(|format| format.has_pictures());
     let images = pictures.then(|| work_dir.join(IMAGES_DIR));
     let sink = images.clone().map(|dir| {
         Box::new(PageImages::new(dir, (config.viewport_width, config.viewport_height))) as Box<dyn ImageSink>
     });
-    let OpenBook { events, rules } = paperust_formats::open(source, work_dir, sink)?;
+    let OpenBook { mut events, rules } = paperust_formats::open(source, work_dir, sink)?;
+    if let Some(resume) = &resume {
+        events.seek_part(resume.part)?;
+    }
     let long_blocks = match rules.long_blocks {
         paperust_formats::LongBlocks::Cut => LongBlocks::Cut,
         paperust_formats::LongBlocks::KeepLastLine => LongBlocks::KeepLastLine,
@@ -55,14 +92,88 @@ pub fn open(source: &BookSource, config: RenderConfig, work_dir: &Path) -> io::R
     if let Some(dir) = images {
         book = book.with_image_names(move |handle| bmp_path(&dir, handle.0).to_string_lossy().into_owned());
     }
-    Ok(Box::new(Book { book, toc: None }))
+    Ok(Book { book, toc: None, resumed: resume.map(Box::new) })
 }
 
 /// The pages of a book: its events laid out by the paginator.
-struct Book {
+pub struct Book {
     book: Paginated<Box<dyn BookEvents>>,
     /// The chapters of an EPUB book, once its table of contents is known.
     toc: Option<Box<TocChapters>>,
+    /// The parts laid out before the paginator started, if it did not start at the first.
+    resumed: Option<Box<Resume>>,
+}
+
+impl Book {
+    fn layout(&self) -> Layout<'_> {
+        Layout { paginator: self.book.paginator(), resumed: self.resumed.as_deref() }
+    }
+
+    /// The file of the source the layout started at, if not the first.
+    #[cfg(test)]
+    pub(crate) fn resumed_part(&self) -> Option<u16> {
+        self.resumed.as_ref().map(|resumed| resumed.part)
+    }
+
+    /// The anchors of the file `spine` that the table of contents points at, with their pages in
+    /// the book, once the paginator went past that file: the [`anchor_id`] of each, and the page.
+    pub fn part_anchors(&self, spine: u16) -> Vec<(u64, u32)> {
+        let Chapters::Toc(Some(epub)) = self.book.source().chapters() else { return Vec::new() };
+        let Some(path) = epub.spine().get(usize::from(spine)) else { return Vec::new() };
+        let layout = self.layout();
+        let mut anchors: Vec<(u64, u32)> = epub
+            .toc()
+            .iter()
+            .filter(|entry| entry.href == *path)
+            .filter_map(|entry| entry.fragment.as_deref())
+            .filter_map(|id| Some((anchor_id(id), layout.anchor_page(spine, id)?)))
+            .collect();
+        anchors.sort_unstable();
+        anchors.dedup_by_key(|(id, _)| *id);
+        anchors
+    }
+}
+
+/// The pages of the parts of a book as far as they are known: those laid out before the
+/// paginator started ([`Resume`]), then the paginator's, counted on from them.
+struct Layout<'a> {
+    paginator: &'a Paginator,
+    resumed: Option<&'a Resume>,
+}
+
+impl Layout<'_> {
+    /// The parts before this one were laid out before.
+    fn done(&self, spine: u16) -> Option<&DoneParts> {
+        self.resumed.filter(|resumed| spine < resumed.part).map(|resumed| &resumed.done)
+    }
+
+    fn offset(&self) -> u32 {
+        self.resumed.map_or(0, |resumed| resumed.first_page)
+    }
+
+    /// The first page of the part `spine`: of the first part with pages from it on.
+    fn part_start(&self, spine: u16) -> Option<u32> {
+        let done = self.done(spine).and_then(|done| done.starts.iter().find(|(at, _)| *at >= spine));
+        done.map(|(_, page)| *page).or_else(|| Some(self.paginator.part_start(spine)? + self.offset()))
+    }
+
+    fn anchor_page(&self, spine: u16, id: &str) -> Option<u32> {
+        match self.done(spine) {
+            Some(done) => {
+                let id = anchor_id(id);
+                done.anchors.iter().find(|(at, anchor, _)| *at == spine && *anchor == id).map(|(.., page)| *page)
+            }
+            None => Some(self.paginator.anchor_page(spine, id)? + self.offset()),
+        }
+    }
+
+    fn parts_done(&self) -> u16 {
+        self.paginator.parts_done().max(self.resumed.map_or(0, |resumed| resumed.part))
+    }
+
+    fn page_count(&self) -> u32 {
+        self.paginator.page_count() + self.offset()
+    }
 }
 
 impl ContentParser for Book {
@@ -80,7 +191,8 @@ impl ContentParser for Book {
         let ok = self.book.parse_pages(measure, on_page, max_pages, should_abort);
         if let Chapters::Toc(Some(epub)) = self.book.source().chapters() {
             let finished = !self.book.has_more_content();
-            self.toc.get_or_insert_default().update(epub, self.book.paginator(), finished);
+            let layout = Layout { paginator: self.book.paginator(), resumed: self.resumed.as_deref() };
+            self.toc.get_or_insert_default().update(epub, &layout, finished);
         }
         ok
     }
@@ -118,14 +230,14 @@ struct TocChapters {
 
 impl TocChapters {
     /// The first page of the document `spine`, once the paginator reached it or went past it.
-    fn document_start(paginator: &Paginator, spine: u16, finished: bool) -> Option<u32> {
+    fn document_start(paginator: &Layout, spine: u16, finished: bool) -> Option<u32> {
         // A document without events (missing, unreadable) starts where the next one does, and
         // one after the last on the last page.
         paginator.part_start(spine).or_else(|| finished.then(|| paginator.page_count().saturating_sub(1)))
     }
 
     /// Gives out the entries of the table of contents whose pages are known, in their order.
-    fn update(&mut self, book: &EpubBook, paginator: &Paginator, finished: bool) {
+    fn update(&mut self, book: &EpubBook, paginator: &Layout, finished: bool) {
         let spine_len = book.spine().len();
         let toc = book.toc();
         if toc.is_empty() {

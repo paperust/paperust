@@ -2344,6 +2344,141 @@ fn a_book_without_chapters_ignores_chapter_jumps() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// A zip archive of stored files, as an EPUB book is.
+fn stored_zip(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let crc = |data: &[u8]| {
+        !data.iter().fold(!0u32, |crc, byte| {
+            (0..8).fold(crc ^ u32::from(*byte), |crc, _| if crc & 1 == 1 { crc >> 1 ^ 0xedb8_8320 } else { crc >> 1 })
+        })
+    };
+    let (mut out, mut directory) = (Vec::new(), Vec::new());
+    for (name, data) in files {
+        let offset = out.len() as u32;
+        let fields = |out: &mut Vec<u8>| {
+            out.extend(20u16.to_le_bytes()); // version needed
+            out.extend([0; 6]); // flags, method (stored), time
+            out.extend([0, 0]); // date
+            out.extend(crc(data).to_le_bytes());
+            out.extend((data.len() as u32).to_le_bytes());
+            out.extend((data.len() as u32).to_le_bytes());
+            out.extend((name.len() as u16).to_le_bytes());
+            out.extend([0, 0]); // extra
+        };
+        out.extend(0x0403_4b50u32.to_le_bytes());
+        fields(&mut out);
+        out.extend(name.as_bytes());
+        out.extend(*data);
+        directory.extend(0x0201_4b50u32.to_le_bytes());
+        directory.extend(20u16.to_le_bytes()); // version made by
+        fields(&mut directory);
+        directory.extend([0; 10]); // comment, disk, attributes
+        directory.extend(offset.to_le_bytes());
+        directory.extend(name.as_bytes());
+    }
+    let at = out.len() as u32;
+    out.extend(&directory);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    out.extend([0; 4]);
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((files.len() as u16).to_le_bytes());
+    out.extend((directory.len() as u32).to_le_bytes());
+    out.extend(at.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+/// An EPUB book of `chapters` documents of a few pages each, with a table of contents that
+/// points at each and at a heading inside every third.
+fn write_epub(path: &std::path::Path, chapters: usize) {
+    let paragraph = "Лорем ипсум долор сит амет, консектетур адиписцинг элит, сед до эиусмод темпор. ";
+    let mut docs = Vec::new();
+    let (mut manifest, mut spine, mut nav) = (String::new(), String::new(), String::new());
+    for chapter in 0..chapters {
+        let body: String = (0..2 + chapter % 4).map(|_| format!("<p>{}</p>", paragraph.repeat(6))).collect();
+        let doc = format!("<html><body><h1>Глава {chapter}</h1>{body}<h2 id=\"s\">Часть</h2>{body}</body></html>");
+        docs.push((format!("OPS/c{chapter}.xhtml"), doc));
+        manifest.push_str(&format!(
+            "<item id=\"c{chapter}\" href=\"c{chapter}.xhtml\" media-type=\"application/xhtml+xml\"/>"
+        ));
+        spine.push_str(&format!("<itemref idref=\"c{chapter}\"/>"));
+        nav.push_str(&format!("<li><a href=\"c{chapter}.xhtml\">Глава {chapter}</a></li>"));
+        if chapter % 3 == 1 {
+            nav.push_str(&format!("<li><a href=\"c{chapter}.xhtml#s\">Часть {chapter}</a></li>"));
+        }
+    }
+    let opf = format!(
+        "<package><metadata><dc:language>ru</dc:language></metadata><manifest>{manifest}<item id=\"nav\" \
+         href=\"nav.xhtml\" media-type=\"application/xhtml+xml\" properties=\"nav\"/></manifest><spine>{spine}</spine></package>"
+    );
+    let nav = format!("<html><body><nav epub:type=\"toc\"><ol>{nav}</ol></nav></body></html>");
+    let container = r#"<container><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>"#;
+    let mut files: Vec<(&str, &[u8])> = vec![
+        ("mimetype", b"application/epub+zip"),
+        ("META-INF/container.xml", container.as_bytes()),
+        ("OPS/content.opf", opf.as_bytes()),
+        ("OPS/nav.xhtml", nav.as_bytes()),
+    ];
+    files.extend(docs.iter().map(|(name, doc)| (name.as_str(), doc.as_bytes())));
+    std::fs::write(path, stored_zip(&files)).unwrap();
+}
+
+/// The text of every page of the open book and its chapters, laid out to its end.
+fn all_pages(shell: &mut Shell, renderer: &mut Renderer) -> (Vec<String>, Vec<paperust_layout::Section>) {
+    while shell.idle() {}
+    let total = shell.reading_position().unwrap().1;
+    while shell.reading_position().unwrap().0 > 0 {
+        press(shell, renderer, UP);
+    }
+    let mut pages = Vec::new();
+    for _ in 0..total {
+        pages.push(shell.page_and_bookmarks().0);
+        press(shell, renderer, DOWN);
+    }
+    (pages, shell.ctx.book.as_ref().unwrap().sections().to_vec())
+}
+
+#[test]
+fn a_restart_goes_on_laying_out_an_epub_book_in_the_document_it_stopped_in() {
+    let mut renderer = renderer();
+    let whole = card_with("epub-whole", "reference.epub");
+    write_epub(&whole.join("reference.epub"), 12);
+    let mut shell = Shell::new(Rc::new(StdStorage), &whole, "test");
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    let (pages, chapters) = all_pages(&mut shell, &mut renderer);
+    assert!(pages.len() > 30 && chapters.len() == 16, "{} pages, {} chapters", pages.len(), chapters.len());
+    drop(shell);
+    std::fs::remove_dir_all(&whole).unwrap();
+
+    let root = card_with("epub-resume", "reference.epub");
+    write_epub(&root.join("reference.epub"), 12);
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    for _ in 0..10 {
+        press(&mut shell, &mut renderer, DOWN);
+    }
+    // The power goes: the parts laid out to their end have their index, the last does not.
+    drop(shell);
+    let mut names: Vec<String> = std::fs::read_dir(book_dir(&root).join("pages"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort_by_key(|name| name.split('-').next().unwrap().parse::<u32>().unwrap());
+    assert!(names.len() >= 3 && names.last().unwrap().ends_with(".new"), "{names:?}");
+    assert!(names[..names.len() - 1].iter().all(|name| name.ends_with(".bin")), "{names:?}");
+    let last: u16 = names[names.len() - 2].split(['-', '.']).nth(1).unwrap().parse().unwrap();
+
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    assert_eq!(shell.reading_position().unwrap().0, 10);
+    // The layout goes on in the document after the last part with an index.
+    shell.idle();
+    assert_eq!(shell.ctx.book.as_ref().unwrap().resumed_part(), Some(last + 1));
+    assert_eq!(all_pages(&mut shell, &mut renderer), (pages, chapters));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn a_lost_page_file_does_not_lose_the_place() {
     let root = card("lost");

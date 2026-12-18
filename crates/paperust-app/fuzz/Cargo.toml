@@ -73,3 +73,10 @@ path = "fuzz_targets/book_epub_images.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "book_pages"
+path = "fuzz_targets/book_pages.rs"
+test = false
+doc = false
+bench = false

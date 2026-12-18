@@ -17,6 +17,9 @@ mod import;
 mod library;
 mod networks;
 mod page_store;
+/// The page cache read from damaged files, for the fuzz target `book_pages`.
+#[doc(hidden)]
+pub use page_store::read_page_files as fuzz_page_files;
 mod reader;
 mod screens;
 pub mod secrets;

@@ -95,15 +95,27 @@ of the paperust repository drive the same `Shell`.
   has a cover, the other formats leave `.cover.failed` after a search that found nothing, and a
   cover that gives no thumbnail leaves `.thumb.failed`.
 - **Reader**: pages laid out a few ahead and, while idle, to the end of the book, kept in a page
-  cache per book on the card (`page_store`: `pages.bin`, a header with the magic `PRPG`, the
-  format version and the layout key, then one record per page with the start of the page in the
-  source), so a book reopens at once on its page; chapter jumps, the table of contents,
+  cache per book on the card, so a book reopens at once on its page. The cache (`page_store`,
+  format 3) is a folder `pages/` with a file per part of the book (one for a plain book, one per
+  EPUB document), `<first page>-<spine>.new` while it grows and `.bin` once laid out to its end.
+  A file has a 40-byte header (magic `PRPG`, format, book format, spine, layout and parser
+  versions, a key of the settings and the font, a fingerprint of the book file and the first
+  page), a record per page (a length, an FNV-1a hash, the start of the page, the counts, the
+  words as 4-byte spans and one arena of texts and picture paths, read with one allocation) and,
+  in a `.bin` file, an index of record offsets and page starts, the anchors the table of
+  contents points at, and a trailer with the magic `PRPX`. A `.new` file is synced per batch,
+  and walked on open, dropping a torn tail; it gets its index and is renamed after a sync, so a
+  `.bin` file is whole. After a restart the layout of an EPUB book goes on at the document
+  after the last `.bin` file (`book::open_at` with a `Resume`, `EventSource::seek_part`), with
+  the first pages and anchors of those files for the chapters, and drops only the pages of the
+  `.new` file it lays out again; other books start over and drop the pages stored. Caches of
+  format 2 (`pages.bin`) are not converted: they are removed and the book is laid out again; chapter jumps, the table of contents,
   bookmarks, "Go to" in 5 % steps, reading statistics (time, sessions, progress, pages turned),
   reader fonts from the card. The place (`position.txt`, `pos=spine:byte`) and the
   bookmarks (`bookmarks.txt`) are kept as positions in the source (`SourcePos` of paperust-doc,
   the start of a page, `Page::start` of paperust-layout): in another layout (font, margins,
   orientation, a lost page file) the book is laid out until the page that holds the position,
-  found by binary search over the starts in `pages.bin`. The chapters (`sections.txt`) are
+  found by binary search over the starts of the page files. The chapters (`sections.txt`) are
   kept by page: the table of contents and the chapter jumps go by the pages of this layout,
   found again as the book is laid out. The page numbers that the firmware before the positions
   saved are converted once (`reader::legacy`): the place when such a book opens, the bookmarks
@@ -185,14 +197,15 @@ which falls back to the backup. Listings, fonts, thumbnails, pictures and the fi
 read through it too. The sleep picture is converted between the `File`s of `Storage::open_std`
 and `create_std`, for which the covers (`book::cover`) build the converter already; a
 storage without them cannot convert it (the tests convert on a card in memory all the same).
-What stays on `std::fs`: the page cache `pages.bin` (`page_store`, a file read and written in
-place, rebuilt when lost), the pictures of a book in its `images/` folder, its cover and
+What stays on `std::fs`: the page cache `pages/` (`page_store`, files appended to and renamed,
+with one of them open at a time, rebuilt when lost), the pictures of a book in its `images/` folder, its cover and
 thumbnail (`book`) and the removal of the folder, and everything paperust-formats reads and
 writes itself (the books, the archive entries it unpacks, the copies of a cover image it finds).
 
-- `page_store` reads page records through a bounds-checked cursor: a truncated record, an
-  unknown element kind, block style or font style, or a length that does not match the index is
-  an `io::Error`, not a panic.
+- `page_store` reads page records through a bounds-checked cursor: a truncated record, a hash
+  that does not match, an unknown element kind or block style, an arena that the spans do not
+  fill, or a length that does not match the index is an `io::Error`, not a panic; a damaged
+  record drops the cache of the book.
 - Recent books: `MAX_RECENT` (20), a file of at most 64 KiB; bookmarks: `MAX_BOOKMARKS` (50) per
   book, labels of `MAX_BOOKMARK_LABEL_BYTES` (63), a file of at most 64 KiB; a position that does
   not parse, and in a file of the older form a page number above 1 000 000, is a damaged line.
@@ -222,6 +235,11 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
   `book_fb2_images` and `book_epub_images` do the same with the pictures converted. A book laid
   out to its end must have its chapters on its pages or at its end (an FB2 section with no words
   at the end of the book starts one past its last page; the reader stays put for it).
+  `book_pages` reads the page cache from damaged files (`fuzz_page_files`): a growing or a
+  finished part, with or without a valid header, after a whole part or not, with the record
+  hashes set right so that the input reaches the record parser, or a single record; every page
+  is loaded and its words walked, the starts searched and the parts before a resumed layout
+  read.
 - `unsafe_code = "forbid"` for the whole workspace; there is no `unwrap` or `expect` outside the
   tests.
 
@@ -320,7 +338,10 @@ moved onto the document events, after a differential test against its old page f
 `docs/DOC_IR.md`); they moved here from paperust-formats unchanged when the formats stopped
 laying out pages, and are not blessed. `tests/hostile.rs` lays out every hostile book of
 paperust-formats in batches of five pages, each within 60 s; `tests/epub.rs` and `tests/fb2.rs`
-also check the pictures, their files and the chapters. `tests/cover.rs` makes covers and
+also check the pictures, their files and the chapters. `tests/epub_parts.rs` lays out every
+EPUB book of the corpus in three layouts, then again from its documents (`book::open_at`, each
+of a short book, a sample of a long one), and checks that the pages from there on and the
+chapters are those of the whole layout. `tests/cover.rs` makes covers and
 thumbnails of generated EPUB and FB2 books and compares them with what paperust-image converts
 of the image that should be found, and checks the marks and a stop at any point.
 

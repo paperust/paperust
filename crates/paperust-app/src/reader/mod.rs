@@ -3,8 +3,9 @@
 //! Pages are laid out a few ahead of the reader and, while the device is idle, on to the end of
 //! the book. They stay in the book's working folder, one file per part of the book (a document of
 //! an EPUB book), so the next time the book opens at once on the page where the reader left it.
-//! A partly laid out book is continued by parsing it again from the start and dropping the pages
-//! that are already stored.
+//! A partly laid out book is continued from the start of the part after the last one laid out to
+//! its end (an EPUB book; [`crate::book::Resume`]), or from the start of the book, dropping the
+//! pages that are already stored.
 //!
 //! The place of the reader and the bookmarks are positions in the source: the start of a page
 //! ([`paperust_layout::Page::start`]). In another layout (another font, other margins, a lost
@@ -28,7 +29,7 @@ use paperust_platform::Color;
 use paperust_ui::{Status, StatusBar, Theme};
 
 use crate::Plane;
-use crate::book::RenderConfig;
+use crate::book::{Book, RenderConfig, Resume};
 use crate::error::{AppError, WorkFile};
 use crate::fonts::ReaderFont;
 use crate::library::{
@@ -72,11 +73,11 @@ pub struct Reader {
     files: BookFiles,
     store: PageStore,
     /// `None` once the whole book is laid out, or before the parser is needed.
-    parser: Option<Box<dyn ContentParser>>,
+    parser: Option<Box<Book>>,
     /// The whole book is in the store.
     complete: bool,
     /// Pages the parser must produce again before it reaches new ones, after a book that was
-    /// partly laid out is opened again.
+    /// partly laid out is opened again: those after where it starts ([`PageStore::resume`]).
     skip_pages: usize,
     current: usize,
     /// The chapters found so far, in the order of the book.
@@ -344,9 +345,8 @@ impl Reader {
             return Ok(false);
         }
         if self.parser.is_none() {
-            let parser =
-                crate::book::open(&self.source, self.config.clone(), self.files.dir()).map_err(AppError::BookGone)?;
-            self.parser = Some(parser);
+            let parser = self.open_parser()?;
+            self.parser = Some(Box::new(parser));
         }
         let Some(parser) = self.parser.as_mut() else { return Ok(false) };
         let measure = FontMeasure::new(&self.family);
@@ -381,8 +381,8 @@ impl Reader {
             return Err(AppError::Unreadable);
         }
         let more = parser.has_more_content();
-        // The parts laid out to their end get their index.
-        self.store.finish(!more, &mut |_| Vec::new()).map_err(cache_error)?;
+        // The parts laid out to their end get their index, with their anchors.
+        self.store.finish(!more, &mut |spine| parser.part_anchors(spine)).map_err(cache_error)?;
         // Chapters found so far; the parser counts pages from the start of the book. It reports
         // them from the first one on, with titles that can still be growing.
         let found = parser.sections();
@@ -400,6 +400,27 @@ impl Reader {
         }
         self.find_bookmark_pages();
         Ok(more)
+    }
+
+    /// The parser of the book, starting after the parts of the store laid out to their end, if
+    /// the source can start there, otherwise at the start of the book; the pages it gives again
+    /// before new ones are skipped.
+    fn open_parser(&mut self) -> Result<Book, AppError> {
+        let (source, dir) = (&self.source, self.files.dir());
+        if let Some((part, first_page, skip)) = self.store.resume() {
+            let done = self.store.done_parts().map_err(cache_error)?;
+            let resume = Resume { part, first_page, done };
+            match crate::book::open_at(source, self.config.clone(), dir, Some(resume)) {
+                Ok(parser) => {
+                    self.skip_pages = skip;
+                    return Ok(parser);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {}
+                Err(error) => return Err(AppError::BookGone(error)),
+            }
+        }
+        self.skip_pages = self.store.len();
+        crate::book::open_at(source, self.config.clone(), dir, None).map_err(AppError::BookGone)
     }
 
     /// Lays out pages until the current page has pages ahead of it, or the book ends.
@@ -613,6 +634,12 @@ impl Reader {
     #[cfg(test)]
     pub fn page_bounds(&self) -> (SourcePos, Option<SourcePos>) {
         (self.store.start(self.current).expect("the page is stored"), self.store.start(self.current + 1).ok())
+    }
+
+    /// The file of the source the layout started at, when it went on after parts laid out before.
+    #[cfg(test)]
+    pub fn resumed_part(&self) -> Option<u16> {
+        self.parser.as_ref()?.resumed_part()
     }
 
     /// All words of the current page.

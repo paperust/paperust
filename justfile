@@ -49,7 +49,7 @@ siblings:
     cp tools/siblings/config.toml "$target"
     echo "$target"
 
-fuzz_targets := "bmp epdfont http book_txt book_markdown book_fb2 book_html book_epub book_fb2_images book_epub_images"
+fuzz_targets := "bmp epdfont http book_txt book_markdown book_fb2 book_html book_epub book_fb2_images book_epub_images book_pages"
 
 # cargo-fuzz wants nightly; RUSTC_BOOTSTRAP lets the stable rustc of the dev shell take its flags.
 # Without a sanitizer: the crates have no unsafe code, the fuzzer looks for panics, hangs and
@@ -58,7 +58,8 @@ fuzz_targets := "bmp epdfont http book_txt book_markdown book_fb2 book_html book
 # crates/paperust-gfx/fuzz, http (the web file manager) in crates/paperust-web/fuzz, and book_txt,
 # book_markdown, book_fb2, book_html and book_epub (a book file opened by `book::open` and laid out
 # by the paginator to its end), book_fb2_images and book_epub_images (the same with the pictures
-# converted) in crates/paperust-app/fuzz. Findings land in
+# converted) and book_pages (the page cache read from damaged files) in crates/paperust-app/fuzz.
+# Findings land in
 # <crate>/fuzz/artifacts/<target>, logs in <crate>/fuzz/logs.
 # Fuzz every target for SECONDS in parallel, or only the named ones (`just fuzz 60 bmp`).
 fuzz seconds="300" *targets=fuzz_targets:

@@ -55,6 +55,8 @@ use paperust_doc::SourcePos;
 use paperust_fonts::Style;
 use paperust_layout::{BlockStyle, Page, PageElement};
 
+use crate::book::DoneParts;
+
 const BLOCK_STYLES: [BlockStyle; 4] = [BlockStyle::Justified, BlockStyle::Left, BlockStyle::Center, BlockStyle::Right];
 const FONT_STYLES: [Style; 4] = [Style::Regular, Style::Bold, Style::Italic, Style::BoldItalic];
 const MAGIC: &[u8; 4] = b"PRPG";
@@ -196,8 +198,9 @@ fn parse_name(name: &str) -> Option<(u32, u16, bool)> {
 struct OpenPart {
     part: usize,
     file: File,
-    /// Where the index starts, in a part that has one.
+    /// Where the index starts, in a part that has one, and the count of its anchors.
     index_at: u32,
+    anchors: u32,
     /// Written since it was last synced.
     written: bool,
 }
@@ -304,6 +307,37 @@ impl PageStore {
         self.len() == 0
     }
 
+    /// Where a layout that stopped goes on: at the file of the source after the last part with
+    /// an index, on the page after it, with the pages of the part after it (laid out, but not to
+    /// its end) to skip. `None` without such a part: the layout starts at the first page.
+    pub fn resume(&self) -> Option<(u16, u32, usize)> {
+        let done = self.parts.iter().take_while(|part| part.offsets.is_none()).last()?;
+        let first = done.first + done.count;
+        Some((done.spine.checked_add(1)?, first, self.len() - first as usize))
+    }
+
+    /// The parts with an index, as the chapters of the table of contents need them when the
+    /// layout resumes after them ([`PageStore::resume`]): their first pages and their anchors.
+    pub fn done_parts(&self) -> io::Result<DoneParts> {
+        let mut done = DoneParts::default();
+        for (index, part) in self.parts.iter().enumerate().take_while(|(_, part)| part.offsets.is_none()) {
+            done.starts.push((part.spine, part.first));
+            let anchors = self.with_file(index, |open| {
+                let mut bytes = vec![0; (open.anchors * ANCHOR_LEN) as usize];
+                let at = u64::from(open.index_at) + u64::from(part.count) * u64::from(INDEX_ENTRY_LEN);
+                open.file.seek(SeekFrom::Start(at))?;
+                open.file.read_exact(&mut bytes)?;
+                Ok(bytes)
+            })?;
+            for anchor in anchors.as_chunks::<{ ANCHOR_LEN as usize }>().0 {
+                let id = u64::from_le_bytes(*anchor.first_chunk().unwrap_or(&[0; 8]));
+                let page = u32::from_le_bytes([anchor[8], anchor[9], anchor[10], anchor[11]]);
+                done.anchors.push((part.spine, id, part.first.saturating_add(page)));
+            }
+        }
+        Ok(done)
+    }
+
     /// Whether every part has its index ([`PageStore::finish`]).
     pub fn is_finished(&self) -> bool {
         self.parts.iter().all(|part| part.offsets.is_none())
@@ -346,15 +380,15 @@ impl PageStore {
         if part.offsets.is_some() {
             // Checked when it was made or walked.
             let file = File::options().read(true).write(true).open(path)?;
-            return Ok(OpenPart { part: index, file, index_at: 0, written: false });
+            return Ok(OpenPart { part: index, file, index_at: 0, anchors: 0, written: false });
         }
         let mut file = File::open(path)?;
         self.key.check(&mut file, part.spine, part.first)?;
-        let (index_at, count, _) = read_trailer(&mut file)?;
+        let (index_at, count, anchors) = read_trailer(&mut file)?;
         if count != part.count {
             return Err(invalid("a page file of another length than its place"));
         }
-        Ok(OpenPart { part: index, file, index_at, written: false })
+        Ok(OpenPart { part: index, file, index_at, anchors, written: false })
     }
 
     /// Where the record of a page starts and ends in the file of its part.
@@ -471,7 +505,7 @@ impl PageStore {
             if let Some(other) = open.take() {
                 other.close()?;
             }
-            *open = Some(OpenPart { part: self.parts.len(), file, index_at: 0, written: true });
+            *open = Some(OpenPart { part: self.parts.len(), file, index_at: 0, anchors: 0, written: true });
             drop(open);
             self.parts.push(part);
         }
@@ -510,8 +544,8 @@ impl PageStore {
 
     /// Writes the index of every part that is laid out to its end, which is every part before
     /// the last, and the last too with `all` (the book is laid out to its end), and renames it to
-    /// a part with an index. `anchors` gives the anchors of a part by its spine: the hash of the
-    /// id and its page in the book.
+    /// a part with an index. `anchors` gives the anchors of a part by its spine: the
+    /// [`crate::book::anchor_id`] of each and its page in the book.
     pub fn finish(&mut self, all: bool, anchors: &mut dyn FnMut(u16) -> Vec<(u64, u32)>) -> io::Result<()> {
         let last = if all { self.parts.len() } else { self.parts.len().saturating_sub(1) };
         for index in 0..last {
@@ -722,6 +756,79 @@ fn encode(page: &Page, out: &mut Vec<u8>) -> io::Result<()> {
     out[..4].copy_from_slice(&length.to_le_bytes());
     out[4..head].copy_from_slice(&hash.to_le_bytes());
     Ok(())
+}
+
+/// Reads page files made of `data` as the reader reads its cache, for the fuzz target
+/// `book_pages`: a damaged file (a card pulled, a bad sector) must be an error, never a panic, a
+/// hang or a large allocation. The first byte chooses the file: bit 0 a part with an index
+/// (`.bin`) or one that grows (`.new`); bit 1 the header of the key put before the rest; bit 2
+/// the hashes of the records set right, so that the input reaches the parser of the records; bit
+/// 3 a whole part before it, of pages of every kind; bit 4 the rest as one page record.
+#[doc(hidden)]
+pub fn read_page_files(dir: &Path, data: &[u8]) {
+    let Some((&mode, rest)) = data.split_first() else { return };
+    let key = PagesKey { book_format: 5, layout: 1, parser: 1, settings: 2, source: 3 };
+    if mode & 16 != 0 {
+        let mut page = PageBuf { bytes: rest.to_vec(), ..PageBuf::default() };
+        if page.parse().is_ok() {
+            let view = page.view();
+            let _ = (view.elements().count(), view.words().map(|word| word.text.len()).sum::<usize>());
+        }
+        return;
+    }
+    let _ = clear_dir(dir);
+    let _ = std::fs::create_dir_all(dir);
+    let (mut first, mut spine) = (0, 0);
+    if mode & 8 != 0 {
+        let Ok(mut store) = PageStore::create(dir, key) else { return };
+        let word = |text: &str, x| paperust_layout::LineWord { text: text.as_bytes().to_vec(), x, style: Style::Bold };
+        let elements = vec![
+            PageElement::Line {
+                line: paperust_layout::TextLine {
+                    words: vec![word("слово", 3), word("word", 40)],
+                    style: BlockStyle::Center,
+                },
+                x: 1,
+                y: 2,
+            },
+            PageElement::Image { x: 4, y: 5, width: 6, height: 7, path: "images/0.bmp".into() },
+        ];
+        let page = Page { elements, start: SourcePos { spine: 0, byte: 9 } };
+        let appended =
+            (0..3).try_for_each(|_| store.append(&page)).and_then(|()| store.finish(true, &mut |_| vec![(1, 2)]));
+        if appended.is_err() {
+            return;
+        }
+        (first, spine) = (3, 1);
+    }
+    let mut file = Vec::new();
+    if mode & 2 != 0 {
+        file.extend(key.header(spine, first));
+    }
+    file.extend(rest);
+    if mode & 4 != 0 {
+        let mut at = if mode & 2 != 0 { HEADER_LEN as usize } else { 0 };
+        while let Some(length) = u32_at(&file, at).and_then(|length| usize::try_from(length).ok()) {
+            let payload = at + RECORD_HEAD as usize;
+            let Some(bytes) = file.get(payload..payload.saturating_add(length)) else { break };
+            let hash = check(bytes);
+            file[at + 4..at + 8].copy_from_slice(&hash.to_le_bytes());
+            at = payload + length;
+        }
+    }
+    if std::fs::write(dir.join(part_name(first, spine, mode & 1 != 0)), &file).is_err() {
+        return;
+    }
+    let Ok(store) = PageStore::open(dir, key) else { return };
+    let mut page = PageBuf::default();
+    for index in 0..store.len().min(1000) {
+        if store.load(index, &mut page).is_ok() {
+            let _ = page.view().words().count();
+        }
+        let _ = store.start(index);
+    }
+    let _ = store.page_holding(SourcePos { spine: 1, byte: 100 });
+    let _ = (store.resume(), store.done_parts(), store.is_finished());
 }
 
 /// A page read from the store: the bytes of its record, checked, kept to be read again.
@@ -1338,5 +1445,25 @@ mod tests {
             start: SourcePos::START,
         };
         assert!(encode(&long, &mut record).is_err());
+    }
+
+    #[test]
+    fn damaged_page_files_of_every_kind_read_as_errors() {
+        let dir = temp_dir("fuzz");
+        let mut lcg = 7u64;
+        for mode in 0..32u8 {
+            for length in [0, 1, 7, 8, 12, 30, 100, 400] {
+                let mut data = vec![mode];
+                data.extend((0..length).map(|_| {
+                    lcg = lcg.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    (lcg >> 56) as u8
+                }));
+                read_page_files(&dir, &data);
+                // A record of plausible counts: some reach the parser of the records.
+                data.splice(1..1, [20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0]);
+                read_page_files(&dir, &data);
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
