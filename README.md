@@ -264,7 +264,7 @@ nix develop -c just remote-smoke            # tools/remote/example_test.py again
   the PapyriX sources; a change that alters the output updates them on purpose.
 - **Fuzzing.** The parsers, the paginator, the renderer and the web file manager are fuzzed with
   `just fuzz`: here the books of every format opened and laid out to their end as the reader
-  does (`crates/paperust-app/fuzz`), the renderer (`crates/paperust-gfx/fuzz`) and the web file
+  does, FB2 and EPUB also with their pictures (`crates/paperust-app/fuzz`), the renderer (`crates/paperust-gfx/fuzz`) and the web file
   manager (`crates/paperust-web/fuzz`); the events of the parsers and the HTTP core in their
   repositories (paperust-formats, paperust-image, paperust-net).
 - **Heap.** `nix develop -c just heap` measures the peak heap of the simulator on the X3 and X4

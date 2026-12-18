@@ -40,9 +40,9 @@ fn family() -> &'static FontFamily<'static> {
     })
 }
 
-/// The reader's layout with every setting that changes the pages turned on; pictures are left
-/// out, as the converters of paperust-image are fuzzed there.
-fn config() -> RenderConfig {
+/// The reader's layout with every setting that changes the pages turned on, with or without the
+/// pictures of FB2 and EPUB books (converted by paperust-image into the working folder).
+fn config(show_images: bool) -> RenderConfig {
     RenderConfig {
         font_id: 0,
         line_compression: 1.0,
@@ -50,7 +50,7 @@ fn config() -> RenderConfig {
         spacing_level: 1,
         paragraph_alignment: BlockStyle::Justified,
         hyphenation: true,
-        show_images: false,
+        show_images,
         viewport_width: 464,
         viewport_height: 765,
     }
@@ -64,13 +64,18 @@ fn scratch(name: &str) -> PathBuf {
 }
 
 /// Writes the input as a book file named `name`, opens it with `book::open` and lays it out to
-/// the end in batches of five pages, as the page cache does.
-pub fn read_book(name: &str, data: &[u8]) {
+/// the end in batches of five pages, as the page cache does. A book laid out to its end has its
+/// chapters on its pages, or at its end. The working folder starts empty, so converted pictures
+/// of an earlier input are not found again.
+pub fn read_book(name: &str, data: &[u8], show_images: bool) {
     let path = scratch(name);
     std::fs::write(&path, data).expect("scratch file");
     let work = scratch("work");
+    let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).expect("work folder");
-    let Ok(mut parser) = paperust_app::book::open(&BookSource::file(&path), config(), &work) else { return };
+    let Ok(mut parser) = paperust_app::book::open(&BookSource::file(&path), config(show_images), &work) else {
+        return;
+    };
     let measure = FontMeasure::new(family());
     let (mut pages, mut batches) = (0usize, 0usize);
     while parser.has_more_content() {
@@ -83,6 +88,13 @@ pub fn read_book(name: &str, data: &[u8]) {
         }
         assert!(batches <= MAX_BATCHES, "the parser makes no progress");
     }
-    let _ = parser.sections();
+    // A finished book has its chapters on its pages. A chapter that starts where the book ends
+    // (an FB2 section with no words at the end, a book with chapters but no page) points one past
+    // the last page; the reader stays where it is for such a chapter.
+    if !parser.has_more_content() {
+        for section in parser.sections() {
+            assert!((section.page as usize) <= pages, "chapter on page {} of {pages}", section.page);
+        }
+    }
     let _ = parser.progress();
 }

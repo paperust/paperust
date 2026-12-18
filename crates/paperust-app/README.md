@@ -207,7 +207,10 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
 - Fuzz targets (`fuzz/`, `just fuzz` at the repository root): `book_txt`, `book_markdown`,
   `book_fb2`, `book_html` and `book_epub` write the input as a book file of that format, open it
   with `book::open` and lay it out with the paginator to its end in batches of five pages (at
-  most 1000 pages), seeded with the test books of paperust-formats, the hostile ones among them.
+  most 1000 pages), seeded with the test books of paperust-formats, the hostile ones among them;
+  `book_fb2_images` and `book_epub_images` do the same with the pictures converted. A book laid
+  out to its end must have its chapters on its pages or at its end (an FB2 section with no words
+  at the end of the book starts one past its last page; the reader stays put for it).
 - `unsafe_code = "forbid"` for the whole workspace; there is no `unwrap` or `expect` outside the
   tests.
 
