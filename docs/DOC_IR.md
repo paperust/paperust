@@ -2,8 +2,9 @@
 
 Design of decision D4 of the [architecture review](ARCHITECTURE_REVIEW.md#d4-a-document-ir-between-the-parsers-and-layout)
 and the plan of stage 3, step 1. Status (2026-12-18): the crate `paperust-doc` and the `Paginator`
-exist; plain text and Markdown are on them, with the same pages as before. FB2 and HTML/EPUB
-still fill their own pages.
+exist; plain text and Markdown are on them, with the same pages as before (Markdown: except
+where the old pages depended on where a batch ended; see page-cache compatibility). FB2 and
+HTML/EPUB still fill their own pages.
 
 ## Why
 
@@ -82,9 +83,12 @@ Rules:
 - **`LineBreak`** starts a new line of the open block without the space between blocks (HTML
   `<br>`, FB2 `<v>` lines, preformatted lines). The paginator lays out the block so far and goes
   on in a fresh piece, as a block that reaches 512 words does.
-- **`SoftBreak`** ends a line of the source inside a block: it separates words as a space
-  does and changes nothing else, except for a paginator with `LongBlocks::KeepLastLine`, which
-  lays out a block of 512 words or more there by its complete lines (Markdown).
+- **`SoftBreak`** ends a line of the source: inside a block it separates words as a space does
+  and changes nothing else, except for a paginator with `LongBlocks::KeepLastLine`, which lays
+  out a block of 512 words or more there by its complete lines (Markdown). Outside a block, or
+  in one without words, it means nothing. Markdown ends every line with one, also a line whose
+  words it drops, and the paginator polls `should_abort` once per 20 of them (as the old filler
+  polled per 20 lines), besides once per 1024 events.
 - **`Chapter`** makes the open block the start of a chapter, for `sections()`: the chapter is on
   the page of the block's first line, so the event may come after the block's words (a Markdown
   header's title is complete only at its end); a block without lines starts none. The title is
@@ -107,7 +111,8 @@ Rules:
 
 Still to come, each with the first format that needs it: a vertical space (`<empty-line/>` of
 FB2, `add_vertical_spacing`) and the box insets of `Block`. `Chapter` came with Markdown; FB2
-sections and the HTML headings of `with_header_sections` use it too. The crate is unpublished until stage 3 ends, so new variants cost nothing yet.
+sections and the HTML headings of `with_header_sections` will use it too. The crate is
+unpublished until stage 3 ends, so new variants cost nothing yet.
 
 ## The position
 
@@ -126,8 +131,9 @@ and D5 only starts storing it.
   order mark and carriage returns, each word in NFC; for a UTF-8 file without those, the file
   offsets. Markdown: the same stream (the file in UTF-8 without the byte order mark and carriage
   returns, line feeds counted), with offsets taken before NFC; a marker run (a bullet, `[Code:`)
-  is tagged with the markup it stands for. An offset in the decoded stream lets every parser say exactly where a word is in what
-  it reads, whatever the encoding, and a cut piece of a run starts right after the piece before.
+  is tagged with the markup it stands for. An offset in the decoded stream lets every parser say
+  exactly where a word is in what it reads, whatever the encoding, and a cut piece of a run
+  starts right after the piece before.
 - Positions are deterministic for a given `PARSER_VERSION` of paperust-formats: the same file
   gives the same positions, independent of fonts, the screen, batch sizes or the parser's
   buffers. A change of a parser's decoded stream bumps `PARSER_VERSION`, and saved positions of
@@ -185,12 +191,15 @@ committed: a second word buffer in the source and an emptied block kept until th
 The firmware images grow by about 2 KiB (the X4 Pro image from 4,649,024 to 4,651,104 bytes,
 the C3 one from 4,682,240 to 4,684,032).
 
-`MarkdownSource` reads a line at a time into one buffer (lines are cut at 64 KiB, as before)
-and tokenizes it as the events are pulled: the tokenizer keeps offsets into the line, not the
-line, and its tokens wait in a fixed queue of 8, the events in another. A word is copied once,
-into the buffer it is lent from. At a pause it closes the file and frees the line; a line left in
-the middle is read again from its offset at the next pull. The old filler kept a queue of
-pending blocks, each a `ParsedText`, between batches; the paginator keeps the one open block.
+`MarkdownSource` reads a line at a time into one buffer (lines are cut at 64 KiB, as before) and
+tokenizes it as the events are pulled: the tokenizer keeps offsets into the line, not the line,
+and its tokens wait in a fixed queue of 8, the events in another. A read error leaves the source
+where it was (the paginator stops the batch, a later one goes on); a line left in the middle that
+does not take the same bytes and length when read again is an error, as the tokenizer's offsets
+would not fit it. A word is copied once, into the buffer it is lent from. At a pause it closes the
+file and frees the line; a line left in the middle is read again from its offset at the next pull.
+The old filler kept a queue of pending blocks, each a `ParsedText`, between batches; the paginator
+keeps the one open block.
 
 Measured with the Markdown scenarios of `just heap` (the same novel as a 1.1 MB Markdown file,
 a header per chapter and a bold word every fifth paragraph), massif (KiB of the reader's heap):
@@ -200,15 +209,15 @@ a header per chapter and a bold word every fifth paragraph), massif (KiB of the 
 | `MarkdownParser` | 149.7 | 134.7 | 142.9 | 125.9 |
 | `MarkdownSource` and `Paginator`, two runs | 145.0–146.5 | 134.7 | 135.7–136.0 | 125.9 |
 
-The cold peak is lower: at the peak the old filler held 10 KiB of its own, the new source 4 KiB
-(its read buffer). The heap
-at each frame the simulator draws (counted exactly with an allocator) is the same as before at
-every frame but one: the first page of the book while the rest is laid out in idle time, 328
-bytes more, the parser struct (`Paginated<MarkdownSource>` is 808 bytes, the old parser 168
-bytes and its pending block). It was 552 bytes more before the tokenizer kept 32-bit offsets and
-the list number its own four bytes. Plain text shows 56 bytes more at that frame, the fields the
-paginator gained for chapters and long blocks. The C3 firmware image grows by 832 bytes
-(4,684,032 to 4,684,864).
+The cold peak is lower: at the peak the old filler held 10 KiB of its own, the new source 4 KiB (its
+read buffer). The heap at each frame the simulator draws (counted exactly with an allocator) is the
+same as before at every frame but one: the first page of the book while the rest is laid out in idle
+time, 328 bytes more, the parser struct (`Paginated<MarkdownSource>` is 808 bytes, the old parser
+168 bytes and its pending block). It was 552 bytes more before the tokenizer kept its spans, its
+queued token offsets and its search marks in 32 bits (its place in the line stays a `usize`), the
+queues counted in bytes and the list number had its own four bytes. Plain text shows 56 bytes more
+at that frame, the fields the paginator gained for chapters and long blocks. The C3 firmware image
+grows by 832 bytes (4,684,032 to 4,684,864).
 
 ## Resumability
 
@@ -288,7 +297,7 @@ pages of the formats it affects and bumps the version (see below).
 
 | | Plain text (done) | Markdown (done) | FB2 | HTML/EPUB |
 | --- | --- | --- | --- | --- |
-| Blocks | a paragraph per blank line | headers, list items, quotes, paragraphs; a header, quote line, code fence or rule closes its block, and the lines after it are dropped until a blank line | `<p>`, `<v>`, titles, epigraphs, subtitles | block elements by CSS `display` |
+| Blocks | a paragraph per blank line | headers, list items, quotes, paragraphs; a header, quote line, code fence or rule closes its block, and the words of the lines after it are dropped until a blank line or the next block opens | `<p>`, `<v>`, titles, epigraphs, subtitles | block elements by CSS `display` |
 | Alignment | the setting (`Align::Default`) | headers centred, list items and quotes left | titles centred | CSS `text-align` |
 | Inline style | regular | bold, italic, inline code italic | `<strong>`, `<emphasis>` | CSS and `<b>`, `<i>` |
 | More than 512 words | the block is laid out and the paragraph goes on in a fresh block, which indents again (option `Cut`) | at the end of a line of the file (`SoftBreak`), complete lines only, the last line waits (option `LongBlocks::KeepLastLine`) | complete lines only, checked as the words come, with a mark that moves on after each layout (`long_paragraph_mark`) | as FB2 |
@@ -366,16 +375,33 @@ stay valid. A page cache keys on `RenderConfig::cache_key` (with `LAYOUT_VERSION
   - it laid out the complete lines of the open paragraph before reading on, so a batch could end
     one line of the file earlier, with the same pages (2 runs; progress only).
 
-  Neither is a reason to bump the version: a cached book keeps its pages, and the pages laid out
-  now are those the old filler gave when no batch ended at such a line. A partial cache made by
-  the old filler goes on (the app parses again from the start and skips the pages it has) with
-  the new pages, which can differ from the cached ones only after such a batch end, as they could
-  already when the old filler resumed with another batch size. The golden trace of the simulator
-  shows exactly this: 3 of 465 cases differ, all in `long.md` of the harness (a header, a quote
-  with a lazy line and a code fence, 120 times), where the old page count was 46 to 48 depending
-  on the batches and is now 45, the count of the old filler without a page limit. The digests of
-  the test stay in `tests/markdown.rs`; the snapshots `reference.md.txt` and `features.md.txt`
-  did not change, nor did the page-cache tests of the app.
+  Neither is a reason to bump the version: a completely laid out book keeps its pages, and the pages
+  laid out now are those the old filler gave when no batch ended at such a line. A partial cache
+  is another matter: the app continues one by laying the book out again from the start and
+  skipping the pages it has, so a partial cache of the old filler continued with the new pages
+  could repeat or lose a line at the seam. The app therefore uses the cached pages of a Markdown
+  book only when the book is laid out to its end (`BookFiles::cache_state` of paperust-app, tested
+  in `cache_is_valid_only_for_the_same_book_and_settings`); a book not laid out to its end is laid
+  out again, from the chapter and the place in it that were saved. The cost is small, as
+  continuing parses from the start anyway; it goes with page cache v2 (B4), which keys on the
+  format. In the golden trace of the simulator 9 of 465 cases differ. Three show the old batch
+  dependence, all in `long.md` of the harness (a header, a quote with a lazy line and a code
+  fence, 120 times), where the old page count was 46 to 48 depending on the batches and is now 45,
+  the count of the old filler without a page limit. Six reopen a Markdown book not laid out to its
+  end after a restart: they show the progress of opening the book (2 to 10 frames) and then the
+  same frames as before. The digests of the test stay in `tests/markdown.rs`; the snapshots
+  `reference.md.txt` and `features.md.txt` did not change.
+- **Risks left as they were** (the old filler had both; the differential test shows them as
+  equal pages):
+  - `ParsedText` splits a word wider than the line again after an interrupted layout, so a
+    book with such words can lay out differently with other batch sizes (plain text and
+    Markdown alike). The fix is to split such words once, as they enter the block; it changes
+    the pages of those books and goes with a `LAYOUT_VERSION` bump.
+  - Markdown takes every word of a line into the block before the next soft break, so a line of
+    64 KiB can hold a block of tens of thousands of words in memory (the line breaking still
+    works in windows of 512). The fix is a soft break per 512 words inside a long line; it
+    changes the pages of such lines and goes with a `PARSER_VERSION` bump, best with page cache
+    v2.
 - **The other formats:** identical is planned; their differences are rules the paginator can
   take as options (above). If a format cannot be identical (for example if two formats are made
   to share one long-paragraph rule), that change set bumps `PARSER_VERSION`, says why, and
@@ -389,22 +415,25 @@ stay valid. A page cache keys on `RenderConfig::cache_key` (with `LAYOUT_VERSION
 
 - **paperust-doc**: the type rules (order of positions, saturation) and a lending source behind
   `Box<dyn EventSource>`.
-- **Sources, without fonts**: the events of small inputs with their positions, and the same
-  events when the source is paused after every event (`text.rs` and `markdown/mod.rs` of
-  paperust-formats). Event-only
-  fuzz targets come per format: balanced blocks, positions that never go back, no panic.
+- **Sources, without fonts**: the events of small inputs with their positions, and the same events
+  when the source is paused after every event (`text.rs` and `markdown/mod.rs` of paperust-formats);
+  for Markdown also read errors at the start, in a line and between lines, which a later pull goes
+  on from, a line cut short after a pause, which is an error, and an abort within 4 MB of dropped
+  lines (`tests/markdown.rs`). Event-only fuzz targets come per format: balanced blocks, positions
+  that never go back, no panic.
 - **Paginator, on scripted events** with a monospace measure (`paperust-layout/tests/paginator.rs`):
   batch sizes 0, 1, 2, 5 and 50 give equal pages; every word is placed once and no line is wider
   than the viewport; styles and alignment; page breaks without empty pages; blocks left open;
-  direction; language and the hyphenation setting; a failing source and aborts that resume to
-  the same pages; the source paused after every batch; 512-word pieces; long blocks laid out by
-  complete lines at soft breaks; chapters on the page of their block's first line, and their cap. These are the property
-  tests of D2 for layout, minus `SourcePos`, which comes with D5.
+  direction; language and the hyphenation setting; a failing source and aborts that resume to the
+  same pages; the source paused after every batch; 512-word pieces; long blocks laid out by complete
+  lines at soft breaks; chapters on the page of their block's first line, and their cap; an abort
+  polled every 20 soft breaks. These are the property tests of D2 for layout, minus `SourcePos`,
+  which comes with D5.
 - **Differential, per migration step** (above), then digests.
 - **Snapshots**: `testdata/golden/pages/*.txt` of paperust-formats unchanged, plain text and
   Markdown included (`tests/txt.rs`, `tests/markdown.rs`).
 - **The app**: the page-cache tests of paperust-app unchanged.
 - **The reader**: the golden trace of the simulator (frames and status lines of 465 scripted
   cases on fresh cards, the plain text and Markdown books among them) unchanged against `main`
-  (Markdown: the three cases above); `just heap`
-  on the X3 and X4; the four firmware images built, sizes compared.
+  (Markdown: the nine cases above); `just heap` on the X3 and X4; the four firmware images built,
+  sizes compared.

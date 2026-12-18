@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::UNIX_EPOCH;
 
-use paperust_formats::BookSource;
+use paperust_formats::{BookSource, Format};
 use paperust_hal::storage::Storage;
 use paperust_layout::{RenderConfig, Section};
 
@@ -52,6 +52,8 @@ pub struct BookFiles {
     dir: PathBuf,
     /// Identifies the book file and the layout settings the cached pages were made for.
     fingerprint: String,
+    /// Pages of a book not laid out to its end are continued (see [`BookFiles::cache_state`]).
+    resumable: bool,
 }
 
 impl BookFiles {
@@ -77,7 +79,8 @@ impl BookFiles {
         layout.extend_from_slice(&paperust_formats::PARSER_VERSION.to_le_bytes());
         layout.extend_from_slice(font_key.as_bytes());
         let fingerprint = format!("{CACHE_VERSION}:{size}:{modified}:{:016x}", fnv1a64(&layout));
-        Self { storage, dir, fingerprint }
+        let resumable = Format::of_name(&source.name()) != Some(Format::Markdown);
+        Self { storage, dir, fingerprint, resumable }
     }
 
     pub fn dir(&self) -> &Path {
@@ -109,11 +112,21 @@ impl BookFiles {
 
     /// Whether the cached pages belong to this book and these settings, and if so whether the
     /// whole book is laid out.
+    ///
+    /// The pages of a Markdown book are used only when the whole book is laid out. Before the
+    /// document events, the Markdown filler's pages depended on where its batches ended (after a
+    /// header, a quote line, a code fence or a rule it kept the words of the next lines, which
+    /// are dropped otherwise), and the reader continues a book by laying it out again from the
+    /// start and skipping the cached pages: continued with today's pages, such a cache could
+    /// repeat or lose a line at the seam. Its complete caches stay, as `PARSER_VERSION` does.
     pub fn cache_state(&self) -> Option<bool> {
         let meta = self.meta_path();
         let storage = &*self.storage;
-        (read_value(storage, &meta, "fingerprint")? == self.fingerprint)
-            .then(|| read_value(storage, &meta, "complete").as_deref() == Some("1"))
+        if read_value(storage, &meta, "fingerprint")? != self.fingerprint {
+            return None;
+        }
+        let complete = read_value(storage, &meta, "complete").as_deref() == Some("1");
+        (complete || self.resumable).then_some(complete)
     }
 
     pub fn write_cache_state(&self, complete: bool) -> io::Result<()> {
@@ -517,6 +530,29 @@ mod tests {
         assert_eq!(other_settings.cache_state(), None);
         std::fs::write(&source.path, "текст стал длиннее").unwrap();
         assert_eq!(BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "").cache_state(), None);
+
+        // The pages of a Markdown book are used only when it is laid out to its end.
+        std::fs::write(root.join("Книги/записки.md"), "# Глава\nтекст").unwrap();
+        let markdown = BookFiles::new(
+            Rc::new(StdStorage),
+            &data,
+            &BookSource::file(root.join("Книги/записки.md")),
+            &config(464),
+            "",
+        );
+        markdown.write_cache_state(false).unwrap();
+        assert_eq!(markdown.cache_state(), None);
+        markdown.write_cache_state(true).unwrap();
+        assert_eq!(markdown.cache_state(), Some(true));
+        let in_archive = BookFiles::new(
+            Rc::new(StdStorage),
+            &data,
+            &BookSource::zip_entry(&source.path, "docs/записки.MD"),
+            &config(464),
+            "",
+        );
+        in_archive.write_cache_state(false).unwrap();
+        assert_eq!(in_archive.cache_state(), None);
 
         // An entry of an archive has its own folder.
         let entry =
