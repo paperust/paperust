@@ -8,8 +8,8 @@ compatibility). The dependencies point the target way: `open` of paperust-format
 events and the rules of a format, and paperust-app pairs them with the paginator, the image sink
 and the chapters of the table of contents; formats depends on doc and text only and is checked
 on its own. What is left of D4 is layout's own dependency on fonts and hyphen (the `Shaper` and
-`Hyphenate` traits, with B7). D5 followed (stage 3, step 2): the pages, the chapters, the anchors,
-the reading place and the bookmarks have their `SourcePos` (see "The position, stored").
+`Hyphenate` traits, with B7). D5 followed (stage 3, step 2): the pages, the reading place and the
+bookmarks have their `SourcePos` (see "The position, stored").
 
 ## Why
 
@@ -194,10 +194,11 @@ D5 stores it (below).
 - Positions are deterministic for a given `PARSER_VERSION` of paperust-formats: the same file
   gives the same positions, independent of fonts, the screen, batch sizes or the parser's
   buffers. A change of a parser's decoded stream bumps `PARSER_VERSION`, and its page caches are
-  laid out again. Saved positions do not store the version (decided with D5): one of an older
-  version is taken as it is, and finds the page that holds that offset of the new stream, which
-  is the same place unless the stream moved; a bump that moves the stream a lot (a new
-  normalization of whole books) says so and converts the saved places itself.
+  laid out again. Saved positions do not store the version yet (decided with D5): a saved place
+  without a `parser=` key is of version 1. A bump that moves the stream adds that key to the
+  places saved from then on and converts the older ones itself; one that does not takes them as
+  they are: a position finds the page that holds that offset of the new stream, the same place
+  as far as the stream did not move.
 - A `Run` is tagged with its first byte (plain text: the first byte of the word or of the cut
   piece). Other events are tagged with the markup that makes them (plain text: `BlockEnd` at the
   line break of the blank line, or the end of the stream). Positions never go backwards within a
@@ -403,32 +404,41 @@ polls it and returns an error of kind `Interrupted`, staying where it was. The d
 Built 2026-12-18. The paginator gives each word a position: its run's position plus its byte
 offset in the run's text, never before the word before it (a run whose text is longer than its
 place in the stream, as after an entity, cannot make words go back); a CJK character split out of
-a word gets its own offset, and the pieces of a hyphenated or split word keep the word's. The
-position does not depend on the settings, and neither does it of a `Marker` (its event's). From
-them:
+a word gets its own offset, and the pieces of a hyphenated or split word keep the word's. A
+picture has its event's position, never before the last word or CJK character before it either.
+The position does not depend on the settings, and neither does it of a `Marker` (its event's).
+From them:
 
 - `Page::start` is the position of the page's first word or picture (a page that starts with
   the end of a hyphenated word: that word's), never before the start of the page before; a page
   without either (an empty part of an EPUB) starts at the last event taken. The page that holds
   a position in any layout is the last one that starts at or before it, the first page if none
-  does.
-- `Section::pos`, and `Placed { page, pos }` of `Paginator::anchor` and `part_start`: the position
-  of the first word or picture of the chapter, the anchor's target or the part. A chapter is given
-  out (and a part start) once that is placed, which the batches did anyway: the section lists of
-  the digest tests are the same in every batch.
+  does. Pages can start at the same position (the pieces of a word split over more than one
+  page): a place saved on any of them reopens on the last.
+- Chapters, anchors and part starts stay pages (`Section { page, title }`, `anchor_page`,
+  `part_start`): the table of contents and the chapter jumps go by the pages of the current
+  layout, which the layout finds again, so nothing reads a position of theirs yet. Keeping one
+  cost 8 bytes per chapter of the list the reader holds (a `Section` is 16 bytes on riscv32,
+  24 with it, for up to `MAX_SECTIONS` = 1000 chapters) and holding each chapter back until its
+  first word was placed. Search and footnotes can add them when they read them.
 - The page cache of the app (`page_store`, format 2) stores the start in each record (six bytes,
-  read alone for a binary search, not kept in memory); `position.txt` is `pos=spine:byte`, the
-  start of the current page; `bookmarks.txt` has a line `positions`, then `spine:byte<TAB>label`;
-  `sections.txt` has `page<TAB>spine:byte<TAB>title`. Opening a book lays it out until the last
-  page laid out starts after the saved position (or the book ends), then shows the page that
-  holds it; a bookmark finds its page the same way. The word indexes of `TextLine` (counted
+  read alone for a binary search, not kept in memory; a record too short to hold one is dropped
+  with what follows, as a torn one); `position.txt` is `pos=spine:byte`, the start of the
+  current page; `bookmarks.txt` has a line `positions` (a file that lost it is still read when
+  its first line is a bookmark), then `spine:byte<TAB>label`. Opening a book lays it out until
+  the last page laid out starts after the saved position (or the book ends), then shows the page
+  that holds it; a bookmark finds its page the same way. The word indexes of `TextLine` (counted
   inside one block) are gone.
 - Saved places of the form before (a page with the chapter and the distance into it; bookmarks
-  of pages with their first words) are converted once, when such a book opens: the page is exact
-  if the cached pages were laid out with the current settings, since the pages did not change,
-  otherwise found by the distance into the chapter, and for a bookmark then by its words on the
-  pages near it (the fuzzy search, kept only for this). The start of that page is saved, and the
-  old page cache (format 1) is laid out again.
+  of pages with their first words) are converted once: the place when such a book opens, the
+  bookmarks when the book menu first lists them, so that opening does not lay the book out as
+  far as its last bookmark. A page is exact if the cached pages were laid out with the current
+  settings, since the pages did not change, otherwise found by the distance into the chapter,
+  and for a bookmark then by its words on the pages near it (the fuzzy search, kept only for
+  this). Whether the cached pages were of the current settings is read from `cache.txt` before
+  the old page cache (format 1) is laid out again, which rewrites it; `position.txt` keeps the
+  answer as `guess=1` before that, so an open cut short (or a failed write of the converted
+  place) converts the same way the next time. The start of the page found is saved.
 
 ### From a page record, after a restart (D5, B3)
 
@@ -583,9 +593,8 @@ a cache of the firmware before is laid out again, once; `LAYOUT_VERSION` (2), `P
 and the cache version of the app (6) stay, since a change of the fingerprint would hide from the
 conversion of the saved places whether the old pages were of the current settings. The page text
 is the same: the page digests of every book of the four digest tests (330 inputs), taken with the
-starts left out of each page and of each section, are those of `main` (`a174f54`) with the word
-indexes left out, and so are the sections reported after each batch; the digests of the tests now
-include the starts.
+starts left out of each page, are those of `main` (`a174f54`) with the word indexes left out, and
+so are the sections reported after each batch; the digests of the tests now include the starts.
 
 - **Plain text: identical.** `PARSER_VERSION` (1) and `LAYOUT_VERSION` (2) are unchanged. The
   differential test (paperust-formats `e307af0`, `tests/txt_differential.rs`) compared
@@ -778,8 +787,8 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   their placement, the moving mark, and a slow source that stops. These are the property tests of D2 for layout. With D5: every
   page starts at the position of its first word or picture (with and without hyphenation, in
   any batches, with long blocks and pictures), the starts never go back, a word never goes
-  before the word before it, the page found by its start in another layout holds the word, and
-  chapters, anchors and parts have the positions of their first words.
+  before the word before it (nor after a CJK word split in characters, nor a picture), and the
+  page found by its start in another layout holds the word.
 - **Paginator, HTML rules** (`paperust-layout/tests/paginator.rs`): insets and `SpaceBelow`, the
   restyle of an empty block, anchors bound per part with `part_start` and `parts_done`, and the
   pages of long blocks the same in any batches.
@@ -798,8 +807,9 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   every format (txt, md, fb2, html, epub) reopens on the page that holds the first word of the
   page it was left on after a larger font, wider margins, a restart and a lost page file; a
   bookmark leads to its word in another layout; the place and the bookmarks of the form before
-  are converted once, exactly in the same layout, by the chapter and by the words in another
-  (`shell/tests.rs`).
+  are converted once, exactly in the same layout, by the chapter and by the words in another,
+  the bookmarks only when the menu opens, and an open cut short after the pages were made again
+  still takes the place for a guess (`shell/tests.rs`).
 - **The reader**: the golden trace of the simulator (frames and status lines of 829 scripted
   cases on fresh cards, books of every format among them) unchanged against `main` (Markdown,
   FB2 and EPUB: the cases above); `just heap` on the X3 and X4; the four firmware images built,
