@@ -79,7 +79,7 @@ impl BookFiles {
         layout.extend_from_slice(&paperust_formats::PARSER_VERSION.to_le_bytes());
         layout.extend_from_slice(font_key.as_bytes());
         let fingerprint = format!("{CACHE_VERSION}:{size}:{modified}:{:016x}", fnv1a64(&layout));
-        let resumable = Format::of_name(&source.name()) != Some(Format::Markdown);
+        let resumable = !matches!(Format::of_name(&source.name()), Some(Format::Markdown | Format::Fb2));
         Self { storage, dir, fingerprint, resumable }
     }
 
@@ -113,12 +113,14 @@ impl BookFiles {
     /// Whether the cached pages belong to this book and these settings, and if so whether the
     /// whole book is laid out.
     ///
-    /// The pages of a Markdown book are used only when the whole book is laid out. Before the
-    /// document events, the Markdown filler's pages depended on where its batches ended (after a
-    /// header, a quote line, a code fence or a rule it kept the words of the next lines, which
-    /// are dropped otherwise), and the reader continues a book by laying it out again from the
-    /// start and skipping the cached pages: continued with today's pages, such a cache could
-    /// repeat or lose a line at the seam. Its complete caches stay, as `PARSER_VERSION` does.
+    /// The pages of a Markdown or FB2 book are used only when the whole book is laid out. Before
+    /// the document events, the fillers of these formats gave pages that depended on where their
+    /// batches ended (Markdown kept the words of the lines after a header, a quote line, a code
+    /// fence or a rule, which are dropped otherwise; FB2 dropped or restyled a title that started
+    /// right after the page limit, and could put the rest of a paragraph on the page of the next
+    /// section), and the reader continues a book by laying it out again from the start and
+    /// skipping the cached pages: continued with today's pages, such a cache could repeat or lose
+    /// a line at the seam. Their complete caches stay, as `PARSER_VERSION` does.
     pub fn cache_state(&self) -> Option<bool> {
         let meta = self.meta_path();
         let storage = &*self.storage;
@@ -553,6 +555,17 @@ mod tests {
         );
         in_archive.write_cache_state(false).unwrap();
         assert_eq!(in_archive.cache_state(), None);
+        // So are those of an FB2 book, also one in an archive.
+        std::fs::write(root.join("Книги/роман.fb2"), "<FictionBook/>").unwrap();
+        for fb2 in
+            [BookSource::file(root.join("Книги/роман.fb2")), BookSource::zip_entry(&source.path, "книги/роман.FB2")]
+        {
+            let fb2 = BookFiles::new(Rc::new(StdStorage), &data, &fb2, &config(464), "");
+            fb2.write_cache_state(false).unwrap();
+            assert_eq!(fb2.cache_state(), None);
+            fb2.write_cache_state(true).unwrap();
+            assert_eq!(fb2.cache_state(), Some(true));
+        }
 
         // An entry of an archive has its own folder.
         let entry =
