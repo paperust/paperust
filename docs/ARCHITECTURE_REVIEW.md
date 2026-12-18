@@ -706,7 +706,15 @@ both images.
    `Marker`, pictures converted through the new `ImageSink` and placed by the paginator, and the
    option `LongBlocks::MovingMark`; its pages are the same with the same exception, and its
    partial caches of the old filler are laid out again too; caches that the events made are
-   marked in `cache.txt` and continued. HTML/EPUB keeps its own filler until its slice.
+   marked in `cache.txt` and continued. HTML/EPUB followed as `HtmlSource` (with `HtmlBook` for
+   the chapters of the table of contents), with block `Insets` and `SpaceBelow`, `<br>` as
+   `LineBreak`, the placeholders and `[Table omitted]` as `Marker`, pictures through the image
+   sink, `Anchor` for the ids the table of contents points at, bound to pages by `(spine, id)`,
+   and each spine document a part ending in a `PageBreak`; the paginator's HTML rules
+   (`with_html_blocks`, `LongBlocks::MarkAtSoftBreak`) keep the pages the same, with the same
+   exception, and its old partial caches are laid out again. The old fillers are all gone. What
+   is left of D4 is the dependency direction: `open` still pairs the sources with the paginator,
+   so formats depends on layout (DOC_IR.md, migration order).
 2. `SourcePos` in the page records, bookmarks and the table of contents (D5); migration of the
    saved positions.
 3. Page cache v2: per chapter, checkpoints, an index (B3, B4).
@@ -740,7 +748,7 @@ both images.
 | G2 | Partial refresh of a region: menu cursor, clock, progress bar | A9, P4 |
 | G3 | Internal links and a map of link rectangles per page | D4, D5 |
 | G4 | Search in the book and highlights | D5 |
-| G5 | Simple tables in place of `[Table omitted]` (`chapter.rs:947`) | D4 |
+| G5 | Simple tables in place of `[Table omitted]` (`html/source.rs` of paperust-formats) | D4 |
 | G6 | Typographic scale: heading sizes, drop caps, small caps | B5, B6, B8 |
 | G7 | Kerning and better justification (Knuth-Plass on the S3) | B5, B8 |
 | G8 | Correct RTL and mixed text (bidi), kinsoku for CJK | B7 |

@@ -2,14 +2,15 @@
 
 Design of decision D4 of the [architecture review](ARCHITECTURE_REVIEW.md#d4-a-document-ir-between-the-parsers-and-layout)
 and the plan of stage 3, step 1. Status (2026-12-18): the crate `paperust-doc` and the `Paginator`
-exist; plain text, Markdown and FB2 are on them, with the same pages as before (Markdown and FB2:
-except where the old pages depended on where a batch ended; see page-cache compatibility).
-HTML/EPUB still fills its own pages.
+exist, and every format is on them (plain text, Markdown, FB2, HTML/EPUB), with the same pages as
+before (except where the old pages depended on where a batch ended; see page-cache
+compatibility). What is left of D4 is the dependency direction: formats still pairs its sources
+with the paginator in `open` (see the migration order).
 
 ## Why
 
 The page filling existed four times: `formats/src/html/chapter.rs` (`add_line`, `add_image`,
-`layout_block`), `formats/src/fb2.rs` (`add_line`, `layout_block`, `add_vertical_spacing`, now gone),
+`layout_block`, now gone), `formats/src/fb2.rs` (`add_line`, `layout_block`, `add_vertical_spacing`, now gone),
 `formats/src/markdown/mod.rs` (`run_layout`, the queue of pending blocks, now gone) and
 `layout/src/plain_text.rs` (`PageBuilder`, now gone). Each has its own `next_y`, its own picture
 placement and its own `pending_*` state for the batch that stops in the middle of a block. Widows
@@ -29,10 +30,12 @@ The target separates the two halves:
 
 - `paperust-doc` has no dependencies. It defines the events, the position type and the
   `EventSource` and `ImageSink` traits.
-- formats depends on doc. Today it still depends on layout (HTML/EPUB, not moved yet,
-  `RenderConfig`, `Paginated` in `open`) and on fonts, hyphen and image; once HTML/EPUB has moved,
-  `open` returns a `Box<dyn EventSource>`, the app pairs it with the paginator, and formats keeps
-  only doc, text, image through `ImageSink`, zip and XML (D1).
+- formats depends on doc. Today it still depends on layout (`RenderConfig`, `Paginated` and its
+  options in `open`, `HtmlBook`, which turns the table of contents into chapters with the pages
+  the paginator binds, and `MAX_SECTIONS`), on hyphen (the language tag of FB2), on fonts (in its
+  tests only) and on image (`PageImages`); next, `open` returns a `Box<dyn EventSource>`, the app
+  pairs it with the paginator, and formats keeps only doc, text, image through `ImageSink`, zip
+  and XML (D1).
 - layout depends on doc. It keeps `TextMeasure` (the measuring half of the future `Shaper`, B7)
   and the `Hyphenator` of paperust-hyphen; the `Hyphenate` trait replaces the latter when the app
   wires hyphenation in, so that layout needs neither fonts nor hyphen.
@@ -43,9 +46,10 @@ The target separates the two halves:
 pub enum Event<'a> {
     Language(&'a str),                       // BCP 47 tag of the text that follows
     Direction(Direction),                    // Ltr or Rtl: the open block and every later one
-    BlockStart(Block),                       // Block { role: Role, align: Align }
+    BlockStart(Block),                       // Block { role: Role, align: Align, insets: Insets }
     Run { text: &'a [u8], style: InlineStyle, glue: bool },   // at most MAX_RUN_BYTES (256)
     LineBreak,                               // a new line of the open block
+    SpaceBelow(u16),                         // the bottom inset of the open block, from now on
     SoftBreak,                               // a line of the source ends inside the open block
     Image(Image),                            // Image { handle: ImageHandle(u64), width, height }
     Anchor(&'a str),                         // a link or table-of-contents target
@@ -64,8 +68,13 @@ Rules:
 
 - **Blocks do not nest.** All four fillers are flat today: a list item, a quote, a heading is one
   block, and an element that opens inside another ends the outer block first. The paginator
-  closes an open block when the next opens. Nesting comes back only as style: the HTML slice
-  adds box insets to `Block` (the margins and paddings that `BoxStyle` carries in `chapter.rs`).
+  closes an open block when the next opens. Nesting comes back only as style: `Block` carries
+  `Insets { top, bottom, left, right }` in pixels, the margins and paddings of the HTML elements
+  around it added up by the source (the horizontal ones at most two line heights per block, the
+  vertical ones four, as the old filler capped them). The paginator puts `top` above the first
+  line, lays the lines out between `left` and `right`, and puts `bottom` below the last line,
+  before the paragraph spacing. **`SpaceBelow`** updates `bottom` as elements that end inside the
+  open block add theirs (the largest bottom margin and the sum of the bottom paddings).
 - **`Role`** (`Paragraph`, `Heading(level)`, `ListItem`, `Quote`, `Preformatted`) says what a
   block is, so that the paginator, not each parser, decides spacing, size steps (B5) and
   keep-with-next. **`Align::Default`** is the reader's paragraph setting; CSS and Markdown give
@@ -135,10 +144,12 @@ Rules:
   hyphenation patterns of the words laid out after it, only when hyphenation is on in
   `RenderConfig`.
 
-Still to come with HTML/EPUB: the box insets of `Block`. `Chapter` came with Markdown;
-`ChapterStart`, the titles, `EmptyLine`, `Marker` and the pictures with FB2; the HTML headings of
-`with_header_sections` will use `Chapter`, and every spine item a `ChapterStart`. The crate is
-unpublished until stage 3 ends, so new variants cost nothing yet.
+`Chapter` came with Markdown; `ChapterStart`, the titles, `EmptyLine`, `Marker` and the pictures
+with FB2; the insets and `SpaceBelow` with HTML/EPUB, whose headings (`with_header_sections`, a
+whole `.html` file) use `Chapter` with `TitleStart` and `TitleEnd`, and whose spine items end
+with a `PageBreak`. The chapters of an EPUB book are not events: they are the entries of its
+table of contents, which `HtmlBook` turns into sections with the pages the paginator binds to
+their anchors. The crate is unpublished until stage 3 ends, so new variants cost nothing yet.
 
 ## The position
 
@@ -290,6 +301,45 @@ way: formatting the errors of the XML reader (10 KiB; errors carry their kind on
 `dyn io::Write` over a `BufWriter<File>` for the picture bytes (1.5 KiB; they go to a callback),
 and `#[inline(never)]` on the conversion of the image cache was tried and dropped (48 bytes).
 
+The HTML/EPUB source (`HtmlSource`, `html/source.rs`) is a port of the chapter filler's element
+handling. It keeps the document open between batches, lends the word it reads as the run (cut at
+200 bytes at a character boundary) and a placeholder from its own buffer, and holds the at most 7
+events one step makes in a fixed queue of 10, with the one block and the one picture a step can
+make beside it. A pause frees the markup buffer, keeping only the rest of a text a batch stopped
+in; the end of a document frees its stacks of boxes, lists and open elements, and the end of the
+book the buffers of the word. A read error leaves the source where it was: the next pull opens the
+document again and skips to the end of the last markup read; a document missing or damaged in
+the archive has no events, as before, and one that got shorter ends where it was read.
+`should_abort` is polled once per 256 elements and texts (as the old filler polled it), after
+each 4 KiB of skipped text and each 64 KiB piece of it, and before, during and after a picture is
+converted. The paginator's HTML rules add the anchors waiting for their page (at most 32), the
+anchors bound (only the ids the table of contents points at), the first page of each document
+once a second one comes, and the lines of a block past the page limit (one window).
+
+Measured with the EPUB scenarios of `just heap` (the novel, 40 chapters of about 25 KB of XHTML
+in a 181 KB EPUB, cold and warm, and `images.epub`), massif, KiB of the reader's heap, `main` and
+this change built and measured one after the other:
+
+| | X3 cold | X3 warm | X4 cold | X4 warm | X3 pictures | X4 pictures |
+| --- | --- | --- | --- | --- | --- | --- |
+| `EpubParser` | 215.1 | 134.3 | 203.8 | 125.8 | 242.9 | 234.6 |
+| `HtmlSource` and `Paginator` | 212.2 | 134.3 | 207.3 | 125.8 | 241.7 | 233.4 |
+
+The cold peaks are made of the same allocations (the frame buffer, the inflate buffers of the zip
+entry, the pages of the batch, the parser) and move by up to 3.5 KiB with the sampling: in the
+same two runs the Markdown and plain text figures, whose code did not change, moved by up to 1.8
+KiB. Exact are two other measurements. The heap at each frame the simulator draws (counted with
+an allocator; 320 frames of `images.epub`, `reference.epub`, `reference.html`, the novel and the
+golden trace's `long.epub` on the X3 and the X4, opened cold, warm and paged through with
+restarts) is at most `main`'s at every frame, and below it at 64 (by up to 4.6 KB, while the rest
+of a book is laid out in idle time). The heap of the parser alone, live after each batch and its
+peak within it (122 batches of the same books, the reader's batch sizes, with and without
+pictures), is at most `main`'s peak for every book (`long.epub` 133.6 KB for 137.0, the novel
+99.6 for 100.1); in single batches it is above by up to 213 bytes (peak) and 166 bytes (live),
+and `reference.html` peaks 119 bytes higher. The C3 firmware image grows by 5,584 bytes
+(4,690,512 to 4,696,096): the paginator's HTML rules and the source against the old filler; the
+deleted filler was no longer linked.
+
 ## Resumability
 
 ### Between batches
@@ -299,7 +349,9 @@ and `#[inline(never)]` on the conversion of the image cache was tried and droppe
 `Open(block)`, `Words` (the words of the run copy into the block, until the block is full),
 `Drain` (lay out every word of the open block), `Continue` (go on with the paragraph in a fresh
 `ParsedText`), `Spacing`, `Close`, `PageBreak`, `Finish`. When the page limit stops `Drain`, the
-step stays at the front of the queue; the next batch begins with it. The next event is pulled
+step stays at the front of the queue; the next batch begins with it. With the HTML rules the line
+breaking of the block runs to its end first and the lines past the limit wait in the paginator,
+as the old HTML filler's pages otherwise depended on where the batch ended. The next event is pulled
 only when the queue is empty. So the state between batches is: the page being filled and its
 `y`, the open block (its `ParsedText` keeps exactly the words not on a page yet, as today), the
 rest of the last run, the queue, and the source's own place. This replaces every `pending_*`
@@ -374,8 +426,8 @@ The parser knows nothing of the page: the sink is built with the page size (the 
 `Image` for a shown picture, nothing for one too small to see, and its placeholder (`Marker`) for
 a missing one; it asks again for a picture whose conversion was stopped, also when the sink took
 the stop for a failure (the source watches `should_abort` for the sink, so a caller that says
-stop once is heard). The sink of FB2 is
-`PageImages` of paperust-formats (`html/images.rs`), the `ImageCache` the HTML filler uses: it
+stop once is heard). The sink of FB2 and EPUB is
+`PageImages` of paperust-formats (`html/images.rs`), over the `ImageCache` the HTML filler used: it
 converts to a 2-bit BMP that fits the page, caches it as `<hash>.bmp` in the book's folder (or
 marks it `.failed`: a picture that is broken, of another type than JPEG, PNG and BMP by its first
 bytes, or longer than `MAX_IMAGE_FILE_BYTES`, which the sink stops copying), gives up on the pictures of a part after failures one after another (until
@@ -384,8 +436,12 @@ places the picture (see `Image` above) and names its file with `Paginated::with_
 (`bmp_path` of the book's folder and the handle), so it knows nothing of files. `PictureBytes` of
 FB2 decodes the base64 of its `<binary>` from the book (`fb2_binary::extract`); the index of the
 binaries (the hash of each id and where it starts, built at the first picture) that cannot be built
-is a transient failure, so a failing card marks no picture as broken.
-The sink moves into the app once formats stops depending on layout and image (after HTML/EPUB).
+is a transient failure, so a failing card marks no picture as broken. `PictureBytes` of EPUB
+reads the picture's zip entry (its path resolved against the document's folder) in 4 KiB pieces,
+polling `should_abort` between them; the key is the resolved path, so the cached files of a book
+are those the old filler made. EPUB calls `start_part` at each document of the spine, as the old
+filler made a new image cache per chapter. A `data:` URL is not decoded, as before.
+The sink moves into the app once formats stops depending on layout and image.
 
 ## How the four fillers map onto the Paginator
 
@@ -394,17 +450,17 @@ migration adds them as explicit options of the paginator, each with the format t
 so that every format keeps its pages. A rule that later becomes common (or goes) changes the
 pages of the formats it affects and bumps the version (see below).
 
-| | Plain text (done) | Markdown (done) | FB2 (done) | HTML/EPUB |
+| | Plain text (done) | Markdown (done) | FB2 (done) | HTML/EPUB (done) |
 | --- | --- | --- | --- | --- |
-| Blocks | a paragraph per blank line | headers, list items, quotes, paragraphs; a header, quote line, code fence or rule closes its block, and the words of the lines after it are dropped until a blank line or the next block opens | `<p>`, `<v>`, titles, epigraphs, subtitles; an empty block stays open and takes the words that come, in its style | block elements by CSS `display` |
+| Blocks | a paragraph per blank line | headers, list items, quotes, paragraphs; a header, quote line, code fence or rule closes its block, and the words of the lines after it are dropped until a blank line or the next block opens | `<p>`, `<v>`, titles, epigraphs, subtitles; an empty block stays open and takes the words that come, in its style | `p`, `div`, `li`, `blockquote`, `pre`, `br` and the others the old filler knew, `display: none` hides; a `BlockStart` before any word restyles the open block instead of closing it (`with_html_blocks`) |
 | Alignment | the setting (`Align::Default`) | headers centred, list items and quotes left | titles centred | CSS `text-align` |
 | Inline style | regular | bold, italic, inline code italic | `<strong>`, `<emphasis>` | CSS and `<b>`, `<i>` |
-| More than 512 words | the block is laid out and the paragraph goes on in a fresh block, which indents again (option `Cut`) | at the end of a line of the file (`SoftBreak`), complete lines only, the last line waits (option `LongBlocks::KeepLastLine`) | complete lines only, checked as the words come, with a mark that moves on after each layout (option `LongBlocks::MovingMark`) | as FB2 |
-| Spacing | after a block with words; none after a 512-word piece that ends exactly at a blank line | after every block | after every block; `<empty-line/>`, the end of a title and the edges of poems, cites and epigraphs add a line (`EmptyLine`) | `skip_paragraph_spacing`, box insets above and below |
-| Page breaks | none | none | every `<section>` but the first of the body (`PageBreak`, which starts a page unless the page is still empty) | every spine item; CSS `page-break-*` later |
-| Pictures | none | `[Image]` marker | `Image` through the sink, placed by the paginator; `[Image: alt]` (`Marker`) when missing | `Image` through the sink, placement of `add_image` |
-| Chapters | none | headers with words (`Chapter`), page of their first line | sections (`ChapterStart`), named by their first title (`TitleStart`, `TitleEnd`) | TOC entries by anchor, or headings |
-| Anchors | none | none | none | ids bound to the page of the next word |
+| More than 512 words | the block is laid out and the paragraph goes on in a fresh block, which indents again (option `Cut`) | at the end of a line of the file (`SoftBreak`), complete lines only, the last line waits (option `LongBlocks::KeepLastLine`) | complete lines only, checked as the words come, with a mark that moves on after each layout (option `LongBlocks::MovingMark`) | as FB2, but the mark is checked at a `SoftBreak` only, which the source emits after a word that white space ends and at the end of each text, where the old filler checked (option `LongBlocks::MarkAtSoftBreak`) |
+| Spacing | after a block with words; none after a 512-word piece that ends exactly at a blank line | after every block | after every block; `<empty-line/>`, the end of a title and the edges of poems, cites and epigraphs add a line (`EmptyLine`) | after every block with words; the insets above and below (`Insets`, `SpaceBelow`); `<br>` is a `LineBreak` |
+| Page breaks | none | none | every `<section>` but the first of the body (`PageBreak`, which starts a page unless the page is still empty) | every spine item (`PageBreak` between documents; each is a part whose last page is emitted even when empty); CSS `page-break-*` later |
+| Pictures | none | `[Image]` marker | `Image` through the sink, placed by the paginator; `[Image: alt]` (`Marker`) when missing | `Image` through the sink, placed by the paginator, which lays out the open block to its end first and goes on with it after the picture; `[Image]`, `[Image: alt]` and `[Table omitted]` (`Marker`) |
+| Chapters | none | headers with words (`Chapter`), page of their first line | sections (`ChapterStart`), named by their first title (`TitleStart`, `TitleEnd`) | EPUB: the table of contents, an entry with a fragment on the page of its anchor (`HtmlBook`); a whole `.html` file: headings (`Chapter`, `TitleStart`, `TitleEnd`) |
+| Anchors | none | none | none | the ids the table of contents points at (`Anchor`), bound to the page of the next line or picture, or to the last page of their document, keyed on `(spine, id)` |
 | Direction | first Arabic word, for the rest | the same | the same | CSS `direction` per block |
 
 The plain text quirks are kept on purpose: the 512-word pieces re-indent and the spacing that a
@@ -415,7 +471,10 @@ paginator's step queue can. Markdown's own quirks are kept as well: every line i
 its own, words are cut at 200 bytes (inside inline code the rest is dropped), and a header with no
 words leaves an empty centred block open. So are FB2's: words outside a block are dropped, an empty
 block takes the words that come, a word right before `</title>` loses the bold of the title, one
-right before `<title>` belongs to it, and the end of the book closes an open empty block.
+right before `<title>` belongs to it, and the end of the book closes an open empty block. So are
+HTML's: a block ends only when the next starts (text after `</p>` joins the paragraph), a
+`BlockStart` before any word restyles the open block, a heading with no words starts no chapter,
+and an empty document still takes a page.
 
 ## Migration order
 
@@ -435,8 +494,14 @@ Every step is one change set:
 5. `just check` in every repository touched, the golden trace of the simulator, the heap of the
    format on the X3, and the size of the four firmware images.
 
-After HTML/EPUB, formats stops depending on layout and fonts: `open` returns the event source,
-the app builds the `Paginated` parser, `RenderConfig` and the cover search move to the app (D1),
+Every format is on the events now. What is left of D4 is the dependency direction, a change set
+of its own: `open` returns the event source and the paginator options of its format (the long
+block rule, the HTML rules, the image sink) instead of a `ContentParser`; the app builds the
+`Paginated` parser and the `PageImages` sink (with paperust-image); the chapters of an EPUB
+table of contents (`HtmlBook`) become a part of the app or of layout over `anchor_page` and
+`part_start`; `MAX_SECTIONS` and `MAX_SECTION_TITLE_BYTES` become limits of formats itself; the
+language tag of FB2 stops asking paperust-hyphen; the tests of formats measure with a fixed
+measure instead of paperust-fonts. Then `RenderConfig` and the cover search move to the app (D1),
 and formats gets its own CI without siblings.
 
 ## Page-cache compatibility
@@ -532,11 +597,53 @@ stay valid. A page cache keys on `RenderConfig::cache_key` (with `LAYOUT_VERSION
   without the 2 or 10 frames of the opening progress. The digests of the test stay in `tests/fb2.rs` (94 inputs,
   six layouts, four schedules); the snapshots `reference.fb2.txt` and `scripts.fb2.txt` did not
   change.
+- **HTML/EPUB: identical, except where the old pages depended on the batch size.**
+  `PARSER_VERSION` and `LAYOUT_VERSION` are unchanged. The differential test (paperust-formats
+  `b882c11`, `tests/html_differential.rs`) compared `HtmlChapterParser` and the `EpubParser`
+  around it with `HtmlSource`, `HtmlBook` and the paginator on the 19 HTML and EPUB files of the
+  test books (`reference.html`, `reference.epub`, `images.epub` and the hostile `bomb`, `empty`,
+  `garbage`, `huge-css`, `many-rules`, `nested`, `nested-toc`, `no-package`, `spine-loop`,
+  `spine-self`, `truncated`, `truncated-directory` EPUBs, `garbage.html`, `utf16.html` and the
+  zipped `long-words.html` and `nested.html`), 67 generated documents both as HTML files and as
+  one-document EPUB books (every element, text outside paragraphs, CSS insets and alignment,
+  paragraphs of 511 to 5000 words, a styled long paragraph, words cut by markup, text and styles
+  without spaces, long words and `pre`, long lists, empty and nested blocks, headings, references,
+  CDATA, hidden elements, pictures shown, tall, wide, too small, broken and in a long paragraph,
+  deep nesting, unclosed and broken markup, right-to-left text, NFD, CRLF, a byte order mark, a
+  truncated file, HTML5, footnotes, 30 random mixtures), nine books of many documents (with and
+  without a table of contents, fragments into every document, a missing document, a style sheet
+  too large, six random books) and four documents inside an archive, with and without pictures,
+  in six layouts and four batch schedules: 3984 runs, 383,891 pages, 8,832 pictures. Without a
+  page limit the two agree byte for byte on every batch: pages, pictures, results, progress and
+  chapters; the new pages never depend on the batch size. With one they agree too, except for
+  84 runs where the old pages themselves depended on the batch size and 319 where only the
+  progress after some batches differs. The old filler broke the lines of the rest of a block anew
+  in the next batch when the limit fell inside it, so a word its line breaking had split went
+  back together and lines changed at the seam; the paginator breaks such a block to its end and
+  keeps the lines past the limit for the next batch (HTML mode only, so that the other formats
+  keep their pages), which gives the old pages without a limit. The source reads ahead in other
+  steps than the old filler, so the progress after a batch can differ; the pages and the chapters
+  cannot. A mutation check (seven changes of the new path: the insets of a continued block, the
+  cap of vertical insets, the rule for a fragment that an earlier entry has, the restyle of an
+  empty block, the soft break at the end of a text, the anchor of a picture, the lines kept past
+  the limit) was caught every time, and two more by the digests. As with Markdown and FB2,
+  `cache.txt` now notes `events=1` for every format, and `BookFiles::cache_state` lays out again
+  an unmarked partial cache of Markdown, FB2, HTML or EPUB (tested with an `.html` file, an
+  `.xhtml` entry and an `.epub` file). The golden trace of the simulator now has 829 cases, 194
+  of them on a card of EPUB and HTML books (`images.epub`, `reference.epub`, `reference.html` and
+  a generated `long.epub` of ten chapters with a table of contents of fragments, footnotes and
+  their links, CSS, pictures and a missing chapter; jumps through the table of contents, footnote
+  links followed, pages turned forward and back, 80 random walks). 4 differ from `main`, all in
+  the bar of "Laying out the book to its end" on that card, which shows other percentages (19 %
+  where `main` shows 24 %, 50 % for 60 %) and one frame more, as the progress after a batch
+  differs; every other frame is the same. The digests of the new path stay in `tests/html_digests.rs` (166 inputs, six
+  layouts, two batch schedules whose pages must agree); the snapshots `reference.html.txt`,
+  `reference.epub.txt` and `images.epub.txt` did not change.
 - **Risks left as they were** (the old filler had both; the differential test shows them as
   equal pages):
   - `ParsedText` splits a word wider than the line again after an interrupted layout, so a
     book with such words can lay out differently with other batch sizes (plain text and
-    Markdown alike). The fix is to split such words once, as they enter the block; it changes
+    Markdown alike; not HTML/EPUB, whose lines past the page limit are kept). The fix is to split such words once, as they enter the block; it changes
     the pages of those books and goes with a `LAYOUT_VERSION` bump.
   - Markdown takes every word of a line into the block before the next soft break, so a line of
     64 KiB can hold a block of tens of thousands of words in memory (the line breaking still
@@ -563,7 +670,10 @@ stay valid. A page cache keys on `RenderConfig::cache_key` (with `LAYOUT_VERSION
   on from, a line cut short after a pause, which is an error, and an abort within 4 MB of dropped
   lines (`tests/markdown.rs`); for FB2 positions in Windows-1251, a read error, a book that got
   shorter, broken markup that fails again, aborts within skipped markup and around a picture, and
-  pictures through a sink. Event-only fuzz targets come per format: balanced blocks, positions
+  pictures through a sink; for HTML/EPUB long words cut at character boundaries, a read error, a
+document that got shorter, broken markup, aborts within skipped markup and around a picture,
+pictures through a sink, the documents of a book with a missing one and its anchors, and a book
+that is no EPUB (`html/source.rs`). Event-only fuzz targets come per format: balanced blocks, positions
   that never go back, no panic.
 - **Paginator, on scripted events** with a monospace measure (`paperust-layout/tests/paginator.rs`):
   batch sizes 0, 1, 2, 5 and 50 give equal pages; every word is placed once and no line is wider
@@ -574,11 +684,16 @@ stay valid. A page cache keys on `RenderConfig::cache_key` (with `LAYOUT_VERSION
   polled every 20 soft breaks; chapter starts and titles, empty lines, markers, pictures and
   their placement, the moving mark, and a slow source that stops. These are the property tests of D2 for layout, minus `SourcePos`,
   which comes with D5.
-- **Differential, per migration step** (above), then digests.
-- **Snapshots**: `testdata/golden/pages/*.txt` of paperust-formats unchanged, plain text,
-  Markdown and FB2 included (`tests/txt.rs`, `tests/markdown.rs`, `tests/fb2.rs`).
+- **Paginator, HTML rules** (`paperust-layout/tests/paginator.rs`): insets and `SpaceBelow`, the
+  restyle of an empty block, anchors bound per part with `part_start` and `parts_done`, and the
+  pages of long blocks the same in any batches.
+- **Differential, per migration step** (above), then digests (`tests/html_digests.rs` of
+  paperust-formats also checks that runs and markers stay within `MAX_RUN_BYTES`).
+- **Snapshots**: `testdata/golden/pages/*.txt` of paperust-formats unchanged, every format
+  included (`tests/txt.rs`, `tests/markdown.rs`, `tests/fb2.rs`, `tests/html.rs`,
+  `tests/epub.rs`).
 - **The app**: the page-cache tests of paperust-app unchanged.
-- **The reader**: the golden trace of the simulator (frames and status lines of 635 scripted
-  cases on fresh cards, the plain text, Markdown and FB2 books among them) unchanged against
-  `main` (Markdown and FB2: the cases above); `just heap` on the X3 and X4; the four firmware images built,
+- **The reader**: the golden trace of the simulator (frames and status lines of 829 scripted
+  cases on fresh cards, books of every format among them) unchanged against `main` (Markdown,
+  FB2 and EPUB: the cases above); `just heap` on the X3 and X4; the four firmware images built,
   sizes compared.
