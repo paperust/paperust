@@ -165,6 +165,7 @@ crates/paperust-web            the web file manager: the routes of the web serve
 crates/paperust-remote         the remote image: the board wrapped for a browser or a test, the mirror of the frames
 firmware/paperust-fw           ESP-IDF firmware: the boards under the runtime (separate Cargo workspace, built in Docker)
 bins/paperust-sim              PC simulator: a simulated board under the runtime
+tools/golden                   the golden trace: every screen of 949 simulator scripts against a commit of main
 tools/heap                     heap measurements under valgrind
 tools/otadata.py               builds and decodes the OTA boot-slot selector
 tools/web                      HTTP limit and load checks of the web server on a reader
@@ -274,6 +275,9 @@ nix develop -c just remote-smoke            # tools/remote/example_test.py again
 - **Heap.** `nix develop -c just heap` measures the peak heap of the simulator on the X3 and X4
   profiles and of the network sessions under valgrind massif; the table goes to
   `out/heap/heap.txt`.
+- **Golden trace.** `tools/golden` runs 949 scripts in the simulator and records every frame,
+  for a build of `main` and for the checkout, and lists the screens that differ
+  ([tools/golden/README.md](tools/golden/README.md)).
 
 See [Verification and fuzzing](https://paperust-site.paperust.workers.dev/developers/verification/).
 

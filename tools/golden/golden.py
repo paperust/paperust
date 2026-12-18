@@ -1,0 +1,492 @@
+#!/usr/bin/env python3
+"""Differential frame trace of the simulator: runs many scripts (handmade and seeded random walks)
+on fresh cards and records, per frame, the status line and a hash of the PGM. See README.md.
+
+usage: golden.py SIM OUTFILE [--only N]
+
+PAPERUST_SIBLINGS is the directory of the sibling checkouts (the test books of
+paperust-formats); GOLDEN_PRE_SIM the simulator that leaves the saved state of the firmware
+before the positions (default: out/golden/sim-a174f54 of this repository).
+"""
+
+import hashlib
+import os
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def siblings():
+    """The directory of the sibling checkouts, found as the justfile finds it."""
+    if os.environ.get("PAPERUST_SIBLINGS"):
+        return os.environ["PAPERUST_SIBLINGS"]
+    common = subprocess.run(["git", "-C", REPO, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                            capture_output=True, text=True, check=True).stdout.strip()
+    return os.path.dirname(os.path.dirname(common))
+
+
+SIB = siblings()
+BOOKS = os.path.join(SIB, "paperust-formats/testdata/books")
+
+SETTINGS = {
+    "default": None,
+    "smooth": "text_smoothing=On\n",
+    "dark": "theme=Dark\ntext_smoothing=On\nauto_sleep=5 min\n",
+    "clock": "clock_on_battery=Power saving\nsleep_screen=Text\nauto_sleep=5 min\n",
+    "land": "orientation=Landscape CW\nfont_size=Large\n",
+}
+
+BOARDS = ["x4pro", "x4", "x3"]
+
+
+def gray_png(width, height):
+    """A gray gradient PNG, for a picture of a generated FB2 book."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+    rows = b"".join(b"\0" + bytes((x * 255 // width + y) % 256 for x in range(width)) for y in range(height))
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
+
+
+def long_fb2():
+    """An FB2 book that reaches the rules of the FB2 filler: sections, nested sections without
+    text, titles, subtitles, epigraphs, poems, cites, empty lines, emphasis, long paragraphs,
+    pictures (shown, tall, missing) and notes."""
+    import base64
+
+    rng = random.Random(7)
+    words = "лорем ипсум долор сит амет consectetur adipiscing elit sed do eiusmod tempor".split()
+
+    def para(n):
+        return " ".join(rng.choice(words) for _ in range(n)).capitalize() + "."
+
+    body = ["<title><p>Длинная книга</p></title><epigraph><p>" + para(12) + "</p><text-author>Автор</text-author></epigraph>"]
+    for c in range(1, 13):
+        body.append(f"<section><section><title><p>Глава {c}</p><p>{para(3)}</p></title>")
+        for p in range(14):
+            if p == 3:
+                body.append(f"<subtitle>{para(4)}</subtitle>")
+            if p == 5:
+                body.append("<poem><stanza>" + "".join(f"<v>{para(6)}</v>" for _ in range(4)) + "</stanza></poem>")
+            if p == 7:
+                body.append(f"<p>{para(5)} <image l:href=\"#gray.png\"/> {para(5)}</p>")
+            if p == 9 and c % 3 == 0:
+                body.append('<image l:href="#tall.png"/><image l:href="#nope.png" alt="Нет &amp; нет"/>')
+            if p == 10:
+                body.append("<empty-line/><cite><p>" + para(20) + "</p></cite><empty-line/>")
+            n = 700 if (c, p) == (4, 2) else rng.randint(20, 110)
+            text = para(n).split(" ")
+            text[1] = f"<emphasis>{text[1]}</emphasis>"
+            text[3] = f"<strong>{text[3]}</strong>"
+            body.append("<p>" + " ".join(text) + "</p>")
+        body.append("</section></section>")
+    gray = base64.encodebytes(gray_png(200, 150)).decode()
+    tall = base64.encodebytes(gray_png(120, 600)).decode()
+    return (
+        '<?xml version="1.0" encoding="utf-8"?>\n<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" '
+        'xmlns:l="http://www.w3.org/1999/xlink"><description><title-info><book-title>Длинная книга</book-title>'
+        "<lang>ru</lang></title-info></description><body>" + "\n".join(body) + "</body>"
+        '<body name="notes"><section><p>Примечание</p></section></body>'
+        f'<binary id="gray.png" content-type="image/png">{gray}</binary>'
+        f'<binary id="tall.png" content-type="image/png">{tall}</binary></FictionBook>'
+    )
+
+
+def cp1251_fb2():
+    """reference.fb2 in Windows-1251, its Cyrillic and ASCII only."""
+    text = open(os.path.join(BOOKS, "reference.fb2"), encoding="utf-8").read()
+    text = text.replace('encoding="utf-8"', 'encoding="windows-1251"')
+    text = "".join(ch for ch in text if ch.isascii() or "\u0400" <= ch <= "\u04ff")
+    return text.encode("cp1251", errors="ignore")
+
+
+def make_fb2_card(root, settings):
+    """A card of FB2 books only, so that the scripts open them: pictures, an archive, cp1251."""
+    books = os.path.join(root, "books")
+    os.makedirs(books, exist_ok=True)
+    for name in ["images.fb2", "images.fb2.zip", "reference.fb2.zip", "scripts.fb2"]:
+        shutil.copy(os.path.join(BOOKS, name), os.path.join(books, name))
+    with open(os.path.join(books, "cp1251.fb2"), "wb") as f:
+        f.write(cp1251_fb2())
+    with open(os.path.join(books, "long.fb2"), "w", encoding="utf-8") as f:
+        f.write(long_fb2())
+    if settings:
+        data = os.path.join(root, ".config/paperust")
+        os.makedirs(data, exist_ok=True)
+        with open(os.path.join(data, "settings.txt"), "w") as f:
+            f.write(settings)
+
+
+def long_epub():
+    """An EPUB book that reaches the rules of the HTML filler: chapters with headings, a table of
+    contents with fragments (also to a footnote and to a picture), footnote links, CSS margins,
+    alignment and hidden text, lists, quotes, pre, tables, right-to-left text, long paragraphs,
+    pictures (shown, tall, missing, too small) and a chapter missing from the archive."""
+    import io
+    import zipfile
+
+    rng = random.Random(11)
+    words = "лорем ипсум долор сит амет consectetur adipiscing elit sed do eiusmod tempor".split()
+
+    def para(n):
+        return " ".join(rng.choice(words) for _ in range(n)).capitalize() + "."
+
+    docs, toc = [], []
+    for c in range(1, 11):
+        body = [f'<h1 id="c{c}">Глава {c}</h1><p class="lead">{para(8)}</p>']
+        for p in range(12):
+            if p == 2:
+                body.append(f'<p>{para(30)}<a href="notes.xhtml#n{c}" id="r{c}"><sup>{c}</sup></a> {para(10)}</p>')
+            if p == 3:
+                body.append(f'<blockquote><p>{para(25)}</p></blockquote><ul><li>{para(4)}</li><li>{para(6)}</li></ul>')
+            if p == 4:
+                body.append(f'<p>{para(12)} <img src="../img/gray.png" id="i{c}"/> {para(12)}</p>')
+            if p == 5 and c % 3 == 0:
+                body.append('<img src="../img/tall.png"/><img src="../img/nope.png" alt="Нет картинки"/><img src="../img/tiny.png"/>')
+            if p == 6:
+                body.append(f'<h2 id="s{c}">Раздел {c}.1</h2><pre>code  line\n    indented</pre>')
+            if p == 7:
+                body.append('<table><tr><td>t</td></tr></table><p dir="rtl">مرحبا بالعالم</p><p class="hide">скрыто</p>')
+            n = 700 if (c, p) == (4, 2) else rng.randint(20, 110)
+            text = para(n).split(" ")
+            text[1] = f"<em>{text[1]}</em>"
+            text[3] = f"<b>{text[3]}</b>"
+            style = ' style="margin-left:2em"' if p == 9 else ""
+            body.append(f"<p{style}>" + " ".join(text) + "</p>")
+        docs.append((f"c{c}", "".join(body)))
+        toc.append((f"text/c{c}.xhtml", f"Глава {c}"))
+        toc.append((f"text/c{c}.xhtml#s{c}", f"Раздел {c}.1"))
+        if c == 5:
+            docs.append(("gone", ""))
+            toc.append(("text/c5.xhtml#i5", "Картинка"))
+    notes = "".join(f'<aside id="n{c}"><p><a href="c{c}.xhtml#r{c}">{c}</a> {para(15)}</p></aside>' for c in range(1, 11))
+    docs.append(("notes", f"<h1>Примечания</h1>{notes}"))
+    toc.append(("text/notes.xhtml", "Примечания"))
+    toc.append(("text/notes.xhtml#n3", "Примечание 3"))
+    css = "p { margin-bottom: 0.3em } .lead { text-align: center; margin: 1em 2em } h2 { margin-top: 2em } " \
+          "blockquote { margin-left: 2em; font-style: italic } .hide { display: none } aside { margin-top: 1em }"
+    manifest = "".join(f'<item id="{n}" href="text/{n}.xhtml" media-type="application/xhtml+xml"/>' for n, _ in docs)
+    spine = "".join(f'<itemref idref="{n}"/>' for n, _ in docs)
+    opf = ('<package><metadata><dc:title>Длинная EPUB</dc:title><dc:language>ru</dc:language></metadata><manifest>'
+           f'{manifest}<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+           '<item id="css" href="style.css" media-type="text/css"/></manifest>'
+           f'<spine>{spine}</spine></package>')
+    nav = "".join(f'<li><a href="{h}">{t}</a></li>' for h, t in toc)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip")
+        z.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>')
+        z.writestr("OPS/content.opf", opf)
+        z.writestr("OPS/nav.xhtml", f'<html><body><nav epub:type="toc"><ol>{nav}</ol></nav></body></html>')
+        z.writestr("OPS/style.css", css)
+        z.writestr("OPS/img/gray.png", gray_png(200, 150))
+        z.writestr("OPS/img/tall.png", gray_png(120, 600))
+        z.writestr("OPS/img/tiny.png", gray_png(8, 8))
+        for name, body in docs:
+            if name != "gone":
+                z.writestr(f"OPS/text/{name}.xhtml", f'<?xml version="1.0" encoding="utf-8"?><html><head><title>{name}</title>'
+                           f'<link rel="stylesheet" href="../style.css"/></head><body>{body}</body></html>')
+    return out.getvalue()
+
+
+def make_epub_card(root, settings):
+    """A card of EPUB and HTML books only, so that the scripts open them: pictures, footnotes and
+    jumps through the table of contents."""
+    books = os.path.join(root, "books")
+    os.makedirs(books, exist_ok=True)
+    for name in ["images.epub", "reference.epub", "reference.html"]:
+        shutil.copy(os.path.join(BOOKS, name), os.path.join(books, name))
+    with open(os.path.join(books, "long.epub"), "wb") as f:
+        f.write(long_epub())
+    if settings:
+        data = os.path.join(root, ".config/paperust")
+        os.makedirs(data, exist_ok=True)
+        with open(os.path.join(data, "settings.txt"), "w") as f:
+            f.write(settings)
+
+
+def many_epub():
+    """An EPUB book of many short chapters (40 documents, a table of contents entry each), for a
+    restart in the middle of the layout and a settings change far into the book (page cache v2)."""
+    import io
+    import zipfile
+
+    rng = random.Random(13)
+    words = "лорем ипсум долор сит амет consectetur adipiscing elit sed do eiusmod tempor".split()
+
+    def para(n):
+        return " ".join(rng.choice(words) for _ in range(n)).capitalize() + "."
+
+    docs = []
+    for c in range(1, 41):
+        body = [f"<h1>Глава {c}</h1>"] + [f"<p>{para(rng.randint(40, 140))}</p>" for _ in range(rng.randint(2, 6))]
+        docs.append((f"c{c}", "".join(body), f"Глава {c}"))
+    manifest = "".join(f'<item id="{n}" href="text/{n}.xhtml" media-type="application/xhtml+xml"/>' for n, _, _ in docs)
+    spine = "".join(f'<itemref idref="{n}"/>' for n, _, _ in docs)
+    opf = ('<package><metadata><dc:title>Много глав</dc:title><dc:language>ru</dc:language></metadata><manifest>'
+           f'{manifest}<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+           f'</manifest><spine>{spine}</spine></package>')
+    nav = "".join(f'<li><a href="text/{n}.xhtml">{t}</a></li>' for n, _, t in docs)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip")
+        z.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>')
+        z.writestr("OPS/content.opf", opf)
+        z.writestr("OPS/nav.xhtml", f'<html><body><nav epub:type="toc"><ol>{nav}</ol></nav></body></html>')
+        for name, body, _ in docs:
+            z.writestr(f"OPS/text/{name}.xhtml", f'<?xml version="1.0" encoding="utf-8"?><html><head><title>{name}</title>'
+                       f'</head><body>{body}</body></html>')
+    return out.getvalue()
+
+
+def make_many_card(root, settings):
+    """The EPUB card with a book of many chapters besides."""
+    make_epub_card(root, settings)
+    with open(os.path.join(root, "books", "many.epub"), "wb") as f:
+        f.write(many_epub())
+
+
+def make_card(root, settings):
+    os.makedirs(os.path.join(root, "books"), exist_ok=True)
+    for name in [
+        "reference.epub",
+        "images.epub",
+        "reference.fb2",
+        "scripts.fb2",
+        "reference.txt",
+        "reference.md",
+        "features.md",
+    ]:
+        shutil.copy(os.path.join(BOOKS, name), os.path.join(root, "books", name))
+    para = "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Лорем ипсум долор.\n\n"
+    with open(os.path.join(root, "books", "long.txt"), "w") as f:
+        f.write(para * 600)
+    with open(os.path.join(root, "books", "long.md"), "w") as f:
+        f.write(("# Heading\n" + para + "> quote\nlazy line\n\n```\ncode\n```\n\n- item\n" + para) * 120)
+    os.makedirs(os.path.join(root, "books", "sub"), exist_ok=True)
+    with open(os.path.join(root, "books", "sub", "short.txt"), "w") as f:
+        f.write(para * 5)
+    with open(os.path.join(root, "empty.txt"), "w") as f:
+        f.write("")
+    if settings:
+        data = os.path.join(root, ".config/paperust")
+        os.makedirs(data, exist_ok=True)
+        with open(os.path.join(data, "settings.txt"), "w") as f:
+            f.write(settings)
+
+
+HAND = [
+    # home -> library -> open -> pages -> menu -> back
+    "down,down,power,down,down,down,up,down-hold,up-hold,power,down,power",
+    "down,down,down,power,idle,down,down,down,down,down,down,down,down,down,down,down,down,down",
+    # book menu: statistics, go to, settings
+    "down,down,power,power,down,down,down,down,power,power,power,down,down,down,power,idle,down,power",
+    "down,down,power,power,down,down,power,down,down,power,back,back,back",
+    # settings: change font size from the book -> reopen work
+    "down,down,power,power,down,down,power,down,power,up,up,up,up,up,up,power,down",
+    # settings from home: cycle several, open pages
+    "up,down,power,down,power,down,down,down,down,down,down,down,down,down,down,down,down,down,down,power,back,down,power,back,down,power,back,up,power",
+    # apps: 2048 and the transfer screens
+    "down-hold,down,power,up,left,down,right,back,power,back",
+    "down-hold,down,down,power,down,power,back,back,back",
+    "down-hold,down,down,down,power,back,down,power,back,down,power,back",
+    # sleep and wake
+    "down,down,power,power-hold,power-hold,down,power,power-hold,restart,down",
+    "down,down,power,wait:700,power-hold,down",
+    "wait:700,power-hold,down,power",
+    # bookmarks
+    "down,down,power,down,down,power,down,down,down,down,down,power,power,down,down,down,down,down,down,power",
+    # error: empty file at the card root
+    "down,down,down,down,down,down,down,down,down,down,power,back,power,down,power",
+    # import / message etc
+    "back,back,back,up,back,down,back",
+]
+
+
+def random_script(rng, touch):
+    steps = []
+    vocab = [
+        ("up", 10),
+        ("down", 14),
+        ("power", 10),
+        ("back", 6),
+        ("confirm", 2),
+        ("left", 2),
+        ("right", 2),
+        ("up-hold", 3),
+        ("down-hold", 3),
+        ("power-hold", 1),
+        ("up-repeat:3", 2),
+        ("down-repeat:4", 2),
+        ("idle", 2),
+        ("restart", 0.5),
+        ("wait:30", 1),
+        ("wait:700", 0.3),
+        ("unplug", 0.2),
+    ]
+    if touch:
+        vocab += [
+            ("tap", 8),
+            ("swipe-left", 2),
+            ("swipe-right", 2),
+            ("swipe-up", 2),
+            ("swipe-down", 2),
+        ]
+    names = [v for v, _ in vocab]
+    weights = [w for _, w in vocab]
+    for _ in range(rng.randint(15, 60)):
+        step = rng.choices(names, weights)[0]
+        if step == "tap":
+            step = f"tap:{rng.randint(5, 470)}:{rng.randint(5, 470)}"
+        steps.append(step)
+    return ",".join(steps)
+
+
+# The firmware of main before the positions (a174f54) that leaves the saved state of a
+# migration case (D5).
+MAIN_SIM = os.environ.get("GOLDEN_PRE_SIM", os.path.join(REPO, "out", "golden", "sim-a174f54"))
+
+
+def run(sim, board, settings, script, plugged, card="all", pre=None):
+    with tempfile.TemporaryDirectory(prefix="golden-") as tmp:
+        sd = os.path.join(tmp, "sd")
+        out = os.path.join(tmp, "out")
+        {"fb2": make_fb2_card, "epub": make_epub_card, "many": make_many_card}.get(card, make_card)(sd, SETTINGS[settings])
+        if pre:
+            # The saved state of main's firmware on the card, then the firmware under test.
+            subprocess.run([MAIN_SIM, "--board", board, "--sd", sd, "--out", out + "-pre", "--script", pre],
+                           capture_output=True, text=True, timeout=600, check=True)
+        args = [sim, "--board", board, "--sd", sd, "--out", out, "--script", script]
+        if plugged:
+            args += ["--plugged", "1765900000"]
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=600)
+        lines = []
+        for line in proc.stdout.splitlines():
+            if line.startswith("frame ") and " -> " in line:
+                head, path = line.rsplit(" -> ", 1)
+                with open(path, "rb") as f:
+                    digest = hashlib.sha1(f.read()).hexdigest()[:16]
+                lines.append(f"{head} {digest}")
+            else:
+                lines.append(line)
+        lines.append(f"exit {proc.returncode} {proc.stderr.strip()[:200]}")
+        return lines
+
+
+def main():
+    sim, outfile = sys.argv[1], sys.argv[2]
+    only = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[3] == "--only" else None
+    rng = random.Random(20261217)
+    cases = []
+    for board in BOARDS:
+        for settings in SETTINGS:
+            for script in HAND:
+                cases.append((board, settings, script, False))
+    for i in range(240):
+        board = rng.choice(BOARDS)
+        settings = rng.choice(list(SETTINGS))
+        script = random_script(rng, board == "x4pro")
+        cases.append((board, settings, script, rng.random() < 0.15))
+    # FB2 books only: every hand script on each board in two settings, and random walks.
+    fb2_rng = random.Random(20261218)
+    for board in BOARDS:
+        for settings in ["default", "land"]:
+            for script in HAND:
+                cases.append((board, settings, script, False, "fb2"))
+    for i in range(80):
+        board = fb2_rng.choice(BOARDS)
+        settings = fb2_rng.choice(list(SETTINGS))
+        script = fb2_rng.choice(["down,down,power,", "down,down,power,down,power,", "down,down,power,down,down,power,", "down,down,power,down,down,down,power,", "down,down,power,down,down,down,down,power,", "down,down,power,down,down,down,down,down,power,"]) + random_script(fb2_rng, board == "x4pro")
+        cases.append((board, settings, script, fb2_rng.random() < 0.15, "fb2"))
+    # EPUB and HTML books only: every hand script on each board in two settings, chapter jumps
+    # through the table of contents, and random walks.
+    epub_rng = random.Random(20261219)
+    jumps = [
+        "down,down,power,power,down,down,power,power,down,down,down,power",
+        "down,down,power,power,down,down,power,power,down,down,down,down,down,down,power,down,down",
+        "down,down,down,power,power,down,down,power,power,down,down,down,down,down,down,down,down,power,down",
+        "down,down,down,down,power,power,down,down,power,power,up,power,down,down",
+    ]
+    for board in BOARDS:
+        for settings in ["default", "land"]:
+            for script in HAND + jumps:
+                cases.append((board, settings, script, False, "epub"))
+    for i in range(80):
+        board = epub_rng.choice(BOARDS)
+        settings = epub_rng.choice(list(SETTINGS))
+        opener = epub_rng.choice(["down,down,power,", "down,down,power,down,power,", "down,down,power,down,down,power,", "down,down,power,down,down,down,power,"])
+        script = opener + epub_rng.choice(["", "power,down,down,power,power,down,down,down,"]) + random_script(epub_rng, board == "x4pro")
+        cases.append((board, settings, script, epub_rng.random() < 0.15, "epub"))
+    # D5: the font or the margins change in the middle of a book, a bookmark is used after a font
+    # change, and the saved state of main's firmware is opened by the firmware under test. The
+    # book menu opens on the row of the current chapter (`row`: on page 5, without bookmarks;
+    # one more with a bookmark), or on the first row in a book without chapters.
+    books = [
+        ("all", "down,down,down,down,down,power", 0),  # long.txt
+        ("all", "down,down,down,down,down,down,down,down,power", 6),  # reference.md
+        ("all", "down,down,down,down,down,down,down,power", 6),  # reference.fb2
+        ("all", "down,down,down,down,down,down,power", 6),  # reference.epub
+        ("fb2", "down,down,down,down,power", 7),  # long.fb2
+        ("epub", "down,down,power", 6),  # long.epub
+    ]
+
+    def to_row(cursor, row):
+        """The presses that move the cursor of the book menu from `cursor` to `row`."""
+        return ["down"] * (row - cursor) if row > cursor else ["up"] * (cursor - row)
+
+    def menu(cursor, row):
+        return ",".join(["power", *to_row(cursor, row), "power"])
+
+    font = "power,up,power"  # in the settings, on "Font size": the next size, then apply
+    margins = "down,down,down,down,down,power,up,up,up,up,up,up,power"  # "Page margins"
+    for board in ["x4", "x3"]:
+        for settings in ["default", "land"]:
+            for card, opener, row in books:
+                pages = opener + ",down,down,down,down"
+                marked = row + 1 if row else 0
+                cases.append((board, settings, f"{pages},{menu(row, 2)},{font},down,down,restart,down", False, card))
+                cases.append((board, settings, f"{pages},{menu(row, 2)},{margins},down,restart,down", False, card))
+                mark = f"{menu(row, 5)},{menu(marked, 2)},{font},{menu(marked, 6)},down"
+                cases.append((board, settings, f"{pages},{mark}", False, card))
+    for board in ["x4", "x3"]:
+        for card, opener, row in books:
+            pages = opener + ",down,down,down,down"
+            marked = row + 1 if row else 0
+            for pre in [f"{pages},{menu(row, 5)},down,down", f"{pages},{menu(row, 5)},down,{menu(marked, 2)},{font},down"]:
+                cases.append((board, "default", f"down,up,{menu(marked, 6)},down,restart,down", False, card, pre))
+    # Page cache v2: a book of many chapters, restarted in the middle of its layout (no idle
+    # time), then read on past where the layout stopped, with the chapter list at the end; and a
+    # font change far into the book, then a restart.
+    many = "down,down,down,power"
+    for board in BOARDS:
+        for settings in ["default", "land"]:
+            cases.append((board, settings, f"{many},{','.join(['down'] * 12)},restart,{','.join(['down'] * 25)},power", False, "many"))
+            cases.append((board, settings, f"{many},down,down,restart,down,restart,{','.join(['down'] * 6)},power,down,down,down", False, "many"))
+            jump = f"{many},idle,power,{','.join(['down'] * 20)},power"
+            cases.append((board, settings, f"{jump},power,{','.join(['up'] * 24)},power,{font},down,down,restart,down,power", False, "many"))
+            cases.append((board, settings, f"{jump},power,{','.join(['up'] * 24)},power,{margins},down,restart,down", False, "many"))
+    if only is not None:
+        cases = cases[:only]
+    with open(outfile, "w") as f:
+        for n, (board, settings, script, plugged, *rest) in enumerate(cases):
+            card = rest[0] if rest else "all"
+            pre = rest[1] if len(rest) > 1 else None
+            label = "" if card == "all" else f" card={card}"
+            if pre:
+                label += f" pre={pre}"
+            f.write(f"## case {n} {board} {settings} plugged={plugged}{label} {script}\n")
+            for line in run(sim, board, settings, script, plugged, card, pre):
+                f.write(line + "\n")
+            f.flush()
+
+
+if __name__ == "__main__":
+    main()
