@@ -693,6 +693,11 @@ both images.
 
 1. `paperust-doc` and one `Paginator` (D4); the parsers moved to events, one by one: TXT,
    Markdown, FB2, HTML/EPUB.
+   Done in part 2026-12-18: the design is [DOC_IR.md](DOC_IR.md). `paperust-doc` holds the
+   events, `SourcePos` and `EventSource`; the `Paginator` of paperust-layout lays them out.
+   Plain text and its encodings moved to paperust-formats as `TextSource`, with the same pages
+   as before (a differential test over the test books, digests kept, snapshots and the golden
+   trace unchanged). Markdown, FB2 and HTML/EPUB keep their own fillers until their slices.
 2. `SourcePos` in the page records, bookmarks and the table of contents (D5); migration of the
    saved positions.
 3. Page cache v2: per chapter, checkpoints, an index (B3, B4).
