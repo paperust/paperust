@@ -66,8 +66,8 @@ page.
   de, ru, es, it and uk; 15 built-in faces and `.epdfont` families from the card (`/.config/paperust/fonts/<family>/`,
   uploaded from the web file manager's Fonts tab); Thai clusters and Arabic shaping;
   optional grayscale text smoothing. Pages are cached on the card and laid out in the background;
-  the cache keeps a file per chapter of an EPUB book, so after a restart the layout goes on in
-  the chapter it stopped in.
+  the cache commits each chapter of an EPUB book, so after a restart the layout goes on in the
+  chapter it stopped in.
 - **Reading:** table of contents, chapter jumps, bookmarks, "Go to" by percent, reading
   statistics. The place and the bookmarks are positions in the book's text, so they stay on the
   same words when the font, the margins or the orientation change.
