@@ -6,7 +6,7 @@ use std::sync::OnceLock;
 use paperust_app::book::RenderConfig;
 use paperust_fonts::{EpdFont, FontFamily};
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, FontMeasure};
+use paperust_layout::{BlockStyle, FontMeasure, Typesetting};
 
 /// Pages read from one input. A seed of a hundred kilobytes can unpack to a hundred megabytes of
 /// text, a legitimate book of many thousand pages. The costliest page (words of 200 letters,
@@ -53,6 +53,7 @@ fn config(show_images: bool) -> RenderConfig {
         show_images,
         viewport_width: 464,
         viewport_height: 765,
+        typesetting: Typesetting::default(),
     }
 }
 

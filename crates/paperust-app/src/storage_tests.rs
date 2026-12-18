@@ -9,7 +9,7 @@ use std::rc::Rc;
 use paperust_doc::SourcePos;
 use paperust_formats::BookSource;
 use paperust_hal::storage::{MemoryStorage, Storage};
-use paperust_layout::{BlockStyle, Section};
+use paperust_layout::{BlockStyle, Section, Typesetting};
 
 use crate::book::RenderConfig;
 use crate::library::{BookFiles, Bookmark, LastBook, RecentBook, RecentBooks, SavedBookmarks, SavedPosition};
@@ -147,6 +147,7 @@ fn book_files(storage: &Rc<MemoryStorage>) -> BookFiles {
         show_images: false,
         viewport_width: 464,
         viewport_height: 765,
+        typesetting: Typesetting::default(),
     };
     BookFiles::new(as_storage(storage), &data_root(), &book("a.txt"), &config, "")
 }

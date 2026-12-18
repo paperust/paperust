@@ -15,7 +15,7 @@ use std::path::Path;
 
 use common::{READER_SMALL, reader_family};
 use paperust_app::book::{Book, DoneParts, RenderConfig, Resume, open_at};
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, Section};
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, Section, Typesetting};
 
 fn configs() -> Vec<RenderConfig> {
     let base = RenderConfig {
@@ -28,6 +28,7 @@ fn configs() -> Vec<RenderConfig> {
         show_images: false,
         viewport_width: 464,
         viewport_height: 765,
+        typesetting: Typesetting::default(),
     };
     vec![
         base.clone(),

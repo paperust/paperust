@@ -24,7 +24,7 @@ use paperust_app::book::RenderConfig;
 use paperust_doc::SourcePos;
 use paperust_fonts::Style;
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, PageElement};
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, PageElement, Typesetting};
 use paperust_text::Codepoints;
 
 fn testdata(path: &str) -> PathBuf {
@@ -43,6 +43,7 @@ fn config() -> RenderConfig {
         show_images: false,
         viewport_width: 464,
         viewport_height: 765,
+        typesetting: Typesetting::default(),
     }
 }
 
@@ -525,10 +526,11 @@ fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-fn digest(book: &Book, work: &Path) -> (usize, usize, u64) {
+fn digest(book: &Book, work: &Path, typesetting: Typesetting) -> (usize, usize, u64) {
     let (mut pages, mut pictures) = (0, 0);
     let mut all = String::new();
     for config in configs() {
+        let config = RenderConfig { typesetting, ..config };
         for schedule in SCHEDULES {
             let batches = new_run(book, &config, schedule, work);
             pages += batches.lines().filter(|line| line.starts_with("Page")).count();
@@ -539,28 +541,143 @@ fn digest(book: &Book, work: &Path) -> (usize, usize, u64) {
     (pages, pictures, fnv(&all))
 }
 
-#[test]
-fn fb2_pages_keep_their_digests() {
-    let dir = scratch();
+/// Lays out every book of the corpus by `typesetting` and compares the digests with `expected`.
+fn check_digests(typesetting: Typesetting, expected: &[(&str, u64)]) {
+    let dir = scratch().join(typesetting.bits().to_string());
+    std::fs::create_dir_all(&dir).unwrap();
     let work = dir.join("work");
     let all = corpus::fb2(&testdata(""), &dir);
     assert!(all.len() >= 8 + 80 + 5, "only {} FB2 books found", all.len());
     let (mut pages, mut pictures) = (0, 0);
     let mut digests = String::new();
     for book in &all {
-        let (count, shown, digest) = digest(book, &work);
+        let (count, shown, digest) = digest(book, &work, typesetting);
         (pages, pictures) = (pages + count, pictures + shown);
         writeln!(digests, "    ({:?}, 0x{digest:016x}),", book.name).unwrap();
     }
     std::fs::remove_dir_all(&dir).unwrap();
+    // The folder of the other test may still be there.
+    let _ = dir.parent().map(std::fs::remove_dir);
     assert!(pages > 50_000, "{pages} pages laid out");
     assert!(pictures > 1_000, "{pictures} pictures placed");
-    let expected: String = DIGESTS.iter().map(|(name, digest)| format!("    ({name:?}, 0x{digest:016x}),\n")).collect();
+    let expected: String =
+        expected.iter().map(|(name, digest)| format!("    ({name:?}, 0x{digest:016x}),\n")).collect();
     assert!(digests == expected, "the digests differ; now:\n{digests}");
 }
 
-/// Digests of the batches of every book, in every layout and batch size.
+/// With the typesetting rules of layout version 3 off, the pages are those of version 2.
+#[test]
+fn fb2_pages_of_version_2_keep_their_digests() {
+    check_digests(Typesetting::VERSION_2, VERSION_2_DIGESTS);
+}
+
+/// The pages of the reader, with every typesetting rule on.
+#[test]
+fn fb2_pages_keep_their_digests() {
+    check_digests(Typesetting::CURRENT, DIGESTS);
+}
+
+/// Digests of the batches of every book, in every layout and batch size, with every typesetting
+/// rule on.
 const DIGESTS: &[(&str, u64)] = &[
+    ("images.fb2", 0xcd9ab39784596a93),
+    ("images.fb2.zip:images.fb2", 0xcd9ab39784596a93),
+    ("library.zip:reference.fb2", 0xe546c57faea59950),
+    ("library.zip:__MACOSX/._reference.fb2", 0x60ab8ac5f46d8f4d),
+    ("reference.fb2", 0xe546c57faea59950),
+    ("reference.fb2.zip:reference.fb2", 0xe546c57faea59950),
+    ("scripts.fb2", 0xe64b80f7795c2512),
+    ("hostile/empty.fb2", 0x3c05fada339f62ed),
+    ("hostile/garbage.fb2", 0x8ff17e287c875e7d),
+    ("hostile/laughs.fb2", 0x52a066e69892c67d),
+    ("hostile/long-names.fb2.zip:long-names.fb2", 0x4b881a106f4d00cd),
+    ("hostile/nested.fb2.zip:nested.fb2", 0x404c249f85bc7b0d),
+    ("hostile/truncated.fb2", 0x344de633eb2eb092),
+    ("hostile/utf16.fb2", 0x4dbd937a7036f6a5),
+    ("empty body", 0xb2637a0e6f59401d),
+    ("text outside paragraphs", 0x673b06e3484cf66b),
+    ("every element", 0x595df82e5befc67f),
+    ("nested sections", 0xca8850fe5ae07fa8),
+    ("empty sections", 0xa34e316ae8899539),
+    ("titles before sections", 0x09d21c5621a2a1b8),
+    ("long titles", 0x2dc323810b54ef6a),
+    ("many sections", 0xdb8a3f447db68ecf),
+    ("paragraph 511", 0xbbaf107c6378f957),
+    ("paragraph 512", 0xb85d2fef256bebd1),
+    ("paragraph 513", 0x3a54bd17d5714629),
+    ("paragraph 5000", 0xdc6bfe8586165284),
+    ("styled long paragraph", 0x4dd660fd8f791b84),
+    ("words cut by markup", 0x1c4faf3544c6fab2),
+    ("long words", 0x780f035a43a839c7),
+    ("long poem", 0x4e8565e6a40c11d0),
+    ("empty lines", 0xe93d60ccee7c6060),
+    ("empty blocks", 0x7a52913a023fff72),
+    ("nested paragraphs", 0x71a5e2e981da99e0),
+    ("references", 0xa3ee601166977a5c),
+    ("cdata", 0x4b4bae67a8474925),
+    ("pictures", 0xdc7595e2f94541e0),
+    ("pictures in a long paragraph", 0x6de2bfc280baac03),
+    ("pictures between sections", 0xda84ae92c7be8250),
+    ("deep nesting", 0x61201a3facd36035),
+    ("unclosed", 0x4852da0c82f4bad1),
+    ("arabic", 0xeb1d60d02d10d195),
+    ("arabic after 512", 0x93cb6d30f894ae04),
+    ("nfd", 0x75542d85dbc23c5d),
+    ("crlf", 0x64ff0b7229fc2989),
+    ("truncated", 0xa5339ec6dbaf6bee),
+    ("broken markup", 0x9150d9d8b7abc837),
+    ("bad attribute", 0x1b8e30179815eecf),
+    ("no lang", 0x38140113d6dd71b0),
+    ("cp1251", 0xec5ba183a65f5169),
+    ("random 0", 0xb4c7dae46cd9ffe6),
+    ("random 1", 0xb8c6e9b1f8eb1320),
+    ("random 2", 0x5d1df17eb820f522),
+    ("random 3", 0x9467897c8faf158c),
+    ("random 4", 0x7816499204023ea5),
+    ("random 5", 0xccf26dca822c9612),
+    ("random 6", 0x71a2d467ea260250),
+    ("random 7", 0x5af47351ed1df781),
+    ("random 8", 0x09057f3bdc56e753),
+    ("random 9", 0xd3ebc6e92d962736),
+    ("random 10", 0xcf0fcadc8ec64124),
+    ("random 11", 0x01b80940836523f6),
+    ("random 12", 0x082cf4cf5332e463),
+    ("random 13", 0x57c65a26566474bf),
+    ("random 14", 0x739aae59b9b98bd0),
+    ("random 15", 0x166b217b3b1fad00),
+    ("random 16", 0x2705d8676893981f),
+    ("random 17", 0xf0adc83dcf04ea24),
+    ("random 18", 0x8fb3e164d090e340),
+    ("random 19", 0xae2bbeb63dc6c20b),
+    ("random 20", 0x3d9effd22d32db81),
+    ("random 21", 0x09f718e8ff924e78),
+    ("random 22", 0xfee2969cb43cc134),
+    ("random 23", 0xc6b2ec212044508a),
+    ("random 24", 0x6420ed657f9a397a),
+    ("random 25", 0x56a77839563da061),
+    ("random 26", 0x85e72fd505dc5888),
+    ("random 27", 0x2be0d76ff1d3c54d),
+    ("random 28", 0x492b91982b9b967c),
+    ("random 29", 0xd78e2c923e9a3f73),
+    ("random 30", 0x19b70df488e3293f),
+    ("random 31", 0xfd076fbcb130d28b),
+    ("random 32", 0x15b6a17c9977222f),
+    ("random 33", 0xc0e5bdf2182582ff),
+    ("random 34", 0x2353fad491ea605b),
+    ("random 35", 0xf509c1015c6853af),
+    ("random 36", 0x8cf87059af6aef05),
+    ("random 37", 0x44d60a2605f29000),
+    ("random 38", 0xc0660837c0ae4ed1),
+    ("random 39", 0x2ee75aa899561a47),
+    ("generated.fb2.zip:every-element.fb2", 0x595df82e5befc67f),
+    ("generated.fb2.zip:pictures.fb2", 0xdc7595e2f94541e0),
+    ("generated.fb2.zip:paragraph-5000.fb2", 0xdc6bfe8586165284),
+    ("generated.fb2.zip:cp1251.fb2", 0xec5ba183a65f5169),
+    ("generated.fb2.zip:truncated.fb2", 0xa5339ec6dbaf6bee),
+];
+
+/// Digests of the batches of every book, in every layout and batch size: layout version 2.
+const VERSION_2_DIGESTS: &[(&str, u64)] = &[
     ("images.fb2", 0xcd9ab39784596a93),
     ("images.fb2.zip:images.fb2", 0xcd9ab39784596a93),
     ("library.zip:reference.fb2", 0xe546c57faea59950),

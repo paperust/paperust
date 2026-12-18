@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use paperust_app::book::RenderConfig;
 use paperust_formats::{BookSource, FileKind, ZipArchive, single_book};
-use paperust_layout::{BlockStyle, FontMeasure};
+use paperust_layout::{BlockStyle, FontMeasure, Typesetting};
 
 /// Time for one book in a debug build; the slowest takes a few seconds.
 const TIME_LIMIT: Duration = Duration::from_secs(60);
@@ -34,6 +34,7 @@ fn config() -> RenderConfig {
         show_images: false,
         viewport_width: 464,
         viewport_height: 765,
+        typesetting: Typesetting::default(),
     }
 }
 

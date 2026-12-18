@@ -19,7 +19,7 @@ use paperust_app::book::RenderConfig;
 use paperust_doc::SourcePos;
 use paperust_fonts::{FontFamily, Style};
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page};
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, Typesetting};
 use paperust_text::Codepoints;
 
 fn base_config() -> RenderConfig {
@@ -33,6 +33,7 @@ fn base_config() -> RenderConfig {
         show_images: false,
         viewport_width: 464,
         viewport_height: 765,
+        typesetting: Typesetting::default(),
     }
 }
 
@@ -107,10 +108,11 @@ fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-fn digest(path: &Path) -> (usize, u64) {
+fn digest(path: &Path, typesetting: Typesetting) -> (usize, u64) {
     let mut pages = 0;
     let mut all = String::new();
     for config in configs() {
+        let config = RenderConfig { typesetting, ..config };
         for schedule in SCHEDULES {
             let work = path.with_extension("work");
             let mut parser = paperust_app::book::open(&BookSource::file(path), config.clone(), &work).unwrap();
@@ -126,37 +128,105 @@ fn books() -> PathBuf {
     common::testdata().join("books")
 }
 
-fn scratch() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("paperust-txt-differential-{}", std::process::id()));
+/// Lays out every text of the corpus by `typesetting` and compares the digests with `expected`.
+fn check_digests(typesetting: Typesetting, expected: &[(&str, u64)]) {
+    let dir = std::env::temp_dir().join(format!("paperust-txt-{}-{}", typesetting.bits(), std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
-/// The digests were taken from `PlainTextParser` while it and the paginator were compared batch
-/// by batch (paperust-formats e307af0, `tests/txt_differential.rs`); they show that plain text
-/// kept its pages when it moved onto the document events, and they moved here from
-/// paperust-formats unchanged when the formats stopped laying out their pages.
-#[test]
-fn text_pages_are_those_of_the_old_parser() {
-    let dir = scratch();
     let files = corpus::txt(&common::testdata(), &dir);
     assert!(files.len() >= 9 + 45, "only {} texts found", files.len());
     let mut pages = 0;
     let mut digests = String::new();
     for (name, path) in files {
-        let (count, digest) = digest(&path);
+        let (count, digest) = digest(&path, typesetting);
         pages += count;
         writeln!(digests, "    ({name:?}, 0x{digest:016x}),").unwrap();
     }
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(pages > 10_000, "{pages} pages compared");
-    let expected: String = DIGESTS.iter().map(|(name, digest)| format!("    ({name:?}, 0x{digest:016x}),\n")).collect();
+    let expected: String =
+        expected.iter().map(|(name, digest)| format!("    ({name:?}, 0x{digest:016x}),\n")).collect();
     assert!(digests == expected, "the digests differ; now:\n{digests}");
 }
 
-/// Digests of the batches of every file, in every layout and batch size, as `PlainTextParser`
-/// gave them.
+/// With the typesetting rules of layout version 3 off, the pages are those of version 2: the
+/// digests were taken from `PlainTextParser` while it and the paginator were compared batch by
+/// batch (paperust-formats e307af0, `tests/txt_differential.rs`); they show that plain text kept
+/// its pages when it moved onto the document events, and they moved here from paperust-formats
+/// unchanged when the formats stopped laying out their pages.
+#[test]
+fn text_pages_of_version_2_are_those_of_the_old_parser() {
+    check_digests(Typesetting::VERSION_2, VERSION_2_DIGESTS);
+}
+
+/// The pages of the reader, with every typesetting rule on.
+#[test]
+fn text_pages_keep_their_digests() {
+    check_digests(Typesetting::CURRENT, DIGESTS);
+}
+
+/// Digests of the batches of every file, in every layout and batch size, with every typesetting
+/// rule on.
 const DIGESTS: &[(&str, u64)] = &[
+    ("library.zip:Лорем/reference.txt", 0x5cc23f11b7236680),
+    ("reference.fb2.zip:readme.txt", 0xdcc73caf2236cee5),
+    ("reference.txt", 0x5cc23f11b7236680),
+    ("reference.txt.zip:reference.txt", 0x5cc23f11b7236680),
+    ("two.txt.zip:first.txt", 0x5e688930779593b5),
+    ("two.txt.zip:second.txt", 0xa8b0783d9449ad25),
+    ("hostile/bom.txt", 0xaf6a168183b740a2),
+    ("hostile/utf16be.txt", 0x15892b327b0ec54b),
+    ("hostile/utf16le-no-bom.txt", 0x17524dffa0ad8c01),
+    ("hostile/utf16le.txt", 0x5b462e5556c8d080),
+    ("empty", 0x822dce8ddea734b5),
+    ("blank", 0x5cef9d8ca81425e5),
+    ("one word", 0x6370b1ec0d7dbffd),
+    ("window 1500", 0x80ad0cd2dbd160b6),
+    ("window 511", 0x879ab4db0da054e6),
+    ("window 512", 0x6dfe2971f8f0cae6),
+    ("window 513", 0xf6f58966005ea0a3),
+    ("window 1024 end", 0x44a16ef86a2095c1),
+    ("window 512 line", 0xe8a90a0cc75017db),
+    ("arabic after window", 0xe3a803b31830f289),
+    ("arabic first", 0xa13a8c70a6e7e1b9),
+    ("cjk", 0x453fe0258e14be30),
+    ("cjk window", 0x8a7bee2c8f4aa22c),
+    ("crlf", 0x1608dd3afb715e9c),
+    ("long runs", 0x62b5d80a303b9a03),
+    ("long run at the end", 0xde6d820e8e71f7c5),
+    ("bom only", 0x412c328bd1e26bad),
+    ("broken utf-8", 0x3b4c2cf4b30d4853),
+    ("cp1251", 0xca03467297d7b6d9),
+    ("koi8-r", 0xca03467297d7b6d9),
+    ("windows-1252", 0x7eca43cf005176be),
+    ("random 0", 0xf10c42a035f3d2d6),
+    ("random 1", 0x541709308636369d),
+    ("random 2", 0xee6fb05abf0ea652),
+    ("random 3", 0x5a79371bd58963d0),
+    ("random 4", 0x40930eacd866edbd),
+    ("random 5", 0x5e243371b58ab295),
+    ("random 6", 0x908f8bcb31c0c152),
+    ("random 7", 0x23f837380943b2a1),
+    ("random 8", 0x29830a24e842dd7a),
+    ("random 9", 0x874e84794e1271cb),
+    ("random 10", 0x5815e4b3a9a1e9ff),
+    ("random 11", 0x557a63ed88970a4a),
+    ("random 12", 0xcb0d25f4e05d4d10),
+    ("random 13", 0x9a2ba70093eb3628),
+    ("random 14", 0xd6275e710bc10150),
+    ("random 15", 0x08a5bfb66e72a65d),
+    ("random 16", 0x5d37c67724bb7a71),
+    ("random 17", 0x99008853aa86940f),
+    ("random 18", 0x06ce6e7b8a9e14e7),
+    ("random 19", 0xbda69b42c0804590),
+    ("random 20", 0x61a8050117aec732),
+    ("random 21", 0xa308d63b9b7e26a0),
+    ("random 22", 0xa6ca9e7fefbe2e41),
+    ("random 23", 0x58f513a42f6f5e3a),
+];
+
+/// Digests of the batches of every file, in every layout and batch size, as `PlainTextParser`
+/// gave them: layout version 2.
+const VERSION_2_DIGESTS: &[(&str, u64)] = &[
     ("library.zip:Лорем/reference.txt", 0x5cc23f11b7236680),
     ("reference.fb2.zip:readme.txt", 0xdcc73caf2236cee5),
     ("reference.txt", 0x5cc23f11b7236680),

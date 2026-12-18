@@ -21,7 +21,7 @@ use paperust_app::book::RenderConfig;
 use paperust_doc::SourcePos;
 use paperust_fonts::Style;
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, Section};
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, Section, Typesetting};
 use paperust_text::Codepoints;
 
 fn testdata(path: &str) -> PathBuf {
@@ -40,6 +40,7 @@ fn config() -> RenderConfig {
         show_images: false,
         viewport_width: 464,
         viewport_height: 765,
+        typesetting: Typesetting::default(),
     }
 }
 
@@ -115,10 +116,11 @@ fn fnv(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3))
 }
 
-fn digest(path: &Path) -> (usize, u64) {
+fn digest(path: &Path, typesetting: Typesetting) -> (usize, u64) {
     let mut pages = 0;
     let mut all = String::new();
     for config in configs() {
+        let config = RenderConfig { typesetting, ..config };
         for schedule in SCHEDULES {
             let work = path.with_extension("work");
             let mut parser = paperust_app::book::open(&BookSource::file(path), config.clone(), &work).unwrap();
@@ -136,26 +138,115 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-#[test]
-fn markdown_pages_keep_their_digests() {
-    let dir = scratch("digests");
+/// Lays out every Markdown text of the corpus by `typesetting` and compares the digests with
+/// `expected`.
+fn check_digests(typesetting: Typesetting, expected: &[(&str, u64)]) {
+    let dir = scratch(&format!("digests-{}", typesetting.bits()));
     let files = corpus::markdown(&testdata(""), &dir);
     assert!(files.len() >= 5 + 64, "only {} Markdown texts found", files.len());
     let mut pages = 0;
     let mut digests = String::new();
     for (name, path) in files {
-        let (count, digest) = digest(&path);
+        let (count, digest) = digest(&path, typesetting);
         pages += count;
         writeln!(digests, "    ({name:?}, 0x{digest:016x}),").unwrap();
     }
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(pages > 50_000, "{pages} pages laid out");
-    let expected: String = DIGESTS.iter().map(|(name, digest)| format!("    ({name:?}, 0x{digest:016x}),\n")).collect();
+    let expected: String =
+        expected.iter().map(|(name, digest)| format!("    ({name:?}, 0x{digest:016x}),\n")).collect();
     assert!(digests == expected, "the digests differ; now:\n{digests}");
 }
 
-/// Digests of the batches of every file, in every layout and batch size.
+/// With the typesetting rules of layout version 3 off, the pages are those of version 2.
+#[test]
+fn markdown_pages_of_version_2_keep_their_digests() {
+    check_digests(Typesetting::VERSION_2, VERSION_2_DIGESTS);
+}
+
+/// The pages of the reader, with every typesetting rule on.
+#[test]
+fn markdown_pages_keep_their_digests() {
+    check_digests(Typesetting::CURRENT, DIGESTS);
+}
+
+/// Digests of the batches of every file, in every layout and batch size, with every typesetting
+/// rule on.
 const DIGESTS: &[(&str, u64)] = &[
+    ("features.md", 0xd83e0a380f90515e),
+    ("features.md.zip:docs/features.md", 0xd83e0a380f90515e),
+    ("library.zip:Лорем/Ипсум/features.md", 0xd83e0a380f90515e),
+    ("reference.md", 0x22596034530132ac),
+    ("hostile/bom.md", 0x45ce59f7d922f0d1),
+    ("hostile/nested.md.zip:nested.md", 0x2e48d424ab54883d),
+    ("empty", 0xfe66925e800eea61),
+    ("blank", 0xe5e50ac2d031afa1),
+    ("one word", 0x4e577038b1b5fe75),
+    ("bom only", 0xc873890489fd6311),
+    ("headings", 0x16b4b09817f62337),
+    ("text after blocks", 0xd6d37661a1013342),
+    ("lists", 0xe92882945231d17d),
+    ("code", 0x88748ac1198aa764),
+    ("glued styles", 0x336940cf66c4837c),
+    ("paragraph 511", 0x82ed2483ce5ca3ed),
+    ("paragraph 512", 0xd89fa4a286943f70),
+    ("paragraph 513", 0xc65b4b11a2e6536c),
+    ("lines of 10", 0xee4398e9d2644e8e),
+    ("lines of 37", 0x9b7c0d38db42697a),
+    ("lines of 600", 0xf85d743d7440e6c1),
+    ("one line of 6000", 0x935b5bea092962fb),
+    ("list item of 1500", 0xd7e8765986ff2d1c),
+    ("quote of 800", 0x9a4e50a9b262aa22),
+    ("heading of 700", 0xf9fbab7e43933c91),
+    ("line over the buffer", 0x8708812c03319357),
+    ("line over the buffer without spaces", 0xda92eff69d7a5b19),
+    ("long words", 0xbc2dfba64f1e4635),
+    ("arabic", 0x41bc861d589d4ff3),
+    ("arabic after 512", 0x868ee94bdcf4ff07),
+    ("cjk", 0x061b09505d8c332d),
+    ("crlf", 0x67b326ff79f5487a),
+    ("lone cr", 0x6a06497e5612d8b2),
+    ("broken utf-8", 0xe067e6c4e8332508),
+    ("nfd", 0x6e186fc97616ac2b),
+    ("many headings", 0xda904ee4eb4888c4),
+    ("oversized words", 0xe827169b25302ab8),
+    ("cp1251", 0x69b52c0c46b8422e),
+    ("koi8-r", 0x80e5d7421b4087cf),
+    ("windows-1252", 0x04bdaa6ce5208514),
+    ("random 0", 0x8f9ff93e4903726d),
+    ("random 1", 0x5fd708393746c8fc),
+    ("random 2", 0xbd332635bc8ba4e4),
+    ("random 3", 0xdf06eae51a5fda7e),
+    ("random 4", 0x29b05f7006f5a046),
+    ("random 5", 0x50d6981bf5fc5113),
+    ("random 6", 0xc2c23940af31c4c7),
+    ("random 7", 0x931bb13f809b8877),
+    ("random 8", 0x1e00dfb06e208632),
+    ("random 9", 0x903f2eac0ccdce64),
+    ("random 10", 0x6752ceee7fe3e162),
+    ("random 11", 0xf92e026d6405e655),
+    ("random 12", 0x9af8fc285c394224),
+    ("random 13", 0xd09784de6f2f05a3),
+    ("random 14", 0xf863659f4e68d9d3),
+    ("random 15", 0x0d52aa2804edd203),
+    ("random 16", 0x7043ba05bfb89efe),
+    ("random 17", 0x60d179687c756e6d),
+    ("random 18", 0x5200d6c8bd4af69b),
+    ("random 19", 0xba7e3f3ace341ba4),
+    ("random 20", 0x4ecca0ffa6ff7247),
+    ("random 21", 0x70cb6dab8ddf841f),
+    ("random 22", 0x731b91c6d94e6dd6),
+    ("random 23", 0x25eb034dea54fbe9),
+    ("random 24", 0x8c3f1e8337c74957),
+    ("random 25", 0xe1de275e890999dc),
+    ("random 26", 0x83d2177f99e1d354),
+    ("random 27", 0x40f6df760fe24746),
+    ("random 28", 0xe80984ac79774591),
+    ("random 29", 0xef55390c1407b06d),
+];
+
+/// Digests of the batches of every file, in every layout and batch size: layout version 2.
+const VERSION_2_DIGESTS: &[(&str, u64)] = &[
     ("features.md", 0xd83e0a380f90515e),
     ("features.md.zip:docs/features.md", 0xd83e0a380f90515e),
     ("library.zip:Лорем/Ипсум/features.md", 0xd83e0a380f90515e),

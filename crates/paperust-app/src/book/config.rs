@@ -1,6 +1,6 @@
 //! The reader's settings a book is laid out for, and the key of its page cache.
 
-use paperust_layout::{BlockStyle, LAYOUT_VERSION, LayoutSettings};
+use paperust_layout::{BlockStyle, LAYOUT_VERSION, LayoutSettings, Typesetting};
 
 /// Everything that determines the pages of a book: the font, the settings of the paginator and
 /// whether pictures are shown. A page cache is valid only for the configuration it was built
@@ -21,6 +21,9 @@ pub struct RenderConfig {
     pub show_images: bool,
     pub viewport_width: u16,
     pub viewport_height: u16,
+    /// The typesetting rules of the paginator: all of them in the reader, some turned off in
+    /// the tests that show what each one changes.
+    pub typesetting: Typesetting,
 }
 
 impl RenderConfig {
@@ -34,6 +37,7 @@ impl RenderConfig {
             hyphenation: self.hyphenation,
             viewport_width: self.viewport_width,
             viewport_height: self.viewport_height,
+            typesetting: self.typesetting,
         }
     }
 
@@ -52,6 +56,7 @@ impl RenderConfig {
             show_images,
             viewport_width,
             viewport_height,
+            typesetting,
         } = self;
         let alignment = match paragraph_alignment {
             BlockStyle::Justified => 0u8,
@@ -67,6 +72,7 @@ impl RenderConfig {
         hash.write(&[u8::from(*hyphenation), u8::from(*show_images)]);
         hash.write(&viewport_width.to_le_bytes());
         hash.write(&viewport_height.to_le_bytes());
+        hash.write(&typesetting.bits().to_le_bytes());
         hash.0
     }
 }
@@ -103,6 +109,7 @@ mod tests {
             show_images: true,
             viewport_width: 464,
             viewport_height: 760,
+            typesetting: Typesetting::default(),
         }
     }
 
@@ -110,7 +117,7 @@ mod tests {
     fn every_setting_changes_the_cache_key() {
         let base = config().cache_key();
         assert_eq!(config().cache_key(), base, "the key is deterministic");
-        let changes: [fn(&mut RenderConfig); 9] = [
+        let changes: [fn(&mut RenderConfig); 10] = [
             |c| c.font_id = 7,
             |c| c.line_compression = 1.1,
             |c| c.indent_level = 3,
@@ -120,6 +127,7 @@ mod tests {
             |c| c.show_images = false,
             |c| c.viewport_width = 465,
             |c| c.viewport_height = 761,
+            |c| c.typesetting = Typesetting::VERSION_2,
         ];
         let mut keys = vec![base];
         for change in changes {
@@ -129,16 +137,16 @@ mod tests {
         }
         keys.sort_unstable();
         keys.dedup();
-        assert_eq!(keys.len(), 10, "every change gives a key of its own");
+        assert_eq!(keys.len(), 11, "every change gives a key of its own");
     }
 
     /// The key is part of files on the card: it must not change between builds or platforms
-    /// unless [`LAYOUT_VERSION`] or the settings do. The same value as when the type lived in
-    /// paperust-layout, so the page caches on the cards stay valid.
+    /// unless [`LAYOUT_VERSION`] or the settings do. It changed with layout version 3 and the
+    /// typesetting rules in it, so the page caches of version 2 on the cards are laid out again.
     #[test]
     fn the_cache_key_is_stable() {
         assert_eq!(config().cache_key(), STABLE_KEY);
     }
 
-    const STABLE_KEY: u64 = 0xcc24_6e61_3e8b_a0c6;
+    const STABLE_KEY: u64 = 0x3b27_c3f5_c345_ffd8;
 }

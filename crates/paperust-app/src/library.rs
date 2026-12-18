@@ -616,7 +616,7 @@ mod tests {
     use std::rc::Rc;
 
     use paperust_hal::storage::StdStorage;
-    use paperust_layout::BlockStyle;
+    use paperust_layout::{BlockStyle, Typesetting};
 
     fn config(width: u16) -> RenderConfig {
         RenderConfig {
@@ -629,6 +629,7 @@ mod tests {
             show_images: false,
             viewport_width: width,
             viewport_height: 765,
+            typesetting: Typesetting::default(),
         }
     }
 

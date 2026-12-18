@@ -24,7 +24,7 @@ use paperust_formats::BookSource;
 use paperust_gfx::{Canvas, FontId, Orientation, Renderer};
 use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
-use paperust_layout::{ContentParser, FontMeasure, Section};
+use paperust_layout::{ContentParser, FontMeasure, Section, Typesetting};
 use paperust_platform::Color;
 use paperust_ui::{Status, StatusBar, Theme};
 
@@ -137,6 +137,7 @@ impl Reader {
             show_images: true,
             viewport_width: (screen_width - 2 * settings.side_margin()) as u16,
             viewport_height: (screen_height - MARGIN_TOP - MARGIN_BOTTOM) as u16,
+            typesetting: Typesetting::default(),
         };
         let files = BookFiles::new(storage, data_root, source, &config, &font.key);
         // Before the pages are made again, which marks them as of these settings.

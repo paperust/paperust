@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use paperust_app::book::RenderConfig;
 use paperust_fonts::Style;
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, TextMeasure};
+use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, TextMeasure, Typesetting};
 use paperust_text::Codepoints;
 
 fn testdata(path: &str) -> PathBuf {
@@ -31,6 +31,7 @@ fn config() -> RenderConfig {
         show_images: false,
         viewport_width: 464,
         viewport_height: 765,
+        typesetting: Typesetting::default(),
     }
 }
 
