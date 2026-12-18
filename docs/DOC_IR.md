@@ -8,7 +8,8 @@ compatibility). The dependencies point the target way: `open` of paperust-format
 events and the rules of a format, and paperust-app pairs them with the paginator, the image sink
 and the chapters of the table of contents; formats depends on doc and text only and is checked
 on its own. What is left of D4 is layout's own dependency on fonts and hyphen (the `Shaper` and
-`Hyphenate` traits, with B7).
+`Hyphenate` traits, with B7). D5 followed (stage 3, step 2): the pages, the chapters, the anchors,
+the reading place and the bookmarks have their `SourcePos` (see "The position, stored").
 
 ## Why
 
@@ -171,8 +172,8 @@ new variants cost nothing yet.
 pub struct SourcePos { pub spine: u16, pub byte: u32 }   // ordered by spine, then byte
 ```
 
-It is the `SourcePos` of D5, so that D5 needs no new type: every event is tagged with one now,
-and D5 only starts storing it.
+It is the `SourcePos` of D5, so that D5 needed no new type: every event is tagged with one, and
+D5 stores it (below).
 
 - `spine` is the file of the book in reading order: the spine index of an EPUB, 0 for a book of
   one file.
@@ -192,9 +193,11 @@ and D5 only starts storing it.
   starts right after the piece before.
 - Positions are deterministic for a given `PARSER_VERSION` of paperust-formats: the same file
   gives the same positions, independent of fonts, the screen, batch sizes or the parser's
-  buffers. A change of a parser's decoded stream bumps `PARSER_VERSION`, and saved positions of
-  an older version are invalid, as its page caches are; D5 stores the version with each saved
-  position and decides the fallback (such as the progress fraction).
+  buffers. A change of a parser's decoded stream bumps `PARSER_VERSION`, and its page caches are
+  laid out again. Saved positions do not store the version (decided with D5): one of an older
+  version is taken as it is, and finds the page that holds that offset of the new stream, which
+  is the same place unless the stream moved; a bump that moves the stream a lot (a new
+  normalization of whole books) says so and converts the saved places itself.
 - A `Run` is tagged with its first byte (plain text: the first byte of the word or of the cut
   piece). Other events are tagged with the markup that makes them (plain text: `BlockEnd` at the
   line break of the blank line, or the end of the stream). Positions never go backwards within a
@@ -395,6 +398,38 @@ stop: a source whose next event can take long (a picture converted through the s
 stretch of markup that makes no event, such as the notes after the first `<body>` of an FB2 book)
 polls it and returns an error of kind `Interrupted`, staying where it was. The default ignores it.
 
+### The position, stored (D5)
+
+Built 2026-12-18. The paginator gives each word a position: its run's position plus its byte
+offset in the run's text, never before the word before it (a run whose text is longer than its
+place in the stream, as after an entity, cannot make words go back); a CJK character split out of
+a word gets its own offset, and the pieces of a hyphenated or split word keep the word's. The
+position does not depend on the settings, and neither does it of a `Marker` (its event's). From
+them:
+
+- `Page::start` is the position of the page's first word or picture (a page that starts with
+  the end of a hyphenated word: that word's), never before the start of the page before; a page
+  without either (an empty part of an EPUB) starts at the last event taken. The page that holds
+  a position in any layout is the last one that starts at or before it, the first page if none
+  does.
+- `Section::pos`, and `Placed { page, pos }` of `Paginator::anchor` and `part_start`: the position
+  of the first word or picture of the chapter, the anchor's target or the part. A chapter is given
+  out (and a part start) once that is placed, which the batches did anyway: the section lists of
+  the digest tests are the same in every batch.
+- The page cache of the app (`page_store`, format 2) stores the start in each record (six bytes,
+  read alone for a binary search, not kept in memory); `position.txt` is `pos=spine:byte`, the
+  start of the current page; `bookmarks.txt` has a line `positions`, then `spine:byte<TAB>label`;
+  `sections.txt` has `page<TAB>spine:byte<TAB>title`. Opening a book lays it out until the last
+  page laid out starts after the saved position (or the book ends), then shows the page that
+  holds it; a bookmark finds its page the same way. The word indexes of `TextLine` (counted
+  inside one block) are gone.
+- Saved places of the form before (a page with the chapter and the distance into it; bookmarks
+  of pages with their first words) are converted once, when such a book opens: the page is exact
+  if the cached pages were laid out with the current settings, since the pages did not change,
+  otherwise found by the distance into the chapter, and for a bookmark then by its words on the
+  pages near it (the fuzzy search, kept only for this). The start of that page is saved, and the
+  old page cache (format 1) is laid out again.
+
 ### From a page record, after a restart (D5, B3)
 
 Not built yet; this is how the IR supports it. Greedy line breaking is a function of the block:
@@ -413,8 +448,9 @@ its first line:
    a target `SourcePos`: lines before it are laid out and dropped, the page starts at the first
    line whose first word is at or after it, at `y = 0`.
 
-The paginator needs a `start_at(SourcePos)` mode for step 3 and `TextLine` needs the
-`SourcePos` of its first word (D5). Nothing in the events has to change.
+The paginator needs a `start_at(SourcePos)` mode for step 3; the start of each page is in the
+page record already (D5), and page cache v2 can keep it in its index instead. Nothing in the
+events has to change.
 
 ## The image sink
 
@@ -540,6 +576,16 @@ and the cache key of the settings are unchanged.
 The goal is identical page breaks for every format, so that existing page caches and snapshots
 stay valid. A page cache keys on `RenderConfig::cache_key` of the app (with `LAYOUT_VERSION`) and on
 `PARSER_VERSION` of paperust-formats; neither changes while pages stay identical.
+
+D5 kept the pages and changed only the page record: it holds the start of the page now, and no
+word indexes. The record format of `pages.bin` went from 1 to 2 (`page_store::FORMAT_VERSION`), so
+a cache of the firmware before is laid out again, once; `LAYOUT_VERSION` (2), `PARSER_VERSION` (1)
+and the cache version of the app (6) stay, since a change of the fingerprint would hide from the
+conversion of the saved places whether the old pages were of the current settings. The page text
+is the same: the page digests of every book of the four digest tests (330 inputs), taken with the
+starts left out of each page and of each section, are those of `main` (`a174f54`) with the word
+indexes left out, and so are the sections reported after each batch; the digests of the tests now
+include the starts.
 
 - **Plain text: identical.** `PARSER_VERSION` (1) and `LAYOUT_VERSION` (2) are unchanged. The
   differential test (paperust-formats `e307af0`, `tests/txt_differential.rs`) compared
@@ -729,8 +775,11 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   same pages; the source paused after every batch; 512-word pieces; long blocks laid out by complete
   lines at soft breaks; chapters on the page of their block's first line, and their cap; an abort
   polled every 20 soft breaks; chapter starts and titles, empty lines, markers, pictures and
-  their placement, the moving mark, and a slow source that stops. These are the property tests of D2 for layout, minus `SourcePos`,
-  which comes with D5.
+  their placement, the moving mark, and a slow source that stops. These are the property tests of D2 for layout. With D5: every
+  page starts at the position of its first word or picture (with and without hyphenation, in
+  any batches, with long blocks and pictures), the starts never go back, a word never goes
+  before the word before it, the page found by its start in another layout holds the word, and
+  chapters, anchors and parts have the positions of their first words.
 - **Paginator, HTML rules** (`paperust-layout/tests/paginator.rs`): insets and `SpaceBelow`, the
   restyle of an empty block, anchors bound per part with `part_start` and `parts_done`, and the
   pages of long blocks the same in any batches.
@@ -743,8 +792,18 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   `testdata/golden/pages` of paperust-formats) unchanged, every format included (`tests/txt.rs`,
   `tests/markdown.rs`, `tests/fb2.rs`, `tests/html.rs`, `tests/epub.rs` of paperust-app).
 - **The app**: the page-cache tests of paperust-app unchanged; the stable cache key of
-  `RenderConfig` the same as when it was in layout.
+  `RenderConfig` the same as when it was in layout. With D5: the page records with their starts
+  and the binary search over them (`page_store`); the starts of the pages of every book of the
+  digest tests never go back; the place and the bookmarks in the files and in the form before;
+  every format (txt, md, fb2, html, epub) reopens on the page that holds the first word of the
+  page it was left on after a larger font, wider margins, a restart and a lost page file; a
+  bookmark leads to its word in another layout; the place and the bookmarks of the form before
+  are converted once, exactly in the same layout, by the chapter and by the words in another
+  (`shell/tests.rs`).
 - **The reader**: the golden trace of the simulator (frames and status lines of 829 scripted
   cases on fresh cards, books of every format among them) unchanged against `main` (Markdown,
   FB2 and EPUB: the cases above); `just heap` on the X3 and X4; the four firmware images built,
-  sizes compared.
+  sizes compared. D5 added 96 cases (a change of the font or the margins in the middle of a book
+  of every format, then a restart; a bookmark followed in another layout; the saved state of the
+  firmware before the positions opened by the new one); the differences against `main` are
+  explained in the status of D5 in the architecture review.

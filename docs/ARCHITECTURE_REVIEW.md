@@ -223,6 +223,15 @@ Target:
 
 This is also the base for search, highlights and footnotes.
 
+Done 2026-12-18 (stage 3, step 2; [DOC_IR.md](DOC_IR.md), "The position, stored"): every word
+has the position of its run plus its offset, `Page::start` is that of the page's first word or
+picture, chapters, anchors and part starts have theirs, and the word indexes of `TextLine` are
+gone. The page record of `pages.bin` (format 2) holds the start, six bytes read alone for a
+binary search; the place is `pos=spine:byte`, bookmarks and chapters keep positions. A relayout
+lays the book out until the page that holds the saved position. The places of the form before
+are converted once on opening; the fuzzy word search is kept only for that conversion. Saved
+positions do not store `PARSER_VERSION`: one of an older parser is taken as it is.
+
 ### D6. Security model — IMPROVE, a product priority
 
 Today:
@@ -725,6 +734,16 @@ both images.
    and `Hyphenate` traits (B7).
 2. `SourcePos` in the page records, bookmarks and the table of contents (D5); migration of the
    saved positions.
+   Done 2026-12-18: the pages are the same (the page digests with the starts left out are those
+   of `main`), the page record has the start of the page (`pages.bin` format 2; `LAYOUT_VERSION`
+   stays 2), the place, the bookmarks and the chapters are positions, and the saved places of
+   the form before are converted once. Every format reopens on the page with the saved word
+   after a change of the font or the margins, a restart or a lost page file. The golden trace
+   differs only where the reader no longer lays out to the end of a chapter (after a settings
+   change and when a bookmark is added: fewer progress frames and fewer pages known at first),
+   where the place after a settings change is now the page with the saved word rather than the
+   same fraction of the chapter, and where the old page cache is laid out again once. Peak heap
+   within 3 KiB of `main` in every scenario; the C3 image grows by 14.5 KiB.
 3. Page cache v2: per chapter, checkpoints, an index (B3, B4).
 4. Layout: leftover pixels, widows and orphans, keep-with-next, headings by size steps (B5); CSS
    cascade and properties (B6).
