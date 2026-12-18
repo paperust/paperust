@@ -13,7 +13,7 @@
 use paperust_doc::SourcePos;
 
 use super::{PAGE_LABEL_PREFIX, Reader, cache_error};
-use crate::error::{AppError, WorkFile};
+use crate::error::AppError;
 use crate::library::{Bookmark, LegacyBookmark, LegacyPosition, MAX_BOOKMARK_LABEL_BYTES};
 
 /// Pages on either side of the guessed page where a bookmark made in another layout looks for
@@ -62,7 +62,8 @@ pub(super) fn convert(reader: &mut Reader, legacy: Legacy) -> Result<Result<Opti
     }
     bookmarks.sort_by_key(|bookmark| bookmark.pos);
     bookmarks.dedup_by_key(|bookmark| bookmark.pos);
-    reader.files.write_bookmarks(&bookmarks).map_err(|error| AppError::Io(WorkFile::Bookmarks, error))?;
+    // A failed write only means the conversion is made again next time.
+    let _ = reader.files.write_bookmarks(&bookmarks);
     reader.set_bookmarks(bookmarks);
 
     let Some(page) = position else { return Ok(Ok(None)) };

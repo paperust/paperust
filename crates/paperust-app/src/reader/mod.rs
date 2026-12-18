@@ -255,14 +255,6 @@ impl Reader {
         }
     }
 
-    /// The page that holds `pos`, if the pages laid out reach it.
-    fn page_of(&self, pos: SourcePos) -> std::io::Result<Option<usize>> {
-        if !self.reaches(pos)? {
-            return Ok(None);
-        }
-        self.store.page_holding(pos)
-    }
-
     /// Takes the bookmarks, in the order of the book, and finds the pages of those the pages
     /// laid out reach.
     fn set_bookmarks(&mut self, bookmarks: Vec<Bookmark>) {
@@ -277,11 +269,25 @@ impl Reader {
         if self.bookmark_pages.iter().all(Option::is_some) {
             return;
         }
+        // Positions at or after the start of the last page laid out wait for more pages; the
+        // start is read once for all of them.
+        let last_start = match self.store.len().checked_sub(1) {
+            _ if self.complete => None,
+            Some(last) => match self.store.start(last) {
+                Ok(start) => Some(start),
+                Err(_) => return,
+            },
+            None => return,
+        };
         let pages = self
             .bookmarks
             .iter()
             .zip(&self.bookmark_pages)
-            .map(|(bookmark, page)| page.or_else(|| self.page_of(bookmark.pos).ok().flatten()))
+            .map(|(bookmark, page)| match page {
+                Some(page) => Some(*page),
+                None if last_start.is_some_and(|start| bookmark.pos >= start) => None,
+                None => self.store.page_holding(bookmark.pos).ok().flatten(),
+            })
             .collect();
         self.bookmark_pages = pages;
     }
