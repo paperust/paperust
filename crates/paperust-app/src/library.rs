@@ -23,9 +23,9 @@ use crate::book::RenderConfig;
 /// have versions of their own ([`paperust_layout::LAYOUT_VERSION`],
 /// [`paperust_formats::PARSER_VERSION`]), and so has the record of `pages.bin`
 /// ([`crate::page_store`]). The positions in the source (D5) changed `pages.bin` (format 2),
-/// `position.txt`, `bookmarks.txt` and `sections.txt` without this version: the files of the
-/// older form are read once to convert them (`crate::reader`), which needs to know whether the
-/// cached pages were laid out with the current settings, that is the fingerprint of this version.
+/// `position.txt` and `bookmarks.txt` without this version: the files of the older form are read
+/// once to convert them (`crate::reader`), which needs to know whether the cached pages were laid
+/// out with the current settings, that is the fingerprint of this version.
 const CACHE_VERSION: u32 = 6;
 
 /// A position in the source as the files of a book keep it: `spine:byte`.
@@ -174,21 +174,14 @@ impl BookFiles {
         self.dir.join("sections.txt")
     }
 
-    /// The chapters found so far: one `page<TAB>spine:byte<TAB>title` line each, the page in
-    /// this layout and the position of the chapter in the source. A line of the form before the
-    /// positions, `page<TAB>title`, has the start of the book as its position.
+    /// The chapters found so far: one `page<TAB>title` line each.
     pub fn sections(&self) -> Vec<Section> {
         let text = self.storage.read_durable_to_string(&self.sections_path()).unwrap_or_default();
         let mut sections: Vec<Section> = text
             .lines()
             .filter_map(|line| {
-                let (page, rest) = line.split_once('\t').unwrap_or((line, ""));
-                let (pos, title) = match rest.split_once('\t') {
-                    Some((pos, title)) if parse_pos(pos).is_some() => (parse_pos(pos), title),
-                    _ => (None, rest),
-                };
-                let pos = pos.unwrap_or(SourcePos::START);
-                Some(Section { page: page.trim().parse().ok()?, pos, title: title.to_string() })
+                let (page, title) = line.split_once('\t').unwrap_or((line, ""));
+                Some(Section { page: page.trim().parse().ok()?, title: title.to_string() })
             })
             .collect();
         sections.sort_by_key(|section| section.page);
@@ -199,10 +192,7 @@ impl BookFiles {
         let content: String = sections
             .iter()
             // A title is one line of the file.
-            .map(|section| {
-                let title = section.title.replace(['\t', '\n', '\r'], " ");
-                format!("{}\t{}\t{title}\n", section.page, pos_text(section.pos))
-            })
+            .map(|section| format!("{}\t{}\n", section.page, section.title.replace(['\t', '\n', '\r'], " ")))
             .collect();
         self.storage.write_durable(&self.sections_path(), content.as_bytes())
     }
@@ -788,20 +778,15 @@ mod tests {
         assert_eq!(files.position(), None, "a bad position is no position");
 
         assert!(files.sections().is_empty());
-        let section =
-            |page, byte, title: &str| Section { page, pos: SourcePos::new(0, byte), title: title.to_string() };
         let chapters = vec![
-            section(0, 0, "Глава первая"),
-            section(13, 4000, ""),
-            section(40, 9000, "Tab\tand newline\nin a title"),
+            Section { page: 0, title: "Глава первая".to_string() },
+            Section { page: 13, title: String::new() },
+            Section { page: 40, title: "Tab\tand newline\nin a title".to_string() },
         ];
         files.write_sections(&chapters).unwrap();
         let read = files.sections();
         assert_eq!(read[..2], chapters[..2]);
-        assert_eq!(read[2], section(40, 9000, "Tab and newline in a title"));
-        // Chapters of the form before the positions start at the start of the book.
-        std::fs::write(files.dir().join("sections.txt"), "0\tOne\n5\t\n9\tThree: 1:2\n").unwrap();
-        assert_eq!(files.sections(), [section(0, 0, "One"), section(5, 0, ""), section(9, 0, "Three: 1:2")]);
+        assert_eq!(read[2], Section { page: 40, title: "Tab and newline in a title".to_string() });
 
         let last = LastBook::new(Rc::new(StdStorage), &data, &root);
         assert_eq!(last.load(), None);

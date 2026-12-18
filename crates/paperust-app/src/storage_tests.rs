@@ -180,7 +180,7 @@ fn bookmarks() {
 
 #[test]
 fn the_chapters_and_the_cache_state() {
-    let section = |page, title: &str| Section { page, pos: SourcePos::new(0, page * 100), title: title.to_string() };
+    let section = |page, title: &str| Section { page, title: title.to_string() };
     check_durable(
         Some(&vec![section(0, "One")]),
         &vec![section(0, "One"), section(12, "Two")],
