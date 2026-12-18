@@ -12,7 +12,9 @@
 # this file are relative to <root>, so the same file serves the main checkout, any worktree inside
 # it and every library repository. The firmware build in Docker mounts it at /.cargo/config.toml
 # with the libraries at /paperust-* (see `fw_mounts` in the justfile). The CI of every repository
-# copies it from a checkout of this repository to <root>/.cargo/config.toml.
+# that depends on other Paperust libraries copies it from a checkout of this repository to
+# <root>/.cargo/config.toml; paperust-formats, which depends only on paperust-doc and
+# paperust-text, fetches them from GitHub instead and is checked alone.
 #
 # The manifests depend on the GitHub repositories; these patches build the local checkouts
 # instead. Every library repository is listed. Cargo loads every patch in every workspace, so all

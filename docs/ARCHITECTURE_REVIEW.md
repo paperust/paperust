@@ -82,11 +82,11 @@ What the current split costs:
 | hyphen | own repository | |
 | fonts: the `.epdfont` format | own repository | |
 | fonts: the built-in faces (`assets/*.epdfont`) | this repository | they are a product choice |
-| formats: EPUB, FB2, HTML, Markdown, ZIP, CSS, encodings | own repository, once it emits `paperust-doc` events (D4) | until then it depends on layout, fonts and image and cannot stand alone |
-| formats: cover search and the cover and thumbnail files | this repository | reader policy (folder names, file markers) |
+| formats: EPUB, FB2, HTML, Markdown, ZIP, CSS, encodings | own repository, emitting `paperust-doc` events (D4) | since 2026-12-18 it depends only on doc and text and has its own CI without siblings |
+| formats: the cover and thumbnail files | this repository (`book::cover` of the app, 2026-12-18) | reader policy (folder names, file markers); the search for the cover image stays in formats (`find_cover`) |
 | doc (new, D4) | own repository | the contract between formats and layout |
 | layout: line breaking, justification, pagination | own repository, over the `Shaper` and `Hyphenate` traits (D4) | |
-| layout: `PageStore`, `RenderConfig` | this repository | the cache format is a product detail |
+| layout: `PageStore`, `RenderConfig` | this repository (`RenderConfig` since 2026-12-18; layout takes `LayoutSettings`) | the cache format is a product detail |
 | net: HTTP core, Calibre, LocalSend, IPP, mDNS, SNTP | own repository | the protocol cores are useful anywhere |
 | net: the web server routes, `card.rs` | this repository | the reader's file manager; the only reason net depends on formats today (`server.rs:68`) |
 | runtime (new, D3) | this repository | |
@@ -390,8 +390,9 @@ both images.
    tagged versions as each one becomes independent (formats, layout and doc only after stage 3).
    Done in December 2026: app, ui, gfx and platform in `crates/`; the built-in faces in
    `paperust-builtin-fonts`; `PageStore` in paperust-app; the web routes and page in
-   `paperust-web`. Left for later steps: the cover search of formats and `RenderConfig` of layout
-   move with D4 (stage 3), when the parsers no longer need them; the paths of the reader's data
+   `paperust-web`. The cover and thumbnail files of formats and `RenderConfig` of layout moved
+   with D4 (stage 3, 2026-12-18), and formats got its own CI without siblings. Left for later
+   steps: the paths of the reader's data
    folder in `card.rs` of net become configuration with the `Storage` trait (step 5).
 2. Leave PapyriX behind (D2): freeze the goldens as the project's own snapshots, delete the
    Docker oracles and the parity modes, replace `migrate.rs` and `paperust-migrate` with the
@@ -501,8 +502,10 @@ both images.
    listings, thumbnails, page pictures and the firmware file. Kept on `std::fs`: `PageStore`
    (`pages.bin`, read and written in place, a cache rebuilt when lost; it moves with page cache v2,
    B3) and the removal of the book's `images/`; what paperust-formats reads and writes itself
-   (books, covers, thumbnails, pictures; D4); paperust-web, which serves any file of the card on the
-   server thread through the upload helpers of paperust-net; and paperust-net, whose `card.rs` keeps
+   (books, the archive entries it unpacks, the copies of a cover image it finds; the covers,
+   thumbnails and pictures are the app's since D4, still on `std::fs`); paperust-web, which
+   serves any file of the card on the server thread through the upload helpers of paperust-net;
+   and paperust-net, whose `card.rs` keeps
    its data-folder paths: a library of its own repository cannot depend on hal (D1), so the
    configuration of those paths waits for a trait in a crate below both. `src/storage_tests.rs` of
    the app writes every durable file on a `MemoryStorage` that fails or loses its power at each
@@ -712,9 +715,14 @@ both images.
    sink, `Anchor` for the ids the table of contents points at, bound to pages by `(spine, id)`,
    and each spine document a part ending in a `PageBreak`; the paginator's HTML rules
    (`with_html_blocks`, `LongBlocks::MarkAtSoftBreak`) keep the pages the same, with the same
-   exception, and its old partial caches are laid out again. The old fillers are all gone. What
-   is left of D4 is the dependency direction: `open` still pairs the sources with the paginator,
-   so formats depends on layout (DOC_IR.md, migration order).
+   exception, and its old partial caches are laid out again. The old fillers are all gone. The
+   dependency direction followed on 2026-12-18, with the same pages (digests and snapshots moved
+   unchanged, golden trace unchanged): `open` of formats returns the events and the rules of the
+   format, and paperust-app wires the paginator, the `PageImages` sink, the chapters of the
+   table of contents (`book::open`), `RenderConfig` and the cover files; formats depends only on
+   doc and text, keeps the events of its test books as digests without fonts and is checked on
+   its own in CI. What is left of D4: layout still depends on fonts and hyphen until the `Shaper`
+   and `Hyphenate` traits (B7).
 2. `SourcePos` in the page records, bookmarks and the table of contents (D5); migration of the
    saved positions.
 3. Page cache v2: per chapter, checkpoints, an index (B3, B4).

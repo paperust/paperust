@@ -292,8 +292,11 @@ with `SIBLINGS_TOKEN` (a fine-grained token with read access to their contents):
   larger than the slot, a normal image with the remote code or a remote image without it fails
   the job.
 
-The CI of each library repository checks out the other libraries and the `tools/siblings` folder of
-this repository and installs the same configuration.
+The CI of each library repository that depends on other Paperust libraries through the shared
+configuration checks out the other libraries and the `tools/siblings` folder of this repository
+and installs it. paperust-doc, paperust-text, paperust-image, paperust-epd and paperust-drivers
+depend on none, and paperust-formats only on paperust-doc and paperust-text, which Cargo fetches
+from their main branches: their CI checks out the repository alone.
 
 ## Related projects
 

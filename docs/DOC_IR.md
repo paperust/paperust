@@ -4,8 +4,11 @@ Design of decision D4 of the [architecture review](ARCHITECTURE_REVIEW.md#d4-a-d
 and the plan of stage 3, step 1. Status (2026-12-18): the crate `paperust-doc` and the `Paginator`
 exist, and every format is on them (plain text, Markdown, FB2, HTML/EPUB), with the same pages as
 before (except where the old pages depended on where a batch ended; see page-cache
-compatibility). What is left of D4 is the dependency direction: formats still pairs its sources
-with the paginator in `open` (see the migration order).
+compatibility). The dependencies point the target way: `open` of paperust-formats returns the
+events and the rules of a format, and paperust-app pairs them with the paginator, the image sink
+and the chapters of the table of contents; formats depends on doc and text only and is checked
+on its own. What is left of D4 is layout's own dependency on fonts and hyphen (the `Shaper` and
+`Hyphenate` traits, with B7).
 
 ## Why
 
@@ -30,15 +33,25 @@ The target separates the two halves:
 
 - `paperust-doc` has no dependencies. It defines the events, the position type and the
   `EventSource` and `ImageSink` traits.
-- formats depends on doc. Today it still depends on layout (`RenderConfig`, `Paginated` and its
-  options in `open`, `HtmlBook`, which turns the table of contents into chapters with the pages
-  the paginator binds, and `MAX_SECTIONS`), on hyphen (the language tag of FB2), on fonts (in its
-  tests only) and on image (`PageImages`); next, `open` returns a `Box<dyn EventSource>`, the app
-  pairs it with the paginator, and formats keeps only doc, text, image through `ImageSink`, zip
-  and XML (D1).
+- formats depends on doc and text (and on crates.io for zip and XML), not on layout, fonts,
+  hyphen or image (D1). `open` returns an `OpenBook`: the events of the book as a
+  `Box<dyn BookEvents>` (an `EventSource` that also takes the em size for CSS, says where the
+  chapters come from, `Chapters::Events` or the EPUB table of contents, and whether the book is
+  broken) and the `Rules` of its format (its `LongBlocks` rule and whether it needs the HTML
+  rules), which formats defines itself so that doc stays as it is. The image sink comes from the
+  caller. Its limits are its own (`MAX_TOC_ENTRIES`, the FB2 binaries, the Markdown titles); the
+  FB2 `<lang>` is a `Language` event as the book gives it; the cover search hands each image it
+  finds to the caller's converter (`find_cover`).
+- the app (`crates/paperust-app/src/book`) wires them: `book::open` pairs the events with
+  `Paginated`, maps the rules to the paginator's options, builds the `PageImages` sink over
+  paperust-image with the page size and names the picture files, and keeps the chapters of an
+  EPUB table of contents (`TocChapters`, formerly `HtmlBook` of formats). `RenderConfig` and its
+  cache key are the app's; the paginator takes the `LayoutSettings` it lays out by. The covers
+  and thumbnails (`book::cover`) are made there from what `find_cover` finds.
 - layout depends on doc. It keeps `TextMeasure` (the measuring half of the future `Shaper`, B7)
-  and the `Hyphenator` of paperust-hyphen; the `Hyphenate` trait replaces the latter when the app
-  wires hyphenation in, so that layout needs neither fonts nor hyphen.
+  and the `Hyphenator` of paperust-hyphen, so it still depends on fonts and hyphen; the
+  `Hyphenate` trait replaces the latter when the app wires hyphenation in, so that layout needs
+  neither fonts nor hyphen.
 
 ## The events
 
@@ -142,14 +155,15 @@ Rules:
 - **`Language`** is the language of the text that follows, until the next one, when the
   source knows or guesses it. It may come at any point. The paginator uses it for the
   hyphenation patterns of the words laid out after it, only when hyphenation is on in
-  `RenderConfig`.
+  `LayoutSettings`.
 
 `Chapter` came with Markdown; `ChapterStart`, the titles, `EmptyLine`, `Marker` and the pictures
 with FB2; the insets and `SpaceBelow` with HTML/EPUB, whose headings (`with_header_sections`, a
 whole `.html` file) use `Chapter` with `TitleStart` and `TitleEnd`, and whose spine items end
 with a `PageBreak`. The chapters of an EPUB book are not events: they are the entries of its
-table of contents, which `HtmlBook` turns into sections with the pages the paginator binds to
-their anchors. The crate is unpublished until stage 3 ends, so new variants cost nothing yet.
+table of contents, which `TocChapters` of the app (formerly `HtmlBook`) turns into sections with
+the pages the paginator binds to their anchors. The crate is unpublished until stage 3 ends, so
+new variants cost nothing yet.
 
 ## The position
 
@@ -432,7 +446,7 @@ pub trait ImageSink {
 ```
 
 The parser knows nothing of the page: the sink is built with the page size (the viewport of the
-`RenderConfig`), so the size does not pass through the parser. A source with a sink emits
+reader's `RenderConfig`), so the size does not pass through the parser. A source with a sink emits
 `Image` for a shown picture, nothing for one too small to see, and its placeholder (`Marker`) for
 a missing one; it asks again for a picture whose conversion was stopped, also when the sink took
 the stop for a failure (the source watches `should_abort` for the sink, so a caller that says
@@ -440,7 +454,7 @@ stop once is heard). For an `Unavailable` picture the source returns an error (`
 the picture, so the next pull asks for it again: a placeholder that a later session would not
 repeat never reaches a page. The cache counts only permanent failures towards giving up on a
 part, and an archive of an EPUB book that cannot be opened is an error, not a broken picture. The sink of FB2 and EPUB is
-`PageImages` of paperust-formats (`html/images.rs`), over the `ImageCache` the HTML filler used: it
+`PageImages` of paperust-app (`book/images.rs`, formerly `html/images.rs` of paperust-formats), over the `ImageCache` the HTML filler used: it
 converts to a 2-bit BMP that fits the page, caches it as `<hash>.bmp` in the book's folder (or
 marks it `.failed`: a picture that is broken, of another type than JPEG, PNG and BMP by its first
 bytes, or longer than `MAX_IMAGE_FILE_BYTES`, which the sink stops copying), gives up on the pictures of a part after failures one after another (until
@@ -454,7 +468,8 @@ reads the picture's zip entry (its path resolved against the document's folder) 
 polling `should_abort` between them; the key is the resolved path, so the cached files of a book
 are those the old filler made. EPUB calls `start_part` at each document of the spine, as the old
 filler made a new image cache per chapter. A `data:` URL is not decoded, as before.
-The sink moves into the app once formats stops depending on layout and image.
+`book::open` of the app makes the sink only when pictures are shown and the format has them
+(`Format::has_pictures`: FB2 and EPUB).
 
 ## How the four fillers map onto the Paginator
 
@@ -472,7 +487,7 @@ pages of the formats it affects and bumps the version (see below).
 | Spacing | after a block with words; none after a 512-word piece that ends exactly at a blank line | after every block | after every block; `<empty-line/>`, the end of a title and the edges of poems, cites and epigraphs add a line (`EmptyLine`) | after every block with words; the insets above and below (`Insets`, `SpaceBelow`); `<br>` is a `LineBreak` |
 | Page breaks | none | none | every `<section>` but the first of the body (`PageBreak`, which starts a page unless the page is still empty) | every spine item (`PageBreak` between documents; each is a part whose last page is emitted even when empty); CSS `page-break-*` later |
 | Pictures | none | `[Image]` marker | `Image` through the sink, placed by the paginator; `[Image: alt]` (`Marker`) when missing | `Image` through the sink, placed by the paginator, which lays out the open block to its end first and goes on with it after the picture; `[Image]`, `[Image: alt]` and `[Table omitted]` (`Marker`) |
-| Chapters | none | headers with words (`Chapter`), page of their first line | sections (`ChapterStart`), named by their first title (`TitleStart`, `TitleEnd`) | EPUB: the table of contents, an entry with a fragment on the page of its anchor (`HtmlBook`); a whole `.html` file: headings (`Chapter`, `TitleStart`, `TitleEnd`) |
+| Chapters | none | headers with words (`Chapter`), page of their first line | sections (`ChapterStart`), named by their first title (`TitleStart`, `TitleEnd`) | EPUB: the table of contents, an entry with a fragment on the page of its anchor (`TocChapters` of the app); a whole `.html` file: headings (`Chapter`, `TitleStart`, `TitleEnd`) |
 | Anchors | none | none | none | the ids the table of contents points at (`Anchor`), bound to the page of the next line or picture, or to the last page of their document, keyed on `(spine, id)` |
 | Direction | first Arabic word, for the rest | the same | the same | CSS `direction` per block |
 
@@ -507,20 +522,23 @@ Every step is one change set:
 5. `just check` in every repository touched, the golden trace of the simulator, the heap of the
    format on the X3, and the size of the four firmware images.
 
-Every format is on the events now. What is left of D4 is the dependency direction, a change set
-of its own: `open` returns the event source and the paginator options of its format (the long
-block rule, the HTML rules, the image sink) instead of a `ContentParser`; the app builds the
-`Paginated` parser and the `PageImages` sink (with paperust-image); the chapters of an EPUB
-table of contents (`HtmlBook`) become a part of the app or of layout over `anchor_page` and
-`part_start`; `MAX_SECTIONS` and `MAX_SECTION_TITLE_BYTES` become limits of formats itself; the
-language tag of FB2 stops asking paperust-hyphen; the tests of formats measure with a fixed
-measure instead of paperust-fonts. Then `RenderConfig` and the cover search move to the app (D1),
-and formats gets its own CI without siblings.
+Every format is on the events now. The dependency direction followed (2026-12-18), with the
+same pages: the FB2 language tag stopped asking paperust-hyphen; the limits on chapters, titles
+and binaries became formats' own; formats keeps the events of every test book as digests
+(`tests/events.rs` over `tests/corpus`), with no fonts; `open` returns the events and the rules
+of the format, and the app builds the `Paginated` parser, the `PageImages` sink and the chapters
+of the table of contents (`book::open`), with the page tests and snapshots moved to it
+unchanged; `RenderConfig` moved to the app, the paginator taking `LayoutSettings`; the cover
+search stayed in formats (`find_cover`) and the cover and thumbnail files moved to the app; and
+formats got its own CI without siblings. The pages were checked to be the same: the digest
+tables and snapshot files moved byte for byte and pass through the new wiring, the golden trace
+of the simulator is unchanged against `af0963b`, and `PARSER_VERSION` (1), `LAYOUT_VERSION` (2)
+and the cache key of the settings are unchanged.
 
 ## Page-cache compatibility
 
 The goal is identical page breaks for every format, so that existing page caches and snapshots
-stay valid. A page cache keys on `RenderConfig::cache_key` (with `LAYOUT_VERSION`) and on
+stay valid. A page cache keys on `RenderConfig::cache_key` of the app (with `LAYOUT_VERSION`) and on
 `PARSER_VERSION` of paperust-formats; neither changes while pages stay identical.
 
 - **Plain text: identical.** `PARSER_VERSION` (1) and `LAYOUT_VERSION` (2) are unchanged. The
@@ -689,13 +707,17 @@ stay valid. A page cache keys on `RenderConfig::cache_key` (with `LAYOUT_VERSION
   paperust-formats);
   for Markdown also read errors at the start, in a line and between lines, which a later pull goes
   on from, a line cut short after a pause, which is an error, and an abort within 4 MB of dropped
-  lines (`tests/markdown.rs`); for FB2 positions in Windows-1251, a read error, a book that got
+  lines (`tests/markdown.rs`, now of paperust-app); for FB2 positions in Windows-1251, a read error, a book that got
   shorter, broken markup that fails again, aborts within skipped markup and around a picture, and
   pictures through a sink; for HTML/EPUB long words cut at character boundaries, a read error, a
 document that got shorter, broken markup, aborts within skipped markup and around a picture,
 pictures through a sink, the documents of a book with a missing one and its anchors, and a book
-that is no EPUB (`html/source.rs`). Event-only fuzz targets come per format: balanced blocks, positions
-  that never go back, no panic.
+that is no EPUB (`html/source.rs`). The events of every test book and of the generated inputs of
+  each format (`tests/corpus/mod.rs`) are kept as digests, the source paused every 97 events, FB2
+  and EPUB also with a sink that reads every picture, with positions that never go back and runs
+  within `MAX_RUN_BYTES` (`tests/events.rs`); the hostile books are read as events to their end
+  (`tests/hostile.rs`). The fuzz targets of the formats pull events only: positions that never go
+  back, bounded runs, no panic.
 - **Paginator, on scripted events** with a monospace measure (`paperust-layout/tests/paginator.rs`):
   batch sizes 0, 1, 2, 5 and 50 give equal pages; every word is placed once and no line is wider
   than the viewport; styles and alignment; page breaks without empty pages; blocks left open;
@@ -708,12 +730,16 @@ that is no EPUB (`html/source.rs`). Event-only fuzz targets come per format: bal
 - **Paginator, HTML rules** (`paperust-layout/tests/paginator.rs`): insets and `SpaceBelow`, the
   restyle of an empty block, anchors bound per part with `part_start` and `parts_done`, and the
   pages of long blocks the same in any batches.
-- **Differential, per migration step** (above), then digests (`tests/html_digests.rs` of
-  paperust-formats also checks that runs and markers stay within `MAX_RUN_BYTES`).
-- **Snapshots**: `testdata/golden/pages/*.txt` of paperust-formats unchanged, every format
-  included (`tests/txt.rs`, `tests/markdown.rs`, `tests/fb2.rs`, `tests/html.rs`,
-  `tests/epub.rs`).
-- **The app**: the page-cache tests of paperust-app unchanged.
+- **Differential, per migration step** (above), then page digests per input (`tests/txt.rs`,
+  `markdown.rs`, `fb2.rs`, `html_digests.rs`), which moved with the page snapshots from
+  paperust-formats to paperust-app (`crates/paperust-app/tests`, `testdata/pages`) unchanged when
+  formats stopped laying out pages; they open the books through `book::open`, as the reader does,
+  and include the corpus of formats.
+- **Snapshots**: `crates/paperust-app/testdata/pages/*.txt` (formerly
+  `testdata/golden/pages` of paperust-formats) unchanged, every format included (`tests/txt.rs`,
+  `tests/markdown.rs`, `tests/fb2.rs`, `tests/html.rs`, `tests/epub.rs` of paperust-app).
+- **The app**: the page-cache tests of paperust-app unchanged; the stable cache key of
+  `RenderConfig` the same as when it was in layout.
 - **The reader**: the golden trace of the simulator (frames and status lines of 829 scripted
   cases on fresh cards, books of every format among them) unchanged against `main` (Markdown,
   FB2 and EPUB: the cases above); `just heap` on the X3 and X4; the four firmware images built,
