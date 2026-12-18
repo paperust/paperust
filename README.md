@@ -67,7 +67,8 @@ page.
   uploaded from the web file manager's Fonts tab); Thai clusters and Arabic shaping;
   optional grayscale text smoothing. Pages are cached on the card and laid out in the background.
 - **Reading:** table of contents, chapter jumps, bookmarks, "Go to" by percent, reading
-  statistics.
+  statistics. The place and the bookmarks are positions in the book's text, so they stay on the
+  same words when the font, the margins or the orientation change.
 - **Library:** home screen with the current book and its cover, a library rooted at a books
   folder, recent books, the 2048 game, English and Russian interface, on-screen keyboard.
 - **Network:** Wi-Fi (saved networks, scan, WPA2 hotspot `Paperust`), a web server for file

@@ -15,7 +15,8 @@ use std::path::Path;
 use paperust_doc::ImageSink;
 use paperust_formats::{BookEvents, BookSource, Chapters, EpubBook, OpenBook};
 use paperust_layout::{
-    ContentParser, LongBlocks, MAX_SECTION_TITLE_BYTES, MAX_SECTIONS, Page, Paginated, Paginator, Section, TextMeasure,
+    ContentParser, LongBlocks, MAX_SECTION_TITLE_BYTES, MAX_SECTIONS, Page, Paginated, Paginator, Placed, Section,
+    TextMeasure,
 };
 
 // The limits of formats on chapters and their titles fit those of the paginator, which this
@@ -109,6 +110,7 @@ impl ContentParser for Book {
 /// that points outside the spine is left out; one with a fragment in a document missing from the
 /// archive starts where that document would. A book without a table of contents has a chapter
 /// for every document of the spine. No chapter starts past the last page of a finished book.
+/// Each chapter has the position of its first word or picture with its page ([`Placed`]).
 #[derive(Default)]
 struct TocChapters {
     /// Entries of the table of contents already given out as sections.
@@ -118,10 +120,13 @@ struct TocChapters {
 
 impl TocChapters {
     /// The first page of the document `spine`, once the paginator reached it or went past it.
-    fn document_start(paginator: &Paginator, spine: u16, finished: bool) -> Option<u32> {
+    fn document_start(paginator: &Paginator, spine: u16, finished: bool) -> Option<Placed> {
         // A document without events (missing, unreadable) starts where the next one does, and
         // one after the last on the last page.
-        paginator.part_start(spine).or_else(|| finished.then(|| paginator.page_count().saturating_sub(1)))
+        paginator.part_start(spine).or_else(|| {
+            finished
+                .then(|| Placed { page: paginator.page_count().saturating_sub(1), pos: paginator.last_page_start() })
+        })
     }
 
     /// Gives out the entries of the table of contents whose pages are known, in their order.
@@ -132,8 +137,8 @@ impl TocChapters {
             // Without a table of contents every document of the spine is a chapter.
             while self.sections.len() < MAX_SECTIONS && self.sections.len() < spine_len {
                 let spine = self.sections.len() as u16;
-                let Some(page) = Self::document_start(paginator, spine, finished) else { break };
-                self.sections.push(Section { page, title: String::new() });
+                let Some(Placed { page, pos }) = Self::document_start(paginator, spine, finished) else { break };
+                self.sections.push(Section { page, pos, title: String::new() });
             }
             return;
         }
@@ -145,7 +150,7 @@ impl TocChapters {
                 continue;
             };
             let spine = spine as u16;
-            let page = match &entry.fragment {
+            let start = match &entry.fragment {
                 None => Self::document_start(paginator, spine, finished),
                 // An id is known once its document is laid out to its end; a document missing
                 // from the archive never is, and its entries take where it would start.
@@ -155,17 +160,17 @@ impl TocChapters {
                     let earlier = toc[..self.entries_done]
                         .iter()
                         .any(|other| other.href == entry.href && other.fragment.as_ref() == Some(fragment));
-                    let anchor = if earlier { None } else { paginator.anchor_page(spine, fragment) };
+                    let anchor = if earlier { None } else { paginator.anchor(spine, fragment) };
                     anchor.or_else(|| Self::document_start(paginator, spine, true))
                 }
             };
-            let Some(mut page) = page else { break };
+            let Some(Placed { mut page, pos }) = start else { break };
             if finished {
                 // No chapter starts past the last page (an anchor bound to the empty end of a
                 // book).
                 page = page.min(paginator.page_count().saturating_sub(1));
             }
-            self.sections.push(Section { page, title: entry.title.clone() });
+            self.sections.push(Section { page, pos, title: entry.title.clone() });
             self.entries_done += 1;
         }
     }

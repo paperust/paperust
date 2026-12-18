@@ -221,10 +221,13 @@ impl RowSource for MenuRows<'_> {
                 Text::AddBookmark
             })),
             BookAction::GoToBookmark(index) => match reader.bookmarks().get(index) {
-                // A page counted in another layout is only known once the bookmark is used.
+                // The page is known once the pages laid out reach the bookmark.
                 Some(bookmark) => {
                     let _ = write!(label, "* {}", bookmark.label);
-                    if bookmark.exact { write!(note, "{}", bookmark.page + 1) } else { Ok(()) }
+                    match reader.bookmark_page(index) {
+                        Some(page) => write!(note, "{}", page + 1),
+                        None => Ok(()),
+                    }
                 }
                 None => Ok(()),
             },

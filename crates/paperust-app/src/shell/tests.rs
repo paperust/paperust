@@ -1722,6 +1722,80 @@ fn changing_the_margins_keeps_the_place_in_the_chapter() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// A card with `book` of the test books of the formats as its only book, under `name`.
+fn card_with(name: &str, book: &str) -> PathBuf {
+    let root = card(name);
+    for entry in std::fs::read_dir(&root).unwrap() {
+        std::fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    let books = std::path::Path::new(env!("PAPERUST_FORMATS_DIR")).join("testdata/books");
+    std::fs::copy(books.join(book), root.join(book)).unwrap();
+    root
+}
+
+/// Checks that the page shown holds the word at `pos`: it starts at or before it, and the next
+/// page after it. Returns where the page starts.
+fn assert_holds(shell: &Shell, pos: paperust_doc::SourcePos, context: &str) -> paperust_doc::SourcePos {
+    let (start, next) = shell.page_bounds();
+    assert!(start <= pos, "{context}: the page starts at {start:?}, after {pos:?}");
+    assert!(next.is_none_or(|next| next > pos), "{context}: the next page starts at {next:?}, at or before {pos:?}");
+    start
+}
+
+/// The first word of the page shown, without the hyphen of a piece.
+fn first_word(shell: &mut Shell) -> String {
+    let (text, _) = shell.page_and_bookmarks();
+    text.split(' ').next().unwrap().trim_end_matches('-').to_string()
+}
+
+#[test]
+fn every_format_reopens_on_the_page_with_the_saved_word_in_any_layout() {
+    for book in ["reference.txt", "reference.md", "reference.fb2", "reference.html", "reference.epub"] {
+        let root = card_with(&format!("word-{book}"), book);
+        let mut renderer = renderer();
+        let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+        start(&mut shell, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        for _ in 0..12 {
+            press(&mut shell, &mut renderer, DOWN);
+        }
+        let (page, _) = shell.reading_position().unwrap();
+        assert_eq!(page, 12, "{book} has pages to turn");
+        let (pos, _) = shell.page_bounds();
+        let word = first_word(&mut shell);
+
+        // A larger font, then wider margins: each time the page that holds the first word of
+        // the page before.
+        let mut pages = vec![page];
+        for (rows, change) in [(&[1][..], "a larger font"), (&[6][..], "wider margins")] {
+            change_settings(&mut shell, &mut renderer, rows);
+            let context = format!("{book} after {change}");
+            assert_holds(&shell, pos, &context);
+            let (text, _) = shell.page_and_bookmarks();
+            assert!(text.contains(&word), "{context}: {word} is on the page: {text}");
+            pages.push(shell.reading_position().unwrap().0);
+        }
+        assert!(pages[1] > page, "{book}: a larger font makes the place a later page: {pages:?}");
+
+        // A restart opens on the same page; so does a lost page file, laid out again.
+        let place = shell.reading_position().unwrap();
+        drop(shell);
+        let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+        start(&mut shell, &mut renderer);
+        assert_eq!(shell.reading_position().unwrap().0, place.0, "{book} after a restart");
+        let (start_now, _) = shell.page_bounds();
+        drop(shell);
+        for cached in std::fs::read_dir(root.join(".config/paperust/cache")).unwrap().flatten() {
+            std::fs::write(cached.path().join("pages.bin"), b"").unwrap();
+        }
+        let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+        start(&mut shell, &mut renderer);
+        assert_eq!(shell.reading_position().unwrap().0, place.0, "{book} after the pages are lost");
+        assert_eq!(shell.page_bounds().0, start_now);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
 #[test]
 fn unchanged_settings_return_to_the_menu() {
     let root = card("nosettings");
@@ -1892,6 +1966,138 @@ fn a_bookmark_without_a_chapter_is_found_again_and_can_be_removed() {
     tap_row(&mut shell, &mut renderer, MENU_BOOKMARK);
     assert!(shell.page_and_bookmarks().1.is_empty(), "the bookmark is removed, not doubled");
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_bookmark_leads_to_the_page_with_its_word_in_any_layout() {
+    let root = card_with("bookmark-word", "reference.epub");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    for _ in 0..9 {
+        press(&mut shell, &mut renderer, DOWN);
+    }
+    let (pos, _) = shell.page_bounds();
+    menu_row(&mut shell, &mut renderer, MENU_BOOKMARK);
+    // Back to the start in a larger font; the bookmark's page is found when it is used.
+    change_settings(&mut shell, &mut renderer, &[1]);
+    for _ in 0..20 {
+        press(&mut shell, &mut renderer, UP);
+    }
+    assert_eq!(shell.reading_position().unwrap().0, 0);
+    menu_row(&mut shell, &mut renderer, MENU_FIRST_BOOKMARK);
+    assert_holds(&shell, pos, "the bookmark in another layout");
+    // On its page the row removes it.
+    press(&mut shell, &mut renderer, POWER);
+    tap_row(&mut shell, &mut renderer, MENU_BOOKMARK);
+    assert!(shell.page_and_bookmarks().1.is_empty());
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The working folder of the only book opened on the card.
+fn book_dir(root: &std::path::Path) -> PathBuf {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root.join(".config/paperust/cache"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    assert_eq!(dirs.len(), 1, "{dirs:?}");
+    dirs.pop().unwrap()
+}
+
+/// Leaves the files of a book as the firmware before the positions left them: a page file of
+/// format 1, which does not open, and the place and the bookmarks as pages. `same_layout`
+/// keeps the layout of `cache.txt`, otherwise it is of other settings.
+fn write_old_state(dir: &std::path::Path, position: &str, bookmarks: &[&str], same_layout: bool) {
+    let mut header = b"PRPG\x01\x00\x00\x00".to_vec();
+    header.extend([0x5a; 8]);
+    std::fs::write(dir.join("pages.bin"), header).unwrap();
+    let cache = std::fs::read_to_string(dir.join("cache.txt")).unwrap();
+    let fingerprint = cache.lines().find_map(|line| line.strip_prefix("fingerprint=")).unwrap().to_string();
+    let fingerprint = if same_layout { fingerprint } else { "6:1:2:3".to_string() };
+    std::fs::write(dir.join("cache.txt"), format!("fingerprint={fingerprint}\ncomplete=0\n")).unwrap();
+    std::fs::write(dir.join("position.txt"), position).unwrap();
+    let mut marks = format!("layout\t{fingerprint}\n");
+    for bookmark in bookmarks {
+        marks.push_str(bookmark);
+        marks.push('\n');
+    }
+    std::fs::write(dir.join("bookmarks.txt"), marks).unwrap();
+}
+
+#[test]
+fn the_place_and_bookmarks_of_the_old_form_are_converted_once() {
+    let root = card("migration");
+    write_three_chapters(&root);
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, DOWN);
+    press(&mut shell, &mut renderer, DOWN);
+    press(&mut shell, &mut renderer, POWER);
+    while shell.idle() {}
+    // The pages of this layout, to compare: those of the firmware before were the same. The
+    // first words of a page were the label of a bookmark made on it.
+    let mut words = Vec::new();
+    let total = shell.reading_position().unwrap().1;
+    for _ in 0..total {
+        let (text, _) = shell.page_and_bookmarks();
+        words.push(text.split(' ').take(3).collect::<Vec<_>>().join(" "));
+        press(&mut shell, &mut renderer, DOWN);
+    }
+    let chapter_two = (0..total).find(|page| words[*page].starts_with("Chapter 2")).unwrap();
+    let chapter_three = (0..total).find(|page| words[*page].starts_with("Chapter 3")).unwrap();
+    drop(shell);
+    let dir = book_dir(&root);
+
+    // Saved in this layout: the same pages, exactly; a bookmark at a guessed page is found by
+    // its words near it.
+    let label = |page: usize| words[page].clone();
+    write_old_state(
+        &dir,
+        "page=7\nchapter=0\npermille=500\n",
+        &[&format!("-\t-\t~{}\t{}", chapter_two + 2, label(chapter_two + 3)), &format!("0\t0\t3\t{}", label(3))],
+        true,
+    );
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    assert_eq!(shell.reading_position().unwrap().0, 7, "the saved page");
+    assert!(shell.page_and_bookmarks().0.starts_with(&words[7]));
+    let position = std::fs::read_to_string(dir.join("position.txt")).unwrap();
+    assert!(position.starts_with("pos=0:"), "converted: {position}");
+    let marks = std::fs::read_to_string(dir.join("bookmarks.txt")).unwrap();
+    assert!(marks.starts_with("positions\n"), "converted: {marks}");
+    assert_eq!(shell.page_and_bookmarks().1, [label(3), label(chapter_two + 3)]);
+    menu_row(&mut shell, &mut renderer, MENU_FIRST_BOOKMARK + 1);
+    assert_eq!(shell.reading_position().unwrap().0, chapter_two + 3, "found by its words");
+    menu_row(&mut shell, &mut renderer, MENU_FIRST_BOOKMARK);
+    assert_eq!(shell.reading_position().unwrap().0, 3);
+    drop(shell);
+
+    // Saved in another layout: the distance into the chapter, as before; once converted the
+    // files are not read again as pages.
+    write_old_state(&dir, "page=999\nchapter=2\npermille=500\n", &[], false);
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    let middle = chapter_three + (total - chapter_three) / 2;
+    let (page, _) = shell.reading_position().unwrap();
+    assert!(page.abs_diff(middle) <= 1, "page {page}, the middle of the chapter is {middle}");
+    assert!(shell.page_and_bookmarks().1.is_empty());
+    let converted = std::fs::read_to_string(dir.join("position.txt")).unwrap();
+    drop(shell);
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    assert_eq!(shell.reading_position().unwrap().0, page);
+    assert_eq!(std::fs::read_to_string(dir.join("position.txt")).unwrap(), converted);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Opens the book menu from the page and takes a row of it.
+fn menu_row(shell: &mut Shell, renderer: &mut Renderer, row: usize) {
+    press(shell, renderer, POWER);
+    tap_row(shell, renderer, row);
 }
 
 #[test]

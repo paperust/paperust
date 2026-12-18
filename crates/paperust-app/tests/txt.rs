@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 
 use common::{READER_SMALL, reader_family};
 use paperust_app::book::RenderConfig;
+use paperust_doc::SourcePos;
 use paperust_fonts::{FontFamily, Style};
 use paperust_formats::BookSource;
 use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page};
@@ -79,6 +80,8 @@ fn run(parser: &mut dyn ContentParser, schedule: Schedule) -> String {
     let mut out = String::new();
     let mut pages = 0usize;
     let mut batches = 0;
+    // The pages start at positions in the source that never go back.
+    let mut start = SourcePos::START;
     writeln!(out, "start {:?} {}", parser.progress(), parser.has_more_content()).unwrap();
     while parser.has_more_content() {
         let mut batch = Vec::new();
@@ -86,6 +89,8 @@ fn run(parser: &mut dyn ContentParser, schedule: Schedule) -> String {
         pages += batch.len();
         writeln!(out, "batch {ok} {:?} {}", parser.progress(), parser.has_more_content()).unwrap();
         for page in batch {
+            assert!(page.start >= start, "page {} starts at {:?}, before {start:?}", pages, page.start);
+            start = page.start;
             writeln!(out, "{page:?}").unwrap();
         }
         batches += 1;
@@ -152,61 +157,61 @@ fn text_pages_are_those_of_the_old_parser() {
 /// Digests of the batches of every file, in every layout and batch size, as `PlainTextParser`
 /// gave them.
 const DIGESTS: &[(&str, u64)] = &[
-    ("library.zip:Лорем/reference.txt", 0x4158e3004229d97a),
-    ("reference.fb2.zip:readme.txt", 0x75caab1f1a799be1),
-    ("reference.txt", 0x4158e3004229d97a),
-    ("reference.txt.zip:reference.txt", 0x4158e3004229d97a),
-    ("two.txt.zip:first.txt", 0x457f3816da44a49d),
-    ("two.txt.zip:second.txt", 0xc7cc50c24c5af109),
-    ("hostile/bom.txt", 0x0ec4f2df4f10cb1e),
-    ("hostile/utf16be.txt", 0x21e97f088d6c9a2f),
-    ("hostile/utf16le-no-bom.txt", 0x0f95bd79e8ab5646),
-    ("hostile/utf16le.txt", 0x936d7520205c6b78),
+    ("library.zip:Лорем/reference.txt", 0x5cc23f11b7236680),
+    ("reference.fb2.zip:readme.txt", 0xdcc73caf2236cee5),
+    ("reference.txt", 0x5cc23f11b7236680),
+    ("reference.txt.zip:reference.txt", 0x5cc23f11b7236680),
+    ("two.txt.zip:first.txt", 0x5e688930779593b5),
+    ("two.txt.zip:second.txt", 0xa8b0783d9449ad25),
+    ("hostile/bom.txt", 0xaf6a168183b740a2),
+    ("hostile/utf16be.txt", 0x15892b327b0ec54b),
+    ("hostile/utf16le-no-bom.txt", 0x17524dffa0ad8c01),
+    ("hostile/utf16le.txt", 0x5b462e5556c8d080),
     ("empty", 0x822dce8ddea734b5),
     ("blank", 0x5cef9d8ca81425e5),
-    ("one word", 0x6c3791518cfaf435),
-    ("window 1500", 0xe19394476fcfdc66),
-    ("window 511", 0xaa3b0089b6f654d4),
-    ("window 512", 0xf1e5ea793051ce72),
-    ("window 513", 0x9c86b56b6acfd1df),
-    ("window 1024 end", 0x8bb64b2903d715d5),
-    ("window 512 line", 0x4724a68f3a84602d),
-    ("arabic after window", 0xad324acd5abb9647),
-    ("arabic first", 0xaf65baafd95d72e1),
-    ("cjk", 0x3032061444e0e270),
-    ("cjk window", 0x59de94078fe843a4),
-    ("crlf", 0xd4bf44d466fc1122),
-    ("long runs", 0xdd8fbfee7f353f43),
-    ("long run at the end", 0x5823e99d99556165),
+    ("one word", 0x6370b1ec0d7dbffd),
+    ("window 1500", 0x80ad0cd2dbd160b6),
+    ("window 511", 0x879ab4db0da054e6),
+    ("window 512", 0x6dfe2971f8f0cae6),
+    ("window 513", 0xf6f58966005ea0a3),
+    ("window 1024 end", 0x44a16ef86a2095c1),
+    ("window 512 line", 0xe8a90a0cc75017db),
+    ("arabic after window", 0xe3a803b31830f289),
+    ("arabic first", 0xa13a8c70a6e7e1b9),
+    ("cjk", 0x453fe0258e14be30),
+    ("cjk window", 0x8a7bee2c8f4aa22c),
+    ("crlf", 0x1608dd3afb715e9c),
+    ("long runs", 0x62b5d80a303b9a03),
+    ("long run at the end", 0xde6d820e8e71f7c5),
     ("bom only", 0x412c328bd1e26bad),
-    ("broken utf-8", 0x89d0d3891bec3e61),
-    ("cp1251", 0x837200cf053bf4b7),
-    ("koi8-r", 0x837200cf053bf4b7),
-    ("windows-1252", 0xfebdfc4c319600e8),
-    ("random 0", 0x0af4cb4f61007afa),
-    ("random 1", 0xa38d72b435f7a2b3),
-    ("random 2", 0xe7573d1b98bcc7ee),
-    ("random 3", 0x1ba5d3dedb179ba2),
-    ("random 4", 0xc8a8f5ffc45f4f2b),
-    ("random 5", 0x725ad2574f1342d1),
-    ("random 6", 0x264d00723b0b11a1),
-    ("random 7", 0xbebc8223641ee11f),
-    ("random 8", 0x9d4f6c646dba3cca),
-    ("random 9", 0x91ae911b24c31010),
-    ("random 10", 0x645421c0d56c58af),
-    ("random 11", 0xe2648f640fcdcd1d),
-    ("random 12", 0xc0718d1ef8a01ba1),
-    ("random 13", 0xc027f8d6693edf9c),
-    ("random 14", 0x02ef4faa8f59311e),
-    ("random 15", 0x61d1446eb9ec3773),
-    ("random 16", 0xdd82f7fe71066095),
-    ("random 17", 0x94059f166f8c9621),
-    ("random 18", 0x6c55423a65146b6c),
-    ("random 19", 0x3b47e0359f417650),
-    ("random 20", 0xbae3f4a792c118a8),
-    ("random 21", 0xa99bb11b57737e3c),
-    ("random 22", 0xcbb4d2c003930022),
-    ("random 23", 0xd52b2289b2c5eb10),
+    ("broken utf-8", 0x3b4c2cf4b30d4853),
+    ("cp1251", 0xca03467297d7b6d9),
+    ("koi8-r", 0xca03467297d7b6d9),
+    ("windows-1252", 0x7eca43cf005176be),
+    ("random 0", 0xe5ee5eba8e086110),
+    ("random 1", 0xa37fb517cb612445),
+    ("random 2", 0x929a8c0b6b2f0e7c),
+    ("random 3", 0x4b93b08de6cedd3c),
+    ("random 4", 0x50a6f260223698d7),
+    ("random 5", 0x5804f5d2111bbb48),
+    ("random 6", 0xfd4c16d6d235cbef),
+    ("random 7", 0x16d99440feef8641),
+    ("random 8", 0xef337ce829295f7e),
+    ("random 9", 0x270d943ffc804f1e),
+    ("random 10", 0x8237b6220c612c3b),
+    ("random 11", 0xf7b79f23c7d10c3a),
+    ("random 12", 0x64133fc61a0a0ee6),
+    ("random 13", 0xec6dc01bc51b7502),
+    ("random 14", 0x257ca21f90eaff9e),
+    ("random 15", 0x4caa4f96d593d980),
+    ("random 16", 0x2b42d323562e0642),
+    ("random 17", 0x79f1b4a53585a215),
+    ("random 18", 0x13caedc3d89b6d69),
+    ("random 19", 0x7efbf093d3da2526),
+    ("random 20", 0x24f07a8fd1fa559e),
+    ("random 21", 0x4e753c225944cbc6),
+    ("random 22", 0xe8fed99b79949cfc),
+    ("random 23", 0x58f513a42f6f5e3a),
 ];
 
 /// One line per text line, every word followed by a space, characters without a glyph as `?`,

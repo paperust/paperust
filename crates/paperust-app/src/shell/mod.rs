@@ -596,6 +596,12 @@ impl Shell {
         self.nav.top().selected_row()
     }
 
+    /// Where the page shown starts in the source, and where the next one does.
+    #[cfg(test)]
+    fn page_bounds(&self) -> (paperust_doc::SourcePos, Option<paperust_doc::SourcePos>) {
+        self.book_on_screen().expect("no book is open").page_bounds()
+    }
+
     /// The words of the page shown, and the labels of the bookmarks.
     #[cfg(test)]
     fn page_and_bookmarks(&mut self) -> (String, Vec<String>) {

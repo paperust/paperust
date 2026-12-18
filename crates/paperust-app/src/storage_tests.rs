@@ -6,12 +6,13 @@ use std::fmt::Debug;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use paperust_doc::SourcePos;
 use paperust_formats::BookSource;
 use paperust_hal::storage::{MemoryStorage, Storage};
 use paperust_layout::{BlockStyle, Section};
 
 use crate::book::RenderConfig;
-use crate::library::{BookFiles, Bookmark, LastBook, Position, RecentBook, RecentBooks};
+use crate::library::{BookFiles, Bookmark, LastBook, RecentBook, RecentBooks, SavedBookmarks, SavedPosition};
 use crate::settings::Settings;
 
 const CARD: &str = "/card";
@@ -153,27 +154,33 @@ fn book_files(storage: &Rc<MemoryStorage>) -> BookFiles {
 #[test]
 fn the_place_in_a_book() {
     check_durable(
-        Some(&Position { page: 3, chapter: Some((1, 250)) }),
-        &Position { page: 7, chapter: None },
-        |storage, position| book_files(storage).write_position(position).is_ok(),
-        |storage| book_files(storage).position(),
+        Some(&SourcePos::new(1, 250)),
+        &SourcePos::new(0, 7000),
+        |storage, pos| book_files(storage).write_position(*pos).is_ok(),
+        |storage| match book_files(storage).position()? {
+            SavedPosition::At(pos) => Some(pos),
+            SavedPosition::Legacy(_) => None,
+        },
     );
 }
 
 #[test]
 fn bookmarks() {
-    let mark = |page, label: &str| Bookmark { page, exact: true, chapter: Some((0, 10)), label: label.to_string() };
+    let mark = |byte, label: &str| Bookmark { pos: SourcePos::new(0, byte), label: label.to_string() };
     check_durable(
         Some(&vec![mark(2, "first")]),
         &vec![mark(2, "first"), mark(9, "second")],
         |storage, marks| book_files(storage).write_bookmarks(marks).is_ok(),
-        |storage| Some(book_files(storage).bookmarks()),
+        |storage| match book_files(storage).bookmarks() {
+            SavedBookmarks::Current(marks) => Some(marks),
+            SavedBookmarks::Legacy(_) => None,
+        },
     );
 }
 
 #[test]
 fn the_chapters_and_the_cache_state() {
-    let section = |page, title: &str| Section { page, title: title.to_string() };
+    let section = |page, title: &str| Section { page, pos: SourcePos::new(0, page * 100), title: title.to_string() };
     check_durable(
         Some(&vec![section(0, "One")]),
         &vec![section(0, "One"), section(12, "Two")],

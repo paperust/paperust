@@ -96,10 +96,17 @@ of the paperust repository drive the same `Shell`.
   cover that gives no thumbnail leaves `.thumb.failed`.
 - **Reader**: pages laid out a few ahead and, while idle, to the end of the book, kept in a page
   cache per book on the card (`page_store`: `pages.bin`, a header with the magic `PRPG`, the
-  format version and the layout key, then one record per page), so a book reopens at once on its
-  page; chapter jumps, the table of
+  format version and the layout key, then one record per page with the start of the page in the
+  source), so a book reopens at once on its page; chapter jumps, the table of
   contents, bookmarks, "Go to" in 5 % steps, reading statistics (time, sessions, progress, pages
-  turned), reader fonts from the card. Pages with anti-aliased text come back as
+  turned), reader fonts from the card. The place (`position.txt`, `pos=spine:byte`), the
+  bookmarks (`bookmarks.txt`) and the chapters (`sections.txt`) are kept as positions in the
+  source (`SourcePos` of paperust-doc, the start of a page, `Page::start` of paperust-layout):
+  in another layout (font, margins, orientation, a lost page file) the book is laid out until
+  the page that holds the position, found by binary search over the starts in `pages.bin`. The
+  page numbers that the firmware before the positions saved are converted once, when such a
+  book opens (`reader::legacy`): exact if the cached pages were of the same settings, otherwise
+  by the distance into the chapter, and for a bookmark by its words on the pages near it. Pages with anti-aliased text come back as
   `Action::RefreshGray`, and the platform asks for each grayscale `Plane` with
   `Shell::draw_plane`.
 - **Settings**: font size, alignment, line spacing, indent, hyphenation, margins, text
@@ -183,8 +190,8 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
   unknown element kind, block style or font style, or a length that does not match the index is
   an `io::Error`, not a panic.
 - Recent books: `MAX_RECENT` (20), a file of at most 64 KiB; bookmarks: `MAX_BOOKMARKS` (50) per
-  book, labels of `MAX_BOOKMARK_LABEL_BYTES` (63), a file of at most 64 KiB; page numbers read
-  from these files above 1 000 000 are damaged lines.
+  book, labels of `MAX_BOOKMARK_LABEL_BYTES` (63), a file of at most 64 KiB; a position that does
+  not parse, and in a file of the older form a page number above 1 000 000, is a damaged line.
 - Reading statistics: `MAX_RECORDS` (64) books, paths of at most 1023 bytes, a file of at most
   192 KiB; a pause counts as reading for at most `MAX_IDLE_MS` (90 s).
 - Wi-Fi: `MAX_NETWORKS` (8), names of `MAX_SSID_BYTES` (32), passwords of `MAX_PASSWORD_BYTES`

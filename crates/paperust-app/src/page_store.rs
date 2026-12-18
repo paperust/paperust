@@ -7,12 +7,17 @@
 //! The header is the magic `PRPG`, the u16 little-endian format version, two zero bytes and the
 //! u64 little-endian key of the layout the pages belong to (the caller's, for example from
 //! [`crate::book::RenderConfig::cache_key`] and the book's identity): a file of another format or
-//! another layout does not open. A record is a u32
-//! little-endian payload length and the payload: u16 element count, then for every element a u8
-//! kind, i16 x and i16 y. A line (kind 0) goes on with u8 block style, u32 first and last source
-//! index, u16 word count and for every word u16 x, u8 font style, u16 text length and the text;
-//! a picture (kind 1) with u16 width, u16 height, u16 path length and the path. Record offsets
-//! are kept in memory.
+//! another layout does not open. A record is a u32 little-endian payload length and the payload:
+//! the start of the page in the source ([`Page::start`], u16 spine and u32 byte), u16 element
+//! count, then for every element a u8 kind, i16 x and i16 y. A line (kind 0) goes on with u8
+//! block style, u16 word count and for every word u16 x, u8 font style, u16 text length and the
+//! text; a picture (kind 1) with u16 width, u16 height, u16 path length and the path. All
+//! numbers are little-endian. Record offsets are kept in memory; the start of a page is read
+//! from its record alone, six bytes, to find the page that holds a position
+//! ([`PageStore::page_holding`]) without the memory of a start per page.
+//!
+//! Format 2 put the start of the page into the record and dropped the word indexes of each line
+//! (format 1), which counted words inside one block and meant nothing outside the layout.
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -20,14 +25,17 @@ use std::path::Path;
 
 use paperust_fonts::Style;
 
+use paperust_doc::SourcePos;
 use paperust_layout::{BlockStyle, LineWord, Page, PageElement, TextLine};
 
 const BLOCK_STYLES: [BlockStyle; 4] = [BlockStyle::Justified, BlockStyle::Left, BlockStyle::Center, BlockStyle::Right];
 const FONT_STYLES: [Style; 4] = [Style::Regular, Style::Bold, Style::Italic, Style::BoldItalic];
 const MAGIC: &[u8; 4] = b"PRPG";
 /// Changes with the header or the record encoding.
-const FORMAT_VERSION: u16 = 1;
+const FORMAT_VERSION: u16 = 2;
 const HEADER_LEN: u64 = 16;
+/// The record length and the start of the page.
+const START_LEN: usize = 4 + 6;
 const KIND_LINE: u8 = 0;
 const KIND_IMAGE: u8 = 1;
 
@@ -38,6 +46,8 @@ fn invalid(message: &str) -> io::Error {
 fn encode(page: &Page) -> io::Result<Vec<u8>> {
     let count = |len: usize| u16::try_from(len).map_err(|_| invalid("too many items for a page record"));
     let mut out = Vec::new();
+    out.extend(page.start.spine.to_le_bytes());
+    out.extend(page.start.byte.to_le_bytes());
     out.extend(count(page.elements.len())?.to_le_bytes());
     for element in &page.elements {
         let (line, x, y) = match element {
@@ -57,8 +67,6 @@ fn encode(page: &Page) -> io::Result<Vec<u8>> {
         out.extend(x.to_le_bytes());
         out.extend(y.to_le_bytes());
         out.push(BLOCK_STYLES.iter().position(|style| *style == line.style).unwrap_or(0) as u8);
-        out.extend(line.source_first.to_le_bytes());
-        out.extend(line.source_last.to_le_bytes());
         out.extend(count(line.words.len())?.to_le_bytes());
         for word in &line.words {
             out.extend(word.x.to_le_bytes());
@@ -100,8 +108,9 @@ impl Reader<'_> {
 
 fn decode(record: &[u8]) -> io::Result<Page> {
     let mut reader = Reader(record);
+    let start = SourcePos::new(reader.u16()?, reader.u32()?);
     let element_count = reader.u16()?;
-    let mut page = Page::default();
+    let mut page = Page { start, ..Page::default() };
     for _ in 0..element_count {
         let kind = reader.u8()?;
         let x = reader.u16()? as i16;
@@ -120,8 +129,6 @@ fn decode(record: &[u8]) -> io::Result<Page> {
             _ => return Err(invalid("unknown page element")),
         }
         let style = *BLOCK_STYLES.get(usize::from(reader.u8()?)).ok_or_else(|| invalid("unknown block style"))?;
-        let source_first = reader.u32()?;
-        let source_last = reader.u32()?;
         let word_count = reader.u16()?;
         let mut words = Vec::with_capacity(usize::from(word_count).min(256));
         for _ in 0..word_count {
@@ -131,7 +138,7 @@ fn decode(record: &[u8]) -> io::Result<Page> {
             let len = usize::from(reader.u16()?);
             words.push(LineWord { text: reader.take(len)?.to_vec(), x: word_x, style: word_style });
         }
-        page.elements.push(PageElement::Line { line: TextLine { words, style, source_first, source_last }, x, y });
+        page.elements.push(PageElement::Line { line: TextLine { words, style }, x, y });
     }
     Ok(page)
 }
@@ -221,6 +228,40 @@ impl PageStore {
         self.file.sync_all()
     }
 
+    /// Where the page `index` starts in the source ([`Page::start`]), read from its record.
+    pub fn start(&self, index: usize) -> io::Result<SourcePos> {
+        let Some(&offset) = self.offsets.get(index).filter(|_| index < self.len()) else {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "no such page"));
+        };
+        let mut bytes = [0; START_LEN];
+        let mut file = &self.file;
+        file.seek(SeekFrom::Start(offset))?;
+        file.read_exact(&mut bytes)?;
+        let spine = u16::from_le_bytes([bytes[4], bytes[5]]);
+        Ok(SourcePos::new(spine, u32::from_le_bytes([bytes[6], bytes[7], bytes[8], bytes[9]])))
+    }
+
+    /// The page that holds the word at `pos`, among the pages stored: the last that starts at
+    /// or before it (the first page if none does), by binary search over the starts, which never
+    /// go back. `None` without pages. While the book is not laid out to its end, a later page
+    /// can hold it too, unless the last page stored starts after it.
+    pub fn page_holding(&self, pos: SourcePos) -> io::Result<Option<usize>> {
+        let (mut low, mut high) = (0, self.len());
+        if high == 0 {
+            return Ok(None);
+        }
+        // The first page that starts after `pos` is in `low..=high`.
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if self.start(middle)? <= pos {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        Ok(Some(low.saturating_sub(1)))
+    }
+
     pub fn load(&mut self, index: usize) -> io::Result<Page> {
         let (start, end) = match (self.offsets.get(index), self.offsets.get(index + 1)) {
             (Some(start), Some(end)) => (*start, *end),
@@ -250,11 +291,10 @@ mod tests {
                 word("", 120, Style::Italic),
             ],
             style: BlockStyle::Justified,
-            source_first: u32::from(seed),
-            source_last: u32::from(seed) + 2,
         };
-        let last = TextLine { words: Vec::new(), style: BlockStyle::Center, source_first: 0, source_last: 0 };
+        let last = TextLine { words: Vec::new(), style: BlockStyle::Center };
         Page {
+            start: SourcePos::new(seed / 3, u32::from(seed) * 1000 + 70_000),
             elements: vec![
                 PageElement::Line { line, x: 0, y: seed as i16 },
                 PageElement::Image {
@@ -339,13 +379,62 @@ mod tests {
     }
 
     #[test]
+    fn the_page_that_holds_a_position_is_found_by_the_starts() {
+        let path = temp_path("holding");
+        let mut store = PageStore::create(&path, KEY).unwrap();
+        assert_eq!(store.page_holding(SourcePos::START).unwrap(), None);
+        // Starts 0:70000, 0:71000, 0:72000, 1:73000, ..., 3:79000; two pages at 3:80000.
+        for seed in 0..10 {
+            store.append(&page(seed)).unwrap();
+        }
+        store.append(&page(10)).unwrap();
+        store.append(&Page { start: SourcePos::new(3, 80_000), ..Page::default() }).unwrap();
+        let holding = |spine, byte| store.page_holding(SourcePos::new(spine, byte)).unwrap();
+        assert_eq!(store.start(4).unwrap(), SourcePos::new(1, 74_000));
+        assert_eq!(holding(0, 0), Some(0), "before the first start: the first page");
+        assert_eq!(holding(0, 70_000), Some(0));
+        assert_eq!(holding(0, 71_999), Some(1));
+        assert_eq!(holding(0, 4_000_000), Some(2), "the rest of file 0");
+        assert_eq!(holding(1, 74_000), Some(4));
+        assert_eq!(holding(3, 80_000), Some(11), "the last of equal starts");
+        assert_eq!(holding(9, 0), Some(11));
+        assert_eq!(store.start(12).unwrap_err().kind(), io::ErrorKind::NotFound);
+        // The same after the file is opened again.
+        drop(store);
+        let store = PageStore::open(&path, KEY).unwrap();
+        assert_eq!(store.page_holding(SourcePos::new(1, 74_500)).unwrap(), Some(4));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_page_record_holds_its_start_and_no_word_indexes() {
+        // 6 bytes of start and 2 of count; a line of one word: kind, x, y, style, count, and
+        // the word: x, style, length, text.
+        let page = Page {
+            elements: vec![PageElement::Line {
+                line: TextLine {
+                    words: vec![LineWord { text: b"ab".to_vec(), x: 3, style: Style::Bold }],
+                    style: BlockStyle::Left,
+                },
+                x: 1,
+                y: 2,
+            }],
+            start: SourcePos::new(0x0102, 0x0304_0506),
+        };
+        let record = encode(&page).unwrap();
+        assert_eq!(record, [2, 1, 6, 5, 4, 3, 1, 0, 0, 1, 0, 2, 0, 1, 1, 0, 3, 0, 1, 2, 0, b'a', b'b']);
+        assert_eq!(decode(&record).unwrap(), page);
+    }
+
+    #[test]
     fn damaged_records_are_reported() {
-        assert!(decode(&[1, 0, 0]).is_err());
+        assert!(decode(&[0, 0, 0, 0, 0, 0, 1, 0, 0]).is_err());
+        assert!(decode(&[0, 0, 0, 0]).is_err(), "a start cut short");
         let mut record = encode(&page(1)).unwrap();
-        record[7] = 9; // block style
+        record[13] = 9; // block style
         assert!(decode(&record).is_err());
         let mut record = encode(&page(1)).unwrap();
-        record[2] = 5; // element kind
+        record[8] = 5; // element kind
         assert!(decode(&record).is_err());
         let record = encode(&page(1)).unwrap();
         assert!(decode(&record[..record.len() - 1]).is_err());

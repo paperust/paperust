@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::UNIX_EPOCH;
 
+use paperust_doc::SourcePos;
 use paperust_formats::{BookSource, Format};
 use paperust_hal::storage::Storage;
 use paperust_layout::Section;
@@ -20,8 +21,22 @@ use crate::book::RenderConfig;
 /// version 4 the pictures of EPUB books, version 5 those of FB2 books, version 6 the layout key
 /// of explicit fields and the header of `pages.bin`. Changes of the layout and of the parsers
 /// have versions of their own ([`paperust_layout::LAYOUT_VERSION`],
-/// [`paperust_formats::PARSER_VERSION`]).
+/// [`paperust_formats::PARSER_VERSION`]), and so has the record of `pages.bin`
+/// ([`crate::page_store`]). The positions in the source (D5) changed `pages.bin` (format 2),
+/// `position.txt`, `bookmarks.txt` and `sections.txt` without this version: the files of the
+/// older form are read once to convert them (`crate::reader`), which needs to know whether the
+/// cached pages were laid out with the current settings, that is the fingerprint of this version.
 const CACHE_VERSION: u32 = 6;
+
+/// A position in the source as the files of a book keep it: `spine:byte`.
+fn pos_text(pos: SourcePos) -> String {
+    format!("{}:{}", pos.spine, pos.byte)
+}
+
+fn parse_pos(text: &str) -> Option<SourcePos> {
+    let (spine, byte) = text.split_once(':')?;
+    Some(SourcePos::new(spine.parse().ok()?, byte.parse().ok()?))
+}
 
 /// Stable 64-bit FNV-1a hash.
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
@@ -141,6 +156,12 @@ impl BookFiles {
         (complete || resumable).then_some(complete)
     }
 
+    /// Whether the cached pages, if any, were laid out for this book file and these settings,
+    /// complete or not: their page numbers hold now.
+    pub fn same_layout(&self) -> bool {
+        read_value(&*self.storage, &self.meta_path(), "fingerprint").is_some_and(|stored| stored == self.fingerprint)
+    }
+
     pub fn write_cache_state(&self, complete: bool) -> io::Result<()> {
         let mut content = format!("fingerprint={}\ncomplete={}\n", self.fingerprint, u8::from(complete));
         if self.on_events {
@@ -153,14 +174,21 @@ impl BookFiles {
         self.dir.join("sections.txt")
     }
 
-    /// The chapters found so far: one `page<TAB>title` line each.
+    /// The chapters found so far: one `page<TAB>spine:byte<TAB>title` line each, the page in
+    /// this layout and the position of the chapter in the source. A line of the form before the
+    /// positions, `page<TAB>title`, has the start of the book as its position.
     pub fn sections(&self) -> Vec<Section> {
         let text = self.storage.read_durable_to_string(&self.sections_path()).unwrap_or_default();
         let mut sections: Vec<Section> = text
             .lines()
             .filter_map(|line| {
-                let (page, title) = line.split_once('\t').unwrap_or((line, ""));
-                Some(Section { page: page.trim().parse().ok()?, title: title.to_string() })
+                let (page, rest) = line.split_once('\t').unwrap_or((line, ""));
+                let (pos, title) = match rest.split_once('\t') {
+                    Some((pos, title)) if parse_pos(pos).is_some() => (parse_pos(pos), title),
+                    _ => (None, rest),
+                };
+                let pos = pos.unwrap_or(SourcePos::START);
+                Some(Section { page: page.trim().parse().ok()?, pos, title: title.to_string() })
             })
             .collect();
         sections.sort_by_key(|section| section.page);
@@ -171,7 +199,10 @@ impl BookFiles {
         let content: String = sections
             .iter()
             // A title is one line of the file.
-            .map(|section| format!("{}\t{}\n", section.page, section.title.replace(['\t', '\n', '\r'], " ")))
+            .map(|section| {
+                let title = section.title.replace(['\t', '\n', '\r'], " ");
+                format!("{}\t{}\t{title}\n", section.page, pos_text(section.pos))
+            })
             .collect();
         self.storage.write_durable(&self.sections_path(), content.as_bytes())
     }
@@ -180,19 +211,33 @@ impl BookFiles {
         self.dir.join("bookmarks.txt")
     }
 
-    /// The bookmarks of the book, in the order of the book. The file starts with the layout the
-    /// pages were counted in, then one `chapter<TAB>permille<TAB>page<TAB>label` line each, `-`
-    /// for no chapter and `~` before a page that is only a guess.
-    pub fn bookmarks(&self) -> Vec<Bookmark> {
+    /// The bookmarks of the book, in the order of the book. The file starts with the line
+    /// `positions`, then has one `spine:byte<TAB>label` line each. A file of the form before the
+    /// positions gives its bookmarks to convert ([`SavedBookmarks::Legacy`]).
+    pub fn bookmarks(&self) -> SavedBookmarks {
         let mut bytes = Vec::new();
         if let Ok(file) = self.storage.open_durable(&self.bookmarks_path()) {
             // A failed read leaves what was read.
             let _ = io::Read::read_to_end(&mut io::Read::take(file, MAX_BOOKMARKS_FILE_BYTES), &mut bytes);
         }
         let text = String::from_utf8_lossy(&bytes);
+        if text.is_empty() || text.lines().next() == Some(BOOKMARKS_HEADER) {
+            let mut bookmarks: Vec<Bookmark> = text
+                .lines()
+                .skip(1)
+                .filter_map(|line| {
+                    let (pos, label) = line.split_once('\t')?;
+                    Some(Bookmark { pos: parse_pos(pos)?, label: bookmark_label(label) })
+                })
+                .take(MAX_BOOKMARKS)
+                .collect();
+            bookmarks.sort_by_key(|bookmark| bookmark.pos);
+            bookmarks.dedup_by_key(|bookmark| bookmark.pos);
+            return SavedBookmarks::Current(bookmarks);
+        }
         let header = format!("layout\t{}", self.fingerprint);
         let same_layout = text.lines().next() == Some(header.as_str());
-        let mut bookmarks: Vec<Bookmark> = text
+        let mut bookmarks: Vec<LegacyBookmark> = text
             .lines()
             .filter_map(|line| {
                 let mut fields = line.splitn(4, '\t');
@@ -203,7 +248,7 @@ impl BookFiles {
                     Some(page) => (page, true),
                     None => (page, false),
                 };
-                Some(Bookmark {
+                Some(LegacyBookmark {
                     page: page.parse().ok().filter(|page| *page <= MAX_BOOKMARK_PAGE)?,
                     exact: same_layout && !guess,
                     chapter: chapter.zip(permille),
@@ -212,49 +257,46 @@ impl BookFiles {
             })
             .take(MAX_BOOKMARKS)
             .collect();
-        bookmarks.sort_by_key(Bookmark::order);
-        bookmarks
+        bookmarks.sort_by_key(LegacyBookmark::order);
+        SavedBookmarks::Legacy(bookmarks)
     }
 
     pub fn write_bookmarks(&self, bookmarks: &[Bookmark]) -> io::Result<()> {
-        let mut content = format!("layout\t{}\n", self.fingerprint);
+        let mut content = format!("{BOOKMARKS_HEADER}\n");
         for bookmark in bookmarks.iter().take(MAX_BOOKMARKS) {
-            let (chapter, permille) = match bookmark.chapter {
-                Some((chapter, permille)) => (chapter.to_string(), permille.to_string()),
-                None => ("-".to_string(), "-".to_string()),
-            };
-            let guess = if bookmark.exact { "" } else { "~" };
-            content.push_str(&format!(
-                "{chapter}\t{permille}\t{guess}{}\t{}\n",
-                bookmark.page,
-                bookmark_label(&bookmark.label)
-            ));
+            content.push_str(&format!("{}\t{}\n", pos_text(bookmark.pos), bookmark_label(&bookmark.label)));
         }
         self.storage.write_durable(&self.bookmarks_path(), content.as_bytes())
     }
 
-    /// Where the reader was, if it was saved.
-    pub fn position(&self) -> Option<Position> {
+    /// Where the reader was, if it was saved: `pos=spine:byte`, the start of the page in the
+    /// source, or the page and the place in its chapter of the form before the positions.
+    pub fn position(&self) -> Option<SavedPosition> {
         let (storage, path) = (&*self.storage, self.position_path());
-        let page = read_value(storage, &path, "page")?.parse().ok()?;
-        let chapter = read_value(storage, &path, "chapter").and_then(|value| value.parse().ok());
-        let permille = read_value(storage, &path, "permille").and_then(|value| value.parse().ok());
-        Some(Position { page, chapter: chapter.zip(permille) })
+        let text = storage.read_durable_to_string(&path).ok()?;
+        let value = |key: &str| text.lines().find_map(|line| line.strip_prefix(key)?.strip_prefix('='));
+        if let Some(pos) = value("pos") {
+            return parse_pos(pos).map(SavedPosition::At);
+        }
+        let page = value("page")?.parse().ok()?;
+        let chapter = value("chapter").and_then(|value| value.parse().ok());
+        let permille = value("permille").and_then(|value| value.parse().ok());
+        Some(SavedPosition::Legacy(LegacyPosition { page, chapter: chapter.zip(permille) }))
     }
 
-    pub fn write_position(&self, position: &Position) -> io::Result<()> {
-        let mut content = format!("page={}\n", position.page);
-        if let Some((chapter, permille)) = position.chapter {
-            content.push_str(&format!("chapter={chapter}\npermille={permille}\n"));
-        }
+    pub fn write_position(&self, pos: SourcePos) -> io::Result<()> {
+        let content = format!("pos={}\n", pos_text(pos));
         self.storage.write_durable(&self.position_path(), content.as_bytes())
     }
 }
 
+/// The first line of `bookmarks.txt` since the bookmarks are positions in the source.
+const BOOKMARKS_HEADER: &str = "positions";
+
 /// Bookmarks kept per book, as in the C++ firmware.
 pub const MAX_BOOKMARKS: usize = 50;
-/// Bounds of the numbers read from `bookmarks.txt`: a larger page or chapter is not in any
-/// book the reader lays out, and the file is short.
+/// Bounds of the numbers read from a `bookmarks.txt` of the form before the positions: a larger
+/// page or chapter is not in any book the reader lays out, and the file is short.
 const MAX_BOOKMARK_PAGE: usize = 1_000_000;
 const MAX_BOOKMARK_CHAPTER: usize = paperust_layout::MAX_SECTIONS;
 const MAX_BOOKMARKS_FILE_BYTES: u64 = 64 * 1024;
@@ -262,9 +304,27 @@ const MAX_BOOKMARKS_FILE_BYTES: u64 = 64 * 1024;
 /// Longest label of a bookmark (the first words of its page), as in the C++ firmware.
 pub const MAX_BOOKMARK_LABEL_BYTES: usize = 63;
 
-/// A marked place in a book.
+/// A marked place in a book: the start of the page it was made on ([`paperust_layout::Page::start`]),
+/// which finds its page in any layout.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bookmark {
+    pub pos: SourcePos,
+    /// The first words of the page.
+    pub label: String,
+}
+
+/// The bookmarks of `bookmarks.txt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SavedBookmarks {
+    Current(Vec<Bookmark>),
+    /// The bookmarks of the form before the positions, to convert once.
+    Legacy(Vec<LegacyBookmark>),
+}
+
+/// A bookmark of the form before the positions: a page, and the chapter and the distance into it
+/// that found it in another layout, with the words of the page to look for near it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyBookmark {
     /// The page, and whether it is exact: false once the layout changed since the bookmark was
     /// made, when the chapter and the distance into it find the place, and the page is a guess.
     pub page: usize,
@@ -274,7 +334,7 @@ pub struct Bookmark {
     pub label: String,
 }
 
-impl Bookmark {
+impl LegacyBookmark {
     /// Order in the book: by chapter and distance into it, then by page.
     pub fn order(&self) -> (usize, u32, usize) {
         let (chapter, permille) = self.chapter.unwrap_or((0, 0));
@@ -292,10 +352,20 @@ pub fn bookmark_label(text: &str) -> String {
     text[..end].trim().to_string()
 }
 
-/// A place in a book. The page number is exact for the layout it was saved with; the chapter
-/// and the distance into it find the same place after the layout settings change.
+/// The place of the reader in `position.txt`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Position {
+pub enum SavedPosition {
+    /// The start of the page in the source.
+    At(SourcePos),
+    /// The form before the positions, to convert once.
+    Legacy(LegacyPosition),
+}
+
+/// A place in a book of the form before the positions. The page number is exact for the layout
+/// it was saved with; the chapter and the distance into it find the same place after the layout
+/// settings change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegacyPosition {
     pub page: usize,
     /// Index of the chapter and how far into it the page is, in thousandths of its length.
     pub chapter: Option<(usize, u32)>,
@@ -606,53 +676,95 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// The bookmarks of a file of the current form.
+    fn current(files: &BookFiles) -> Vec<Bookmark> {
+        match files.bookmarks() {
+            SavedBookmarks::Current(bookmarks) => bookmarks,
+            SavedBookmarks::Legacy(bookmarks) => panic!("bookmarks of the old form: {bookmarks:?}"),
+        }
+    }
+
+    fn legacy(files: &BookFiles) -> Vec<LegacyBookmark> {
+        match files.bookmarks() {
+            SavedBookmarks::Legacy(bookmarks) => bookmarks,
+            SavedBookmarks::Current(bookmarks) => panic!("bookmarks of the current form: {bookmarks:?}"),
+        }
+    }
+
     #[test]
-    fn bookmarks_round_trip_and_become_guesses_in_another_layout() {
+    fn bookmarks_round_trip_as_positions_in_any_layout() {
         let root = card("bookmarks");
         let data = root.join(crate::DATA_DIR);
         let source = BookSource::file(root.join("Книги/роман.txt"));
         let files = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "");
-        assert!(files.bookmarks().is_empty());
-        let late = Bookmark { page: 40, exact: true, chapter: Some((2, 500)), label: "Глава\tтри".to_string() };
-        let early = Bookmark { page: 3, exact: true, chapter: Some((0, 120)), label: "Начало".to_string() };
-        let plain = Bookmark { page: 7, exact: false, chapter: None, label: "Без главы".to_string() };
+        assert!(current(&files).is_empty());
+        let mark = |spine, byte, label: &str| Bookmark { pos: SourcePos::new(spine, byte), label: label.to_string() };
+        let late = mark(2, 500, "Глава\tтри");
+        let early = mark(0, 120_000, "Начало");
+        let plain = mark(1, 7, "Без главы");
         files.write_bookmarks(&[late.clone(), early.clone(), plain.clone()]).unwrap();
         // In the order of the book; a label is one line.
-        let read = files.bookmarks();
-        assert_eq!(read, [plain.clone(), early.clone(), Bookmark { label: "Глава три".to_string(), ..late.clone() }]);
-
-        // Another layout: the pages are guesses now.
+        let read = current(&files);
+        assert_eq!(read, [early.clone(), plain.clone(), Bookmark { label: "Глава три".to_string(), ..late.clone() }]);
+        // The same in another layout.
         let other = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(400), "");
-        assert!(other.bookmarks().iter().all(|bookmark| !bookmark.exact));
-        assert_eq!(other.bookmarks()[1].chapter, Some((0, 120)));
+        assert_eq!(current(&other), read);
 
-        // At most fifty; long labels are cut on a character boundary; bad lines are skipped.
-        let many: Vec<Bookmark> =
-            (0..60).map(|page| Bookmark { page, exact: true, chapter: None, label: "ж".repeat(40) }).collect();
+        // At most fifty; long labels are cut on a character boundary; bad lines are skipped, and
+        // so is a second bookmark at the same place.
+        let many: Vec<Bookmark> = (0..60).map(|byte| mark(0, byte, &"ж".repeat(40))).collect();
         files.write_bookmarks(&many).unwrap();
-        let read = files.bookmarks();
+        let read = current(&files);
         assert_eq!(read.len(), MAX_BOOKMARKS);
         assert_eq!(read[0].label, "ж".repeat(31));
         files.write_bookmarks(std::slice::from_ref(&early)).unwrap();
         let path = files.dir().join("bookmarks.txt");
         let text = std::fs::read_to_string(&path).unwrap();
-        std::fs::write(&path, format!("{text}x\ty\tz\tw\nnonsense\n-\t-\t~5\tтекст\n")).unwrap();
-        let read = files.bookmarks();
-        assert_eq!(read.len(), 2);
-        assert_eq!((read[0].page, read[0].exact, read[0].chapter), (5, false, None));
+        let bad = "x\ty\nnonsense\n0:120000\tagain\n70000:1\tspine\n1:-1\tbyte\n3:4\tтекст\n";
+        std::fs::write(&path, format!("{text}{bad}")).unwrap();
+        assert_eq!(current(&files), [early.clone(), mark(3, 4, "текст")]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn bookmarks_of_the_old_form_are_read_to_convert() {
+        let root = card("old-bookmarks");
+        let data = root.join(crate::DATA_DIR);
+        let source = BookSource::file(root.join("Книги/роман.txt"));
+        let files = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "");
+        let path = files.dir().join("bookmarks.txt");
+        std::fs::create_dir_all(files.dir()).unwrap();
+        // As the firmware before the positions wrote them, in this layout.
+        let old =
+            format!("layout\t{}\n2\t500\t40\tГлава три\n0\t120\t3\tНачало\n-\t-\t~7\tБез главы\n", files.fingerprint);
+        std::fs::write(&path, &old).unwrap();
+        let mark =
+            |page, exact, chapter, label: &str| LegacyBookmark { page, exact, chapter, label: label.to_string() };
+        assert_eq!(
+            legacy(&files),
+            [
+                mark(7, false, None, "Без главы"),
+                mark(3, true, Some((0, 120)), "Начало"),
+                mark(40, true, Some((2, 500)), "Глава три")
+            ]
+        );
+        // Another layout: the pages are guesses.
+        let other = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(400), "");
+        assert!(legacy(&other).iter().all(|bookmark| !bookmark.exact));
+        assert_eq!(legacy(&other)[1].chapter, Some((0, 120)));
 
         // Numbers out of range are dropped; a file without its header line keeps every bookmark,
         // as guesses; bytes that are not UTF-8 do not lose the other lines.
         let hostile = format!("3\t1001\t9\ta\n{}\t5\t9\tb\n1\t5\t{}\tc\n", usize::MAX, usize::MAX);
         std::fs::write(&path, hostile).unwrap();
-        let read = files.bookmarks();
+        let read = legacy(&files);
         assert_eq!(read.len(), 2);
         assert!(read.iter().all(|bookmark| bookmark.chapter.is_none() && !bookmark.exact));
         let mut bytes = b"0\t10\t4\t".to_vec();
         bytes.extend_from_slice(&[0xff, 0xfe, b'\n']);
         bytes.extend_from_slice("0\t20\t6\tслово\n".as_bytes());
         std::fs::write(&path, bytes).unwrap();
-        assert_eq!(files.bookmarks().len(), 2);
+        assert_eq!(legacy(&files).len(), 2);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -663,21 +775,33 @@ mod tests {
         let source = BookSource::zip_entry(root.join("Книги/роман.txt"), "глава/один.md");
         let files = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "");
         assert_eq!(files.position(), None);
-        files.write_position(&Position { page: 41, chapter: None }).unwrap();
-        assert_eq!(files.position(), Some(Position { page: 41, chapter: None }));
-        let in_chapter = Position { page: 42, chapter: Some((3, 250)) };
-        files.write_position(&in_chapter).unwrap();
-        assert_eq!(files.position(), Some(in_chapter));
+        files.write_position(SourcePos::new(3, 41_000)).unwrap();
+        assert_eq!(files.position(), Some(SavedPosition::At(SourcePos::new(3, 41_000))));
+        // The form before the positions, to convert.
+        let path = files.dir().join("position.txt");
+        std::fs::write(&path, "page=41\n").unwrap();
+        assert_eq!(files.position(), Some(SavedPosition::Legacy(LegacyPosition { page: 41, chapter: None })));
+        std::fs::write(&path, "page=42\nchapter=3\npermille=250\n").unwrap();
+        let in_chapter = LegacyPosition { page: 42, chapter: Some((3, 250)) };
+        assert_eq!(files.position(), Some(SavedPosition::Legacy(in_chapter)));
+        std::fs::write(&path, "pos=3:x\npage=1\n").unwrap();
+        assert_eq!(files.position(), None, "a bad position is no position");
+
         assert!(files.sections().is_empty());
+        let section =
+            |page, byte, title: &str| Section { page, pos: SourcePos::new(0, byte), title: title.to_string() };
         let chapters = vec![
-            Section { page: 0, title: "Глава первая".to_string() },
-            Section { page: 13, title: String::new() },
-            Section { page: 40, title: "Tab\tand newline\nin a title".to_string() },
+            section(0, 0, "Глава первая"),
+            section(13, 4000, ""),
+            section(40, 9000, "Tab\tand newline\nin a title"),
         ];
         files.write_sections(&chapters).unwrap();
         let read = files.sections();
         assert_eq!(read[..2], chapters[..2]);
-        assert_eq!(read[2], Section { page: 40, title: "Tab and newline in a title".to_string() });
+        assert_eq!(read[2], section(40, 9000, "Tab and newline in a title"));
+        // Chapters of the form before the positions start at the start of the book.
+        std::fs::write(files.dir().join("sections.txt"), "0\tOne\n5\t\n9\tThree: 1:2\n").unwrap();
+        assert_eq!(files.sections(), [section(0, 0, "One"), section(5, 0, ""), section(9, 0, "Three: 1:2")]);
 
         let last = LastBook::new(Rc::new(StdStorage), &data, &root);
         assert_eq!(last.load(), None);
@@ -701,8 +825,9 @@ mod tests {
         last.clear();
         assert_eq!(last.load(), None);
         let position = files.dir().join("position.txt");
+        std::fs::write(&position, "page=42\nchapter=3\npermille=250\n").unwrap();
         std::fs::rename(&position, paperust_hal::storage::backup_path(&position)).unwrap();
-        assert_eq!(files.position(), Some(in_chapter));
+        assert_eq!(files.position(), Some(SavedPosition::Legacy(in_chapter)));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 
 use common::{READER_SMALL, reader_family};
 use paperust_app::book::RenderConfig;
+use paperust_doc::SourcePos;
 use paperust_fonts::Style;
 use paperust_formats::BookSource;
 use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, Section};
@@ -86,6 +87,8 @@ fn run(parser: &mut dyn ContentParser, schedule: Schedule) -> String {
     let mut out = String::new();
     let mut pages = 0usize;
     let mut batches = 0;
+    // The pages start at positions in the source that never go back.
+    let mut start = SourcePos::START;
     writeln!(out, "start {:?} {}", parser.progress(), parser.has_more_content()).unwrap();
     while parser.has_more_content() {
         let mut batch = Vec::new();
@@ -94,6 +97,8 @@ fn run(parser: &mut dyn ContentParser, schedule: Schedule) -> String {
         writeln!(out, "batch {ok} {:?} {} {:?}", parser.progress(), parser.has_more_content(), parser.sections())
             .unwrap();
         for page in batch {
+            assert!(page.start >= start, "page {} starts at {:?}, before {start:?}", pages, page.start);
+            start = page.start;
             writeln!(out, "{page:?}").unwrap();
         }
         batches += 1;
@@ -151,76 +156,76 @@ fn markdown_pages_keep_their_digests() {
 
 /// Digests of the batches of every file, in every layout and batch size.
 const DIGESTS: &[(&str, u64)] = &[
-    ("features.md", 0xa83274a6fde6fa0a),
-    ("features.md.zip:docs/features.md", 0xa83274a6fde6fa0a),
-    ("library.zip:Лорем/Ипсум/features.md", 0xa83274a6fde6fa0a),
-    ("reference.md", 0x8034e64a2a1ec2ce),
-    ("hostile/bom.md", 0xbdf9a3a81e8b6b01),
-    ("hostile/nested.md.zip:nested.md", 0x6f8bd53ac23fe3a9),
+    ("features.md", 0xd3039490072ac8d5),
+    ("features.md.zip:docs/features.md", 0xd3039490072ac8d5),
+    ("library.zip:Лорем/Ипсум/features.md", 0xd3039490072ac8d5),
+    ("reference.md", 0x442185849582de6f),
+    ("hostile/bom.md", 0x8152e710f92a0b31),
+    ("hostile/nested.md.zip:nested.md", 0x2e48d424ab54883d),
     ("empty", 0xfe66925e800eea61),
     ("blank", 0xe5e50ac2d031afa1),
-    ("one word", 0x4e80fb34560ccba5),
+    ("one word", 0x4e577038b1b5fe75),
     ("bom only", 0xc873890489fd6311),
-    ("headings", 0xe453ff4fafebe6df),
-    ("text after blocks", 0xdae5fd22faf9cebe),
-    ("lists", 0x3ea55b92f47094a9),
-    ("code", 0x7344fe5199481b82),
-    ("glued styles", 0x1c7b8518fed1285a),
-    ("paragraph 511", 0xdb55036029263559),
-    ("paragraph 512", 0x3886f211e343c878),
-    ("paragraph 513", 0x47d2c8c3b6bcfe02),
-    ("lines of 10", 0x4c50ebf621aaba2a),
-    ("lines of 37", 0x70326609998eb60e),
-    ("lines of 600", 0x59fd53bde0a73059),
-    ("one line of 6000", 0xfef07822aaf9e591),
-    ("list item of 1500", 0x2fe4c83afaaa470c),
-    ("quote of 800", 0xa9756ceb8a268172),
-    ("heading of 700", 0xcf560421b42fe5c1),
-    ("line over the buffer", 0x52dedcc7b866b36d),
-    ("line over the buffer without spaces", 0x829b01efce56b30f),
-    ("long words", 0x2facaee90d2fd86d),
-    ("arabic", 0xf9f87dcecd56b383),
-    ("arabic after 512", 0x37205098b6d5cb7d),
-    ("cjk", 0xce0ca5ca29bf21a3),
-    ("crlf", 0x6f61e9070cb0a9d2),
-    ("lone cr", 0x760110be91d2974c),
-    ("broken utf-8", 0xc51ebec18c1eb2ee),
-    ("nfd", 0x6a2ca3aa7a801b01),
-    ("many headings", 0xd59afbbaa306b79c),
-    ("oversized words", 0x042349d6eed82a65),
-    ("cp1251", 0x3d46a79605f81bfe),
-    ("koi8-r", 0x988d61886d905d7d),
-    ("windows-1252", 0x0b1007fae32f2c08),
-    ("random 0", 0x05aae0bfe3aec44d),
-    ("random 1", 0x73ffde376063de16),
-    ("random 2", 0x1549a55e33acaadc),
-    ("random 3", 0xb9a23fbe3ca6226a),
-    ("random 4", 0xdadac5c81a512bf2),
-    ("random 5", 0xfab7c297ab637c71),
-    ("random 6", 0x3a795c782b8ca4ec),
-    ("random 7", 0xb7b8dd2a2b4cdc73),
-    ("random 8", 0xa66f7379f9b2b8a0),
-    ("random 9", 0xb244a3d745c5832a),
-    ("random 10", 0x68361b0eecf3a8d6),
-    ("random 11", 0xe9d9cbb9a1f36dfc),
-    ("random 12", 0xf42a8f3a33e4ab3b),
-    ("random 13", 0x36b754ac20f258e7),
-    ("random 14", 0xea15e66d403a7187),
-    ("random 15", 0x94472598030aa917),
-    ("random 16", 0xad2e96fd71eec039),
-    ("random 17", 0x3e9f370f86ba3e31),
-    ("random 18", 0x86e62ceeb1677b19),
-    ("random 19", 0x352e00a28b7ca738),
-    ("random 20", 0xe2d6a82d13cc431d),
-    ("random 21", 0x97672304426f1e9a),
-    ("random 22", 0x9457fc29ce84b022),
-    ("random 23", 0x7ccedc5d308f0779),
-    ("random 24", 0xcbfd2fc21f20fa2b),
-    ("random 25", 0xf803ee8fb0b053d4),
-    ("random 26", 0x0317b923bd1d850c),
-    ("random 27", 0x56805051154bf052),
-    ("random 28", 0x857d8abca93ae79f),
-    ("random 29", 0x0c5b055bab09d6b5),
+    ("headings", 0xf5816cb4205f9b3d),
+    ("text after blocks", 0xaecae0da4a2f3540),
+    ("lists", 0xe92882945231d17d),
+    ("code", 0x88748ac1198aa764),
+    ("glued styles", 0x336940cf66c4837c),
+    ("paragraph 511", 0x82ed2483ce5ca3ed),
+    ("paragraph 512", 0xd89fa4a286943f70),
+    ("paragraph 513", 0xc65b4b11a2e6536c),
+    ("lines of 10", 0xee4398e9d2644e8e),
+    ("lines of 37", 0x9b7c0d38db42697a),
+    ("lines of 600", 0xf85d743d7440e6c1),
+    ("one line of 6000", 0x935b5bea092962fb),
+    ("list item of 1500", 0xd7e8765986ff2d1c),
+    ("quote of 800", 0x9a4e50a9b262aa22),
+    ("heading of 700", 0xb59adaccb658ae89),
+    ("line over the buffer", 0x8708812c03319357),
+    ("line over the buffer without spaces", 0xda92eff69d7a5b19),
+    ("long words", 0xbc2dfba64f1e4635),
+    ("arabic", 0x125979cddd35411b),
+    ("arabic after 512", 0x868ee94bdcf4ff07),
+    ("cjk", 0x6e9ed8c548f9601d),
+    ("crlf", 0x1839a48897c2a773),
+    ("lone cr", 0x6a06497e5612d8b2),
+    ("broken utf-8", 0x2bd573a45681b500),
+    ("nfd", 0x86706bf14db491bb),
+    ("many headings", 0x943fc8685503e1cd),
+    ("oversized words", 0xe827169b25302ab8),
+    ("cp1251", 0xfd9038dd2dc92505),
+    ("koi8-r", 0xc8c1195ebc543d63),
+    ("windows-1252", 0x04bdaa6ce5208514),
+    ("random 0", 0x7160d570767fbe80),
+    ("random 1", 0x5d703ee23e991fb2),
+    ("random 2", 0xbd332635bc8ba4e4),
+    ("random 3", 0xb0af7df590b80577),
+    ("random 4", 0x7eceed5b645b1e86),
+    ("random 5", 0x45935c139bcfb5c7),
+    ("random 6", 0x145c1469a22e868e),
+    ("random 7", 0x1b6826d3d5cfcbcd),
+    ("random 8", 0x1e00dfb06e208632),
+    ("random 9", 0x47683313edcd955e),
+    ("random 10", 0xc50d834da46376fc),
+    ("random 11", 0xf54fb1952c8a65aa),
+    ("random 12", 0x4f029f5b65fc44da),
+    ("random 13", 0xf5c2a63d26ed2445),
+    ("random 14", 0x2154cfb708a0150f),
+    ("random 15", 0xebf92a2d76717cf7),
+    ("random 16", 0xe1d5846422cd5eb4),
+    ("random 17", 0xb64856ee742af7e3),
+    ("random 18", 0x017b4baff095d46c),
+    ("random 19", 0xb2de4e908fc6df3c),
+    ("random 20", 0x9b59f0b9a740ec83),
+    ("random 21", 0x0ac5cbaefee84a65),
+    ("random 22", 0x1a1355a61be8b7e2),
+    ("random 23", 0x264f0eb55efd2c45),
+    ("random 24", 0x426c365e032acf85),
+    ("random 25", 0xe1de275e890999dc),
+    ("random 26", 0x83d2177f99e1d354),
+    ("random 27", 0x0eb79c7e265172e1),
+    ("random 28", 0xee82d3fd13a78574),
+    ("random 29", 0xd65532fffa42da59),
 ];
 
 fn paginate(path: &Path, first_batch: u32) -> Vec<Page> {
@@ -305,9 +310,17 @@ fn page_of(pages: &[Page], text: &str) -> u32 {
 fn headers_are_chapter_starts_whatever_the_batch_size() {
     let path = testdata("books/reference.md");
     let (pages, sections) = paginate_with_sections(&path, 0);
+    // At the position of the first word of the header: its byte in the file.
+    let text = std::fs::read_to_string(&path).unwrap();
+    let header_word = |title: &str| {
+        let line = text.lines().find(|line| line.starts_with('#') && line.trim_start_matches('#').trim() == title);
+        let line = line.unwrap_or_else(|| panic!("no header {title:?}"));
+        let at = line.as_ptr() as usize - text.as_ptr() as usize + line.find(title).unwrap();
+        SourcePos::at_offset(0, at as u64)
+    };
     let expected: Vec<Section> = ["Lorem Ipsum", "Лорем ипсум долор", "Dolor Sit Amet"]
         .into_iter()
-        .map(|title| Section { page: page_of(&pages, title), title: title.to_string() })
+        .map(|title| Section { page: page_of(&pages, title), pos: header_word(title), title: title.to_string() })
         .collect();
     assert_eq!(sections, expected);
     assert!(expected[0].page == 0 && expected[1].page > 5 && expected[2].page > expected[1].page);
