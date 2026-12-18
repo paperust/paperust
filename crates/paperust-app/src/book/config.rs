@@ -72,7 +72,10 @@ impl RenderConfig {
         hash.write(&[u8::from(*hyphenation), u8::from(*show_images)]);
         hash.write(&viewport_width.to_le_bytes());
         hash.write(&viewport_height.to_le_bytes());
-        hash.write(&typesetting.bits().to_le_bytes());
+        // The reader's rules are those of LAYOUT_VERSION; others only in tests.
+        if *typesetting != Typesetting::CURRENT {
+            hash.write(&typesetting.bits().to_le_bytes());
+        }
         hash.0
     }
 }
@@ -148,5 +151,5 @@ mod tests {
         assert_eq!(config().cache_key(), STABLE_KEY);
     }
 
-    const STABLE_KEY: u64 = 0x3b27_c3f5_c345_ffd8;
+    const STABLE_KEY: u64 = 0x1a42_b7df_3c49_4e59;
 }

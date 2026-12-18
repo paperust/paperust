@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use common::{READER_SMALL, reader_family};
 use paperust_app::book::RenderConfig;
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, FontMeasure, Page, Typesetting};
+use paperust_layout::{BlockStyle, FontMeasure, Page, PageElement, TextLine, Typesetting};
 use paperust_text::Codepoints;
 
 /// The layouts: the snapshots' (justified, no indent), and a small screen with an indent, wide
@@ -56,7 +56,10 @@ fn rules() -> Vec<(&'static str, Typesetting)> {
         set(&mut typesetting);
         typesetting
     };
-    vec![("hyphen_flag", alone(|rules| rules.hyphen_flag = true))]
+    vec![
+        ("hyphen_flag", alone(|rules| rules.hyphen_flag = true)),
+        ("spread_leftover", alone(|rules| rules.spread_leftover = true)),
+    ]
 }
 
 /// A book of the corpus: its name and where it is.
@@ -141,6 +144,22 @@ fn words(pages: &[Page]) -> Vec<String> {
     words
 }
 
+/// The text lines of the pages.
+fn lines(pages: &[Page]) -> impl Iterator<Item = &TextLine> {
+    pages.iter().flat_map(|page| page.lines().map(|(line, ..)| line))
+}
+
+/// The pages with every word at the start of its line.
+fn without_x(pages: &[Page]) -> Vec<Page> {
+    let mut pages = pages.to_vec();
+    for element in pages.iter_mut().flat_map(|page| page.elements.iter_mut()) {
+        if let PageElement::Line { line, .. } = element {
+            line.words.iter_mut().for_each(|word| word.x = 0);
+        }
+    }
+    pages
+}
+
 /// How many of `after` differ from the page of `before` at the same place, with the pages one has
 /// more.
 fn changed_pages(before: &[Page], after: &[Page]) -> usize {
@@ -182,6 +201,23 @@ fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<us
             "hyphen_flag" => {
                 if count > 0 {
                     assert!(has_trailing_soft_hyphen(&book.bytes), "{name}: {rule} changed {count} pages");
+                }
+            }
+            // Only the words of justified lines move, each by less than a pixel per word: to the
+            // right, or to the left in right-to-left lines.
+            "spread_leftover" => {
+                assert_eq!(words, none, "{name}: {rule} changed the words");
+                assert_eq!(without_x(pages), without_x(&layouts.none), "{name}: {rule} changed more than places");
+                for (after, before) in lines(pages).zip(lines(&layouts.none)) {
+                    for (a, b) in after.words.iter().zip(&before.words) {
+                        let moved = usize::from(a.x.abs_diff(b.x));
+                        assert!(
+                            moved == 0 || (after.style == BlockStyle::Justified && moved < after.words.len()),
+                            "{name}: {rule} moved a word from {} to {}",
+                            b.x,
+                            a.x
+                        );
+                    }
                 }
             }
             _ => assert_eq!(words, none, "{name}: {rule} changed the words"),
@@ -247,4 +283,103 @@ fn fb2() {
 #[test]
 fn html_and_epub() {
     check_kind("html");
+}
+
+/// Draws a page as the reader draws it (the words at their places, a frame for each picture),
+/// with a margin of 8 pixels, black on white.
+fn draw(page: &Page, config: &RenderConfig) -> Vec<bool> {
+    use paperust_gfx::{Orientation, Renderer};
+    use paperust_platform::{Color, Framebuffer};
+    let (width, height) = (i32::from(config.viewport_width) + 16, i32::from(config.viewport_height) + 16);
+    let mut renderer = Renderer::new(Framebuffer::new(width as u16, height as u16));
+    renderer.insert_font(paperust_builtin_fonts::READER_SMALL, reader_family().clone());
+    let mut canvas = renderer.canvas(Orientation::LandscapeCounterClockwise);
+    canvas.clear_screen(Color::White);
+    for element in &page.elements {
+        match element {
+            PageElement::Line { line, x, y } => {
+                for word in &line.words {
+                    let word_x = 8 + i32::from(*x) + i32::from(word.x);
+                    let font = paperust_builtin_fonts::READER_SMALL;
+                    canvas.draw_text(font, word_x, 8 + i32::from(*y), &word.text, true, word.style);
+                }
+            }
+            PageElement::Image { x, y, width, height, .. } => {
+                let (x, y, w, h) = (8 + i32::from(*x), 8 + i32::from(*y), i32::from(*width), i32::from(*height));
+                for (left, top, w, h) in [(x, y, w, 1), (x, y + h - 1, w, 1), (x, y, 1, h), (x + w - 1, y, 1, h)] {
+                    canvas.fill_rect(left, top, w, h, Color::Black);
+                }
+            }
+        }
+    }
+    (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .map(|(x, y)| canvas.pixel(x, y) == Some(Color::Black))
+        .collect()
+}
+
+/// Not a check, a picture for the eye: for each rule, the first pages of some books that the rule
+/// changes, before (version 2) and after (the rule alone), side by side with a third panel of the
+/// pixels that differ, as PGM files in `out/b5/<rule>/` of the repository.
+/// `cargo test --release -p paperust-app --test typesetting -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn draw_pages_before_and_after() {
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/b5");
+    let dir = std::env::temp_dir().join(format!("paperust-typesetting-draw-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let work = dir.join("work");
+    let books = common::testdata().join("books");
+    let picked: Vec<(&str, &str, RenderConfig)> = vec![
+        ("reference.txt", "txt", RenderConfig { indent_level: 2, ..configs()[0].clone() }),
+        ("features.md", "md", configs()[1].clone()),
+        ("reference.fb2", "fb2", configs()[0].clone()),
+        ("reference.epub", "epub", configs()[1].clone()),
+    ];
+    for (rule, typesetting) in rules() {
+        let rule_dir = out.join(rule);
+        let _ = std::fs::remove_dir_all(&rule_dir);
+        std::fs::create_dir_all(&rule_dir).unwrap();
+        for (file, short, config) in &picked {
+            let path = books.join(file);
+            let book = Book { name: file.to_string(), source: BookSource::file(&path), bytes: Vec::new() };
+            let before = pages(&book, &RenderConfig { typesetting: Typesetting::VERSION_2, ..config.clone() }, &work);
+            let after = pages(&book, &RenderConfig { typesetting, ..config.clone() }, &work);
+            let differing = (0..before.len().max(after.len()))
+                .filter(|index| before.get(*index) != after.get(*index))
+                .take(3)
+                .collect::<Vec<_>>();
+            for index in &differing {
+                let empty = Page::default();
+                let (a, b) = (
+                    draw(before.get(*index).unwrap_or(&empty), config),
+                    draw(after.get(*index).unwrap_or(&empty), config),
+                );
+                let (width, height) =
+                    (usize::from(config.viewport_width) + 16, usize::from(config.viewport_height) + 16);
+                let mut pgm = format!("P5\n{} {height}\n255\n", width * 3 + 8).into_bytes();
+                for y in 0..height {
+                    let row = |image: &[bool]| {
+                        image[y * width..(y + 1) * width]
+                            .iter()
+                            .map(|black| if *black { 0u8 } else { 255 })
+                            .collect::<Vec<_>>()
+                    };
+                    pgm.extend(row(&a));
+                    pgm.extend([128; 4]);
+                    pgm.extend(row(&b));
+                    pgm.extend([128; 4]);
+                    pgm.extend((0..width).map(|x| if a[y * width + x] != b[y * width + x] { 0u8 } else { 255 }));
+                }
+                std::fs::write(rule_dir.join(format!("{short}-page{index}.pgm")), pgm).unwrap();
+            }
+            eprintln!(
+                "{rule}: {file}: {} of {} pages differ, drawn {:?}",
+                (0..before.len().max(after.len())).filter(|index| before.get(*index) != after.get(*index)).count(),
+                before.len(),
+                differing
+            );
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
