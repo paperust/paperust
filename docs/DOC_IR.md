@@ -309,12 +309,18 @@ make beside it. A pause frees the markup buffer, keeping only the rest of a text
 in; the end of a document frees its stacks of boxes, lists and open elements, and the end of the
 book the buffers of the word. A read error leaves the source where it was: the next pull opens the
 document again and skips to the end of the last markup read; a document missing or damaged in
-the archive has no events, as before, and one that got shorter ends where it was read.
+the archive has no events, as before, and one that got shorter ends where it was read. Only a
+document missing from the archive or damaged is lost; an archive that cannot be opened or read
+(the card) is an error the next pull tries again, so no cache is marked complete without it.
 `should_abort` is polled once per 256 elements and texts (as the old filler polled it), after
 each 4 KiB of skipped text and each 64 KiB piece of it, and before, during and after a picture is
 converted. The paginator's HTML rules add the anchors waiting for their page (at most 32), the
-anchors bound (only the ids the table of contents points at), the first page of each document
-once a second one comes, and the lines of a block past the page limit (one window).
+anchors bound (only the ids the table of contents points at, at most 65,535 per document, each
+kept as a 64-bit hash of its id with its page), the first page of each document once a second
+one comes, and the lines past the page limit of one block (its mark plus one text piece of at most
+one window). The source keeps the archive of an EPUB book open for the pictures of a document
+until the batch or the document ends, and a picture path of at most 1 KiB (a longer one names no
+entry: its picture is broken).
 
 Measured with the EPUB scenarios of `just heap` (the novel, 40 chapters of about 25 KB of XHTML
 in a 181 KB EPUB, cold and warm, and `images.epub`), massif, KiB of the reader's heap, `main` and
@@ -346,9 +352,12 @@ deleted filler was no longer linked.
 
 `Paginator::paginate(source, measure, on_page, max_pages, should_abort)` pulls events until
 `max_pages` pages are out or the document ends. The work of an event becomes steps:
-`Open(block)`, `Words` (the words of the run copy into the block, until the block is full),
-`Drain` (lay out every word of the open block), `Continue` (go on with the paragraph in a fresh
-`ParsedText`), `Spacing`, `Close`, `PageBreak`, `Finish`. When the page limit stops `Drain`, the
+`Open(block)`, `Restyle` (the open block, with no words waiting, takes the style and insets of
+the next block start and goes on: the HTML rules), `Words` (the words of the run copy into the
+block, until the block is full), `Marker` (the run as one word), `Drain` (lay out every word of
+the open block), `Keep` (lay out its complete lines; the last one waits for more words:
+`LongBlocks::KeepLastLine`), `Continue` (go on with the paragraph in a fresh `ParsedText`),
+`Spacing`, `Gap`, `Picture`, `Close`, `PageBreak`, `Finish`. When the page limit stops `Drain`, the
 step stays at the front of the queue; the next batch begins with it. With the HTML rules the line
 breaking of the block runs to its end first and the lines past the limit wait in the paginator,
 as the old HTML filler's pages otherwise depended on where the batch ended. The next event is pulled
@@ -399,7 +408,7 @@ A parser finds pictures (an FB2 `<binary>`, an EPUB manifest item) but must not 
 is paperust-image, wired by the app. The traits are in paperust-doc:
 
 ```rust
-pub enum Picture { Shown(Image), TooSmall, Missing }
+pub enum Picture { Shown(Image), TooSmall, Missing, Unavailable }
 
 pub trait PictureBytes {
     /// The picture as the file it is (a JPEG, a PNG), piece by piece to `out`. `InvalidData`:
@@ -414,7 +423,8 @@ pub trait PictureBytes {
 
 pub trait ImageSink {
     /// `key` names the picture within the book (an FB2 binary id, an EPUB path); the sink asks
-    /// `bytes` for it only when it has to convert it. A stopped conversion is `Missing`.
+    /// `bytes` for it only when it has to convert it. `Missing`: broken for good (placeholder);
+    /// `Unavailable`: not converted now, for a reason that may pass (a failing card, a stop).
     fn picture(&mut self, key: &[u8], bytes: &mut dyn PictureBytes, should_abort: &mut dyn FnMut() -> bool) -> Picture;
     /// A new part of the book starts (an FB2 section, an EPUB document).
     fn start_part(&mut self) {}
@@ -426,7 +436,10 @@ The parser knows nothing of the page: the sink is built with the page size (the 
 `Image` for a shown picture, nothing for one too small to see, and its placeholder (`Marker`) for
 a missing one; it asks again for a picture whose conversion was stopped, also when the sink took
 the stop for a failure (the source watches `should_abort` for the sink, so a caller that says
-stop once is heard). The sink of FB2 and EPUB is
+stop once is heard). For an `Unavailable` picture the source returns an error (`Other`) and keeps
+the picture, so the next pull asks for it again: a placeholder that a later session would not
+repeat never reaches a page. The cache counts only permanent failures towards giving up on a
+part, and an archive of an EPUB book that cannot be opened is an error, not a broken picture. The sink of FB2 and EPUB is
 `PageImages` of paperust-formats (`html/images.rs`), over the `ImageCache` the HTML filler used: it
 converts to a 2-bit BMP that fits the page, caches it as `<hash>.bmp` in the book's folder (or
 marks it `.failed`: a picture that is broken, of another type than JPEG, PNG and BMP by its first
@@ -632,13 +645,17 @@ stay valid. A page cache keys on `RenderConfig::cache_key` (with `LAYOUT_VERSION
   `.xhtml` entry and an `.epub` file). The golden trace of the simulator now has 829 cases, 194
   of them on a card of EPUB and HTML books (`images.epub`, `reference.epub`, `reference.html` and
   a generated `long.epub` of ten chapters with a table of contents of fragments, footnotes and
-  their links, CSS, pictures and a missing chapter; jumps through the table of contents, footnote
-  links followed, pages turned forward and back, 80 random walks). 4 differ from `main`, all in
+  their links, CSS, pictures and a missing chapter; jumps through the table of contents, pages
+  turned forward and back, 80 random walks; the reader does not follow links yet, G1). 4 differ from `main`, all in
   the bar of "Laying out the book to its end" on that card, which shows other percentages (19 %
   where `main` shows 24 %, 50 % for 60 %) and one frame more, as the progress after a batch
   differs; every other frame is the same. The digests of the new path stay in `tests/html_digests.rs` (166 inputs, six
   layouts, two batch schedules whose pages must agree); the snapshots `reference.html.txt`,
-  `reference.epub.txt` and `images.epub.txt` did not change.
+  `reference.epub.txt` and `images.epub.txt` did not change. After the review two chapter rules
+  were fixed, pages unchanged: a table-of-contents fragment into a document missing from the
+  archive no longer holds back the chapters after it (it takes where the next document starts),
+  and no chapter starts past the last page of a finished book. Only the digest of `many.epub`
+  changed, in its chapters; with the chapters left out all 166 digests are equal.
 - **Risks left as they were** (the old filler had both; the differential test shows them as
   equal pages):
   - `ParsedText` splits a word wider than the line again after an interrupted layout, so a
@@ -650,6 +667,10 @@ stay valid. A page cache keys on `RenderConfig::cache_key` (with `LAYOUT_VERSION
     works in windows of 512). The fix is a soft break per 512 words inside a long line; it
     changes the pages of such lines and goes with a `PARSER_VERSION` bump, best with page cache
     v2.
+  - The insets of deeply nested HTML blocks add up across levels; when they are wider than the
+    page, the block keeps the page's width but still starts at its left inset, so its text is
+    drawn off the screen (the old filler did the same). Capping them changes the pages of such
+    books and goes with a `PARSER_VERSION` bump.
 - **The other formats:** identical is planned; their differences are rules the paginator can
   take as options (above). If a format cannot be identical (for example if two formats are made
   to share one long-paragraph rule), that change set bumps `PARSER_VERSION`, says why, and
