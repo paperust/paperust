@@ -701,7 +701,11 @@ both images.
    (`LongBlocks::KeepLastLine` at the new `SoftBreak` event, chapters from the new `Chapter`
    event) and the same pages, except where the old filler's pages depended on the batch size
    (DOC_IR.md, page-cache compatibility); a Markdown book not laid out to its end is laid out
-   again rather than continued. FB2 and HTML/EPUB keep their own fillers until their slices.
+   again rather than continued. FB2 followed as `Fb2Source`, with sections as `ChapterStart` and
+   `PageBreak`, titles that name them (`TitleStart`, `TitleEnd`), `EmptyLine`, placeholders as
+   `Marker`, pictures converted through the new `ImageSink` and placed by the paginator, and the
+   option `LongBlocks::MovingMark`; its pages are the same with the same exception, and its
+   partial caches are laid out again too. HTML/EPUB keeps its own filler until its slice.
 2. `SourcePos` in the page records, bookmarks and the table of contents (D5); migration of the
    saved positions.
 3. Page cache v2: per chapter, checkpoints, an index (B3, B4).
