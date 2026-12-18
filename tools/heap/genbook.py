@@ -1,5 +1,6 @@
 # A novel-sized EPUB for heap measurements: 40 chapters of about 25 KB of XHTML each; or, for a
-# name ending in .txt, the same chapters as plain text, paragraphs separated by blank lines.
+# name ending in .txt, the same chapters as plain text, paragraphs separated by blank lines; or,
+# for .md, as Markdown: a header per chapter, and every fifth paragraph begins with a bold word.
 import random, zipfile, sys
 random.seed(7)
 words_en = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua".split()
@@ -11,6 +12,14 @@ if sys.argv[1].endswith(".txt"):
     with open(sys.argv[1], "w", encoding="utf-8") as text:
         for c in range(1, 41):
             text.write(f"Chapter {c}\n\n" + "".join(f"{para(random.randint(40, 120))}\n\n" for _ in range(40)))
+    sys.exit()
+if sys.argv[1].endswith(".md"):
+    with open(sys.argv[1], "w", encoding="utf-8") as text:
+        for c in range(1, 41):
+            text.write(f"# Chapter {c}\n\n")
+            for p in range(40):
+                words = para(random.randint(40, 120)).split(" ", 1)
+                text.write(f"**{words[0]}** {words[1]}\n\n" if p % 5 == 0 else f"{' '.join(words)}\n\n")
     sys.exit()
 out = zipfile.ZipFile(sys.argv[1], "w", compression=zipfile.ZIP_DEFLATED)
 out.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", compress_type=zipfile.ZIP_STORED)
