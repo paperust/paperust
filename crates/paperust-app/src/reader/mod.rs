@@ -31,7 +31,8 @@ use crate::book::RenderConfig;
 use crate::error::{AppError, WorkFile};
 use crate::fonts::ReaderFont;
 use crate::library::{
-    BookFiles, Bookmark, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, SavedBookmarks, SavedPosition, bookmark_label,
+    BookFiles, Bookmark, LegacyPosition, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, SavedBookmarks, SavedPosition,
+    bookmark_label, insert_bookmark,
 };
 use crate::page_store::PageStore;
 use crate::settings::Settings;
@@ -83,6 +84,9 @@ pub struct Reader {
     bookmarks: Vec<Bookmark>,
     /// The page of each bookmark in this layout, once the pages reach it.
     bookmark_pages: Vec<Option<usize>>,
+    /// The bookmarks are of the form before the positions, until the book menu needs them
+    /// ([`Reader::convert_bookmarks`]).
+    legacy_bookmarks: bool,
     /// The area of the pictures on the page drawn last, on the screen: x, y, width, height.
     pictures: Option<(i32, i32, i32, i32)>,
     /// The work left before the book is open: `None` once it is.
@@ -92,12 +96,12 @@ pub struct Reader {
 }
 
 /// What opening a book still has to do: find its place, which can mean laying out much of it.
+#[derive(Clone, Copy)]
 struct Opening {
     /// The position to open at, once the pages reach it.
     target: Option<SourcePos>,
-    /// The saved place and bookmarks of the form before the positions, converted once the pages
-    /// reach them.
-    legacy: Option<Box<legacy::Legacy>>,
+    /// The saved place of the form before the positions, converted once the pages reach it.
+    legacy: Option<LegacyPosition>,
     /// The work can take long: the pages do not reach the place yet.
     long: bool,
 }
@@ -135,6 +139,7 @@ impl Reader {
         let files = BookFiles::new(storage, data_root, source, &config, &font.key);
         // Before the pages are made again, which marks them as of these settings.
         let same_layout = files.same_layout();
+        let saved = files.position();
 
         // Pages laid out before are used if they belong to this file and these settings.
         let cached = files
@@ -146,12 +151,19 @@ impl Reader {
                 // Pictures converted for another file or other settings must not be reused.
                 let _ = std::fs::remove_dir_all(files.dir().join(crate::book::IMAGES_DIR));
                 let store = PageStore::create(&files.pages_path(), files.pages_key()).map_err(cache_error)?;
+                // A place of the form before the positions keeps that its page is of another
+                // layout, which the new cache state hides.
+                if let Some(SavedPosition::Legacy(position)) = saved
+                    && !same_layout
+                    && !position.guess
+                {
+                    files.mark_position_guess().map_err(cache_error)?;
+                }
                 files.write_cache_state(false).map_err(cache_error)?;
                 (store, false, Vec::new())
             }
         };
         let skip_pages = store.len();
-        let saved = files.position();
         let saved_bookmarks = files.bookmarks();
         let mut reader = Self {
             source: source.clone(),
@@ -169,34 +181,34 @@ impl Reader {
             sections,
             bookmarks: Vec::new(),
             bookmark_pages: Vec::new(),
+            legacy_bookmarks: false,
             pictures: None,
             opening: None,
             status: StatusBar::new(source.name()),
         };
         let mut opening = Opening { target: None, legacy: None, long: false };
-        if let Some(SavedPosition::At(pos)) = saved {
-            opening.target = Some(pos);
-            // The first pages are laid out at once, as for any book opened; only a place past
-            // them is long work.
-            if !reader.reaches(pos).map_err(cache_error)? {
-                reader.extend_step(BATCH_PAGES)?;
+        match saved {
+            Some(SavedPosition::At(pos)) => {
+                opening.target = Some(pos);
+                // The first pages are laid out at once, as for any book opened; only a place
+                // past them is long work.
+                if !reader.reaches(pos).map_err(cache_error)? {
+                    reader.extend_step(BATCH_PAGES)?;
+                }
+                opening.long = !reader.reaches(pos).map_err(cache_error)?;
             }
-            opening.long = !reader.reaches(pos).map_err(cache_error)?;
+            Some(SavedPosition::Legacy(mut position)) => {
+                // A page number of the form before the positions holds if the pages were laid
+                // out with these settings (as they are again: the pages did not change with the
+                // positions).
+                position.guess |= !same_layout;
+                (opening.legacy, opening.long) = (Some(position), true);
+            }
+            None => {}
         }
         match saved_bookmarks {
             SavedBookmarks::Current(bookmarks) => reader.set_bookmarks(bookmarks),
-            SavedBookmarks::Legacy(bookmarks) => {
-                opening.legacy.get_or_insert_default().bookmarks = bookmarks;
-            }
-        }
-        if let Some(SavedPosition::Legacy(position)) = saved {
-            opening.legacy.get_or_insert_default().position = Some(position);
-        }
-        if let Some(legacy) = opening.legacy.as_mut() {
-            // Page numbers of the form before the positions hold if the pages were laid out with
-            // these settings (as they are again: the pages did not change with the positions).
-            legacy.same_layout = same_layout;
-            opening.long = true;
+            SavedBookmarks::Legacy(_) => reader.legacy_bookmarks = true,
         }
         reader.opening = Some(opening);
         Ok(reader)
@@ -209,25 +221,16 @@ impl Reader {
 
     /// Does a part of the work of opening the book. Returns whether more is left.
     pub fn open_step(&mut self) -> Result<bool, AppError> {
-        let Some(opening) = self.opening.as_mut() else { return Ok(false) };
-        if let Some(legacy) = opening.legacy.take() {
-            match legacy::convert(self, *legacy)? {
-                Ok(target) => {
-                    if let Some(opening) = self.opening.as_mut() {
-                        opening.target = target.or(opening.target);
-                    }
-                }
-                Err(legacy) => {
-                    if let Some(opening) = self.opening.as_mut() {
-                        opening.legacy = Some(Box::new(legacy));
-                    }
-                    self.extend_step(BATCH_PAGES)?;
-                    return Ok(true);
-                }
-            }
+        let Some(mut opening) = self.opening else { return Ok(false) };
+        if let Some(position) = opening.legacy {
+            let Some(target) = legacy::convert_position(self, position)? else {
+                self.extend_step(BATCH_PAGES)?;
+                return Ok(true);
+            };
+            (opening.target, opening.legacy) = (Some(target), None);
+            self.opening = Some(opening);
         }
-        let target = self.opening.as_ref().and_then(|opening| opening.target);
-        if let Some(target) = target {
+        if let Some(target) = opening.target {
             if !self.reaches(target).map_err(cache_error)? {
                 self.extend_step(BATCH_PAGES)?;
                 return Ok(true);
@@ -253,6 +256,22 @@ impl Reader {
             Some(last) => Ok(self.store.start(last)? > pos),
             None => Ok(false),
         }
+    }
+
+    /// Converts the bookmarks of the form before the positions, if the book has them ([`legacy`]):
+    /// the book menu lists the bookmarks with their pages. Lays the book out as far as they need.
+    pub fn convert_bookmarks(&mut self) -> Result<(), AppError> {
+        if !self.legacy_bookmarks {
+            return Ok(());
+        }
+        // Read again: the list is not held while the book is read.
+        let bookmarks = match self.files.bookmarks() {
+            SavedBookmarks::Current(bookmarks) => bookmarks,
+            SavedBookmarks::Legacy(old) => legacy::convert_bookmarks(self, &old)?,
+        };
+        self.set_bookmarks(bookmarks);
+        self.legacy_bookmarks = false;
+        Ok(())
     }
 
     /// Takes the bookmarks, in the order of the book, and finds the pages of those the pages
@@ -539,13 +558,10 @@ impl Reader {
             }
             let pos = self.position().map_err(AppError::CacheCorrupt)?;
             let label = self.page_label()?;
-            let at = bookmarks.partition_point(|other| other.pos < pos);
-            if bookmarks.get(at).is_some_and(|other| other.pos == pos) {
+            match insert_bookmark(&mut bookmarks, Bookmark { pos, label }) {
+                (at, true) => pages.insert(at, Some(self.current)),
                 // A bookmark at the same place is this page's, wherever its page was thought.
-                pages[at] = Some(self.current);
-            } else {
-                bookmarks.insert(at, Bookmark { pos, label });
-                pages.insert(at, Some(self.current));
+                (at, false) => pages[at] = Some(self.current),
             }
         }
         self.files.write_bookmarks(&bookmarks).map_err(|error| AppError::Io(WorkFile::Bookmarks, error))?;

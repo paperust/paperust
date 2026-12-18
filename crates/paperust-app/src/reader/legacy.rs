@@ -1,76 +1,62 @@
 //! The place and the bookmarks a book kept before they were positions in the source: a page,
 //! the chapter and the distance into it, and for a bookmark the first words of its page.
 //!
-//! They are converted once, when the book opens with this firmware. The page store of that
-//! firmware has an older format, so the book is laid out again, with the same pages as before:
-//! a page number holds if the old pages were laid out with the current settings (the fingerprint
-//! of the book's `cache.txt`, read before the pages are made again; for a bookmark, the layout
-//! named in its file). Otherwise the chapter and the distance into it give the page, as that
-//! firmware did, and a bookmark looks for its words on the pages near it. The start of the page
-//! found is the position saved from then on. This is the only use of the search for words; it
-//! goes with this conversion.
+//! They are converted once: the place when the book opens with this firmware, the bookmarks
+//! when the book menu first lists them, so that opening the book does not lay it out as far as
+//! its last bookmark. The page store of the older firmware has an older format, so the book is
+//! laid out again, with the same pages as before: a page number holds if the old pages were laid
+//! out with the current settings (the fingerprint of the book's `cache.txt`, read before the
+//! pages are made again, which `position.txt` keeps as `guess=1` from then on; for the bookmarks,
+//! the layout named in their file). Otherwise the chapter and the distance into it give the
+//! page, as that firmware did, and a bookmark looks for its words on the pages near it. The
+//! start of the page found is the position saved from then on. This is the only use of the
+//! search for words; it goes with this conversion.
 
 use paperust_doc::SourcePos;
 
-use super::{PAGE_LABEL_PREFIX, Reader, cache_error};
+use super::{BATCH_PAGES, PAGE_LABEL_PREFIX, Reader, cache_error};
 use crate::error::AppError;
-use crate::library::{Bookmark, LegacyBookmark, LegacyPosition, MAX_BOOKMARK_LABEL_BYTES};
+use crate::library::{Bookmark, LegacyBookmark, LegacyPosition, MAX_BOOKMARK_LABEL_BYTES, insert_bookmark};
 
 /// Pages on either side of the guessed page where a bookmark made in another layout looks for
 /// its first words, and how many of them must match.
 const BOOKMARK_SEARCH_PAGES: usize = 2;
 const BOOKMARK_MATCH_WORDS: usize = 3;
 
-/// What a book kept in the form before the positions.
-#[derive(Default)]
-pub(super) struct Legacy {
-    pub(super) position: Option<LegacyPosition>,
-    pub(super) bookmarks: Vec<LegacyBookmark>,
-    /// The cached pages were laid out with the current settings: the saved page is exact.
-    pub(super) same_layout: bool,
-}
-
-/// Converts the place and the bookmarks once the pages laid out reach them, and saves them as
-/// positions. Returns the position to open at (none if no place was saved), or the work back
-/// when the book must be laid out further first.
-pub(super) fn convert(reader: &mut Reader, legacy: Legacy) -> Result<Result<Option<SourcePos>, Legacy>, AppError> {
-    let position = match legacy.position {
-        Some(LegacyPosition { page, chapter }) => match locate(reader, page, chapter, legacy.same_layout, 0) {
-            Some(found) => Some(found),
-            None => return Ok(Err(legacy)),
-        },
-        None => None,
-    };
-    let mut guesses = Vec::with_capacity(legacy.bookmarks.len());
-    for bookmark in &legacy.bookmarks {
-        let margin = if bookmark.exact { 0 } else { BOOKMARK_SEARCH_PAGES };
-        match locate(reader, bookmark.page, bookmark.chapter, bookmark.exact, margin) {
-            Some(guess) => guesses.push(guess),
-            None => return Ok(Err(legacy)),
-        }
-    }
+/// Converts the place once the pages laid out reach it, and saves it as a position. Returns the
+/// position to open at, or none while the book must be laid out further first.
+pub(super) fn convert_position(reader: &Reader, position: LegacyPosition) -> Result<Option<SourcePos>, AppError> {
+    let Some(page) = locate(reader, position.page, position.chapter, !position.guess, 0) else { return Ok(None) };
     if reader.store.is_empty() {
         // A book without pages does not open; its files stay as they are.
-        return Ok(Ok(None));
+        return Ok(Some(SourcePos::START));
     }
+    let pos = reader.store.start(page).map_err(cache_error)?;
+    // A failed write leaves the place of the older form, marked as a guess if it is one: it is
+    // converted again next time, to the same page.
+    let _ = reader.files.write_position(pos);
+    Ok(Some(pos))
+}
 
-    let mut bookmarks = Vec::with_capacity(guesses.len());
-    for (bookmark, guess) in legacy.bookmarks.iter().zip(guesses) {
+/// Converts the bookmarks, laying the book out as far as they need, and saves them as
+/// positions, in the order of the book.
+pub(super) fn convert_bookmarks(reader: &mut Reader, old: &[LegacyBookmark]) -> Result<Vec<Bookmark>, AppError> {
+    let mut bookmarks = Vec::with_capacity(old.len());
+    for bookmark in old {
+        let margin = if bookmark.exact { 0 } else { BOOKMARK_SEARCH_PAGES };
+        let guess = loop {
+            match locate(reader, bookmark.page, bookmark.chapter, bookmark.exact, margin) {
+                Some(guess) => break guess,
+                None => reader.extend_step(BATCH_PAGES)?,
+            };
+        };
         let page = if bookmark.exact { guess } else { find_words_near(reader, guess, &bookmark.label)? };
         let pos = reader.store.start(page).map_err(cache_error)?;
-        bookmarks.push(Bookmark { pos, label: bookmark.label.clone() });
+        insert_bookmark(&mut bookmarks, Bookmark { pos, label: bookmark.label.clone() });
     }
-    bookmarks.sort_by_key(|bookmark| bookmark.pos);
-    bookmarks.dedup_by_key(|bookmark| bookmark.pos);
     // A failed write only means the conversion is made again next time.
     let _ = reader.files.write_bookmarks(&bookmarks);
-    reader.set_bookmarks(bookmarks);
-
-    let Some(page) = position else { return Ok(Ok(None)) };
-    let pos = reader.store.start(page).map_err(cache_error)?;
-    // A failed write only means the conversion is made again next time.
-    let _ = reader.files.write_position(pos);
-    Ok(Ok(Some(pos)))
+    Ok(bookmarks)
 }
 
 /// The page of this layout that a saved page stands for, once the pages laid out reach it and
@@ -136,10 +122,15 @@ fn find_words_near(reader: &mut Reader, guess: usize, label: &str) -> Result<usi
         .map(|words| &words[..words.len().min(BOOKMARK_MATCH_WORDS)])
         .collect();
     let cut = label.len() >= MAX_BOOKMARK_LABEL_BYTES;
-    let mut candidates: Vec<usize> = (guess.saturating_sub(BOOKMARK_SEARCH_PAGES)..=guess + BOOKMARK_SEARCH_PAGES)
+    // The nearest first, the one before of two as near: the guess, the page before it, the page
+    // after it, and so on.
+    let candidates: Vec<usize> = (0..=2 * BOOKMARK_SEARCH_PAGES)
+        .filter_map(|step| match step % 2 {
+            0 => Some(guess + step / 2),
+            _ => guess.checked_sub(step.div_ceil(2)),
+        })
         .filter(|page| *page < reader.store.len())
         .collect();
-    candidates.sort_by_key(|page| page.abs_diff(guess));
     for wanted in attempts {
         // A label cut at its limit can end in a part of a word; any label's last word can be the
         // last on the page, hyphenated.

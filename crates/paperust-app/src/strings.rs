@@ -513,6 +513,8 @@ mod tests {
             "pos",
             "pos={}_",
             "positions",
+            "guess",
+            "{}_guess=1_",
             "page",
             "chapter",
             "permille",

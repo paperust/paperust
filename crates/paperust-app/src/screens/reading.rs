@@ -36,8 +36,12 @@ impl Reading {
 
     /// Opens the menu of the open book on the current chapter, or on "Continue reading".
     fn open_menu(ctx: &mut Ctx) -> Transition {
-        let Some(reader) = ctx.book.as_deref() else { return Transition::Stay };
+        let Some(reader) = ctx.book.as_deref_mut() else { return Transition::Stay };
         reader.save_position();
+        // The menu lists the bookmarks with their pages.
+        if let Err(error) = reader.convert_bookmarks() {
+            return Transition::Error(error);
+        }
         let action = reader.current_section().map_or(BookAction::Continue, BookAction::Chapter);
         Transition::Push(Box::new(BookMenu::on(ctx, action)), RefreshMode::Half)
     }

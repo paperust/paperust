@@ -2067,11 +2067,16 @@ fn the_place_and_bookmarks_of_the_old_form_are_converted_once() {
     assert!(shell.page_and_bookmarks().0.starts_with(&words[7]));
     let position = std::fs::read_to_string(dir.join("position.txt")).unwrap();
     assert!(position.starts_with("pos=0:"), "converted: {position}");
+    // The bookmarks wait for the menu: opening the book does not lay it out to the far one.
+    let marks = std::fs::read_to_string(dir.join("bookmarks.txt")).unwrap();
+    assert!(marks.starts_with("layout\t"), "not converted yet: {marks}");
+    let known = shell.reading_position().unwrap().1;
+    assert!(known < chapter_two + 2, "laid out to page {known}, the far bookmark is on {}", chapter_two + 3);
+    menu_row(&mut shell, &mut renderer, MENU_FIRST_BOOKMARK + 1);
+    assert_eq!(shell.reading_position().unwrap().0, chapter_two + 3, "found by its words");
     let marks = std::fs::read_to_string(dir.join("bookmarks.txt")).unwrap();
     assert!(marks.starts_with("positions\n"), "converted: {marks}");
     assert_eq!(shell.page_and_bookmarks().1, [label(3), label(chapter_two + 3)]);
-    menu_row(&mut shell, &mut renderer, MENU_FIRST_BOOKMARK + 1);
-    assert_eq!(shell.reading_position().unwrap().0, chapter_two + 3, "found by its words");
     menu_row(&mut shell, &mut renderer, MENU_FIRST_BOOKMARK);
     assert_eq!(shell.reading_position().unwrap().0, 3);
     drop(shell);
@@ -2091,6 +2096,18 @@ fn the_place_and_bookmarks_of_the_old_form_are_converted_once() {
     start(&mut shell, &mut renderer);
     assert_eq!(shell.reading_position().unwrap().0, page);
     assert_eq!(std::fs::read_to_string(dir.join("position.txt")).unwrap(), converted);
+    drop(shell);
+
+    // An open cut short once the pages were made again, which marks them as of this layout:
+    // the place of the old form is still a guess when the book opens again.
+    write_old_state(&dir, "page=7\nchapter=2\npermille=500\n", &[], false);
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    let source = paperust_formats::BookSource::file(root.join("novel.fb2"));
+    drop(shell.ctx.begin_reader(&source, &mut renderer).unwrap());
+    let cache = std::fs::read_to_string(dir.join("cache.txt")).unwrap();
+    assert!(!cache.contains("6:1:2:3"), "the cache state is of this layout: {cache}");
+    start(&mut shell, &mut renderer);
+    assert_eq!(shell.reading_position().unwrap().0, page, "not page 7 as if it were exact");
     std::fs::remove_dir_all(&root).unwrap();
 }
 

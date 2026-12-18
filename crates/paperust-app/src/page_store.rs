@@ -36,6 +36,8 @@ const FORMAT_VERSION: u16 = 2;
 const HEADER_LEN: u64 = 16;
 /// The record length and the start of the page.
 const START_LEN: usize = 4 + 6;
+/// The shortest record after its length: the start and the count of elements.
+const MIN_RECORD_LEN: u32 = START_LEN as u32 - 4 + 2;
 const KIND_LINE: u8 = 0;
 const KIND_IMAGE: u8 = 1;
 
@@ -188,8 +190,10 @@ impl PageStore {
             let mut length = [0; 4];
             file.seek(SeekFrom::Start(position))?;
             file.read_exact(&mut length)?;
-            let end = position + 4 + u64::from(u32::from_le_bytes(length));
-            if end > size {
+            let length = u32::from_le_bytes(length);
+            let end = position + 4 + u64::from(length);
+            // A record too short to hold a page is damaged, as one that ends past the file.
+            if end > size || length < MIN_RECORD_LEN {
                 break;
             }
             offsets.push(end);
@@ -354,6 +358,17 @@ mod tests {
         store.append(&page(7)).unwrap();
         assert_eq!(store.load(4).unwrap(), page(7));
         assert!(PageStore::open(&temp_path("missing"), KEY).is_err());
+
+        // A record too short to have a start is dropped with what follows it.
+        drop(store);
+        let size = std::fs::metadata(&path).unwrap().len();
+        let mut file = File::options().append(true).open(&path).unwrap();
+        file.write_all(&[7, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+        file.write_all(&[0; 12]).unwrap();
+        drop(file);
+        let store = PageStore::open(&path, KEY).unwrap();
+        assert_eq!(store.len(), 5);
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), size);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

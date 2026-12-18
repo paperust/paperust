@@ -231,8 +231,13 @@ impl Shell {
 
     /// Shows the "Go to" screen of a book laid out to its end, on the row of the current page,
     /// over the book menu as if chosen there.
-    fn open_go_to(&mut self, renderer: &mut Renderer, reader: Box<Reader>) -> Action {
+    fn open_go_to(&mut self, renderer: &mut Renderer, mut reader: Box<Reader>) -> Action {
+        // The menu lists the bookmarks with their pages.
+        let converted = reader.convert_bookmarks();
         self.ctx.book = Some(reader);
+        if let Err(error) = converted {
+            return self.show_error(renderer, error, Return::Library);
+        }
         let go_to = match GoTo::open(&mut self.ctx) {
             Ok(go_to) => go_to,
             Err(error) => return self.show_error(renderer, error, Return::Library),

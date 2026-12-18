@@ -97,16 +97,20 @@ of the paperust repository drive the same `Shell`.
 - **Reader**: pages laid out a few ahead and, while idle, to the end of the book, kept in a page
   cache per book on the card (`page_store`: `pages.bin`, a header with the magic `PRPG`, the
   format version and the layout key, then one record per page with the start of the page in the
-  source), so a book reopens at once on its page; chapter jumps, the table of
-  contents, bookmarks, "Go to" in 5 % steps, reading statistics (time, sessions, progress, pages
-  turned), reader fonts from the card. The place (`position.txt`, `pos=spine:byte`), the
-  bookmarks (`bookmarks.txt`) and the chapters (`sections.txt`) are kept as positions in the
-  source (`SourcePos` of paperust-doc, the start of a page, `Page::start` of paperust-layout):
-  in another layout (font, margins, orientation, a lost page file) the book is laid out until
-  the page that holds the position, found by binary search over the starts in `pages.bin`. The
-  page numbers that the firmware before the positions saved are converted once, when such a
-  book opens (`reader::legacy`): exact if the cached pages were of the same settings, otherwise
-  by the distance into the chapter, and for a bookmark by its words on the pages near it. Pages with anti-aliased text come back as
+  source), so a book reopens at once on its page; chapter jumps, the table of contents,
+  bookmarks, "Go to" in 5 % steps, reading statistics (time, sessions, progress, pages turned),
+  reader fonts from the card. The place (`position.txt`, `pos=spine:byte`) and the
+  bookmarks (`bookmarks.txt`) are kept as positions in the source (`SourcePos` of paperust-doc,
+  the start of a page, `Page::start` of paperust-layout): in another layout (font, margins,
+  orientation, a lost page file) the book is laid out until the page that holds the position,
+  found by binary search over the starts in `pages.bin`. The chapters (`sections.txt`) are
+  kept by page: the table of contents and the chapter jumps go by the pages of this layout,
+  found again as the book is laid out. The page numbers that the firmware before the positions
+  saved are converted once (`reader::legacy`): the place when such a book opens, the bookmarks
+  when the book menu first lists them; exact if the cached pages were of the same settings
+  (`position.txt` keeps `guess=1` once the pages are laid out again, so an open cut short does
+  not take a guess for exact), otherwise by the distance into the chapter, and for a bookmark by
+  its words on the pages near it. Pages with anti-aliased text come back as
   `Action::RefreshGray`, and the platform asks for each grayscale `Plane` with
   `Shell::draw_plane`.
 - **Settings**: font size, alignment, line spacing, indent, hyphenation, margins, text
