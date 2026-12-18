@@ -121,15 +121,17 @@ impl Book {
         let Chapters::Toc(Some(epub)) = self.book.source().chapters() else { return Vec::new() };
         let Some(path) = epub.spine().get(usize::from(spine)) else { return Vec::new() };
         let layout = self.layout();
-        let mut anchors: Vec<(u64, u32)> = epub
-            .toc()
-            .iter()
-            .filter(|entry| entry.href == *path)
-            .filter_map(|entry| entry.fragment.as_deref())
-            .filter_map(|id| Some((anchor_id(id), layout.anchor_page(spine, id)?)))
-            .collect();
-        anchors.sort_unstable();
-        anchors.dedup_by_key(|(id, _)| *id);
+        let mut anchors: Vec<(u64, u32)> = Vec::new();
+        let ids = epub.toc().iter().filter(|entry| entry.href == *path).filter_map(|entry| entry.fragment.as_deref());
+        for id in ids {
+            // A document has few entries; each id once.
+            let hash = anchor_id(id);
+            if !anchors.iter().any(|(known, _)| *known == hash)
+                && let Some(page) = layout.anchor_page(spine, id)
+            {
+                anchors.push((hash, page));
+            }
+        }
         anchors
     }
 }
