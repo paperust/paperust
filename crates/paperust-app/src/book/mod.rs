@@ -14,7 +14,15 @@ use std::path::Path;
 
 use paperust_doc::ImageSink;
 use paperust_formats::{BookEvents, BookSource, Chapters, EpubBook, OpenBook};
-use paperust_layout::{ContentParser, LongBlocks, MAX_SECTIONS, Page, Paginated, Paginator, Section, TextMeasure};
+use paperust_layout::{
+    ContentParser, LongBlocks, MAX_SECTION_TITLE_BYTES, MAX_SECTIONS, Page, Paginated, Paginator, Section, TextMeasure,
+};
+
+// The limits of formats on chapters and their titles fit those of the paginator, which this
+// module relies on: every entry of a table of contents can become a chapter, and a Markdown title
+// is not cut again.
+const _: () = assert!(paperust_formats::epub::MAX_TOC_ENTRIES <= MAX_SECTIONS);
+const _: () = assert!(paperust_formats::MAX_MARKDOWN_TITLE_BYTES <= MAX_SECTION_TITLE_BYTES);
 
 pub use config::RenderConfig;
 pub use images::{PageImages, bmp_path};

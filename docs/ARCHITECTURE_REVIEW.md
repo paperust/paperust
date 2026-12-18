@@ -88,7 +88,7 @@ What the current split costs:
 | layout: line breaking, justification, pagination | own repository, over the `Shaper` and `Hyphenate` traits (D4) | |
 | layout: `PageStore`, `RenderConfig` | this repository (`RenderConfig` since 2026-12-18; layout takes `LayoutSettings`) | the cache format is a product detail |
 | net: HTTP core, Calibre, LocalSend, IPP, mDNS, SNTP | own repository | the protocol cores are useful anywhere |
-| net: the web server routes, `card.rs` | this repository | the reader's file manager; the only reason net depends on formats today (`server.rs:68`) |
+| net: the web server routes, `card.rs` | this repository (the routes in `paperust-web`, which uses `FileKind` of formats; `card.rs` still in net) | the reader's file manager; net no longer depends on formats |
 | runtime (new, D3) | this repository | |
 
 Rules for the crates in their own repositories:
