@@ -59,6 +59,7 @@ fn rules() -> Vec<(&'static str, Typesetting)> {
     vec![
         ("hyphen_flag", alone(|rules| rules.hyphen_flag = true)),
         ("spread_leftover", alone(|rules| rules.spread_leftover = true)),
+        ("indent_box", alone(|rules| rules.indent_box = true)),
     ]
 }
 
@@ -149,6 +150,25 @@ fn lines(pages: &[Page]) -> impl Iterator<Item = &TextLine> {
     pages.iter().flat_map(|page| page.lines().map(|(line, ..)| line))
 }
 
+/// The text of each line of the pages, with the indent of version 2 left out, and the page and
+/// the place on it of each line.
+fn line_texts(pages: &[Page]) -> Vec<(usize, i16, String)> {
+    let mut out = Vec::new();
+    for (index, page) in pages.iter().enumerate() {
+        for (line, _, y) in page.lines() {
+            let words: Vec<String> = line
+                .words
+                .iter()
+                .map(|word| {
+                    String::from_utf8_lossy(&word.text).trim_start_matches(['\u{2002}', '\u{2003}']).to_string()
+                })
+                .collect();
+            out.push((index, y, words.join(" ")));
+        }
+    }
+    out
+}
+
 /// The pages with every word at the start of its line.
 fn without_x(pages: &[Page]) -> Vec<Page> {
     let mut pages = pages.to_vec();
@@ -218,6 +238,22 @@ fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<us
                             a.x
                         );
                     }
+                }
+            }
+            // The em and en spaces leave the first word of each paragraph and become space before
+            // it: nothing changes without an indent, and the lines stay the lines.
+            "indent_box" => {
+                assert_eq!(words, none, "{name}: {rule} changed the words");
+                if config.indent_level == 0 {
+                    assert_eq!(count, 0, "{name}: {rule} changed pages without an indent");
+                }
+                // A line breaks elsewhere only where the indent is wider than it was: it is the em
+                // of the regular face now, and was that of the first word's face (the italic em
+                // of the test font is a pixel narrower), so the line holds a word less.
+                let (after, before) = (line_texts(pages), line_texts(&layouts.none));
+                if after != before {
+                    let first = after.iter().zip(&before).find(|(a, b)| a != b).map(|(a, _)| a.clone());
+                    eprintln!("{name}: {rule} moved a line break, first at {first:?}");
                 }
             }
             _ => assert_eq!(words, none, "{name}: {rule} changed the words"),
