@@ -139,15 +139,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[patch.unused]]
-name = "paperust-net"
+name = "paperust-hyphen"
+version = "0.0.0"
+
+[[patch.unused]]
+name = "paperust-doc"
 version = "0.0.0"
 
 [[patch.unused]]
 name = "paperust-layout"
-version = "0.0.0"
-
-[[patch.unused]]
-name = "paperust-hyphen"
 version = "0.0.0"
 
 [[patch.unused]]
@@ -156,4 +156,8 @@ version = "0.0.0"
 
 [[patch.unused]]
 name = "paperust-epd"
+version = "0.0.0"
+
+[[patch.unused]]
+name = "paperust-net"
 version = "0.0.0"

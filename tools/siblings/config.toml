@@ -5,6 +5,7 @@
 #   <root>/paperust-epd/        <root>/paperust-image/      <root>/paperust-net/
 #   <root>/paperust-text/       <root>/paperust-fonts/      <root>/paperust-hyphen/
 #   <root>/paperust-layout/     <root>/paperust-formats/    <root>/paperust-drivers/
+#   <root>/paperust-doc/
 #   <root>/.cargo/config.toml   this file (`just siblings` in the firmware repository installs it)
 #
 # Cargo reads .cargo/config.toml from every parent of the working directory, and the paths of
@@ -45,15 +46,17 @@ paperust-fonts = { path = "paperust-fonts" }
 [patch."https://github.com/paperust/paperust-hyphen"]
 paperust-hyphen = { path = "paperust-hyphen" }
 
+[patch."https://github.com/paperust/paperust-doc"]
+paperust-doc = { path = "paperust-doc" }
+
 [patch."https://github.com/paperust/paperust-layout"]
 paperust-layout = { path = "paperust-layout" }
 
 [patch."https://github.com/paperust/paperust-formats"]
 paperust-formats = { path = "paperust-formats" }
 
-# Test data that the tests of one repository read from another: the reference books
-# (paperust-layout and the app of this repository) and the test images with their C++
-# conversions and frames (gfx and the app).
+# Test data that the tests of one repository read from another: the reference books (the app of
+# this repository) and the test images with their C++ conversions and frames (gfx and the app).
 [env]
 PAPERUST_FORMATS_DIR = { value = "paperust-formats", relative = true }
 PAPERUST_IMAGE_DIR = { value = "paperust-image", relative = true }

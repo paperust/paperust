@@ -10,7 +10,7 @@ port := env("PAPERUST_PORT", "")
 uid := `id -u`
 port_arg := if port == "" { "" } else { "--port " + port }
 # The library repositories: every one of them is patched in tools/siblings/config.toml.
-libraries := "paperust-epd paperust-drivers paperust-image paperust-net paperust-text paperust-fonts paperust-hyphen paperust-layout paperust-formats"
+libraries := "paperust-epd paperust-drivers paperust-image paperust-net paperust-text paperust-fonts paperust-hyphen paperust-doc paperust-layout paperust-formats"
 
 default:
     @just --list

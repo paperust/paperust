@@ -132,8 +132,9 @@ Rust program could use have repositories of their own:
 | Repository | Contents |
 | --- | --- |
 | [paperust](https://github.com/paperust/paperust) | The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font, web file manager and remote crates, the ESP-IDF firmware, the PC simulator, the heap, OTA boot-slot, web server and remote API tools, and the design notes |
-| [paperust-formats](https://github.com/paperust/paperust-formats) | Book formats: EPUB 2/3 with CSS, FB2, HTML, Markdown, ZIP, pictures, covers and metadata |
-| [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination, plain text with its encodings, and the `ContentParser` trait |
+| [paperust-formats](https://github.com/paperust/paperust-formats) | Book formats: EPUB 2/3 with CSS, FB2, HTML, Markdown, plain text with its encodings, ZIP, pictures, covers and metadata |
+| [paperust-doc](https://github.com/paperust/paperust-doc) | A resumable stream of document events between book parsers and page layout |
+| [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination of document events, and the `ContentParser` trait |
 | [paperust-hyphen](https://github.com/paperust/paperust-hyphen) | Hyphenation at explicit hyphens and by Liang patterns for seven languages |
 | [paperust-fonts](https://github.com/paperust/paperust-fonts) | The `.epdfont` font format and font families |
 | [paperust-text](https://github.com/paperust/paperust-text) | UTF-8 decoding of untrusted text, NFC composition, Thai and Arabic shaping, and language detection for hyphenation |
@@ -185,7 +186,7 @@ repository side by side (Cargo loads every patch, so all library repositories mu
 
 ```sh
 mkdir paperust-src && cd paperust-src
-for r in paperust paperust-formats \
+for r in paperust paperust-formats paperust-doc \
          paperust-layout paperust-hyphen paperust-fonts paperust-text paperust-epd \
          paperust-drivers paperust-image paperust-net paperust-site; do
   git clone git@github.com:paperust/$r.git

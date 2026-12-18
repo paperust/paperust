@@ -104,8 +104,9 @@ What already exists (everything builds and is tested on the PC, except `firmware
 | `paperust-fonts` | `.epdfont`, built-in fonts | parsing a binary format without copying |
 | `paperust-gfx` | `Renderer`: orientations, text, rectangles, gray passes | pixel-by-pixel comparison (`testdata/golden/gfx`) |
 | `paperust-hyphen` | Liang hyphenation | comparison on 6480 words |
-| `paperust-layout` | `ParsedText`, `Page`, `PageStore`, `ContentParser`, `PlainTextParser`, encodings | layout, a resumable parser |
-| `paperust-formats` | `zip`, `fb2`, `markdown`, `Utf8Source`, `open()` | a streaming format parser with memory limits |
+| `paperust-doc` | `Event`, `SourcePos`, `EventSource` | the contract between parsers and layout |
+| `paperust-layout` | `ParsedText`, `Page`, `ContentParser`, `Paginator` | layout, a resumable paginator |
+| `paperust-formats` | `zip`, `fb2`, `markdown`, `TextSource` (plain text as events), encodings, `Utf8Source`, `open()` | a streaming format parser with memory limits |
 | `paperust-image` | `BmpReader`, `convert_bmp`, `RowScaler`, ditherers, `write_header` | processing an image row by row, byte-for-byte comparison with `just oracle images` |
 | `paperust-app` | `Shell` (the screen state machine), `Browser`, `Reader`, `ListState`, `Settings`, `BookFiles` | a screen, a list, a store on the card |
 | `bins/paperust-sim` | simulator: scripts and window | — |
@@ -113,9 +114,12 @@ What already exists (everything builds and is tested on the PC, except `firmware
 
 Key extension points:
 
-- **A new book format**: a type that implements `paperust_layout::ContentParser`
+- **A new book format**: a `paperust_doc::EventSource` that turns the file into events, paired
+  with the `Paginator` as `paperust_layout::Paginated` in a branch of `paperust_formats::open` and
+  of `Format::of_name`. The sample is `text.rs` of paperust-formats; [DOC_IR.md](DOC_IR.md) has
+  the design. The formats not moved yet implement `paperust_layout::ContentParser` themselves
   (`parse_pages(measure, on_page, max_pages, should_abort)`, `has_more_content`, `progress`,
-  `sections`), a branch in `paperust_formats::open` and in `Format::of_name`. The sample is `fb2.rs`.
+  `sections`), as `fb2.rs` does.
   The parser must give the same pages for any batch size (`max_pages` 1, 2, 5, 0);
   the sample test for this is `batch size` in `tests/fb2.rs`.
 - **A new page element**: a `PageElement` variant in `crates/paperust-layout/src/page.rs`,
