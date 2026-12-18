@@ -559,6 +559,11 @@ mod tests {
             "cache",
             "images",
             "tmp",
+            // The pictures of a book converted for the page, their markers and temporary files.
+            "{hash:016x}.bmp",
+            "{hash:016x}.failed",
+            ".tmp_{hash:016x}.img",
+            "{hash:016x}.bmp.part",
             "cache: {error}",
             "cannot open: {error}",
             "bookmarks: {error}",

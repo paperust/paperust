@@ -25,8 +25,9 @@ check:
 test:
     cargo test --workspace
 
-# Rewrite the snapshots the tests support blessing for from the current code: so far the image
-# frames `images_*.pbm` of paperust-image (through PAPERUST_IMAGE_DIR).
+# Rewrite the snapshots the tests support blessing for from the current code: the page snapshots
+# of crates/paperust-app/testdata/pages and the image frames `images_*.pbm` of paperust-image
+# (through PAPERUST_IMAGE_DIR).
 bless:
     PAPERUST_BLESS=1 cargo test --workspace
 

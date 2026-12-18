@@ -74,6 +74,18 @@ of the paperust repository drive the same `Shell`.
 - **Library**: a browser rooted at the books folder of the settings (or the whole card), the
   recent books first; a zip archive named after a book format (`novel.fb2.zip`, `book.fbz`) opens
   as a book when it holds exactly one file of that format, any other archive like a folder.
+- **Book** (`book`): `book::open` pairs the events of a book (`open` of paperust-formats: the
+  source of its format and the `Rules` of its page filling) with the `Paginator` of
+  paperust-layout and the reader's settings, as a `ContentParser`. With `show_images` the
+  pictures of FB2 and EPUB books go to `PageImages`, the image sink: each picture is converted by
+  paperust-image into a 2-bit BMP that fits the page and kept as `<hash>.bmp` in the book's
+  `images` folder (`IMAGES_DIR`, `bmp_path`), or marked `<hash>.failed` when broken (not JPEG,
+  PNG or BMP by its first bytes, damaged, over 16 MiB), so it is not tried again; after three
+  failures in a row a part of the book stops trying, and pictures under 20 pixels are not shown.
+  The chapters of an EPUB book are the entries of its table of contents, given out as the
+  paginator binds their pages: an entry with a fragment on the page of its anchor, others on the
+  first page of their document, a book without a table of contents a chapter per document; the
+  other formats take theirs from their events.
 - **Reader**: pages laid out a few ahead and, while idle, to the end of the book, kept in a page
   cache per book on the card (`page_store`: `pages.bin`, a header with the magic `PRPG`, the
   format version and the layout key, then one record per page), so a book reopens at once on its
@@ -155,9 +167,9 @@ read through it too. The sleep picture is converted between the `File`s of `Stor
 and `create_std`, for which the covers of paperust-formats build the converter already; a
 storage without them cannot convert it (the tests convert on a card in memory all the same).
 What stays on `std::fs`: the page cache `pages.bin` (`page_store`, a file read and written in
-place, rebuilt when lost) and the removal of its `images/` folder, and everything
-paperust-formats reads and writes itself (the books, covers, thumbnails and pictures it
-converts).
+place, rebuilt when lost), the pictures of a book in its `images/` folder (`book`) and the
+removal of that folder, and everything paperust-formats reads and writes itself (the books, the
+archive entries it unpacks, covers and thumbnails).
 
 - `page_store` reads page records through a bounds-checked cursor: a truncated record, an
   unknown element kind, block style or font style, or a length that does not match the index is
@@ -258,7 +270,8 @@ cargo test -p paperust-app   # this crate only
 The tests read both test-data directories set by the shared Cargo configuration
 (`tools/siblings/config.toml`): the test books of paperust-formats (`PAPERUST_FORMATS_DIR`) and
 the test images of paperust-image (`PAPERUST_IMAGE_DIR`). They also load the faces of
-[paperust-builtin-fonts](../paperust-builtin-fonts) as fonts from the card.
+[paperust-builtin-fonts](../paperust-builtin-fonts) as fonts from the card, and the page tests
+measure with its small reader face.
 
 ## Test data
 
@@ -268,6 +281,20 @@ the test images of paperust-image (`PAPERUST_IMAGE_DIR`). They also load the fac
 | `testdata/papyrix/settings-v7.bin` | the same program: a version 7 settings file, written field by field | the tests of `src/import.rs` |
 | `testdata/settings/*.txt` | by hand: settings files as a release writes them, as an early release wrote them, edited by hand with unknown keys and garbage values, and not UTF-8 | the tests of `src/settings.rs` |
 | `testdata/settings/unversioned/*.txt` | the release before the typed settings (dd92e4a): what it wrote back for each sample above, and for the PapyriX import of `testdata/papyrix` | the tests of `src/settings.rs` and `src/import.rs`: the same values, written after `v=1` |
+| `testdata/pages/*.txt` | the parsers of paperust-formats and the paginator of paperust-layout, with the small reader face and hyphenation on: the pages of the reference books, one line per text line and a marker per page (`just bless`) | `tests/txt.rs`, `markdown.rs`, `fb2.rs`, `html.rs`, `epub.rs` |
+
+The page tests in `tests/` open the books of paperust-formats through `book::open`, as the reader
+does: the books of `testdata/books` (also inside archives) and the generated books of
+`tests/corpus/mod.rs` of paperust-formats, which they include. They compare the pages of the
+reference books with the snapshots above, line by line, and keep a digest of every batch of
+every book in several layouts (with and without pictures) and batch sizes: the pages byte for
+byte in their debug form, the result, the progress and the chapters (`tests/txt.rs`,
+`markdown.rs`, `fb2.rs`, `html_digests.rs`). The digests are those each format gave when it
+moved onto the document events, after a differential test against its old page filler (see
+`docs/DOC_IR.md`); they moved here from paperust-formats unchanged when the formats stopped
+laying out pages, and are not blessed. `tests/hostile.rs` lays out every hostile book of
+paperust-formats in batches of five pages, each within 60 s; `tests/epub.rs` and `tests/fb2.rs`
+also check the pictures, their files and the chapters.
 
 The import tests put the settings file and hand-built `wifi.bin` files on a card in a temporary
 folder, run the import and check what it wrote; a scripted shell test answers the erase question
@@ -277,16 +304,18 @@ folders and read the data of the sibling repositories through the directories ab
 (`paperust_hal::storage::MemoryStorage`) that fails each operation in turn and loses its power
 before each one: what reads back is the old content or the new one, and the next write works.
 
-The goldens are frozen: they were made once by a C++ oracle on the code of
+The goldens of `testdata/papyrix` and `testdata/settings` are frozen: they were made once by a C++ oracle on the code of
 [PapyriX](https://github.com/bigbag/papyrix-reader) (its program is in the history of the former
 `paperust-app` repository) and are now the project's own snapshots, with no generator in
 the tree (architecture review, D2). A change that alters the output updates them on purpose.
 
 ## Paperust dependencies
 
-In this repository: [paperust-builtin-fonts](../paperust-builtin-fonts),
+In this repository: [paperust-builtin-fonts](../paperust-builtin-fonts) (also the font of the page
+tests),
 [paperust-gfx](../paperust-gfx), [paperust-hal](../paperust-hal) (`RefreshMode`, `Storage`),
 [paperust-platform](../paperust-platform), [paperust-ui](../paperust-ui). Libraries of their own repositories:
+[paperust-doc](https://github.com/paperust/paperust-doc) (the image sink),
 [paperust-fonts](https://github.com/paperust/paperust-fonts),
 [paperust-formats](https://github.com/paperust/paperust-formats),
 [paperust-image](https://github.com/paperust/paperust-image),

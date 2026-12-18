@@ -5,6 +5,7 @@
 //! [`Effect`]s it returns: frames to show, requests to the radio, a firmware update.
 
 mod apps;
+pub mod book;
 mod browser;
 mod calibre_password;
 mod clock_sleep;

@@ -13,6 +13,7 @@ publish = false
 [dependencies]
 log = "0.4"
 paperust-builtin-fonts.workspace = true
+paperust-doc.workspace = true
 paperust-fonts.workspace = true
 paperust-formats.workspace = true
 paperust-gfx.workspace = true
@@ -21,6 +22,9 @@ paperust-image.workspace = true
 paperust-layout.workspace = true
 paperust-platform.workspace = true
 paperust-ui.workspace = true
+
+[dev-dependencies]
+paperust-text.workspace = true
 
 [lints]
 workspace = true

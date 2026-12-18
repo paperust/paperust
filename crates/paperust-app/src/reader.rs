@@ -150,7 +150,7 @@ impl Reader {
             Some((store, complete)) if !store.is_empty() => (store, complete, files.sections()),
             _ => {
                 // Pictures converted for another file or other settings must not be reused.
-                let _ = std::fs::remove_dir_all(files.dir().join("images"));
+                let _ = std::fs::remove_dir_all(files.dir().join(crate::book::IMAGES_DIR));
                 let store = PageStore::create(&files.pages_path(), files.pages_key()).map_err(cache_error)?;
                 files.write_cache_state(false).map_err(cache_error)?;
                 (store, false, Vec::new())
@@ -263,8 +263,8 @@ impl Reader {
             return Ok(false);
         }
         if self.parser.is_none() {
-            let parser = paperust_formats::open(&self.source, self.config.clone(), self.files.dir())
-                .map_err(AppError::BookGone)?;
+            let parser =
+                crate::book::open(&self.source, self.config.clone(), self.files.dir()).map_err(AppError::BookGone)?;
             self.parser = Some(parser);
         }
         let Some(parser) = self.parser.as_mut() else { return Ok(false) };

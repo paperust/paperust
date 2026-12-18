@@ -206,7 +206,7 @@ already hold the patched packages. More in
 ```sh
 nix develop -c just check   # cargo fmt --check, clippy -D warnings (also with the simulator window), all tests
 nix develop -c just test    # tests only
-nix develop -c just bless   # rewrite the snapshots that support it (the image frames of paperust-image)
+nix develop -c just bless   # rewrite the snapshots that support it (pages, the image frames of paperust-image)
 ```
 
 `just check` is the exit criterion for every change, here and in every library repository.
