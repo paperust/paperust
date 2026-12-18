@@ -40,10 +40,11 @@ The target separates the two halves:
 
 ```rust
 pub enum Event<'a> {
-    Language(&'a str),                       // BCP 47 tag: the hyphenation patterns from here on
+    Language(&'a str),                       // BCP 47 tag of the text that follows
     Direction(Direction),                    // Ltr or Rtl: the open block and every later one
     BlockStart(Block),                       // Block { role: Role, align: Align }
-    Run { text: &'a [u8], style: InlineStyle },
+    Run { text: &'a [u8], style: InlineStyle, glue: bool },   // at most MAX_RUN_BYTES (256)
+    LineBreak,                               // a new line of the open block
     Image(Image),                            // Image { handle: ImageHandle(u64), width, height }
     Anchor(&'a str),                         // a link or table-of-contents target
     PageBreak,
@@ -62,19 +63,37 @@ Rules:
   block is, so that the paginator, not each parser, decides spacing, size steps (B5) and
   keep-with-next. **`Align::Default`** is the reader's paragraph setting; CSS and Markdown give
   the others.
-- **A run's words are separated by U+0020, and the end of a run ends its last word.** A word
-  never spans two runs. This is what every filler does today: HTML ends a word when the style
-  changes inside it (`<b>bold</b>er` is two words). When layout learns words of mixed style, a
-  run gets a `glue` flag; nothing else changes.
-- **Run text is bytes that should be UTF-8.** Plain text in UTF-8 passes broken bytes through
-  as today, and layout decodes leniently. B10 (validate once, then `&str`) turns `text` into
-  `&str`; that changes pages for broken input and goes with a version bump.
+- **`Preformatted`** text (HTML `<pre>`, Markdown code fences) is a run per source line (or
+  glued runs, when the line is long or changes style) followed by `LineBreak`; the spaces it
+  keeps are U+00A0, which separates no words, so a line breaks only where it is too wide.
+- **A run's words are separated by U+0020, and the end of a run ends its last word unless the
+  next run has `glue`.** `glue` marks a run whose first word continues the last word of the run
+  before, as in `<b>bold</b>er`. The paginator does not follow it yet: it starts a new word, as
+  every filler does today (HTML ends a word when the style changes inside it). When layout
+  learns words of mixed style, it follows `glue`; no source changes.
+- **A run is at most `MAX_RUN_BYTES` (256) bytes.** A source cuts longer text into runs at
+  character boundaries, at a space when it can, and tags each piece with its own position, so
+  that the page of any word is found by a binary search over the positions of the pages (D5).
+  It also bounds the paginator's copy of a run. The paginator checks the size in debug builds;
+  plain text emits one word of about 100 bytes per run.
+- **`LineBreak`** starts a new line of the open block without the space between blocks (HTML
+  `<br>`, FB2 `<v>` lines, preformatted lines). The paginator lays out the block so far and goes
+  on in a fresh piece, as a block that reaches 512 words does.
+- **Run text is NFC; the source normalizes it.** It is bytes that should be UTF-8: plain text
+  in UTF-8 passes broken bytes through as today, and layout decodes leniently. B10 (validate
+  once, then `&str`) turns `text` into `&str`; that changes pages for broken input and goes with
+  a version bump.
+- **`Anchor`** is emitted only for ids that something in the book refers to (a link, the table
+  of contents), so a book of many ids costs nothing. Ids are unique within one file only:
+  consumers key an anchor on `(spine, id)`.
 - **`Direction`** applies to the open block as a whole and to every later block, because that is
   what plain text and Markdown do: the first Arabic word turns the rest of the file, including
   the lines of its paragraph not laid out yet. HTML's `dir` attribute maps onto it by emitting
   `Direction` at each block whose direction differs.
-- **`Language`** may come at any point; the patterns apply to words laid out after it. The
-  paginator uses it only when hyphenation is on in `RenderConfig`.
+- **`Language`** is the language of the text that follows, until the next one, when the
+  source knows or guesses it. It may come at any point. The paginator uses it for the
+  hyphenation patterns of the words laid out after it, only when hyphenation is on in
+  `RenderConfig`.
 
 Still to come, each with the first format that needs it: a vertical space (`<empty-line/>` of
 FB2, `add_vertical_spacing`), a chapter start that carries the title into `sections()` (FB2
@@ -92,15 +111,23 @@ and D5 only starts storing it.
 
 - `spine` is the file of the book in reading order: the spine index of an EPUB, 0 for a book of
   one file.
-- `byte` is an offset in that file as the parser reads it: after decompression (a ZIP entry, the
-  XHTML of an EPUB), before any decoding of the text. A legacy 8-bit encoding counts its own
-  bytes. Positions so depend on the book only, not on fonts, the screen or the parser's buffers.
-- A `Run` is tagged with its first byte (plain text: the first byte of the word; a cut piece of a
-  long run: the first byte of its first character). Other events are tagged with the markup that
-  makes them (plain text: `BlockEnd` at the line break of the blank line, or the file size at the
-  end). Positions never go backwards within a source.
-- `u32` covers every file the reader opens: FAT32 caps a file at 4 GiB minus one byte, and an
-  unpacked text is limited to 64 MiB. `SourcePos::at_offset` saturates.
+- `byte` is an offset in the parser's decoded input stream of that file: after decompression (a
+  ZIP entry, the XHTML of an EPUB), transcoding to UTF-8 and whatever normalization the parser
+  applies. Each parser documents its stream. Plain text: the file in UTF-8, without the byte
+  order mark and carriage returns, each word in NFC; for a UTF-8 file without those, the file
+  offsets. An offset in the decoded stream lets every parser say exactly where a word is in what
+  it reads, whatever the encoding, and a cut piece of a run starts right after the piece before.
+- Positions are deterministic for a given `PARSER_VERSION` of paperust-formats: the same file
+  gives the same positions, independent of fonts, the screen, batch sizes or the parser's
+  buffers. A change of a parser's decoded stream bumps `PARSER_VERSION`, and saved positions of
+  an older version are invalid, as its page caches are; D5 stores the version with each saved
+  position and decides the fallback (such as the progress fraction).
+- A `Run` is tagged with its first byte (plain text: the first byte of the word or of the cut
+  piece). Other events are tagged with the markup that makes them (plain text: `BlockEnd` at the
+  line break of the blank line, or the end of the stream). Positions never go backwards within a
+  source.
+- `u32` covers every stream the reader decodes: FAT32 caps a file at 4 GiB minus one byte, and
+  an unpacked text is limited to 64 MiB. `SourcePos::at_offset` saturates.
 
 ## Text ownership and memory
 
@@ -110,29 +137,42 @@ associated types, and works behind `&mut dyn EventSource`.
 
 - **Source side, zero copy.** A source decodes into one buffer it reuses. `TextSource` keeps its
   4 KiB read chunk (freed when paused, as `PlainTextParser` freed it at the end of a batch) and
-  the word being read (at most 100 bytes), which it lends as the run and clears at the next
-  pull; the at most four events one byte makes wait in a fixed ring. No event allocates.
-- **Paginator side, one copy.** The paginator copies each word into its block (`ParsedText`
-  owns its words, as before: they must survive the end of a batch). It never keeps borrowed
-  text: the work of an event becomes a queue of owned steps first.
+  the word being read (about 100 bytes: a word is cut once it is longer), which it lends as the
+  run and clears at the next pull; the at most four events one byte makes wait in a fixed ring.
+  No event allocates.
+- **Paginator side, one copy.** The paginator copies the text of a run once, into one buffer of
+  at most `MAX_RUN_BYTES`, and feeds its words from there into the block (`ParsedText` owns its
+  words, as before: they must survive the end of a batch), until the run ends or the block is
+  full; the rest of the run waits for the next step. A run of one word, as plain text gives,
+  moves into the block as it is. It never keeps borrowed text and never turns a run into a step
+  per word. A block whose lines are all placed frees its word queue at the end of a batch.
 - **Bounds.** The paginator holds the page being filled, one block of at most
-  `MAX_WORDS_PER_BLOCK` (512) words, and the steps of one event. A run is bounded by its source:
-  the plain text source emits one word per run. Parsers that emit longer runs (HTML text nodes)
-  must cut them at a bounded size, as the HTML normalizer already does (32 KiB per run).
+  `MAX_WORDS_PER_BLOCK` (512) words, one run of at most 256 bytes with the place of its next
+  word, and a queue of at most 8 steps (both checked in debug builds). Parsers whose text comes
+  in longer pieces (HTML text nodes, cut at 32 KiB by the normalizer today) cut them into runs
+  of 256 bytes.
 
 Measured with the plain text scenarios of `just heap` (a 1.1 MB novel, opened cold and warm),
 massif with an exact peak, before and after the change (KiB of the reader's heap):
 
 | | X3 cold | X3 warm | X4 cold | X4 warm |
 | --- | --- | --- | --- | --- |
-| `PlainTextParser` | 139.8 | 125.8 | 130.8 | 116.7 |
-| `TextSource` and `Paginator` | 139.2 | 125.6 | 131.5 | 116.7 |
+| `PlainTextParser`, three runs | 138.1–139.8 | 125.8 | 130.8–131.8 | 116.7 |
+| `TextSource` and `Paginator` | 139.9 | 126.6 | 131.1 | 116.5 |
 
-The source and the paginator keep what the old parser kept (the 4 KiB chunk, one word, the
-block, the page). The differences are a few hundred bytes either way: at its peak, the reader is
-partway through a block, and how far depends on the word sizes. The firmware images grow by
-2 to 3 KiB (the X4 Pro image from 4,649,024 to 4,651,104 bytes, the C3 one from 4,682,240 to
-4,684,880).
+The peaks of the reader's heap are those of the sampled snapshots, so they move by up to 2 KiB
+between runs of the same build: the cold scenarios lay out in idle time, and the snapshot that
+catches the line breaking of a long paragraph decides the figure. The first measurement of this
+change showed the X4 cold peak 0.7 KiB above the old parser's, the same sampling noise. Exact
+is the heap at each frame the simulator draws, where the reader rests between batches: the same
+before and after, plus 0.2 to 0.3 KiB, the larger parser struct (`Paginated<TextSource>` keeps
+the source's place, its word buffer and the language it lends, which the old parser kept on the
+stack of one batch). Two differences the frames showed were fixed before the change was
+committed: a second word buffer in the source and an emptied block kept until the next batch
+(4 KiB of word queue).
+
+The firmware images grow by about 2 KiB (the X4 Pro image from 4,649,024 to 4,651,104 bytes,
+the C3 one from 4,682,240 to 4,684,032).
 
 ## Resumability
 
@@ -140,20 +180,23 @@ partway through a block, and how far depends on the word sizes. The firmware ima
 
 `Paginator::paginate(source, measure, on_page, max_pages, should_abort)` pulls events until
 `max_pages` pages are out or the document ends. The work of an event becomes steps:
-`Open(block)`, `Word(text, style)`, `Drain` (lay out every word of the open block), `Continue`
-(go on with the paragraph in a fresh `ParsedText`), `Spacing`, `Close`, `PageBreak`, `Finish`.
-When the page limit stops `Drain`, the step stays at the front of the queue; the next batch
-begins with it. The next event is pulled only when the queue is empty. So the state between
-batches is: the page being filled and its `y`, the open block (its `ParsedText` keeps exactly the
-words not on a page yet, as today), the queue, and the source's own place. This replaces every
-`pending_*` field of the four fillers.
+`Open(block)`, `Words` (the words of the run copy into the block, until the block is full),
+`Drain` (lay out every word of the open block), `Continue` (go on with the paragraph in a fresh
+`ParsedText`), `Spacing`, `Close`, `PageBreak`, `Finish`. When the page limit stops `Drain`, the
+step stays at the front of the queue; the next batch begins with it. The next event is pulled
+only when the queue is empty. So the state between batches is: the page being filled and its
+`y`, the open block (its `ParsedText` keeps exactly the words not on a page yet, as today), the
+rest of the last run, the queue, and the source's own place. This replaces every `pending_*`
+field of the four fillers.
 
 The source is paused at the end of every batch (`EventSource::pause`): it may close its file and
 free buffers; the next pull reopens and seeks. `TextSource` does, so a book costs no open file
 handle between batches on the device.
 
 A failing source or `should_abort` returns false with the queue and the source where they were;
-a later call goes on (tested in `paperust-layout/tests/paginator.rs`).
+a later call goes on (tested in `paperust-layout/tests/paginator.rs`). The error of the source is
+kept: `Paginator::last_error` (and `Paginated::last_error`) returns it until the next batch, so
+the app can tell a read error from an abort.
 
 ### From a page record, after a restart (D5, B3)
 
@@ -186,11 +229,13 @@ pub trait ImageSink {
     /// Converts a picture for the page, or finds it converted before. `key` names it within the
     /// book (an FB2 binary id, an EPUB path); `bytes` reads it. `None`: no picture to show (the
     /// parser then emits its `[Image]` placeholder as a run).
-    fn picture(&mut self, key: &[u8], bytes: &mut dyn std::io::Read, max: (u16, u16)) -> std::io::Result<Option<Image>>;
+    fn picture(&mut self, key: &[u8], bytes: &mut dyn std::io::Read) -> std::io::Result<Option<Image>>;
 }
 ```
 
-The sink of the app is today's `ImageCache`: it converts to a 2-bit BMP that fits the page,
+The parser knows nothing of the page: the app builds the sink with the page size (the viewport
+of the `RenderConfig`), so the size does not pass through the parser. The sink of the app is
+today's `ImageCache`: it converts to a 2-bit BMP that fits the page,
 caches it as `<hash>.bmp` in the book's folder (or marks it `.failed`), and returns
 `Image { handle: ImageHandle(hash), width, height }`; the 64-bit handle is the hash of the file
 name, so the page can name the file without the paginator knowing about files. Picture placement
