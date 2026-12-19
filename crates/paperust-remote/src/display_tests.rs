@@ -174,13 +174,17 @@ fn a_gray_frame_waits_in_memory_or_on_the_card_for_the_panel() {
     let stores: [Box<dyn PlaneStore>; 2] = [Box::new(MemoryPlanes::default()), Box::new(CardPlanes::new(path.clone()))];
     for (index, store) in stores.into_iter().enumerate() {
         let mut device = Device::new(&format!("gray-{index}"), Profile::Full, store);
-        let planes = gray_planes();
-        let shown = device.upload("format=rle&gray=1&refresh=half", &rle::encoded(&planes));
-        assert_eq!(shown.status, 200, "{}", shown.text());
-        // The fake panel asks for the planes and ends with the black-and-white one.
-        assert_eq!(device.fake().frame, planes[..PLANE]);
-        assert_eq!(device.mirrored(), planes);
-        assert!(device.call("GET", "/api/status").text().contains("\"gray\":true"));
+        // Three frames: the third goes to the slot of the first, which is closed for it.
+        for round in 0..3u8 {
+            let mut planes = gray_planes();
+            planes.iter_mut().for_each(|byte| *byte ^= round);
+            let shown = device.upload("format=rle&gray=1&refresh=half", &rle::encoded(&planes));
+            assert_eq!(shown.status, 200, "frame {round}: {}", shown.text());
+            // The fake panel asks for the planes and ends with the black-and-white one.
+            assert_eq!(device.fake().frame, planes[..PLANE]);
+            assert_eq!(device.mirrored(), planes);
+            assert!(device.call("GET", "/api/status").text().contains("\"gray\":true"));
+        }
     }
     let slots = CardPlanes::new(path).paths().clone();
     assert!(slots[0].is_file(), "the C3 keeps the planes on the card");

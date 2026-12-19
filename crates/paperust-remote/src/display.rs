@@ -134,6 +134,9 @@ impl PlaneStore for CardPlanes {
         if let Some(folder) = path.parent() {
             std::fs::create_dir_all(folder)?;
         }
+        // The slot's file from two frames back is closed first: FAT refuses to open a file for
+        // writing while it is open (`CONFIG_FATFS_FS_LOCK`).
+        self.files[self.receiving] = None;
         self.files[self.receiving] =
             Some(File::options().read(true).write(true).create(true).truncate(true).open(path)?);
         self.receiving_plane_len = plane_len;
