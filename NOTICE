@@ -30,3 +30,16 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The built-in fonts (crates/paperust-builtin-fonts/assets), which the firmware images contain,
+are bitmaps of these typefaces, each under its own license; the license texts are in
+crates/paperust-builtin-fonts/LICENSES and in the names of each .epdfont file (name 4):
+
+- Roboto (reader_*.epdfont): Copyright 2011 The Roboto Project Authors
+  (https://github.com/googlefonts/roboto-classic). Licensed under the SIL Open Font License,
+  Version 1.1 (LICENSES/Roboto-OFL.txt).
+- Ubuntu (ui.epdfont, ui_bold.epdfont): Copyright 2010,2011 Canonical Ltd. Licensed under the
+  Ubuntu Font Licence, Version 1.0 (LICENSES/Ubuntu-UFL.txt).
+- Noto Sans (small.epdfont): Copyright The Noto Project Authors
+  (https://github.com/notofonts/latin-greek-cyrillic). Licensed under the SIL Open Font
+  License, Version 1.1 (LICENSES/NotoSans-OFL.txt).
