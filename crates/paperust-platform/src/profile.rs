@@ -16,8 +16,8 @@ impl Profile {
     /// The limits of this profile.
     pub const fn limits(self) -> Limits {
         match self {
-            Profile::Lite => Limits { sleep_image_block: Some(SLEEP_IMAGE_BLOCK), remote_parked: 2 },
-            Profile::Full => Limits { sleep_image_block: None, remote_parked: 4 },
+            Profile::Lite => Limits { sleep_image_block: Some(SLEEP_IMAGE_BLOCK), remote_parked: 2, zip_entries: 4096 },
+            Profile::Full => Limits { sleep_image_block: None, remote_parked: 4, zip_entries: 10_000 },
         }
     }
 }
@@ -36,6 +36,11 @@ pub struct Limits {
     pub sleep_image_block: Option<usize>,
     /// Requests of the remote image's API that may wait at once (`paperust-remote`).
     pub remote_parked: usize,
+    /// Entries of a zip archive (an EPUB book, a book in an archive, an archive browsed as a
+    /// folder) that opens: the index of paperust-formats takes 8 bytes each, in one block.
+    /// 4096 (32 KiB) on [`Profile::Lite`]; on [`Profile::Full`] the 10,000 of paperust-formats
+    /// (80 KB).
+    pub zip_entries: usize,
 }
 
 #[cfg(test)]
@@ -45,7 +50,7 @@ mod tests {
 
     /// The values each board had before they were gathered here: the custom sleep image waited
     /// for a block of 112 KiB on the C3 only, and the remote API let 2 requests wait on the C3,
-    /// 4 on the X4 Pro.
+    /// 4 on the X4 Pro. Zip archives had at most 10,000 entries everywhere; the C3 takes 4096.
     #[test]
     fn the_limits_of_each_board_are_the_values_it_had() {
         for board in Board::ALL {
@@ -53,11 +58,14 @@ mod tests {
             match board {
                 Board::X4Pro => {
                     assert_eq!(board.profile(), Profile::Full);
-                    assert_eq!(limits, Limits { sleep_image_block: None, remote_parked: 4 });
+                    assert_eq!(limits, Limits { sleep_image_block: None, remote_parked: 4, zip_entries: 10_000 });
                 }
                 Board::X4 | Board::X3 => {
                     assert_eq!(board.profile(), Profile::Lite);
-                    assert_eq!(limits, Limits { sleep_image_block: Some(114_688), remote_parked: 2 });
+                    assert_eq!(
+                        limits,
+                        Limits { sleep_image_block: Some(114_688), remote_parked: 2, zip_entries: 4096 }
+                    );
                 }
             }
         }

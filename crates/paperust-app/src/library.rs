@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::UNIX_EPOCH;
 
 use paperust_doc::SourcePos;
-use paperust_formats::{BookSource, Format};
+use paperust_formats::{BookSource, Format, ZipArchive, ZipLimits};
 use paperust_hal::storage::Storage;
 use paperust_layout::Section;
 
@@ -474,6 +474,8 @@ pub struct RecentBooks {
     storage: Rc<dyn Storage>,
     path: PathBuf,
     sd_root: PathBuf,
+    /// The archives of the books are opened within these.
+    zip: ZipLimits,
 }
 
 /// A field of a line: tabs and line breaks would split it.
@@ -488,7 +490,23 @@ pub(crate) fn breaks_line(text: &str) -> bool {
 
 impl RecentBooks {
     pub fn new(storage: Rc<dyn Storage>, data_root: &Path, sd_root: &Path) -> Self {
-        Self { storage, path: data_root.join("recent.txt"), sd_root: sd_root.to_path_buf() }
+        Self { storage, path: data_root.join("recent.txt"), sd_root: sd_root.to_path_buf(), zip: ZipLimits::DEFAULT }
+    }
+
+    /// Opens the archives of the books within `zip` ([`ZipLimits::DEFAULT`] unless set): a
+    /// book in an archive beyond them is not on the card for this board.
+    pub fn set_zip_limits(&mut self, zip: ZipLimits) {
+        self.zip = zip;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn zip_limits(&self) -> ZipLimits {
+        self.zip
+    }
+
+    /// Whether `archive`, if it opened, has the entry `entry`.
+    fn archive_has(archive: Option<&ZipArchive>, entry: &str) -> bool {
+        archive.is_some_and(|archive| matches!(archive.find(entry), Ok(Some(_))))
     }
 
     /// The stored list as it is, without checking the card. Damaged lines are skipped.
@@ -576,33 +594,36 @@ impl RecentBooks {
     pub fn first_present(&self) -> Option<RecentBook> {
         self.load().into_iter().find(|book| match &book.source.entry {
             None => self.storage.is_file(&book.source.path),
-            Some(entry) => paperust_formats::ZipArchive::open(&book.source.path)
-                .is_ok_and(|archive| archive.entries().iter().any(|candidate| candidate.name == *entry)),
+            Some(entry) => Self::archive_has(ZipArchive::open_with(&book.source.path, self.zip).ok().as_ref(), entry),
         })
     }
 
     /// The list to show: books no longer on the card are dropped, from the file too. Each
-    /// archive is opened once.
+    /// archive is opened once, for all its books, and closed before the next one opens.
     pub fn present(&self) -> Vec<RecentBook> {
         let books = self.load();
-        let mut archives: Vec<(PathBuf, Option<Vec<String>>)> = Vec::new();
-        let mut exists = |source: &BookSource| match &source.entry {
-            None => self.storage.is_file(&source.path),
-            Some(entry) => {
-                let index = match archives.iter().position(|(path, _)| *path == source.path) {
-                    Some(index) => index,
-                    None => {
-                        let names = paperust_formats::ZipArchive::open(&source.path)
-                            .ok()
-                            .map(|archive| archive.entries().iter().map(|candidate| candidate.name.clone()).collect());
-                        archives.push((source.path.clone(), names));
-                        archives.len() - 1
+        let mut found = vec![false; books.len()];
+        for (index, book) in books.iter().enumerate() {
+            let path = &book.source.path;
+            let in_archive = |other: &RecentBook| other.source.entry.is_some() && other.source.path == *path;
+            match &book.source.entry {
+                None => found[index] = self.storage.is_file(path),
+                // The books of an archive seen before are known.
+                Some(_) if books[..index].iter().any(in_archive) => {}
+                Some(_) => {
+                    let archive = ZipArchive::open_with(path, self.zip).ok();
+                    for (later, other) in books.iter().enumerate().skip(index).filter(|(_, other)| in_archive(other)) {
+                        found[later] = other
+                            .source
+                            .entry
+                            .as_deref()
+                            .is_some_and(|entry| Self::archive_has(archive.as_ref(), entry));
                     }
-                };
-                archives[index].1.as_ref().is_some_and(|names| names.contains(entry))
+                }
             }
-        };
-        let present: Vec<RecentBook> = books.iter().filter(|book| exists(&book.source)).cloned().collect();
+        }
+        let present: Vec<RecentBook> =
+            books.iter().zip(&found).filter(|(_, found)| **found).map(|(book, _)| book.clone()).collect();
         if present.len() != books.len() {
             let _ = self.save(&present);
         }

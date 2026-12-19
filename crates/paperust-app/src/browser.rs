@@ -11,7 +11,7 @@ use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use paperust_formats::{BookSource, FileKind, Format, ZipArchive, single_book};
+use paperust_formats::{BookSource, FileKind, Format, ZipArchive, ZipLimits, single_book};
 use paperust_gfx::Canvas;
 use paperust_hal::storage::{Kind, Storage};
 use paperust_ui::{ListState, Row, RowSource, Theme};
@@ -70,6 +70,8 @@ pub struct Browser {
     recent_books: RecentBooks,
     /// The books of the recent list while it is shown, in the order of its rows after `..`.
     recent: Vec<RecentBook>,
+    /// Archives are opened within these.
+    zip: ZipLimits,
 }
 
 fn is_hidden(name: &str) -> bool {
@@ -96,9 +98,22 @@ impl Browser {
             recent_books: RecentBooks::new(Rc::clone(&storage), data_root, sd_root),
             storage,
             recent: Vec::new(),
+            zip: ZipLimits::DEFAULT,
         };
         browser.reload();
         browser
+    }
+
+    /// Opens archives within `zip` ([`ZipLimits::DEFAULT`] unless set); one beyond them opens
+    /// neither as a book nor as a folder.
+    pub fn set_zip_limits(&mut self, zip: ZipLimits) {
+        self.zip = zip;
+        self.recent_books.set_zip_limits(zip);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn zip_limits(&self) -> ZipLimits {
+        self.zip
     }
 
     fn folder_entries(storage: &dyn Storage, dir: &Path) -> Vec<Entry> {
@@ -125,10 +140,10 @@ impl Browser {
     }
 
     /// The folders and books directly under `prefix` in an archive.
-    fn archive_entries(zip: &Path, prefix: &str) -> Vec<Entry> {
-        let Ok(archive) = ZipArchive::open(zip) else { return Vec::new() };
+    fn archive_entries(zip: &Path, limits: ZipLimits, prefix: &str) -> Vec<Entry> {
+        let Ok(archive) = ZipArchive::open_with(zip, limits) else { return Vec::new() };
         let mut entries: Vec<Entry> = Vec::new();
-        for entry in archive.entries() {
+        for entry in archive.entries().map_while(Result::ok) {
             let Some(rest) = entry.name.strip_prefix(prefix) else { continue };
             let (name, kind) = match rest.split_once('/') {
                 Some((folder, _)) => (folder, EntryKind::Folder),
@@ -152,7 +167,7 @@ impl Browser {
         self.recent.clear();
         let (mut entries, at_root) = match &self.location {
             Location::Folder(dir) => (Self::folder_entries(&*self.storage, dir), *dir == self.root),
-            Location::Archive { zip, prefix } => (Self::archive_entries(zip, prefix), false),
+            Location::Archive { zip, prefix } => (Self::archive_entries(zip, self.zip, prefix), false),
             Location::Recent => {
                 self.recent = self.recent_books.present();
                 let books = self.recent.iter().map(|book| Entry { kind: EntryKind::Book, name: book.title.clone() });
@@ -277,12 +292,15 @@ impl Browser {
     /// Opens a zip file of the card: as a book if it is named after a format and holds exactly
     /// one file of it, otherwise as a folder.
     fn open_zip(&mut self, zip: PathBuf, expected: Option<Format>) -> Opened {
-        let archive = match ZipArchive::open(&zip) {
+        let archive = match ZipArchive::open_with(&zip, self.zip) {
             Ok(archive) => archive,
             Err(error) => return Opened::Failed(crate::error::AppError::Archive(error)),
         };
-        if let Some(entry) = expected.and_then(|format| single_book(&archive, format)) {
-            return Opened::Book(BookSource::zip_entry(zip, entry.name.clone()));
+        let single = expected.map(|format| single_book(&archive, format)).transpose();
+        match single {
+            Ok(Some(Some(entry))) => return Opened::Book(BookSource::zip_entry(zip, entry.name)),
+            Ok(_) => {}
+            Err(error) => return Opened::Failed(crate::error::AppError::Archive(error)),
         }
         self.location = Location::Archive { zip, prefix: String::new() };
         self.reload();
@@ -530,6 +548,20 @@ mod tests {
             assert!(matches!(open(&mut browser, ".."), Opened::Folder));
             assert_eq!(browser.entries[browser.list.selected].name, expected);
         }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_archive_beyond_the_limits_of_the_board_does_not_open() {
+        let root = card("limits");
+        let mut browser = Browser::new(&root, &root.join(crate::DATA_DIR));
+        open(&mut browser, "Книги");
+        open(&mut browser, "Сборник");
+        // Two entries: within the default limits, beyond those of a board that takes one.
+        assert!(matches!(open(&mut browser, "two.txt.zip"), Opened::Folder));
+        assert!(matches!(open(&mut browser, ".."), Opened::Folder));
+        browser.set_zip_limits(ZipLimits { max_entries: 1, ..ZipLimits::DEFAULT });
+        assert!(matches!(open(&mut browser, "two.txt.zip"), Opened::Failed(_)));
         std::fs::remove_dir_all(&root).unwrap();
     }
 

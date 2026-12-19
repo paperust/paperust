@@ -13,10 +13,11 @@ use std::io;
 use std::path::Path;
 
 use paperust_doc::ImageSink;
-use paperust_formats::{BookEvents, BookSource, Chapters, EpubBook, OpenBook};
+use paperust_formats::{BookEvents, BookSource, Chapters, EpubBook, OpenBook, ZipLimits};
 use paperust_layout::{
     ContentParser, LongBlocks, MAX_SECTION_TITLE_BYTES, MAX_SECTIONS, Page, Paginated, Paginator, Section, TextMeasure,
 };
+use paperust_platform::Limits;
 
 // The limits of formats on chapters and their titles fit those of the paginator, which this
 // module relies on: every entry of a table of contents can become a chapter, and a Markdown title
@@ -36,7 +37,12 @@ pub const IMAGES_DIR: &str = "images";
 /// [`paperust_formats::open`]) and, with `show_images`, the pictures of an FB2 or EPUB book,
 /// converted for the page into its [`IMAGES_DIR`] folder.
 pub fn open(source: &BookSource, config: RenderConfig, work_dir: &Path) -> io::Result<Box<dyn ContentParser>> {
-    Ok(Box::new(open_at(source, config, work_dir, None)?))
+    Ok(Box::new(open_at(source, config, work_dir, None, ZipLimits::DEFAULT)?))
+}
+
+/// The limits of the zip archives of the books, by the board's `limits`.
+pub fn zip_limits(limits: &Limits) -> ZipLimits {
+    ZipLimits { max_entries: limits.zip_entries, ..ZipLimits::DEFAULT }
 }
 
 /// Where the layout of a book goes on after the parts laid out before: at the file `part` of
@@ -68,14 +74,21 @@ pub fn anchor_id(id: &str) -> u64 {
 
 /// Opens the book as [`open`] does, starting at `resume` if it is given: from that file of the
 /// source on, with the pages before it laid out before. A source that cannot start there (any
-/// but an EPUB book, past its first document) is [`io::ErrorKind::Unsupported`].
-pub fn open_at(source: &BookSource, config: RenderConfig, work_dir: &Path, resume: Option<Resume>) -> io::Result<Book> {
+/// but an EPUB book, past its first document) is [`io::ErrorKind::Unsupported`]. A book in an
+/// archive, or an EPUB book, beyond `zip` does not open.
+pub fn open_at(
+    source: &BookSource,
+    config: RenderConfig,
+    work_dir: &Path,
+    resume: Option<Resume>,
+    zip: ZipLimits,
+) -> io::Result<Book> {
     let pictures = config.show_images && source.format().is_some_and(|format| format.has_pictures());
     let images = pictures.then(|| work_dir.join(IMAGES_DIR));
     let sink = images.clone().map(|dir| {
         Box::new(PageImages::new(dir, (config.viewport_width, config.viewport_height))) as Box<dyn ImageSink>
     });
-    let OpenBook { mut events, rules } = paperust_formats::open(source, work_dir, sink)?;
+    let OpenBook { mut events, rules } = paperust_formats::open(source, work_dir, sink, zip)?;
     events.set_css_rules(config.css);
     if let Some(resume) = &resume {
         events.seek_part(resume.part)?;

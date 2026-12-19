@@ -1064,6 +1064,20 @@ fn only_the_lite_profile_waits_for_a_block_for_the_custom_image() {
 }
 
 #[test]
+fn the_profile_sets_the_zip_limits_of_the_books_the_browser_and_the_recent_list() {
+    let root = card("zip-profile");
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    let entries = |shell: &Shell| {
+        let zip = crate::book::zip_limits(&shell.ctx.limits);
+        (zip.max_entries, shell.ctx.browser.zip_limits().max_entries, shell.ctx.recent.zip_limits().max_entries)
+    };
+    assert_eq!(entries(&shell), (10_000, 10_000, 10_000), "the full profile, the default");
+    shell.set_profile(Profile::Lite);
+    assert_eq!(entries(&shell), (4096, 4096, 4096));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn the_dark_theme_inverts_the_screens_and_switches_with_a_full_refresh() {
     let root = card("theme");
     let mut renderer = renderer();

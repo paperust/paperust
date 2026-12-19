@@ -10,7 +10,7 @@ use std::io::{BufReader, BufWriter};
 use std::path::{Path, PathBuf};
 
 use paperust_formats::cover::{CoverStep, find_cover};
-use paperust_formats::{BookSource, Format};
+use paperust_formats::{BookSource, Format, ZipLimits};
 use paperust_image::{
     BmpReader, ConvertConfig, ConvertError, THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH, convert_image, is_packed_cover,
     reduce_packed_cover, thumbnail_size,
@@ -40,6 +40,8 @@ pub enum CoverOutcome {
 pub struct CoverRequest {
     pub max_width: i32,
     pub max_height: i32,
+    /// The limits of the book's archive, if it is in one or is one.
+    pub zip: ZipLimits,
 }
 
 /// Converts the image at `input` into the cover of `work_dir`.
@@ -102,7 +104,7 @@ fn search(
 ) -> CoverStep {
     let mut convert =
         |input: &Path, should_abort: &mut dyn FnMut() -> bool| convert(work_dir, request, input, should_abort);
-    find_cover(source, work_dir, &mut convert, should_abort)
+    find_cover(source, work_dir, &mut convert, should_abort, request.zip)
 }
 
 /// `finish` of `Epub::generateCoverBmp`, and the end of the others: a cover made while a stop

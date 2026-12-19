@@ -18,7 +18,7 @@ use std::rc::Rc;
 use paperust_gfx::{Canvas, Orientation, Renderer};
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::Storage;
-use paperust_platform::{Button, InputEvent, Limits, Profile};
+use paperust_platform::{Button, InputEvent, Profile};
 
 use crate::ctx::Ctx;
 use crate::error::AppError;
@@ -53,8 +53,6 @@ pub struct Shell {
     /// The largest block the platform's allocator can give now; `None` where a shortage is not
     /// a concern (a PC, PSRAM).
     largest_free_block: Option<Box<dyn Fn() -> usize>>,
-    /// The limits of the board's memory profile.
-    limits: Limits,
     /// Awake, the clock instead of sleep, or asleep.
     power: Power,
     /// When the device was last in use, for the auto-sleep and the light timer.
@@ -102,7 +100,6 @@ impl Shell {
             bw_drawn: false,
             shown: Orientation::Portrait,
             largest_free_block: None,
-            limits: Profile::Full.limits(),
         }
     }
 
@@ -113,15 +110,15 @@ impl Shell {
         self.ctx.random = Box::new(source);
     }
 
-    /// Gives the memory profile of the board, whose [`Limits`] the shell keeps to; without it,
-    /// [`Profile::Full`].
+    /// Gives the memory profile of the board, whose [`paperust_platform::Limits`] the shell
+    /// keeps to; without it, [`Profile::Full`].
     pub fn set_profile(&mut self, profile: Profile) {
-        self.limits = profile.limits();
+        self.ctx.set_limits(profile.limits());
     }
 
     /// Gives the size of the largest block the allocator can give now, which the custom sleep
-    /// image needs before it is converted ([`Limits::sleep_image_block`]). Without it the
-    /// conversion is never held back for memory.
+    /// image needs before it is converted ([`paperust_platform::Limits::sleep_image_block`]).
+    /// Without it the conversion is never held back for memory.
     pub fn set_largest_free_block(&mut self, probe: impl Fn() -> usize + 'static) {
         self.largest_free_block = Some(Box::new(probe));
     }
@@ -257,7 +254,8 @@ impl Shell {
         // `ReaderState` makes it in idle time.
         if self.thumbnail_tried.as_ref() != Some(&source) {
             let (max_width, max_height) = self.screen;
-            let request = crate::book::cover::CoverRequest { max_width, max_height };
+            let zip = crate::book::zip_limits(&self.ctx.limits);
+            let request = crate::book::cover::CoverRequest { max_width, max_height, zip };
             let dir = book_dir(&self.ctx.data_root, &source);
             let _ = crate::book::cover::book_thumbnail(&source, &dir, request, &mut || false);
             self.thumbnail_tried = Some(source);

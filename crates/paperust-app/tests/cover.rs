@@ -9,10 +9,10 @@ use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use paperust_app::book::cover::{CoverOutcome, CoverRequest, book_cover, book_thumbnail};
-use paperust_formats::{BookSource, ZipArchive};
+use paperust_formats::{BookSource, ZipArchive, ZipLimits};
 use paperust_image::{BmpReader, ConvertConfig, convert_image, is_packed_cover};
 
-const SCREEN: CoverRequest = CoverRequest { max_width: 480, max_height: 800 };
+const SCREEN: CoverRequest = CoverRequest { max_width: 480, max_height: 800, zip: ZipLimits::DEFAULT };
 
 fn testdata(path: &str) -> PathBuf {
     PathBuf::from(concat!(env!("PAPERUST_FORMATS_DIR"), "/testdata")).join(path)
@@ -25,9 +25,9 @@ fn image(name: &str) -> Vec<u8> {
 /// A picture larger than a thumbnail, from the book with pictures.
 fn tall_png() -> Vec<u8> {
     let archive = ZipArchive::open(&testdata("books/images.epub")).unwrap();
-    let entry = archive.entries().iter().find(|entry| entry.name == "OEBPS/images/tall.png").unwrap();
+    let entry = archive.find("OEBPS/images/tall.png").unwrap().unwrap();
     let mut data = Vec::new();
-    archive.read(entry).unwrap().read_to_end(&mut data).unwrap();
+    archive.read(&entry).unwrap().read_to_end(&mut data).unwrap();
     data
 }
 

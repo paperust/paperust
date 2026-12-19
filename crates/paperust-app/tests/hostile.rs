@@ -71,8 +71,9 @@ fn read(path: &Path, work: &Path) -> Outcome {
         Some(FileKind::ZippedBook(format)) => {
             let Ok(archive) = ZipArchive::open(path) else { return Outcome::Refused };
             match single_book(&archive, format) {
-                Some(entry) => paginate(&BookSource::zip_entry(path, entry.name.clone()), work),
-                None => Outcome::Folder,
+                Ok(Some(entry)) => paginate(&BookSource::zip_entry(path, entry.name), work),
+                Ok(None) => Outcome::Folder,
+                Err(_) => Outcome::Refused,
             }
         }
         Some(FileKind::Archive) => match ZipArchive::open(path) {

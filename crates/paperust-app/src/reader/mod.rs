@@ -20,7 +20,7 @@ use std::rc::Rc;
 
 use paperust_doc::SourcePos;
 use paperust_fonts::{FontFamily, Style};
-use paperust_formats::BookSource;
+use paperust_formats::{BookSource, ZipLimits};
 use paperust_gfx::{Canvas, FontId, Orientation, Renderer};
 use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
@@ -62,6 +62,8 @@ const PAGE_LABEL_PREFIX: &str = "[Page ";
 pub struct Reader {
     source: BookSource,
     config: RenderConfig,
+    /// The limits of the book's archive, if it is in one or is one.
+    zip: ZipLimits,
     /// The family of `config.font_id`.
     family: FontFamily<'static>,
     /// Battery charge for the status bar: `None` without a gauge, `Some(None)` while unknown.
@@ -119,6 +121,7 @@ impl Reader {
         renderer: &Renderer,
         settings: &Settings,
         font: &ReaderFont,
+        zip: ZipLimits,
     ) -> Result<Self, AppError> {
         // The page is laid out for the reading orientation, whatever the screen shows now.
         let (panel_width, panel_height) =
@@ -180,6 +183,7 @@ impl Reader {
         let mut reader = Self {
             source: source.clone(),
             config,
+            zip,
             family: font.family.clone(),
             battery: None,
             margin_side: settings.side_margin(),
@@ -412,7 +416,7 @@ impl Reader {
         if let Some((part, first_page, skip)) = self.store.resume() {
             let done = self.store.done_parts().map_err(cache_error)?;
             let resume = Resume { part, first_page, done };
-            match crate::book::open_at(source, self.config.clone(), dir, Some(resume)) {
+            match crate::book::open_at(source, self.config.clone(), dir, Some(resume), self.zip) {
                 Ok(parser) => {
                     self.skip_pages = skip;
                     return Ok(parser);
@@ -422,7 +426,7 @@ impl Reader {
             }
         }
         self.skip_pages = self.store.len();
-        crate::book::open_at(source, self.config.clone(), dir, None).map_err(AppError::BookGone)
+        crate::book::open_at(source, self.config.clone(), dir, None, self.zip).map_err(AppError::BookGone)
     }
 
     /// Lays out pages until the current page has pages ahead of it, or the book ends.

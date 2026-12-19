@@ -162,7 +162,8 @@ impl Shell {
     /// the book if it has none yet (`generateCoverBmp`). False, drawing nothing, without one.
     fn draw_sleep_cover(&self, canvas: &mut Canvas, book: &paperust_formats::BookSource) -> bool {
         let (width, height) = (canvas.screen_width(), canvas.screen_height());
-        let request = crate::book::cover::CoverRequest { max_width: width, max_height: height };
+        let zip = crate::book::zip_limits(&self.ctx.limits);
+        let request = crate::book::cover::CoverRequest { max_width: width, max_height: height, zip };
         let dir = book_dir(&self.ctx.data_root, book);
         let crate::book::cover::CoverOutcome::Ready(path) =
             crate::book::cover::book_cover(book, &dir, request, &mut || false)
@@ -191,7 +192,7 @@ impl Shell {
     /// Whether the allocator can give the block the custom sleep image needs for its conversion:
     /// always without a probe of the allocator or a limit of the profile.
     pub(super) fn sleep_image_memory(&self) -> bool {
-        match (&self.largest_free_block, self.limits.sleep_image_block) {
+        match (&self.largest_free_block, self.ctx.limits.sleep_image_block) {
             (Some(probe), Some(block)) => probe() >= block,
             _ => true,
         }

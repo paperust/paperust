@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use paperust_gfx::{Canvas, FontId, Renderer};
 use paperust_hal::storage::{Kind, Storage};
+use paperust_platform::{Limits, Profile};
 
 use crate::browser::Browser;
 use crate::fonts::{self, ReaderFont};
@@ -72,9 +73,20 @@ pub(crate) struct Ctx {
     /// Colours and metrics of the interface: always the light theme, which the platform shows
     /// inverted for the dark one.
     pub(crate) theme: paperust_ui::Theme,
+    /// The limits of the board's memory profile ([`Ctx::set_limits`]).
+    pub(crate) limits: Limits,
 }
 
 impl Ctx {
+    /// Keeps to the limits of the board's memory profile, and so do the browser and the recent
+    /// list.
+    pub(crate) fn set_limits(&mut self, limits: Limits) {
+        self.limits = limits;
+        let zip = crate::book::zip_limits(&limits);
+        self.browser.set_zip_limits(zip);
+        self.recent.set_zip_limits(zip);
+    }
+
     /// The settings the screens show: those being edited, so that a change shows at once.
     pub(crate) fn shown_settings(&self) -> &Settings {
         self.edited.as_ref().unwrap_or(&self.settings)
@@ -115,6 +127,7 @@ impl Ctx {
             firmware_request: None,
             import_answered: false,
             theme: paperust_ui::Theme::light(),
+            limits: Profile::Full.limits(),
         }
     }
 }
@@ -215,7 +228,8 @@ impl Ctx {
         renderer: &mut Renderer,
     ) -> Result<Reader, crate::error::AppError> {
         let font = self.reader_font(renderer);
-        Reader::begin(Rc::clone(&self.storage), source, &self.data_root, renderer, &self.settings, &font)
+        let zip = crate::book::zip_limits(&self.limits);
+        Reader::begin(Rc::clone(&self.storage), source, &self.data_root, renderer, &self.settings, &font, zip)
     }
 
     /// Puts the book first in the recent list, with the page it is on.
@@ -316,7 +330,8 @@ impl Ctx {
                     (home.title, home.author)
                 }
                 _ => {
-                    let metadata = paperust_formats::cover::book_metadata(&book.source);
+                    let zip = crate::book::zip_limits(&self.limits);
+                    let metadata = paperust_formats::cover::book_metadata(&book.source, zip);
                     (metadata.title, metadata.author)
                 }
             };
