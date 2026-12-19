@@ -2,8 +2,8 @@
 //!
 //! Boards described as data (pins, panel, capabilities, power policy, memory profile), the frame
 //! buffer, input decoding, the reading of the battery and the clock, and the firmware image
-//! rules, all without ESP-IDF so that they are tested on a PC. The drivers of the I2C chips are in paperust-drivers; the hardware traits the
-//! application uses are in paperust-hal.
+//! rules, all without ESP-IDF so that they are tested on a PC. The drivers of the I2C chips are
+//! in paperust-drivers; the hardware traits the application uses are in paperust-hal.
 
 pub mod battery;
 pub mod battery_estimate;

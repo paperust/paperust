@@ -22,6 +22,7 @@ use embedded_hal::digital::ErrorKind;
 use esp_idf_svc::hal::gpio::{Output, PinDriver};
 use esp_idf_svc::hal::spi::{SpiDeviceDriver, SpiDriver};
 use esp_idf_svc::sys::EspError;
+use paperust_platform::board::Gpio;
 
 use crate::esp_sys_ext::gpio;
 use crate::esp_sys_ext::spi::BusDevice;
@@ -32,7 +33,7 @@ pub const CHUNK: usize = 4092;
 pub const DMA_BYTES: usize = 4096;
 
 /// The panel's chip select.
-const PANEL_CS: i32 = crate::C3_PINS.display.cs as i32;
+const PANEL_CS: Gpio = crate::C3_PINS.display.cs;
 
 /// The panel's hold on the bus, from chip select low to chip select high. It owns the panel's
 /// device, so the device stays registered as long as a window can open.

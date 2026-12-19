@@ -11,12 +11,13 @@
 //! What holds for the whole module:
 //! - ESP-IDF validates the plain values it is given (GPIO numbers, LEDC modes and channels,
 //!   capability masks) and answers an invalid one with an error, so no value of these types
-//!   makes a call touch memory it should not. Driving a pin that a driver owns would still be
-//!   a logic error: each caller says why the pin is free.
+//!   makes a call touch memory it should not. The GPIOs are those the board descriptors name
+//!   ([`gpio`]), never a line of the flash or the PSRAM; driving a pin that a driver owns
+//!   would still be a logic error: each caller says why the pin is free.
 //! - Pointers handed to ESP-IDF point to locals or borrowed buffers that live through the
 //!   call, which does not keep them.
-//! - The few operations whose safety rests on the caller ([`peripherals`]) say so in a
-//!   `Precondition` section; each has one caller, which states how it keeps it.
+//! - A peripheral is used again after its driver only where this module sees the driver go
+//!   ([`peripherals`]): no safe function rests on a condition its caller must keep.
 
 pub mod gpio;
 pub mod heap;
@@ -26,6 +27,8 @@ pub mod retained;
 pub mod sleep;
 pub mod system;
 
+#[cfg(feature = "esp32c3")]
+pub mod adc;
 #[cfg(feature = "esp32s3")]
 pub mod alloc;
 #[cfg(feature = "esp32s3")]

@@ -20,7 +20,7 @@ use esp_idf_svc::sys::EspError;
 use paperust_epd::probe::{Report, Verdict};
 use paperust_epd::x3_controller::{self, Controller};
 use paperust_platform::Board;
-use paperust_platform::board::I2cPins;
+use paperust_platform::board::{Gpio, I2cPins};
 use paperust_platform::xteink_c3::{self, PanelLooks, ProbePass, Selection, StoredKey};
 
 use crate::esp_sys_ext::{gpio, peripherals};
@@ -31,10 +31,10 @@ const TIMEOUT_MS: u64 = 6;
 const BETWEEN_PASSES: Duration = Duration::from_millis(2);
 /// The probe's bus: the I2C bus of X3, the USB detection and the battery ADC of X4.
 const PROBE_BUS: I2cPins = Board::X3.pins().i2c.expect("the X3 has its parts on I2C");
-const I2C_SDA: i32 = PROBE_BUS.sda as i32;
-const I2C_SCL: i32 = PROBE_BUS.scl as i32;
+const I2C_SDA: Gpio = PROBE_BUS.sda;
+const I2C_SCL: Gpio = PROBE_BUS.scl;
 /// The panel's BUSY line: UC controllers hold it high when idle, SSD1677 low.
-const BUSY: i32 = crate::C3_PINS.display.busy as i32;
+const BUSY: Gpio = crate::C3_PINS.display.busy;
 
 fn read(i2c: &mut I2cDriver<'_>, address: u8, register: u8, out: &mut [u8]) -> bool {
     i2c.write_read(address, &[register], out, TickType::new_millis(TIMEOUT_MS).ticks()).is_ok()
@@ -70,21 +70,17 @@ pub fn i2c_bus(i2c: I2C0<'static>, sda: Gpio20<'static>, scl: Gpio0<'static>) ->
 /// the USB detection), and the peripherals are free again.
 pub fn probe_i2c(i2c: &mut I2C0<'static>, sda: &mut Gpio20<'static>, scl: &mut Gpio0<'static>) -> Option<Board> {
     let config = I2cConfig::new().baudrate(Hertz(400_000));
-    // The probe's driver is dropped when the closure returns, never forgotten, so the
-    // peripherals are free again afterwards.
-    let board = peripherals::lend_i2c(i2c, sda, scl, |i2c, sda, scl| match I2cDriver::new(i2c, sda, scl, &config) {
-        Ok(mut driver) => {
-            let first = pass(&mut driver);
-            std::thread::sleep(BETWEEN_PASSES);
-            let second = pass(&mut driver);
-            let board = xteink_c3::classify(first, second);
-            log::info!("board probe: {first:?} {second:?} -> {board:?}");
-            board
-        }
-        Err(error) => {
-            log::error!("board: no I2C for the probe: {error}");
-            None
-        }
+    let probed = peripherals::with_i2c_driver(i2c, sda, scl, &config, |driver| {
+        let first = pass(driver);
+        std::thread::sleep(BETWEEN_PASSES);
+        let second = pass(driver);
+        let board = xteink_c3::classify(first, second);
+        log::info!("board probe: {first:?} {second:?} -> {board:?}");
+        board
+    });
+    let board = probed.unwrap_or_else(|error| {
+        log::error!("board: no I2C for the probe: {error}");
+        None
     });
     // The I2C driver that owned the pins is gone.
     for pin in [I2C_SDA, I2C_SCL] {

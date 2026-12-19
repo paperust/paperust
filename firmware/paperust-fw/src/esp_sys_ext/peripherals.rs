@@ -1,50 +1,64 @@
-//! Peripherals taken again after the driver that owned them is gone (ESP32-C3).
+//! Peripherals the C3 image uses again after a driver made of them is gone (ESP32-C3).
 //!
-//! esp-idf-hal hands out each peripheral once; these take one again where the C3 image needs it
-//! after a driver. Their safety rests on a condition the compiler cannot see, written in each
-//! `Precondition`: at most one live driver per peripheral. Each has one caller.
+//! esp-idf-hal hands out each peripheral once. The board probe needs the I2C controller and its
+//! pins for a driver that must not keep them, and the radio driver started on demand needs the
+//! modem each time it starts. Both are safe here: the probe's driver is built and dropped
+//! inside [`with_i2c_driver`], and [`take_modem`] hands the modem out only while no driver has
+//! it.
+
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use esp_idf_svc::hal::gpio::{Gpio0, Gpio20};
-use esp_idf_svc::hal::i2c::I2C0;
+use esp_idf_svc::hal::i2c::{I2C0, I2cConfig, I2cDriver};
 use esp_idf_svc::hal::modem::Modem;
+use esp_idf_svc::sys::EspError;
 
-/// Lends the I2C controller and its pins to `probe`, and has them back when it returns, for a
-/// driver that must not keep them (the board probe at start).
-///
-/// # Precondition
-///
-/// `probe` must not `mem::forget` a driver made of the lent peripherals: the peripherals would
-/// then be free to the caller while that driver still holds them. The lifetime of the lent
-/// values keeps them, and anything made of them, from outliving `probe`.
-pub fn lend_i2c<R>(
+/// Builds an I2C driver of the controller and its pins, lends it to `use_driver` and drops it
+/// before returning, so that the peripherals are free again (the board probe at start). The
+/// error of a driver that does not build.
+pub fn with_i2c_driver<R>(
     i2c: &mut I2C0<'static>,
     sda: &mut Gpio20<'static>,
     scl: &mut Gpio0<'static>,
-    probe: impl for<'a> FnOnce(I2C0<'a>, Gpio20<'a>, Gpio0<'a>) -> R,
-) -> R {
-    // SAFETY: the reborrowed peripherals live only as long as `probe`, which, by the
-    // precondition, drops every driver it makes of them.
+    config: &I2cConfig,
+    use_driver: impl FnOnce(&mut I2cDriver<'_>) -> R,
+) -> Result<R, EspError> {
+    // SAFETY: the reborrowed peripherals go into the driver built here, which `use_driver` only
+    // borrows; it is dropped before this returns, so nothing made of them outlives the borrows
+    // of `i2c`, `sda` and `scl`.
     let (i2c, sda, scl) = unsafe { (i2c.reborrow(), sda.reborrow(), scl.reborrow()) };
-    probe(i2c, sda, scl)
+    let mut driver = I2cDriver::new(i2c, sda, scl, config)?;
+    Ok(use_driver(&mut driver))
 }
 
-/// GPIO0 again, for a second ADC channel after the first one failed to build.
-///
-/// # Precondition
-///
-/// The driver that took GPIO0 failed to build and is gone, and nothing else holds the pin.
-pub fn gpio0_after_failed_driver() -> Gpio0<'static> {
-    // SAFETY: by the precondition, this is the only instance of GPIO0 in use.
-    unsafe { Gpio0::steal() }
+/// Whether an instance of the modem is in use: `main`'s until [`give_up_modem`], then the one
+/// [`take_modem`] handed out, until its [`ModemOut`] drops.
+static MODEM_OUT: AtomicBool = AtomicBool::new(true);
+
+/// Gives up the modem `main` took from the peripherals: from now on [`take_modem`] hands it to
+/// the radio drivers.
+pub fn give_up_modem(modem: Modem<'static>) {
+    drop(modem);
+    MODEM_OUT.store(false, Ordering::Release);
 }
 
-/// The modem, for a radio driver started on demand.
-///
-/// # Precondition
-///
-/// No other radio driver exists: `main` keeps the modem it took and never uses it, and a radio
-/// driver that was dropped has released it.
-pub fn modem_for_new_radio() -> Modem<'static> {
-    // SAFETY: by the precondition, this is the only instance of the modem in use.
-    unsafe { Modem::steal() }
+/// The claim on the modem [`take_modem`] handed out: the modem is free again when it drops.
+/// Kept by the radio built of the modem, after the driver, so that it drops after it.
+#[must_use = "the modem is free again as soon as this drops"]
+pub struct ModemOut(());
+
+impl Drop for ModemOut {
+    fn drop(&mut self) {
+        MODEM_OUT.store(false, Ordering::Release);
+    }
+}
+
+/// The modem for a radio driver, and the claim on it; `None` while an instance is in use.
+pub fn take_modem() -> Option<(Modem<'static>, ModemOut)> {
+    if MODEM_OUT.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    // SAFETY: the flag was clear: `main` gave its instance up, and every instance handed out
+    // before went with its claim, which drops after the driver made of it.
+    Some((unsafe { Modem::steal() }, ModemOut(())))
 }

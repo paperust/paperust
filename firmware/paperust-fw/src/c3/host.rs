@@ -18,7 +18,7 @@ use paperust_platform::power::PowerSigns;
 use paperust_platform::{Board, InputEvent};
 use paperust_runtime::{Host, Power, Screen};
 
-use crate::{C3Clock, SD_ROOT, buttons, clock_wake, esp_sys_ext, log_heap, net, panel, power, spi, supply, update};
+use crate::{C3Clock, SD_ROOT, buttons, clock_wake, log_heap, net, panel, power, spi, supply, update};
 
 /// How often the heap is logged: the measurements of RAM on the device.
 const REPORT_EVERY: Duration = Duration::from_secs(30);
@@ -196,10 +196,7 @@ impl<Card> Host for XteinkC3<Card> {
                 // The book closed for the radio (D8) shows in the heap before the driver starts.
                 self.note_book(app);
                 log_heap("before the radio");
-                // `main` keeps the modem peripheral and never uses it; no radio driver exists
-                // here (`self.radio` is empty), and a dropped one has released the modem.
-                let modem = esp_sys_ext::peripherals::modem_for_new_radio();
-                match net::Radio::new(modem, SD_ROOT, self.page, self.boot) {
+                match net::Radio::on_lent_modem(SD_ROOT, self.page, self.boot) {
                     Ok(started) => self.radio = Some(started),
                     Err(error) => log::error!("wifi: no driver: {error}"),
                 }

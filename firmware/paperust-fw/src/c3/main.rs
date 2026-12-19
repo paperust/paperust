@@ -63,7 +63,7 @@ use paperust_epd::x3_controller::Controller;
 use paperust_gfx::Renderer;
 use paperust_hal::storage::StdStorage;
 use paperust_platform::board::Pins;
-use paperust_platform::power::BatterySource;
+use paperust_platform::power::{BatterySource, ExternalSign};
 use paperust_platform::xteink_c3;
 use paperust_platform::{Board, Chip, Framebuffer};
 #[cfg(not(feature = "remote"))]
@@ -89,6 +89,27 @@ const C3_PINS: &Pins = Chip::Esp32C3.boards()[0].pins();
 
 /// Display pins of X3 and X4 (`DisplayConfig` of both C++ profiles).
 const DISPLAY_PINS: ProbePins = ProbePins::of(&C3_PINS.display);
+
+/// The typed pins `main` gives the drivers (`pins.gpioN`) are the descriptors': a descriptor
+/// that moves one fails the build until `main` follows.
+const _: () = {
+    let boards = Chip::Esp32C3.boards();
+    let mut i = 0;
+    while i < boards.len() {
+        let pins = boards[i].pins();
+        let display = &pins.display;
+        assert!(display.sclk.number() == 8 && display.mosi.number() == 10);
+        assert!(matches!(display.miso, Some(miso) if miso.number() == 7));
+        assert!(display.cs.number() == 21 && display.dc.number() == 4 && display.reset.number() == 5);
+        assert!(display.busy.number() == 6);
+        assert!(pins.power_rail.number() == 13 && pins.power_button.number() == 3);
+        assert!(matches!(pins.card.chip_select, Some(cs) if cs.number() == 12));
+        i += 1;
+    }
+    assert!(matches!(Board::X3.pins().i2c, Some(i2c) if i2c.sda.number() == 20 && i2c.scl.number() == 0));
+    assert!(matches!(Board::X4.power().battery, BatterySource::Adc { pin } if pin.number() == 0));
+    assert!(matches!(Board::X4.power().external, ExternalSign::DetectPin(pin) if pin.number() == 20));
+};
 
 /// Mount point of the SD card; `std::fs` works below it.
 const SD_ROOT: &str = "/sd";
@@ -329,9 +350,10 @@ fn main() -> Result<(), sys::EspError> {
     {
         let mut host = host;
         let page = host.page;
+        esp_sys_ext::peripherals::give_up_modem(peripherals.modem);
         let radio = move || {
             log_heap("before the radio");
-            let radio = net::Radio::new(peripherals.modem, SD_ROOT, page, boot)
+            let radio = net::Radio::on_lent_modem(SD_ROOT, page, boot)
                 .inspect_err(|error| log::error!("wifi: no driver: {error}"))
                 .ok();
             log_heap("with the radio");
@@ -366,8 +388,8 @@ fn main() -> Result<(), sys::EspError> {
         runtime.host().confirmation.first_screen();
         log_heap("with the first screen");
 
-        // Reserved for the radio driver, which takes it through `Modem::steal` when it starts.
-        let _modem = peripherals.modem;
+        // For the radio driver, which `esp_sys_ext` lends it each time it starts.
+        esp_sys_ext::peripherals::give_up_modem(peripherals.modem);
         runtime.host_mut().last_report = Instant::now();
         runtime.run()
     }

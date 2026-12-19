@@ -3,6 +3,8 @@
 //! Ported from `UsbPolicy.h` and the GPIO13 levels of `PowerPolicy.cpp` of the C++ firmware,
 //! with their tests.
 
+use crate::board::Gpio;
+
 /// Where the battery reading comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BatterySource {
@@ -13,17 +15,16 @@ pub enum BatterySource {
     Bq27220 { design_capacity_mah: u16 },
     /// The battery voltage on an ADC pin behind a halving divider
     /// ([`crate::battery_estimate::AdcBattery`]).
-    Adc { pin: u8 },
+    Adc { pin: Gpio },
 }
 
 /// The board's own sign of external power; a computer on the USB port counts on every board.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExternalSign {
-    /// The charger's charge status on a pin, high while it charges (X4 Pro). Its firmware also
-    /// counts a full battery, as nothing tells a charger that stopped from none.
-    ChargeStatusPin(u8),
+    /// The charger's charge status on a pin, high while it charges (X4 Pro).
+    ChargeStatusPin(Gpio),
     /// USB detected on a pin, high with power (X4).
-    DetectPin(u8),
+    DetectPin(Gpio),
     /// The gauge reports a charge current (X3); a charger that stopped at a full battery does
     /// not count.
     GaugeCharging,
@@ -50,6 +51,18 @@ pub struct PowerPolicy {
     /// The panel's reset line is held high through every deep sleep; on the other boards only
     /// for a timer wake, for which the panel stays out of reset.
     pub panel_reset_held_in_sleep: bool,
+    /// A full battery counts as external power too, where nothing tells a charger that stopped
+    /// at a full battery from none (X4 Pro).
+    pub full_battery: Option<FullBattery>,
+}
+
+/// The charge from which a battery counts as kept full by a charger: [`Self::show_from`] to show
+/// the clock on external power, down to [`Self::keep_down_to`] to keep it, below which a
+/// connected charger starts again. A clock left on an unplugged full battery stays until then.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FullBattery {
+    pub show_from: u16,
+    pub keep_down_to: u16,
 }
 
 /// The signs of external power a board has (`UsbPolicy::Inputs`).
@@ -71,6 +84,17 @@ impl PowerPolicy {
             ExternalSign::DetectPin(_) | ExternalSign::ChargeStatusPin(_) => signs.detect_pin_high,
         };
         board_sign || signs.usb_host
+    }
+
+    /// External power with the battery's charge: the signs, or a battery the policy counts as
+    /// kept full (`battery` in percent, if known; `clock_shown`: the clock is on the screen,
+    /// which keeps it down to the lower threshold).
+    pub const fn external_power_or_full(&self, signs: PowerSigns, battery: Option<u16>, clock_shown: bool) -> bool {
+        let full = match (self.full_battery, battery) {
+            (Some(full), Some(percent)) => percent >= if clock_shown { full.keep_down_to } else { full.show_from },
+            _ => false,
+        };
+        self.external_power(signs) || full
     }
 
     /// The level the power rail holds through deep sleep (`prepareSleepPins`).
@@ -99,6 +123,26 @@ mod tests {
         assert!(x3.external_power(charging) && !x4.external_power(charging), "X4 has no gauge");
         assert!(!x3.external_power(PowerSigns { gauge_charging: Some(false), ..PowerSigns::default() }));
         assert!(!x4.external_power(PowerSigns::default()));
+    }
+
+    /// The X4 Pro counted a full battery as external power in its firmware's `clock.rs` before
+    /// the policy held the rule: from 99 % to show the clock, down to 95 % to keep it.
+    #[test]
+    fn a_full_battery_counts_on_the_x4_pro_only() {
+        let pro = Board::X4Pro.power();
+        let none = PowerSigns::default();
+        assert!(!pro.external_power_or_full(none, None, false));
+        assert!(!pro.external_power_or_full(none, Some(98), false));
+        assert!(pro.external_power_or_full(none, Some(99), false));
+        assert!(!pro.external_power_or_full(none, Some(95), false), "not enough to show the clock");
+        assert!(pro.external_power_or_full(none, Some(95), true), "enough to keep it");
+        assert!(!pro.external_power_or_full(none, Some(94), true));
+        let charging = PowerSigns { detect_pin_high: true, ..PowerSigns::default() };
+        assert!(pro.external_power_or_full(charging, Some(10), false));
+        assert!(pro.external_power_or_full(PowerSigns { usb_host: true, ..none }, None, false));
+        for board in [Board::X3, Board::X4] {
+            assert!(!board.power().external_power_or_full(none, Some(100), true), "{board:?}");
+        }
     }
 
     #[test]

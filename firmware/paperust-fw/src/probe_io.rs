@@ -4,30 +4,23 @@ use std::time::Duration;
 
 use crate::esp_sys_ext::{gpio, system};
 use paperust_epd::probe::ProbeIo;
-use paperust_platform::board::DisplayPins;
+use paperust_platform::board::{DisplayPins, Gpio};
 
-/// Display pin numbers.
+/// Display pins, from the board's descriptor.
 #[derive(Debug, Clone, Copy)]
 pub struct ProbePins {
-    pub sclk: i32,
-    pub sda: i32,
-    pub cs: i32,
-    pub dc: i32,
-    pub reset: i32,
-    pub busy: i32,
+    pub sclk: Gpio,
+    pub sda: Gpio,
+    pub cs: Gpio,
+    pub dc: Gpio,
+    pub reset: Gpio,
+    pub busy: Gpio,
 }
 
 impl ProbePins {
     /// The probe's pins from a board's display pins; MOSI is the probe's SDA.
     pub const fn of(pins: &DisplayPins) -> Self {
-        Self {
-            sclk: pins.sclk as i32,
-            sda: pins.mosi as i32,
-            cs: pins.cs as i32,
-            dc: pins.dc as i32,
-            reset: pins.reset as i32,
-            busy: pins.busy as i32,
-        }
+        Self { sclk: pins.sclk, sda: pins.mosi, cs: pins.cs, dc: pins.dc, reset: pins.reset, busy: pins.busy }
     }
 }
 
@@ -46,17 +39,17 @@ impl GpioProbeIo {
         Self { pins }
     }
 
-    fn output(pin: i32, high: bool) {
+    fn output(pin: Gpio, high: bool) {
         gpio::set_level(pin, high);
         gpio::set_output(pin);
     }
 
-    fn input(pin: i32, pull_up: bool) {
+    fn input(pin: Gpio, pull_up: bool) {
         gpio::set_input(pin);
         gpio::set_pull(pin, pull_up);
     }
 
-    fn level(pin: i32, high: bool) {
+    fn level(pin: Gpio, high: bool) {
         gpio::set_level(pin, high);
     }
 }

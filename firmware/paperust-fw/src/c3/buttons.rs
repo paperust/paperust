@@ -20,7 +20,7 @@ use paperust_hal::Clock;
 use paperust_platform::xteink_c3::{self, ADC_NO_BUTTON, Debouncer};
 use paperust_platform::{Board, Button, ButtonTracker, InputEvent};
 
-use crate::esp_sys_ext::peripherals;
+use crate::esp_sys_ext::adc;
 use crate::supply;
 
 /// How often the thread samples the buttons.
@@ -84,19 +84,19 @@ fn sample(
     // Millivolts as `analogReadMilliVolts` gives them: calibrated, at 11 dB.
     let calibrated =
         AdcChannelConfig { attenuation: DB_12, calibration: Calibration::Curve, ..AdcChannelConfig::new() };
-    let mut battery = pins.battery.and_then(|pin| match AdcChannelDriver::new(&adc, pin, &calibrated) {
-        Ok(channel) => Some(channel),
-        Err(error) => {
-            // Without calibration in eFuse `analogReadMilliVolts` converts by the nominal
-            // curve; so does the channel without calibration.
-            log::warn!("battery: no ADC calibration ({error}); reading uncalibrated");
-            // The driver that took GPIO0 failed to build and is gone; nothing else owns the pin.
-            let pin = peripherals::gpio0_after_failed_driver();
-            let uncalibrated = AdcChannelConfig { attenuation: DB_12, ..AdcChannelConfig::new() };
-            AdcChannelDriver::new(&adc, pin, &uncalibrated)
-                .inspect_err(|error| log::error!("battery: no ADC channel: {error}"))
-                .ok()
-        }
+    let mut battery = pins.battery.and_then(|pin| {
+        let config = match adc::curve_calibration(&pin, &calibrated) {
+            Ok(()) => calibrated,
+            Err(error) => {
+                // Without calibration in eFuse `analogReadMilliVolts` converts by the nominal
+                // curve; so does the channel without calibration.
+                log::warn!("battery: no ADC calibration ({error}); reading uncalibrated");
+                AdcChannelConfig { attenuation: DB_12, ..AdcChannelConfig::new() }
+            }
+        };
+        AdcChannelDriver::new(&adc, pin, &config)
+            .inspect_err(|error| log::error!("battery: no ADC channel: {error}"))
+            .ok()
     });
     let mut sampler = supply::AdcSampler::new();
     let filter = board == Board::X4;

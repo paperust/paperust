@@ -12,19 +12,20 @@ use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys;
 use paperust_platform::Board;
+use paperust_platform::board::Gpio;
 
 use crate::C3_PINS;
 use crate::esp_sys_ext::{gpio, sleep, system};
 
-pub const POWER_BUTTON: i32 = C3_PINS.power_button as i32;
+pub const POWER_BUTTON: Gpio = C3_PINS.power_button;
 /// X4 battery latch, X3 SD card power.
-pub const LATCH_OR_SD_POWER: i32 = C3_PINS.power_rail as i32;
-const DISPLAY_RESET: i32 = C3_PINS.display.reset as i32;
-const SD_CHIP_SELECT: i32 = C3_PINS.card.chip_select.expect("the card shares the panel's bus") as i32;
+pub const LATCH_OR_SD_POWER: Gpio = C3_PINS.power_rail;
+const DISPLAY_RESET: Gpio = C3_PINS.display.reset;
+const SD_CHIP_SELECT: Gpio = C3_PINS.card.chip_select.expect("the card shares the panel's bus");
 /// SD chip select, SCLK, MISO and MOSI: inputs for sleep, so the unpowered card is not fed.
-const SD_PINS: &[u8] = C3_PINS.card.sleep_inputs;
+const SD_PINS: &[Gpio] = C3_PINS.card.sleep_inputs;
 /// Pins whose pulls are switched off for sleep (`disableGpioPullsForSleep`), all but Power.
-const PULL_FREE_PINS: &[u8] = C3_PINS.sleep_pull_free;
+const PULL_FREE_PINS: &[Gpio] = C3_PINS.sleep_pull_free;
 
 /// How long the power button must be held to wake the device or to send it to sleep.
 pub const HOLD_TO_TOGGLE: Duration = Duration::from_millis(400);
@@ -127,12 +128,12 @@ pub fn deep_sleep_with_timer(board: Board, delay: Duration) -> ! {
 /// which the panel stays out of reset.
 fn sleep(board: Board, gpio13_high: bool, clock: bool) -> ! {
     for &pin in PULL_FREE_PINS {
-        gpio::disable_pullup(i32::from(pin));
-        gpio::disable_pulldown(i32::from(pin));
+        gpio::disable_pullup(pin);
+        gpio::disable_pulldown(pin);
     }
     gpio::enable_pullup(POWER_BUTTON);
     let error = sleep::enable_gpio_wakeup(
-        1u64 << POWER_BUTTON,
+        1u64 << POWER_BUTTON.number(),
         sys::esp_deepsleep_gpio_wake_up_mode_t_ESP_GPIO_WAKEUP_GPIO_LOW,
     );
     if error != sys::ESP_OK {
@@ -143,7 +144,7 @@ fn sleep(board: Board, gpio13_high: bool, clock: bool) -> ! {
     // The card loses power on X3 unless the timer wakes the chip; on X4 the same low
     // releases the latch.
     for &pin in SD_PINS {
-        gpio::set_input(i32::from(pin));
+        gpio::set_input(pin);
     }
     hold_output(LATCH_OR_SD_POWER, gpio13_high);
     if board.power().panel_reset_held_in_sleep || clock {
@@ -154,7 +155,7 @@ fn sleep(board: Board, gpio13_high: bool, clock: bool) -> ! {
     sleep::deep_sleep_start()
 }
 
-fn hold_output(pin: i32, high: bool) {
+fn hold_output(pin: Gpio, high: bool) {
     gpio::release_hold(pin);
     gpio::set_level(pin, high);
     gpio::set_output(pin);

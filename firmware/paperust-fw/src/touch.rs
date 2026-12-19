@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use esp_idf_svc::hal::i2c::I2cDriver;
 use paperust_drivers::gt911::{self, Gt911};
-use paperust_platform::board::TouchPins;
+use paperust_platform::board::{Gpio, TouchPins};
 
 use crate::esp_sys_ext::gpio;
 use crate::i2c::SharedI2c;
@@ -16,13 +16,13 @@ use crate::i2c::SharedI2c;
 /// The controller's pins in the board's descriptor.
 const PINS: TouchPins = crate::BOARD.pins().touch.expect("the X4 Pro has a touch screen");
 /// Rail of the controller, active low.
-const POWER: i32 = PINS.power as i32;
-const RESET: i32 = PINS.reset as i32;
+const POWER: Gpio = PINS.power;
+const RESET: Gpio = PINS.reset;
 /// Interrupt line; its level during reset selects the I2C address (`gt911::ADDRESSES`).
-const INTERRUPT: i32 = PINS.interrupt as i32;
+const INTERRUPT: Gpio = PINS.interrupt;
 const TIMEOUT_MS: u64 = 10;
 
-fn output(pin: i32, high: bool) {
+fn output(pin: Gpio, high: bool) {
     gpio::set_level(pin, high);
     gpio::set_output(pin);
     gpio::set_level(pin, high);

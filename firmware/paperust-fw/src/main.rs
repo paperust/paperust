@@ -47,6 +47,7 @@ use paperust_epd::{AnyPanel, Panel, PanelError, SpiPanelBus};
 use paperust_gfx::Renderer;
 use paperust_hal::Clock;
 use paperust_hal::storage::StdStorage;
+use paperust_platform::power::ExternalSign;
 use paperust_platform::touch::{RawTouch, TouchConfig, TouchTracker};
 use paperust_platform::{Board, Button, ButtonTracker, Chip, Framebuffer, InputEvent};
 #[cfg(not(feature = "remote"))]
@@ -75,6 +76,23 @@ const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_TAG,
 
 /// Display pins of X4 Pro. `PinDriver` and `SpiDriver` below take the same pins after the probe.
 const DISPLAY_PINS: ProbePins = ProbePins::of(&BOARD.pins().display);
+
+/// The typed pins `main` gives the drivers (`pins.gpioN`) are the descriptor's: a descriptor
+/// that moves one fails the build until `main` follows.
+const _: () = {
+    let pins = BOARD.pins();
+    let display = &pins.display;
+    assert!(display.sclk.number() == 12 && display.mosi.number() == 11 && display.miso.is_none());
+    assert!(display.cs.number() == 13 && display.dc.number() == 18 && display.reset.number() == 14);
+    assert!(display.busy.number() == 6);
+    assert!(pins.power_rail.number() == 1 && pins.power_button.number() == 3);
+    assert!(matches!(pins.front_light, Some([cool, warm]) if cool.number() == 8 && warm.number() == 9));
+    assert!(matches!(pins.i2c, Some(i2c) if i2c.sda.number() == 39 && i2c.scl.number() == 38));
+    assert!(matches!(pins.card.power, Some(power) if power.number() == 5));
+    assert!(matches!(pins.card.sleep_inputs, [clk, cmd, d0]
+        if clk.number() == 41 && cmd.number() == 42 && d0.number() == 40));
+    assert!(matches!(BOARD.power().external, ExternalSign::ChargeStatusPin(pin) if pin.number() == 21));
+};
 
 /// No driver for the panel, or no memory for it: sending commands of another controller is
 /// unsafe, so the display stays off.

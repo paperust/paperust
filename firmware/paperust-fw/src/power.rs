@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys;
-use paperust_platform::board::{Pins, TouchPins};
+use paperust_platform::board::{Gpio, Pins, TouchPins};
 use paperust_platform::power::SleepRail;
 
 use crate::BOARD;
@@ -14,24 +14,21 @@ use crate::esp_sys_ext::{gpio, sleep, system};
 
 /// The pins of the board's descriptor.
 const PINS: &Pins = BOARD.pins();
-const POWER_BUTTON: i32 = PINS.power_button as i32;
-const POWER_LATCH: i32 = PINS.power_rail as i32;
-const SD_POWER: i32 = PINS.card.power.expect("the X4 Pro switches its card's power") as i32;
-const SD_PINS: &[u8] = PINS.card.sleep_inputs;
+const POWER_BUTTON: Gpio = PINS.power_button;
+const POWER_LATCH: Gpio = PINS.power_rail;
+const SD_POWER: Gpio = PINS.card.power.expect("the X4 Pro switches its card's power");
+const SD_PINS: &[Gpio] = PINS.card.sleep_inputs;
 const TOUCH: TouchPins = PINS.touch.expect("the X4 Pro has a touch screen");
-const TOUCH_RESET: i32 = TOUCH.reset as i32;
-const TOUCH_POWER: i32 = TOUCH.power as i32;
-const DISPLAY_RESET: i32 = PINS.display.reset as i32;
-const FRONT_LIGHT: [i32; 2] = {
-    let [cool, warm] = PINS.front_light.expect("the X4 Pro has a front light");
-    [cool as i32, warm as i32]
-};
+const TOUCH_RESET: Gpio = TOUCH.reset;
+const TOUCH_POWER: Gpio = TOUCH.power;
+const DISPLAY_RESET: Gpio = PINS.display.reset;
+const FRONT_LIGHT: [Gpio; 2] = PINS.front_light.expect("the X4 Pro has a front light");
 /// Pins whose pulls are switched off for sleep (all button and rail pins except the power button).
-const PULL_FREE_PINS: &[u8] = PINS.sleep_pull_free;
+const PULL_FREE_PINS: &[Gpio] = PINS.sleep_pull_free;
 // The sleep below keeps the latch asserted and the panel out of reset, as the policy says.
 const _: () = assert!(matches!(BOARD.power().sleep_rail, SleepRail::Latch) && BOARD.power().panel_reset_held_in_sleep);
 /// Pins this module holds during deep sleep.
-const HELD_PINS: [i32; 7] =
+const HELD_PINS: [Gpio; 7] =
     [TOUCH_RESET, TOUCH_POWER, SD_POWER, DISPLAY_RESET, POWER_LATCH, FRONT_LIGHT[0], FRONT_LIGHT[1]];
 
 /// How long the power button must be held to wake the device or to send it to sleep.
@@ -76,7 +73,7 @@ pub fn wake_press_confirmed(boot: Instant, pressed: impl Fn() -> bool) -> bool {
     false
 }
 
-fn hold_output(pin: i32, high: bool) {
+fn hold_output(pin: Gpio, high: bool) {
     gpio::release_hold(pin);
     gpio::set_level(pin, high);
     gpio::set_output(pin);
@@ -101,8 +98,8 @@ pub fn deep_sleep_with_timer(delay: Duration) -> ! {
 /// sleep cannot be entered.
 pub fn deep_sleep() -> ! {
     for &pin in PULL_FREE_PINS {
-        gpio::disable_pullup(i32::from(pin));
-        gpio::disable_pulldown(i32::from(pin));
+        gpio::disable_pullup(pin);
+        gpio::disable_pulldown(pin);
     }
 
     // EXT1 uses separate RTC pulls; the SDK holds them through deep sleep.
@@ -112,7 +109,7 @@ pub fn deep_sleep() -> ! {
     }
     if error == sys::ESP_OK {
         error = sleep::enable_ext1_wakeup_io(
-            1u64 << POWER_BUTTON,
+            1u64 << POWER_BUTTON.number(),
             sys::esp_sleep_ext1_wakeup_mode_t_ESP_EXT1_WAKEUP_ANY_LOW,
         );
     }
@@ -125,8 +122,8 @@ pub fn deep_sleep() -> ! {
     // Touch and SD rails are active low: high switches them off.
     hold_output(TOUCH_POWER, true);
     for &pin in SD_PINS {
-        gpio::release_hold(i32::from(pin));
-        gpio::set_input(i32::from(pin));
+        gpio::release_hold(pin);
+        gpio::set_input(pin);
     }
     hold_output(SD_POWER, true);
     hold_output(DISPLAY_RESET, true);

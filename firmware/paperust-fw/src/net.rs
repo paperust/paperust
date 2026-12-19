@@ -185,6 +185,10 @@ pub struct Radio {
     /// The link the remote image holds: see [`Radio::hold_link`].
     #[cfg(feature = "remote")]
     held: Option<Held>,
+    /// The claim on the modem lent to the C3 image's radio: after `wifi`, so the modem is free
+    /// again only once the driver is gone.
+    #[cfg(feature = "esp32c3")]
+    _modem_out: Option<crate::esp_sys_ext::peripherals::ModemOut>,
 }
 
 /// What the remote image keeps on its held link: the mDNS advertisement of its API.
@@ -227,7 +231,20 @@ impl Radio {
             boot,
             #[cfg(feature = "remote")]
             held: None,
+            #[cfg(feature = "esp32c3")]
+            _modem_out: None,
         })
+    }
+
+    /// The C3 image's radio, on the modem `esp_sys_ext` lends while no radio driver has it,
+    /// which it keeps until it drops (`ESP_ERR_INVALID_STATE` while another one has it).
+    #[cfg(feature = "esp32c3")]
+    pub fn on_lent_modem(card: &'static str, page: (i32, i32), boot: Instant) -> Result<Self, sys::EspError> {
+        let Some((modem, out)) = crate::esp_sys_ext::peripherals::take_modem() else {
+            return Err(sys::EspError::from_infallible::<{ sys::ESP_ERR_INVALID_STATE }>());
+        };
+        let radio = Self::new(modem, card, page, boot)?;
+        Ok(Self { _modem_out: Some(out), ..radio })
     }
 
     /// Carries out a request; an event if it already has an answer.

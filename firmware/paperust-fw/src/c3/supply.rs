@@ -1,7 +1,7 @@
 //! Battery and external power of X3 and X4 (`Battery` and `Usb` of the C++ firmware for the
-//! C3 profiles); the logic is in [`paperust_platform::battery`], [`paperust_platform::battery_estimate`]
-//! and the boards' [`paperust_platform::power::PowerPolicy`], the gauge's driver in
-//! [`paperust_drivers::bq27220`].
+//! C3 profiles); the logic is in [`paperust_platform::battery`],
+//! [`paperust_platform::battery_estimate`] and the boards'
+//! [`paperust_platform::power::PowerPolicy`], the gauge's driver in [`paperust_drivers::bq27220`].
 //!
 //! X4: the battery voltage on the ADC of GPIO0, read by the input thread, which owns ADC1
 //! ([`AdcSampler`]), and USB on GPIO20. X3: the BQ27220 gauge on the I2C bus (SDA GPIO20, SCL
