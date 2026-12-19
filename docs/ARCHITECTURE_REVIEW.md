@@ -903,6 +903,30 @@ both images.
    turned on with B7, in one new layout version, with kerned faces. Pages, the golden trace
    (949 cases against `69298d6`, 0 differ) and the heap are unchanged with them off; the C3
    image is 68.6 KB larger (54.7 KB of font data).
+   B7 done 2026-12-19 ([DOC_IR.md](DOC_IR.md), "Shaping, bidi and CJK line breaks: layout
+   version 4 (B7)"). A `Shaper` trait in paperust-fonts places the glyphs of a run of one
+   direction (`shape(run, font, ...)` hands out `GlyphPos` in drawing order and returns the
+   `Extent`); the layout measures with it (`FontMeasure::with_shaper`) and the renderer draws
+   with it (`Canvas::draw_run`), the reader with `Typesetting::shaper()`, the screens with
+   `TextShaper::VERSION_3`, the shaping of before. Refactored first with the pages and frames
+   unchanged (golden trace against `6a67295`: 949 cases, 0 differ). paperust-text got a minimal
+   UAX #9 (paragraph level from the `Direction` event or the first strong character, weak and
+   neutral types, implicit levels, L1, reordering of lines, mirroring; no explicit embeddings or
+   bracket pairs), a minimal UAX #14 for CJK with kinsoku, and Arabic joining in logical order.
+   Layout version 4 turns on, as switches of `Typesetting`, the fractional advances and kerning
+   of B8, advance widths, bidi (words resolved with the context of the words around them, a word
+   of two directions drawn in pieces, `LineWord::rtl`, each line reordered) and the CJK breaks
+   (glued pieces); the reader faces were converted again with kerning (165 KB). Version 3 is the
+   baseline: `Typesetting::VERSION_2`, `CssRules::VERSION_1` and their digest tables went. Over
+   the corpus every rule keeps the text and the places saved in version 3; bidi changes only
+   books with right-to-left text, the CJK breaks only books with CJK text; all together change
+   39,717 of 67,498 pages. The golden trace differs in 675 of 949 cases (662 in page images
+   only). Allocations per page turn are the same (13 or 14); the peak heap is that of `main`
+   within 1.0 KiB but the cold EPUB novel on the X4 (+3.0 KiB, a later moment of the layout;
+   +0.4 with the rules of version 3); the C3 image is 181.4 KB larger (164.9 KB of kerning).
+   With B7, stage 3 is done. Left: headings by size steps and Knuth-Plass (B5), `font-size` and
+   `line-height` (B6), checkpoints inside a file (B3), explicit bidi embeddings and bracket
+   pairs, Thai word breaking, and layout's dependency on fonts and hyphen (D4).
 
 ### Stage 4. Power and panels (M)
 
@@ -931,8 +955,8 @@ both images.
 | G4 | Search in the book and highlights | D5 |
 | G5 | Simple tables in place of `[Table omitted]` (`html/source.rs` of paperust-formats) | D4 |
 | G6 | Typographic scale: heading sizes, drop caps, small caps | B5, B6, B8 |
-| G7 | Kerning and better justification (Knuth-Plass on the S3) | B5, B8 |
-| G8 | Correct RTL and mixed text (bidi), kinsoku for CJK | B7 |
+| G7 | Kerning (done with B7) and better justification (Knuth-Plass on the S3) | B5, B8 |
+| G8 | Correct RTL and mixed text (bidi), kinsoku for CJK (done with B7, minimal: no explicit embeddings or bracket pairs) | B7 |
 | G9 | Hyphenation patterns from the card (pl, cs, nl, pt…) | — |
 | G10 | Layout on a background thread on the S3 (cooperative on the C3) | A1, D3 |
 | G11 | Firmware update over Wi-Fi, signed | D6, N2 |

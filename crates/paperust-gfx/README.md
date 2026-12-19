@@ -36,11 +36,13 @@ and page on a canvas; the firmware and the simulator create the renderer for the
   `remove_font`), the number page caches and settings keep (`FontId::new`, `FontId::get`). The
   families are `Fonts`, borrowed by a canvas apart from the framebuffer, so drawing text clones
   nothing; measuring needs no orientation (`Renderer::fonts`, or a view or canvas): `draw_text`, `draw_centered_text`, `text_width`, `line_height`, `ascender`,
-  `space_width`; black or white ink, combining marks, Thai clusters and shaped Arabic through
-  paperust-text. `draw_text_spaced` and `text_width_spaced` take a `Spacing` of paperust-fonts:
-  the glyphs of a word at the pixel nearest their pen position in sixteenths of a pixel, with
-  the font's kerning, as `EpdFont::place` puts them and the layout measures them (Arabic, Thai
-  and `Spacing::WHOLE` are drawn as by `draw_text`). Glyph bitmaps come through
+  `space_width`; black or white ink. Text is drawn by a `Shaper` of paperust-fonts
+  (`draw_run`, a run of one direction with any shaper), so it is drawn as the layout measured
+  it: the reader draws the words of a page with the shaper of its typesetting (fractional
+  advances, kerning, right-to-left runs, joined Arabic), the screens with
+  `TextShaper::VERSION_3` (`draw_text`: combining marks, Thai clusters and Arabic shaped through
+  paperust-text, whole advances). `draw_text_spaced` and `text_width_spaced` take a `Spacing`
+  of paperust-fonts, in the shaping of version 3. Glyph bitmaps come through
   `EpdFont::with_bitmap`, so a font read from the card in place draws from its glyph cache. Text is bytes: invalid UTF-8 is decoded leniently, and a NUL byte is a
   character like any other (drawn as `?` when the font lacks it). Only the UI helpers
   `truncated_text`, `wrap_text_with_hyphenation` and `break_word_with_hyphenation` cut their
@@ -143,20 +145,25 @@ the tree (architecture review, D2). A change that alters the output updates them
 
 ## Fuzzing
 
-`fuzz/` is a separate cargo-fuzz workspace with two targets that reach the parsers of the other
-libraries through the renderer:
+`fuzz/` is a separate cargo-fuzz workspace with three targets that reach the parsers of the
+other libraries through the renderer:
 
 - `bmp`: a BMP from the card: `BmpReader` headers, every row in both formats, `convert_bmp` at
   two sizes, `draw_bitmap` and `draw_bitmap_streamed`.
 - `epdfont`: a font file from the card, `.epdfont` version 1 or 2: `EpdFont` parsing in memory
   and in place through a glyph cache of 4 KiB, glyph lookups, kerning, measuring, and
   `draw_text` and `draw_text_spaced` in several scripts, with combining marks.
+- `shape`: hostile text through the bidi and line breaking of paperust-text and the shaper of
+  paperust-fonts, as the layout measures and the reader draws it: a line resolved and
+  reordered, its words resolved with their context, break opportunities, and every word shaped,
+  measured and drawn in both directions with the built-in reader face. The test books of
+  paperust-formats seed it.
 
 `just fuzz [SECONDS] [TARGET...]` runs every target (default) or the named ones for `SECONDS`
 (default 300) in parallel, on the stable `rustc` of the dev shell through `RUSTC_BOOTSTRAP=1` and
 without a sanitizer (`-s none`), with `-rss_limit_mb=256` and `-timeout=10`. The test images of
-paperust-image (`testdata/images`) and the built-in fonts (`crates/paperust-builtin-fonts/assets`) seed every
-target; new inputs go to `fuzz/corpus/<target>`, findings to `fuzz/artifacts/<target>` and logs
+paperust-image (`testdata/images`) and the built-in fonts (`crates/paperust-builtin-fonts/assets`) seed `bmp`
+and `epdfont`; new inputs go to `fuzz/corpus/<target>`, findings to `fuzz/artifacts/<target>` and logs
 to `fuzz/logs`.
 
 ## Paperust dependencies

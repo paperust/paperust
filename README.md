@@ -70,7 +70,8 @@ page.
   after it; hyphenation for en, fr, de, ru, es, it and uk; 15 built-in faces and `.epdfont`
   families from the card, version 1 or 2 (`/.config/paperust/fonts/<family>/`, uploaded from
   the web file manager's Fonts tab), read in place through a glyph cache of 16 KiB (32 KiB on
-  the X4 Pro); Thai clusters and Arabic shaping;
+  the X4 Pro); fractional advances and kerning of the built-in reader faces; Thai clusters,
+  Arabic shaping, and right-to-left and mixed text by bidi; CJK text broken by kinsoku;
   optional grayscale text smoothing. Pages are cached on the card and laid out in the background;
   the cache commits each chapter of an EPUB book, so after a restart the layout goes on in the
   chapter it stopped in.
@@ -145,8 +146,8 @@ Rust program could use have repositories of their own:
 | [paperust-doc](https://github.com/paperust/paperust-doc) | A resumable stream of document events between book parsers and page layout |
 | [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination of document events, and the `ContentParser` trait |
 | [paperust-hyphen](https://github.com/paperust/paperust-hyphen) | Hyphenation at explicit hyphens and by Liang patterns for seven languages |
-| [paperust-fonts](https://github.com/paperust/paperust-fonts) | The `.epdfont` font format and font families |
-| [paperust-text](https://github.com/paperust/paperust-text) | UTF-8 decoding of untrusted text, NFC composition, Thai and Arabic shaping, and language detection for hyphenation |
+| [paperust-fonts](https://github.com/paperust/paperust-fonts) | The `.epdfont` font format, font families and a shaper |
+| [paperust-text](https://github.com/paperust/paperust-text) | UTF-8 decoding of untrusted text, NFC composition, Thai and Arabic shaping, bidi and line breaking, and language detection for hyphenation |
 | [paperust-epd](https://github.com/paperust/paperust-epd) | E-paper panel bus, panel probe and drivers: UC8279 and UC8179 (X4 Pro), UC8279 and UC8253 (X3), SSD1677 (X4) |
 | [paperust-drivers](https://github.com/paperust/paperust-drivers) | Drivers for the I2C chips of Xteink readers: GT911 touch, BQ27220 and CW2017 fuel gauges, BM8563 and DS3231 real-time clocks |
 | [paperust-image](https://github.com/paperust/paperust-image) | BMP, baseline and progressive JPEG and PNG decoding, with dithering and scaling row by row |

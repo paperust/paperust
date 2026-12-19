@@ -7,8 +7,8 @@ before (except where the old pages depended on where a batch ended; see page-cac
 compatibility). The dependencies point the target way: `open` of paperust-formats returns the
 events and the rules of a format, and paperust-app pairs them with the paginator, the image sink
 and the chapters of the table of contents; formats depends on doc and text only and is checked
-on its own. What is left of D4 is layout's own dependency on fonts and hyphen (the `Shaper` and
-`Hyphenate` traits, with B7). D5 followed (stage 3, step 2): the pages, the reading place and the
+on its own. What is left of D4 is layout's own dependency on fonts and hyphen (`FontMeasure`
+over the `Shaper` of B7, and the `Hyphenator`). D5 followed (stage 3, step 2): the pages, the reading place and the
 bookmarks have their `SourcePos` (see "The position, stored").
 
 ## Why
@@ -49,10 +49,10 @@ The target separates the two halves:
   EPUB table of contents (`TocChapters`, formerly `HtmlBook` of formats). `RenderConfig` and its
   cache key are the app's; the paginator takes the `LayoutSettings` it lays out by. The covers
   and thumbnails (`book::cover`) are made there from what `find_cover` finds.
-- layout depends on doc. It keeps `TextMeasure` (the measuring half of the future `Shaper`, B7)
-  and the `Hyphenator` of paperust-hyphen, so it still depends on fonts and hyphen; the
-  `Hyphenate` trait replaces the latter when the app wires hyphenation in, so that layout needs
-  neither fonts nor hyphen.
+- layout depends on doc. It keeps `TextMeasure`, which its `FontMeasure` implements with the
+  `Shaper` of paperust-fonts (B7), and the `Hyphenator` of paperust-hyphen, so it still depends
+  on fonts and hyphen; moving `FontMeasure` to the app and a `Hyphenate` trait for the latter
+  would leave layout with neither, which nothing needs yet.
 
 ## The events
 
@@ -851,8 +851,8 @@ pages on purpose, unlike the steps above. Each rule is a switch of `Typesetting`
 (every rule on) is what the reader uses, `Typesetting::VERSION_2` (every rule off) gives the
 pages of version 2 exactly. `RenderConfig::cache_key` of the app hashes the switches only when
 they are not `CURRENT`, so the key of the reader's settings is one value per layout version.
-`VERSION_2`, like `CssRules::VERSION_1` of B6, stays for the tests that compare with it, to be
-dropped at the next layout (or parser) version, with the digest tables kept for it.
+`VERSION_2`, like `CssRules::VERSION_1` of B6, stayed for the tests that compared with it, and
+went with layout version 4 (B7), with the digest tables kept for it.
 
 | Rule | What changes on the page |
 | --- | --- |
@@ -951,9 +951,10 @@ Parser version 2 (`PARSER_VERSION` of paperust-formats) reads the style sheets o
 books write them. Like the typesetting rules, each part is a switch, of `CssRules`, set on the
 source by `BookEvents::set_css_rules` and carried in `RenderConfig::css` of the app, which the
 cache key hashes only when it is not `CURRENT`: `CssRules::CURRENT` is the reader's,
-`CssRules::VERSION_1` gives the events, and so the pages, of version 1 exactly, for style sheets
-within the caps below (past them version 2 keeps what fits differently). It stays only for the
-tests, to be dropped at the next version, as `Typesetting::VERSION_2`.
+with every part off the events, and so the pages, are those of version 1 exactly, for style
+sheets within the caps below (past them version 2 keeps what fits differently). The constant
+`CssRules::VERSION_1` and the digest tables of version 1 went with layout version 4 (B7); the
+switches stay.
 
 | Part | What it reads |
 | --- | --- |
@@ -1272,15 +1273,15 @@ on every screen of the C3). The budget of the cache is the one difference per fr
 while a family from the card is in use.
 
 Fractional advances and kerning are two switches of `Typesetting` (`fractional_advances`,
-`kerning`), off in `CURRENT`, which stays `VERSION_3`; `Typesetting::FINE` is version 3 with
-both, and `Typesetting::spacing` gives the measure (`FontMeasure::with_spacing`) and the
+`kerning`), off in version 3 and on in version 4 (B7, which converted the reader faces again
+with kerning); `Typesetting::FINE` was version 3 with both, and `Typesetting::spacing` gives the measure (`FontMeasure::with_spacing`) and the
 renderer (`draw_text_spaced`) the same `Spacing`. With them on, the typesetting test of the app
 (every book of the corpus in two layouts) keeps the text of version 3 and opens every place
 saved in version 3 on a page that holds its word, and changes 21,615 pages of about 66,000
 (txt 2,324, Markdown 2,488, FB2 5,693, HTML and EPUB 11,110). They are not on by default yet:
 the gain is visible but small (`draw_pages_with_fine_spacing` draws pages both ways into
 `out/b8`: the letters of a word more evenly spaced, kerned pairs closer), and the
-`Shaper` of B7 changes the measuring of every word again; turning them on with it makes one
+`Shaper` of B7 changes the measuring of every word again; turning them on with it made one
 new layout version instead of two, and every book on the card is laid out again once.
 
 The C3 image grows by 68,608 bytes (4,789,088 against 4,720,480), the X4 Pro image by 72,208
@@ -1288,6 +1289,137 @@ The C3 image grows by 68,608 bytes (4,789,088 against 4,720,480), the X4 Pro ima
 KB code: the reading in place and the glyph cache, the parsing of version 2 beside version 1,
 the placing with fractional advances and kerning and its drawing, and the fallback of a lost
 font. With the kerning in the faces (the first conversion) the C3 image was 231 KB larger.
+
+## Shaping, bidi and CJK line breaks: layout version 4 (B7)
+
+A word was measured by the box of its ink (Arabic and Thai words by the sum of their advances)
+and drawn by a loop of the renderer of its own; right-to-left text only flipped the alignment,
+and every CJK character was a word with a space before it. B7 puts measuring and drawing on one
+`Shaper`, adds a minimal bidi and CJK line breaking, and turns them on with the fine metrics of
+B8 in one new layout version.
+
+The `Shaper` (paperust-fonts, `shape.rs`) places the glyphs of a `Run` (text in one direction,
+`Dir` of paperust-text) in a font: `shape(run, font, bitmaps, f)` hands each glyph in drawing
+order, left to right, to `f` as a `GlyphPos` (code point after joining and mirroring, glyph,
+origin in whole pixels from the run's start) with its bitmap when asked, and returns the
+`Extent` (where the pen ends, the box of the ink); `width(run, font)` is what the layout
+measures. Nothing is allocated per glyph: a run is placed as it is read, and one that is
+reordered or joined is decoded into a buffer of 64 code points on the stack (`STACK_CODEPOINTS`;
+a longer run, which no word of the corpus is, takes a heap buffer). `TextShaper` is the
+reader's: `TextShaper::VERSION_3` is the shaping of version 3 exactly (the old loops of the
+renderer moved into it), and with `runs` on (version 4) a run is drawn by a pen in sixteenths
+of a pixel with the kerning of the font's classes between base glyphs, Arabic letters joined to
+the presentation forms of the font in logical order (`arabic::join_in_place`), a right-to-left
+run from its end with its brackets mirrored, Thai text in clusters, and combining marks over
+their base. `FontMeasure::with_shaper` measures with a shaper and `Canvas::draw_run` of
+paperust-gfx draws with any shaper, so the layout and the renderer cannot drift: the reader
+measures and draws with `Typesetting::shaper()`. The screens, the remote mirror and the gray
+planes go through the same `draw_run`; the UI text keeps `TextShaper::VERSION_3` (the UI faces
+have whole advances and no kerning), so no screen changed.
+
+Bidi (paperust-text, `bidi.rs`) is UAX #9 without explicit embeddings and isolates (the
+`Direction` event of a block is the only explicit level) and without bracket pairs (N0): the
+classes of the characters by a table of ranges, the paragraph level from the `Direction` event
+or else the first strong character (P2, P3), the weak types (W1 to W7), the neutrals between
+strong types (N1, N2), the implicit levels (I1, I2), separators and trailing white space at the
+paragraph level (L1), reordering by levels (L2) and mirroring (L4). The layout resolves a block
+a word at a time: each word gets a `Context` (the strong type before it, the one after it, from
+the words around it in the window) that gives the same levels as the whole paragraph would, so
+no buffer of the paragraph is needed. A word of more than one level is split into pieces of one
+level, each a `LineWord` with `rtl` set for odd levels; a line is reordered (L2) over its pieces
+and the gaps between them, set from its start, or from the right edge in a right-to-left
+paragraph. The page record keeps `rtl` in bit 15 of a word's `x`.
+
+Line breaking (paperust-text, `linebreak.rs`) is the part of UAX #14 that CJK text needs: a
+break is allowed between two characters only next to an ideographic one (class ID: Han, kana,
+Hangul syllables, CJK symbols), and not before closing punctuation, small kana, the prolonged
+sound mark, iteration marks or other non-starters (CL, CP, EX, IS, NS, SY), nor after opening
+punctuation (OP), nor next to glue (GL, WJ, ZWJ) or combining marks; other words break at spaces
+as before. The pieces of a word broken so are glued: no gap between them, stretched like spaces
+in a justified line. Thai text is not segmented (it has no spaces between words; a dictionary
+would be needed), as before.
+
+`Typesetting` has a switch for each rule of version 4, and `CURRENT` (`VERSION_4`) turns them
+all on; `LAYOUT_VERSION` is 4, so every cached book is laid out again once:
+
+| Rule | What changes on the page |
+| --- | --- |
+| `fractional_advances` | The glyphs of a word advance by the font's advances in sixteenths of a pixel, each at the pixel nearest its pen: letters more evenly spaced, words a pixel or so narrower or wider. |
+| `kerning` | The kerning classes of the font move pairs of glyphs closer or apart (`AV`, `To`, `r.`). |
+| `advance_widths` | A word is as wide as its advance (where the pen ends) rather than the box of its ink, so the space between two words is the font's space and side bearings: lines hold a little less. |
+| `bidi` | Right-to-left and mixed text is read by UAX #9: Arabic and Hebrew from the right, Latin words and numbers among them from the left, brackets and punctuation where they belong ("(Lorem Ipsum)" in an Arabic line was drawn "Ipsum) (Lorem"). |
+| `cjk_breaks` | CJK words break between characters by kinsoku instead of every character being a word with a space before it: no spaces in CJK text, no line that starts with "。" or "ょ" or ends with "「". |
+
+The built-in reader faces were converted again with the kerning of Roboto (`tools/fonts/
+convert.sh`; `just fonts-check` reproduces them byte for byte): 164,940 bytes more for the
+twelve faces (2,088,399 to 2,253,339), with the same bitmaps and advances, so the pages of
+version 3 are the same with them (the digests of version 3 unchanged). The kerned copies of
+the small faces in the tests, `Typesetting::FINE` and `Typesetting::VERSION_2` (B5) and
+`CssRules::VERSION_1` (B6) with their digest tables are gone: version 3 is the baseline now
+(`Typesetting::VERSION_3` and its page digests stay, as the shaping of the screens is version
+3's anyway).
+
+What each rule changes, measured by `crates/paperust-app/tests/typesetting.rs` over every book
+of the corpus of paperust-formats in two layouts (pages changed of the pages of version 3, and
+the pages after):
+
+| Rule | Plain text (2551) | Markdown (13816) | FB2 (10240) | HTML and EPUB (40891) |
+| --- | --- | --- | --- | --- |
+| `fractional_advances` | 2242 (2553) | 2483 (13817) | 3454 | 8865 (40911) |
+| `kerning` | 977 (2548) | 238 | 2853 | 4830 |
+| `advance_widths` | 2174 (2568) | 13107 (14490) | 5121 (10250) | 11936 (40909) |
+| `bidi` | 478 | 1008 | 988 | 3121 (40890) |
+| `cjk_breaks` | 301 (2546) | 278 | 29 (10239) | 0 |
+| all | 2441 | 13446 | 7558 | 16272 |
+
+The test checks for every rule alone and for all of them together that the words of all pages,
+concatenated without hyphens, are those of version 3 (a word drawn in pieces or broken into
+glued pieces is the same text in the same order); that `bidi` changes only books with
+right-to-left text and `cjk_breaks` only books with CJK text; and that the start of every page
+of version 3 (a saved place, D5) finds, as `PageStore::page_holding` does, a page of version 4
+that holds its word (65,627 places over the corpus, 65,560 of them in the first 7 lines, the
+lowest on line 21). The digest tests run with `VERSION_3` against the tables of version 3,
+unchanged, and with `CURRENT` against new tables; two page snapshots changed: `scripts.fb2`
+(its mixed Arabic lines, whose pieces the text dump shows with a space between them, as
+"( Lorem Ipsum )") and `features.md` (lines that break elsewhere). An ignored test
+(`draw_pages_of_version_3_and_4`) draws pages of both versions side by side into `out/b7`.
+A fuzz target, `shape` (`crates/paperust-gfx/fuzz`), runs hostile text through bidi, line
+breaking and the shaper as the layout measures and the renderer draws it, and checks that the
+levels of a line are a permutation when reordered, that a word resolved with its context has a
+level per code point, and that a run measures as it is placed.
+
+Known limits, left as they are:
+
+- No explicit embeddings, overrides or isolates (the control characters are classes of their
+  own, BN), no bracket pairs (N0): a bracket takes the direction of the text around it, which
+  is what N0 gives in most text but not all.
+- The context of a word comes from its 512-word window; a paragraph longer than the window may
+  resolve the neutrals at a window's edge as the paragraph direction.
+- The built-in faces have no Hebrew and no CJK glyphs: such text shows the replacement glyph
+  in its right order and with its right breaks, and a card font gives the glyphs.
+- Arabic is joined only where the font has the presentation forms (the built-in faces do); a
+  card font without them draws the letters unjoined, as before.
+- Thai is not broken between words, and there is no hyphenation of CJK, Thai or Arabic.
+
+The cost: no allocation more per page turn (13 or 14, 50 KB on the X4 Pro and 54 KB on the
+X3, generated EPUB and TXT novels, as on `main`): a word is shaped on the stack, and the bidi
+contexts and pieces are made only for a paragraph with right-to-left text. The peak heap of
+`just heap` is that of `main` (`6a67295`) within 1.0 KiB in every case but two: the cold EPUB
+novel on the X4, 3.0 KiB above, where the peak now falls while the lines of a 512-word window
+are extracted (11.7 KiB of lines and widths) rather than in `extend_step`, and the cold
+Markdown novel on the X3, 20.4 KiB below, whose peak was on the home screen before; with the
+rules of version 3 in the same build the novel peaks at 147.2 KiB (`main` 146.8), so the code
+costs no memory and the new pages only move the moment massif catches. The C3 image is 181.4 KB
+larger (4,970,464 bytes against 4,789,088), the X4 Pro image 182.5 KB (4,945,888 against
+4,763,408): 164.9 KB of kerning in the reader faces, and 16.4 to 17.5 KB of code and tables:
+the bidi classes (243 ranges) and line-break classes (167 ranges), about 5 KB, the resolution
+of levels and the reordering of lines, the shaper of version 4 beside that of version 3, the
+pieces and glued words of the line breaking. The golden trace against `6a67295` differs in 675
+of 949 cases (the default card 315, the EPUB card 180, the FB2 card 156, the card of many books
+24): 662 in page images only, 12 also in the number of frames, where the progress and refresh
+frames follow the changed page counts, and one where a scripted walk lands on another screen
+(a frame the same case showed earlier) as a book has another number of pages. The screens draw
+with the shaping of version 3, and the UI and gfx goldens are unchanged.
 
 ## Tests
 
@@ -1335,8 +1467,8 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   built-in font; line heights of 0 or past 1024 and intervals out of order in a file are
   refused, and books are laid out to their end with fonts at the limits (`tests/hostile.rs`);
   the family goes when the book is closed and is read again with the next; the web upload takes
-  version 2; every built-in face is version 2 with fractional advances, no kerning and a
-  license. The `epdfont` fuzz target parses fonts from memory and through a cache of 4 KiB and
+  version 2; every built-in face is version 2 with a license, the reader faces with fractional
+  advances and kerning (since B7), the UI faces with neither. The `epdfont` fuzz target parses fonts from memory and through a cache of 4 KiB and
   draws with both spacings.
 - **Paginator, on scripted events** with a monospace measure (`paperust-layout/tests/paginator.rs`):
   batch sizes 0, 1, 2, 5 and 50 give equal pages; every word is placed once and no line is wider
@@ -1350,6 +1482,15 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   any batches, with long blocks and pictures), the starts never go back, a word never goes
   before the word before it (nor after a CJK word split in characters, nor a picture), and the
   page found by its start in another layout holds the word.
+- **Shaping, bidi and line breaking** (B7; `bidi.rs`, `linebreak.rs` and `arabic.rs` of
+  paperust-text, `shape/tests.rs` of paperust-fonts, `parsed_text.rs`, `measure.rs` and
+  `page.rs` of paperust-layout, `page_store.rs` of paperust-app): the classes, the paragraph
+  level, words resolved with their context as the whole paragraph, mixed lines reordered,
+  mirrored brackets; kinsoku breaks of Japanese text and glued pieces; Arabic joined in logical
+  order; the shaper of version 3 placing and measuring exactly as the old renderer, version 4
+  measuring what it places, right-to-left runs drawn from their end; a line of Hebrew and Latin
+  set from the right and justified edge to edge; `rtl` through the page record. The `shape`
+  fuzz target.
 - **Typesetting** (B5; `parsed_text.rs`, `measure.rs` and `tests/paginator.rs` of
   paperust-layout): justified lines that
   end at the margin, the indent before the first word (on the right of a right-to-left line),
@@ -1366,7 +1507,8 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   and include the corpus of formats.
 - **Snapshots**: `crates/paperust-app/testdata/pages/*.txt` (formerly
   `testdata/golden/pages` of paperust-formats), unchanged until layout version 3, whose widow
-  and orphan control moved their page breaks (B5), every format included (`tests/txt.rs`,
+  and orphan control moved their page breaks (B5), and version 4, which changed two (B7), every
+  format included (`tests/txt.rs`,
   `tests/markdown.rs`, `tests/fb2.rs`, `tests/html.rs`, `tests/epub.rs` of paperust-app).
 - **The app**: the page-cache tests of paperust-app unchanged; the stable cache key of
   `RenderConfig` the same as when it was in layout. With D5: the page records with their starts
