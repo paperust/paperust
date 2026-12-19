@@ -441,3 +441,34 @@ fn sleep_with_the_radio_on_draws_only_a_cover_made_before() {
     assert!(frames[0] != frames[1], "the text, then the cover");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A book still being laid out when the radio goes on: no layout runs while it is closed, and
+/// it opens again with the pages laid out before, then the layout goes on in idle time.
+#[test]
+fn on_lite_a_book_being_laid_out_goes_on_after_the_radio() {
+    let root = card_with_family("radio-laying-out");
+    saved_networks(&root, &[("Home", "secret")]);
+    let mut renderer = renderer();
+    let mut shell = shell_on(&root, Profile::Lite, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    assert!(shell.idle(), "the layout runs");
+    let before = shell.reading_position().expect("the book is open");
+    assert!(!shell.book_is_complete());
+
+    sync_time_from_the_book(&mut shell, &mut renderer);
+    assert_unloaded(&shell, "the radio on");
+    assert!(!shell.idle(), "no layout while the book is closed");
+    let left = press(&mut shell, &mut renderer, Button::Back);
+    assert_eq!(left, Action::Refresh(RefreshMode::Half), "opened again after its message");
+    assert!(shell.in_book_menu());
+    assert_eq!(shell.reading_position(), Some(before), "the pages known before, no more");
+    assert!(!shell.book_is_complete());
+
+    assert!(shell.idle(), "the layout goes on");
+    while shell.idle() {}
+    assert!(shell.book_is_complete());
+    let (page, known) = shell.reading_position().unwrap();
+    assert_eq!(page, before.0);
+    assert!(known > before.1, "{known} pages after {before:?}");
+    std::fs::remove_dir_all(&root).unwrap();
+}
