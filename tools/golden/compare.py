@@ -26,7 +26,8 @@ for key, lines in b1.items():
         bad += 1
         continue
     if len(got) != len(lines):
-        print("DIFF (length)", key.strip())
+        frames = [sum(line.startswith("frame ") for line in trace) for trace in (lines, got)]
+        print("DIFF (length)", key.strip()[:120], f"frames {frames[0]} -> {frames[1]} ({frames[1] - frames[0]:+})")
         bad += 1
         continue
     for i, (a, b, c) in enumerate(zip(lines, other, got)):
