@@ -140,6 +140,7 @@ dependencies = [
 name = "paperust-net"
 version = "0.0.0"
 dependencies = [
+ "memchr",
  "paperust-text",
 ]
 

@@ -1041,6 +1041,63 @@ both images.
 ### Stage 5. Network and images (M, can run in parallel with stages 3 and 4)
 
 1. `http_core`, the web server on a worker thread, slice-based multipart (N2–N4).
+   Done 2026-12-19. paperust-net has one HTTP/1.1 layer, `http_core`: `Transport` (the byte
+   stream of one peer with bounded waits; `TcpStream`, and `Socket`, which sees a service's stop
+   flag within 100 ms), `Conn` (a buffer of 4 KiB that grows to 8 KiB for a head, a stall limit
+   per read, a wait per write, the deadline budget that was the firmware's `Budgeted`, a cap on
+   the bytes read), `Conn::read_head` and `parse_head` (RFC 9112 framing: one `Content-Length`,
+   or `Transfer-Encoding: chunked` alone; two lengths, a length with chunked, any other coding
+   are 400) and `Body` (identity or chunked, the `ChunkDecoder` of LocalSend made general and
+   decoding in place in the connection's buffer). The web server, LocalSend, the printer and the
+   Calibre session (not HTTP, over a `Conn` on a `Socket`) all run on it; the web server's
+   `Connection`, LocalSend's request-line and header parsers and its chunk decoder, the
+   printer's `transport.rs` and Calibre's `Wire` are gone (paperust-net `src/`: 2007 lines out,
+   2164 in, the new module's documentation and the server thread included). Hand-written
+   parsing stays in place of `httparse`: the head is checked as a whole in 250 lines, and no
+   dependency came in but `memchr`, which the firmware already had. The limits of a head are
+   the same for every service: 8 KiB, a target of 4096 bytes, 64 fields, 5 s for the whole head
+   and 5 s for a stalled read (LocalSend and the printer had 2.5 s, LocalSend heads 320 bytes);
+   body sizes, connection budgets and keep-alive stay each service's own (web: one request,
+   30 s + 1 s per 4 KiB; LocalSend: one request, 120 s; IPP: 64 requests or 120 s), listed in
+   the paperust-net README. A bad head is now answered (400, 408, 414, 431) where the web
+   server dropped some silently; a head cut by its client is 400 (it was 408); form part
+   headers and field values must come within 5 s (`MAX_PART_WAIT`), which
+   `WebServerSmoke.py` found missing once the per-line wait was gone.
+   Uploads are scanned with `memchr::memmem` over whole slices of the buffer, keeping only a
+   tail that may hold a boundary split across reads, and each slice goes whole to
+   `UploadSink`. A 32 MiB upload in 1460-byte reads through an in-memory transport took 1.31
+   million allocations (5.9 MB) at 25 MB/s and takes 27 (5 KB) at 22.7 GB/s on the PC; a 20 MB
+   upload to the simulator over the loopback took 23.5 MB/s and takes 329 MB/s.
+   The web server runs on `http::server::Link`, a thread on the pattern of `worker.rs`: one
+   connection at a time, its news (the paths it deleted) through the bounded queue, stopped
+   with a join of at most 2 s when the shell leaves the screen, the link drops, the code
+   changes or the radio stops (sleep included), and counted by `workers_running` so the card
+   is not unmounted under it; the interface no longer waits for a web client. The simulator's
+   `--web` runs the same thread. Its stack is 16 KiB (`paperust_web::SERVER_STACK`, as
+   Calibre's session thread): a test serves every kind of route through a thread of that size
+   in a debug build on a 64-bit PC, which needs more stack than the 32-bit release image; on
+   the device it is heap while the server runs, on top of what `just heap` sees. The remote
+   server stays on the main loop with its 2 s budget.
+   Checks: the conformance tests of `tests/http_core.rs` (pipelined requests split at every
+   byte, chunked edge cases, oversized and slow heads, truncated bodies) and `tests/http.rs` (a
+   boundary split at every offset with reads of 1, 3 and 4096 bytes, a truncated upload, a
+   trickled form, the server thread stopped while a client hangs); the fuzz targets `head` and
+   `chunked` are new, and `head`, `chunked`, `http` of paperust-net and `http` of paperust-web
+   ran 60 s each without a finding; `WebServerSmoke.py --upload-check` passes against the
+   simulator; the golden trace against `c6f93cf` has 973 cases, 0 differ; `just remote-smoke`
+   passes. `just heap` against `c6f93cf`: every reader scenario the same (web 109.7 KiB, X3
+   with the book and the radio 153.5 and 172.2 cold), the upload session of paperust-web
+   13.4 KiB against 9.4 (the connection's 4 KiB buffer, where the old reader had 1 KiB and a
+   1.4 KiB chunk), LocalSend 5.0 against 4.8; Calibre stays at 8.7 with a 64-byte connection
+   buffer (its reads go straight into its own buffers). Image sizes against `c6f93cf`: X4 Pro
+   4,832,128 B (+13,536), its remote image 4,915,728 B (+18,144), C3 4,856,928 B (+12,128),
+   its remote image 4,942,016 B (+17,696); about 2.3 KB of that is the server thread, the rest
+   the stricter head parser, `memmem` and `Conn` and `Body` built for each transport. Left for a
+   device: an upload and a download of a book of a few MB with the reader's interface used
+   meanwhile (C3 and S3), the file transfer screen left during an upload and sleep during one
+   (the thread stops within 2 s, the card stays mounted until it has), the heap lines
+   `serving` and `alive` during an upload on the C3, and Calibre, LocalSend and printing once
+   each.
 2. One mDNS responder with `paperust.local` (N6); `Rng`; signed images (D6, the rest).
 3. Fuzzing every network parser (N5).
 4. image: `RowSource`, `Pipeline`, `miniz_oxide` in place of its own inflate (I1, I2); dithering
