@@ -14,3 +14,8 @@ CONFIG_FATFS_API_ENCODING_UTF_8=y
 # itself (`update::confirm_running`), or the bootloader goes back to the other slot. The bootloader
 # on the devices comes from the C++ build, where rollback is already on.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+# FatFs refuses to write, delete or rename a file another thread has open (FR_LOCKED): the web
+# server, Calibre, LocalSend and the printer write the card from their threads while the main
+# loop reads it. A slot per object open at once: the 8 files the VFS mount allows (`mount(...,
+# 8)` in both mains) and as many directories being read; 16 bytes of .bss each, no heap.
+CONFIG_FATFS_FS_LOCK=16

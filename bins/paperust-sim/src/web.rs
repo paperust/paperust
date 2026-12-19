@@ -15,6 +15,8 @@ const POLL_EVERY: Duration = Duration::from_millis(50);
 
 struct Simulator {
     started: Instant,
+    /// The book the script left open: the server leaves it alone, as on the device.
+    open_book: Option<String>,
 }
 
 impl Host for Simulator {
@@ -28,11 +30,15 @@ impl Host for Simulator {
             uptime_seconds: self.started.elapsed().as_secs(),
         }
     }
+
+    fn open_book(&self) -> Option<String> {
+        self.open_book.clone()
+    }
 }
 
 /// Serves `card` on `port` until the process ends, to requests with the access `code` (a random
-/// one if `None`).
-pub fn run(card: &Path, port: u16, code: Option<&str>) -> Result<(), String> {
+/// one if `None`), leaving `open_book` (a web path) alone.
+pub fn run(card: &Path, port: u16, code: Option<&str>, open_book: Option<String>) -> Result<(), String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
     let port = listener.local_addr().map_err(|error| error.to_string())?.port();
@@ -41,7 +47,7 @@ pub fn run(card: &Path, port: u16, code: Option<&str>) -> Result<(), String> {
         |code| code.to_ascii_uppercase(),
     );
     println!("web server: http://127.0.0.1:{port}/#code={code} (access code {code})");
-    let mut server = Server::new(card, Simulator { started: Instant::now() });
+    let mut server = Server::new(card, Simulator { started: Instant::now(), open_book });
     server.restrict_origins(vec![format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}")]);
     server.restrict_hosts(vec![
         "127.0.0.1".into(),

@@ -1399,9 +1399,11 @@ fn opens_a_book_and_turns_pages() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     assert_eq!(start(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Full));
     assert_eq!(shell.reading_position(), None);
+    assert_eq!(shell.open_book_path(), None);
 
     // The first entry is book.txt.
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+    assert_eq!(shell.open_book_path().as_deref(), Some("/book.txt"), "the web server leaves it alone");
     let (page, known) = shell.reading_position().unwrap();
     assert_eq!(page, 0);
     assert!(known >= 4, "the first batch lays out several pages, got {known}");

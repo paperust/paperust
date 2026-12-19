@@ -471,6 +471,11 @@ impl Device {
     }
 
     /// The last refresh, sleep and the front light when it is on, as the frames are named.
+    /// The web path of the book the reader has open, which the web server leaves alone.
+    pub fn open_book_path(&self) -> Option<String> {
+        self.runtime.app().open_book_path()
+    }
+
     pub fn status(&self) -> String {
         self.runtime.host().status(self.runtime.app().front_light())
     }

@@ -650,6 +650,14 @@ impl Shell {
         Action::Refresh(RefreshMode::Full)
     }
 
+    /// The web path (from the card's root, as the web server names files) of the open book, if
+    /// one is open, for the web server to leave alone. A book in an archive names the archive.
+    pub fn open_book_path(&self) -> Option<String> {
+        let path = &self.ctx.book.as_deref()?.source().path;
+        let relative = path.strip_prefix(&self.ctx.sd_root).ok()?;
+        Some(format!("/{}", relative.to_string_lossy()))
+    }
+
     /// Forgets books deleted through the web server (`RecentBooksStore::remove` in C++):
     /// `paths` are web paths from the card's root, as `Server::take_deleted` gives them. They
     /// leave the recent list, and the last book is cleared if it was one of them.

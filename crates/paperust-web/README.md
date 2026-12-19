@@ -38,6 +38,9 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   with an `ETag`.
 - Uploads go to a temporary file in the data folder and are renamed into place when complete;
   deleted paths are reported by `Server::take_deleted`.
+- The book the reader has open (`Host::open_book`, on a board that keeps a book open with the
+  radio on) is neither deleted, renamed nor overwritten, nor is a folder above it: those
+  requests get 409 "The book is open on the reader".
 - `Server::restrict_origins` and `Server::restrict_hosts` refuse requests from pages of other
   origins and DNS rebinding. `Server::require_code` answers only requests that carry an access
   code (the `paperust_code` cookie, or the `X-Paperust-Code` header); the page itself loads

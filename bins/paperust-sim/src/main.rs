@@ -245,8 +245,8 @@ fn main() -> ExitCode {
         }
     } else {
         // The device stays while the card is served: the heap of `just heap` holds both.
-        run_headless(&args).and_then(|_device| match args.web {
-            Some(port) => web::run(&args.sd, port, args.web_code.as_deref()),
+        run_headless(&args).and_then(|device| match args.web {
+            Some(port) => web::run(&args.sd, port, args.web_code.as_deref(), device.open_book_path()),
             None => Ok(()),
         })
     };

@@ -119,7 +119,17 @@ pub struct Status {
 /// The device side of the server.
 pub trait Host {
     fn status(&self) -> Status;
+
+    /// The web path of the book the reader has open, if any (a board that keeps a book open
+    /// with the radio on): the server neither deletes, renames nor overwrites it or a folder
+    /// above it. Its working folder is in the data folder, which no general route reaches.
+    fn open_book(&self) -> Option<String> {
+        None
+    }
 }
+
+/// The answer to a change of the book the reader has open.
+const BOOK_OPEN: &str = "The book is open on the reader";
 
 /// `FsHelpers::isHiddenFsItem`, with the dot rule of the routes. The card is FAT, which ignores
 /// ASCII case and drops trailing dots and spaces, so `Firmware.bin.` names `firmware.bin` and is
@@ -574,6 +584,16 @@ impl<H: Host> Server<H> {
         listed(&self.allowed_origins, request.origin.as_deref()) && listed(&self.allowed_hosts, request.host.as_deref())
     }
 
+    /// Whether `path` (a prepared web path) is the open book or a folder above it. FAT ignores
+    /// ASCII case, so the comparison does too.
+    fn in_use(&self, path: &str) -> bool {
+        let Some(open) = self.host.open_book() else { return false };
+        let (open, path) = (open.as_bytes(), path.trim_end_matches('/').as_bytes());
+        open.len() >= path.len()
+            && open[..path.len()].eq_ignore_ascii_case(path)
+            && (open.len() == path.len() || open[path.len()] == b'/')
+    }
+
     /// Paths deleted through the server since the last call, for the recent list
     /// (`RecentBooksStore::remove` in C++).
     pub fn take_deleted(&mut self) -> Vec<String> {
@@ -760,6 +780,9 @@ impl<H: Host> Server<H> {
         if is_hidden_name(base_name(&path)) {
             return Response::text(403, "Cannot delete system files");
         }
+        if self.in_use(&path) {
+            return Response::text(409, BOOK_OPEN);
+        }
         let local = self.local(&path);
         if fs::symlink_metadata(&local).is_err() {
             return Response::text(404, "Item not found");
@@ -801,6 +824,9 @@ impl<H: Host> Server<H> {
         };
         if is_hidden_name(base_name(&path)) {
             return Response::text(403, "Cannot rename system files");
+        }
+        if self.in_use(&path) {
+            return Response::text(409, BOOK_OPEN);
         }
         if is_hidden_name(&new_name) {
             return Response::text(403, "Reserved name");
@@ -1056,6 +1082,10 @@ impl<H: Host> Server<H> {
                 // Reserved names (`firmware.bin`, …) are written only by their own routes.
                 if !is_uploadable(&name) || is_hidden_name(&name) {
                     self.upload.error = "Unsupported file type".into();
+                    return;
+                }
+                if self.in_use(&path) {
+                    self.upload.error = BOOK_OPEN.into();
                     return;
                 }
                 let destination = self.local(&path);

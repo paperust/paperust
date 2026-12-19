@@ -922,3 +922,48 @@ fn the_server_thread_fits_its_stack() {
     link.finish();
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A reader with a book open.
+struct Reading;
+
+impl Host for Reading {
+    fn status(&self) -> Status {
+        Device.status()
+    }
+
+    fn open_book(&self) -> Option<String> {
+        Some("/Books/Shelf/open.epub".into())
+    }
+}
+
+#[test]
+fn the_open_book_is_neither_deleted_renamed_nor_overwritten() {
+    let root = card("open-book");
+    std::fs::create_dir_all(root.join("Books/Shelf")).unwrap();
+    std::fs::write(root.join("Books/Shelf/open.epub"), b"open").unwrap();
+    std::fs::write(root.join("Books/Shelf/other.epub"), b"other").unwrap();
+    let mut server = Server::new(&root, Reading);
+    let mut ask = |text: Vec<u8>| served(Script::new(&text), &mut server);
+    let post =
+        |target: &str| format!("POST {target} HTTP/1.1\r\nHost: reader\r\nContent-Length: 0\r\n\r\n").into_bytes();
+    for target in [
+        "/delete?path=/Books/Shelf/open.epub&type=file",
+        "/delete?path=/books/shelf/OPEN.EPUB&type=file",
+        "/delete?path=/Books/Shelf&type=folder",
+        "/rename?path=/Books/Shelf/open.epub&newName=x.epub",
+        "/rename?path=/Books&newName=Other",
+    ] {
+        let answer = ask(post(target));
+        assert_eq!(answer.status(), Some(409), "{target}");
+        assert_eq!(answer.body(), b"The book is open on the reader");
+    }
+    let upload = ask(multipart("/upload?path=%2FBooks%2FShelf", &[], Some(("open.epub", b"new"))));
+    assert_eq!(upload.body(), b"The book is open on the reader");
+    assert_eq!(std::fs::read(root.join("Books/Shelf/open.epub")).unwrap(), b"open");
+
+    // The other books are the server's as before; a name that only starts like the book too.
+    assert_eq!(ask(post("/delete?path=/Books/Shelf/other.epub&type=file")).status(), Some(200));
+    assert_eq!(ask(post("/rename?path=/Books/Shelf/open.epu&newName=x.epub")).status(), Some(404));
+    let upload = ask(multipart("/upload?path=%2FBooks%2FShelf", &[], Some(("open.epub2.txt", b"x"))));
+    assert_eq!(upload.status(), Some(200), "{}", String::from_utf8_lossy(&upload.out));
+}

@@ -10,6 +10,7 @@
 //! C++ firmware.
 
 use std::net::{Ipv4Addr, TcpListener};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::eventloop::EspSystemEventLoop;
@@ -90,7 +91,7 @@ pub fn news(radio: Option<&mut Radio>, app: &Shell, set_time: impl FnOnce(i64) -
 pub fn serve(radio: Option<&mut Radio>, app: &mut Shell) {
     let Some(radio) = radio else { return };
     let code = app.web_access_code().map(str::to_string);
-    let deleted = radio.serve(code.as_deref());
+    let deleted = radio.serve(code.as_deref(), app.open_book_path());
     if !deleted.is_empty() {
         app.forget_deleted(deleted);
     }
@@ -144,9 +145,16 @@ struct Device {
     started: Instant,
     ip: Ipv4Addr,
     access_point: bool,
+    /// The web path of the book the shell has open (the X4 Pro keeps one open with the radio
+    /// on), which the server leaves alone: set by the main loop at every pass.
+    open_book: Arc<Mutex<Option<String>>>,
 }
 
 impl Host for Device {
+    fn open_book(&self) -> Option<String> {
+        self.open_book.lock().ok()?.clone()
+    }
+
     fn status(&self) -> Status {
         let mut rssi = 0;
         if !self.access_point {
@@ -164,10 +172,11 @@ impl Host for Device {
     }
 }
 
-/// The web server running, and the access code it was started with.
+/// The web server running, the access code it was started with and the open book it is told.
 struct Web {
     code: String,
     link: WebLink<String>,
+    open_book: Arc<Mutex<Option<String>>>,
 }
 
 /// The path of a deletion among the web server's events; a connection served is logged.
@@ -532,8 +541,10 @@ impl Radio {
     }
 
     /// Whether the server now listens.
-    fn listen(&mut self, ip: Ipv4Addr, access_point: bool, code: &str) -> bool {
-        let mut server = Server::new(self.card, Device { started: self.boot, ip, access_point });
+    fn listen(&mut self, ip: Ipv4Addr, access_point: bool, code: &str, open_book: Option<String>) -> bool {
+        let open_book = Arc::new(Mutex::new(open_book));
+        let device = Device { started: self.boot, ip, access_point, open_book: Arc::clone(&open_book) };
+        let mut server = Server::new(self.card, device);
         // Only pages of the device itself, addressed by its own IP (no DNS rebinding).
         server.restrict_origins(vec![format!("http://{ip}"), format!("http://{ip}:{HTTP_PORT}")]);
         server.restrict_hosts(vec![ip.to_string(), format!("{ip}:{HTTP_PORT}")]);
@@ -545,7 +556,7 @@ impl Radio {
         match link {
             Ok(link) => {
                 log::info!("web: serving http://{ip}/");
-                self.server = Some(Web { code: code.to_string(), link });
+                self.server = Some(Web { code: code.to_string(), link, open_book });
                 log_heap("serving");
                 true
             }
@@ -568,8 +579,9 @@ impl Radio {
     /// paths it deleted since the last call. A new code (a new visit of the screen) starts a new
     /// server. Port 80 is open only while serving, so Calibre and LocalSend never have it open; a
     /// port that would not open is tried again every [`RECONNECT_EVERY`] (the screen shows the
-    /// address meanwhile).
-    pub fn serve(&mut self, code: Option<&str>) -> Vec<String> {
+    /// address meanwhile). The server is told the web path of the book the shell has open,
+    /// `open_book`, which it leaves alone.
+    pub fn serve(&mut self, code: Option<&str>, open_book: Option<String>) -> Vec<String> {
         let mut deleted = Vec::new();
         let up = match self.link {
             Link::Station { ip, lost_at: None } => Some((ip, false)),
@@ -590,9 +602,14 @@ impl Radio {
             && let Some((ip, access_point)) = up
             && self.listen_failed.is_none_or(|at| at.elapsed() >= RECONNECT_EVERY)
         {
-            self.listen_failed = (!self.listen(ip, access_point, code)).then(Instant::now);
+            self.listen_failed = (!self.listen(ip, access_point, code, open_book.clone())).then(Instant::now);
         }
         if let Some(web) = &mut self.server {
+            if let Ok(mut told) = web.open_book.lock()
+                && *told != open_book
+            {
+                *told = open_book;
+            }
             while let Some(event) = web.link.poll() {
                 deleted.extend(deleted_path(event));
             }
