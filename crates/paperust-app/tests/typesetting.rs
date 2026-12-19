@@ -6,6 +6,8 @@
 //!   repeated. The words of all pages, concatenated without the hyphens and the indent, are those
 //!   of version 2 for every rule alone and for all of them together; split into words where a
 //!   space separates them, they are too, except where a rule joins or splits words on purpose;
+//! - the places saved in version 2 (the starts of pages, D5) open on a page of version 3 that
+//!   holds their word;
 //! - what each rule changes, and only that (the checks below, one per rule); `cargo test --test
 //!   typesetting -- --nocapture` prints how many pages of how many books each rule changes.
 
@@ -213,6 +215,30 @@ fn assert_same_text(after: &[String], before: &[String], broken: bool, what: &st
     }
 }
 
+/// Asserts that a place saved in `before` (D5: the start of the page shown) opens in `after` on
+/// a page that holds its word: the last page that starts at or before it, as
+/// `PageStore::page_holding` finds it. This is what a reader sees after the update: the cache of
+/// version 2 is laid out again, and the saved place finds its page by its start.
+fn assert_places_kept(before: &[Page], after: &[Page], what: &str) {
+    for (index, page) in before.iter().enumerate() {
+        // The first word as it is on the page: a piece of a split word, whose pieces have the
+        // position of the word, may start several pages. A page that starts with a picture
+        // starts at it.
+        let Some(PageElement::Line { line, .. }) = page.elements.first() else { continue };
+        let word: String =
+            Codepoints::new(&line.words[0].text).filter(|cp| !is_dropped(*cp)).filter_map(char::from_u32).collect();
+        let found = after.partition_point(|other| other.start <= page.start).saturating_sub(1);
+        let text = words(&after[found..after.len().min(found + 1)]).concat();
+        // A page that starts at the same position starts with the same word, maybe another
+        // piece of it: positions are of words, not of their pieces.
+        let same_start = after.get(found).is_some_and(|other| other.start == page.start);
+        assert!(
+            same_start || text.contains(&word),
+            "{what}: the place of page {index} opens on page {found}, without `{word}`"
+        );
+    }
+}
+
 /// How many of `after` differ from the page of `before` at the same place, with the pages one has
 /// more.
 fn changed_pages(before: &[Page], after: &[Page]) -> usize {
@@ -248,6 +274,9 @@ fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(u
     let layouts = layouts(book, config, work);
     let none = words(&layouts.none);
     let name = &book.name;
+    if !layouts.broken {
+        assert_places_kept(&layouts.none, &layouts.all, name);
+    }
     let mut changed = Vec::new();
     for ((rule, _), pages) in rules().iter().zip(&layouts.alone) {
         let words = words(pages);
