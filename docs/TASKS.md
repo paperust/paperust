@@ -847,6 +847,11 @@ xteink-c3 image (C2, part 2); the list of the owner's checks is there too. The w
 the measurements (a book with PNG images after the streaming PNG change is 140.5 KiB on top of the frame) and a check on the X3 and
 the X4.
 
+Exclusive reading and network modes (2026-12-19, architecture review D8, stage 4 step 3, without a
+check on the device): on the C3 the open book is closed while the radio is on and opens again on its
+place after it, and one network service runs at a time. On the device, the log should show the heap
+with the book closed before `before the radio`, and `without the radio` before `with a book open`.
+
 ---
 
 ### M1. `paperust-migrate` converter — O

@@ -298,7 +298,7 @@ Accepted 2026-12-11:
 
 Deferred:
 
-5. **Feature scope on the C3.** Decided on the facts, when phase 8 has measurements of C3 memory with `std`. Until then the plan assumes neither a feature cut nor its absence; heap measurements are taken from phase 2 in the simulator with a memory limit, so that there are numbers for the discussion.
+5. **Feature scope on the C3.** Decided on the facts, when phase 8 has measurements of C3 memory with `std`. Until then the plan assumes neither a feature cut nor its absence; heap measurements are taken from phase 2 in the simulator with a memory limit, so that there are numbers for the discussion. Since 2026-12-15 D8 of [ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md) sets the frame (one code base with a memory profile, exclusive reading and network modes on the C3, TLS on the S3 only); the exclusive modes are built since 2026-12-19, and the limits for the network still wait for the device measurement.
 
 ## 8. Status
 

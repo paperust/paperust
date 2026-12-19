@@ -291,7 +291,8 @@ The rules:
   with `--board x3` or `--board x4`.
 - **Exclusive memory modes on the C3.** While the radio is on, the open book is unloaded: layout
   state, glyph cache, images. When the radio goes off, the book is reopened at the same
-  `SourcePos` (D5), without a reboot. Only one network service runs at a time.
+  `SourcePos` (D5), without a reboot. Only one network service runs at a time. Built in stage 4,
+  step 3 (`Limits::book_with_radio`).
 - **Compile-time features only for TLS.** mbedTLS and everything built on it (OPDS, LocalSend
   over HTTPS, update download over HTTPS) is built only into the S3 image.
 
@@ -938,6 +939,50 @@ both images.
 2. Refresh scheduler, waveforms with temperature (P4, P11).
 3. Exclusive reading and network modes on the C3: unload the book while the radio is on, then
    reopen it at its `SourcePos` (D8; needs D5).
+   Done 2026-12-19. `Limits::book_with_radio` decides: false on `Lite`, true on `Full`, where
+   nothing changed (the book stays loaded and the return to it is at once, as before). On
+   `Lite` the step of the shell that first asks for the radio (any request but `Stop`) closes
+   the open book after the screen's transition: the place is saved as a `SourcePos`, the
+   reading progress noted, and the reader goes with its pages, pictures, the archive and parser
+   of a layout under way and, as no book is open then, the family from the card with its glyph
+   cache. The runtime starts the radio driver of the C3 only after that step. The screens over
+   the book stay on the stack. When the last network screen leaves it, the shell shows "Opening
+   the book / Wi-Fi is off: back to your page" and opens the book again as long work
+   (`Work::Resume`) under those screens, on its place, with their row kept; the runtime has turned
+   the radio off and dropped its driver in the pass of that step before it settles the work, so
+   the book and the radio are never in memory together (a test of the runtime checks the order
+   on a scripted host). With page cache v2 the book reopens from its cached pages and no page is
+   laid out again; a layout left unfinished goes on in idle time after the return, and none is
+   done while the radio is on. Sleep with the radio on saves the place and shows the book's
+   cover; the wake opens it again under the screens (the C3 wakes from deep sleep as a new start,
+   on the page itself). A book deleted through the web server or a card changed meanwhile ends
+   at its error message, which returns to the library; the place and the recent entry stay, and
+   settings being edited over the book are kept as when they are left without one. Today only
+   "Sync time" in the settings of an open book turns the radio on with a book open: the file
+   transfer, Calibre, LocalSend and the printer start from the applications on the home screen,
+   where no book is open on any board (a test runs each of them). One network service at a
+   time: the shell runs the service of the screen on top, and a network screen pushed while
+   another is on the stack shows "One network service at a time / Leave the one running first"
+   over it instead (no screen can do that today; the shell keeps the rule for new ones).
+   Measured with `just heap` and its new scenarios (the novel's time synced from the book's
+   settings, then the simulator's web server sent the novel, the reader kept as the script left
+   it; the heap at the end is what is held while the radio is on): with the novel laid out only
+   to its first pages, X3 140.8 KiB before and 61.3 after, X4 131.5 and 57.1; laid out to its
+   end, 64.9 and 61.6, 60.7 and 57.4; the web server alone at home holds 58.4. The peaks of
+   every scenario are those of before, as the peak of a run is the opening of its book. With a
+   counting allocator over each step of the simulator (not kept), the radio coming on frees
+   79.5 KiB on the X3 (74.3 on the X4), 93.9 (96.3) with a family from the card; laying the
+   rest of the novel out in idle time with the radio on, as before, peaked 97.1 KiB above what
+   is held now with the book closed; the step of the return makes 94 allocations against 10
+   (127 with a family from the card, which loads again) and takes about 1 ms on the PC, with the
+   same pages known as before the radio. The golden trace has 24
+   new cases (the sync from a book on each board, in every setting, left with Back, by sleep and
+   a wake on battery and on external power, and by a restart): against `5c89553`, 973 cases, 14
+   differ, those of the X4 and the X3 left with Back, sleep or the clock, each by one frame
+   inserted, the message of the book opening again, and none other; the X4 Pro and the
+   restarts are the same. The C3 image grows by 3,424 B (4,843,360 B), its remote image by 3,504 B (4,923,424 B). Left for a device: the `heap` lines with the book closed
+   before `before the radio`, and the return with `heap without the radio` before `with a book
+   open`.
 4. Boards as data, one bin per chip family (P6); `esp_sys_ext` (P7); split `xteink_c3_power`
    (P9).
 
