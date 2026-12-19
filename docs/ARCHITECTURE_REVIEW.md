@@ -559,7 +559,7 @@ both images.
    which become the layout window of stage 3; the PSRAM thresholds of the X4 Pro's allocator,
    the stacks of the threads and the remote image's place for gray planes (memory or the card),
    which are the firmware of one chip. They join `Limits` when a stage makes them differ (B11 and
-   B9 in stage 3, I4 in stage 5, the glyph cache with B8, page pre-rendering). The C3 image
+   B9 in stage 3, I4 in stage 5, page pre-rendering; the glyph cache joined with B8). The C3 image
    logs `heap <point>: free N B, lowest N B, largest block N B` (free heap now, the lowest it
    has been since start, the largest free block, all over `MALLOC_CAP_8BIT`) at start, with
    the panel and the card, with the shell, with the first screen, every 30 s (`alive …`), and
@@ -883,6 +883,24 @@ both images.
    charges the simulator's copies of a shown frame to the simulator. The C3 image is 4.7 KB
    larger, the X4 Pro image 3.6 KB (the index, its bounded lookups and their errors).
 6. `.epdfont` v2 with a glyph cache (B8), and then the `Shaper` and bidi (B7).
+   B8 done 2026-12-19 ([DOC_IR.md](DOC_IR.md), "Fonts: .epdfont version 2 and a glyph cache
+   (B8)"). Version 2 is a directory of tagged sections (metrics, code points, glyphs with their
+   identifier, the whole advance of version 1 and one in sixteenths of a pixel, class kerning,
+   names, bitmaps) that later writers extend without a new version; version 1 is still read.
+   A font is read from memory or from a file in place through a `GlyphCache` that the faces of
+   a family share (LRU glyph slots, a ring of bitmaps, kerning cells), of
+   `Limits::glyph_cache`: 16 KiB on the C3, 32 KiB on the X4 Pro. The converter
+   (`tools/epdfont` of paperust-fonts) writes version 2; the built-in faces are version 2 with
+   the same bitmaps and whole advances, the reader faces with Roboto's fractional advances and
+   kerning. The novel in a family from the card peaks at 169.6 KiB on the X3 instead of 432.0
+   (no whole read; the cache takes 16.3 KiB, with 99.8 % glyph and 99.2 % bitmap hits over a
+   book, and page turns read nothing); every other case of `just heap` is that of `main`. A
+   family whose file stops reading gives way to the built-in font, the book opened again at
+   its place. Fractional advances and kerning are switches of `Typesetting`, off: with them on
+   the text and the saved places of version 3 stay and a third of the pages of the corpus
+   change; they are to be turned on with B7, in one new layout version. Pages, the golden
+   trace (949 cases against `69298d6`, 0 differ) and the heap are unchanged with them off; the
+   C3 image is 231 KB larger (217 KB of font data).
 
 ### Stage 4. Power and panels (M)
 

@@ -1145,6 +1145,7 @@ which know no boards (D1), take theirs as parameters with defaults, which the ap
 | `sleep_image_block` | 112 KiB | none | app, `Shell` | the free block the custom sleep image waits for before it is converted |
 | `remote_parked` | 2 | 4 (simulator 8) | paperust-remote | requests of the remote API waiting at once |
 | `zip_entries` | 4096 | 10,000 | `ZipLimits::max_entries` of paperust-formats, through `book::zip_limits` | entries of an archive that opens: the index, 8 bytes each (32 KiB, 80 KB) |
+| `glyph_cache` | 16 KiB | 32 KiB | `GlyphCache::new` of paperust-fonts, through `fonts::load` | the glyph cache of a font family read from the card in place (B8) |
 
 `zip_entries` is new, and it is the one value that changes for a board: on the C3 an archive of
 4097 to 10,000 entries no longer opens, with the error of an archive too large. Before, opening
@@ -1179,9 +1180,95 @@ brings it: the image limits of paperust-image (2048 × 3072, a progressive JPEG 
 PNG scanline up to 64 KiB; the D8 table plans smaller ones on the C3, which would change the
 pages of books with large pictures there, so they wait for the device's numbers and I4's
 `MemoryBudget`); `MAX_PACKAGE_FILE_BYTES` 4 MiB (an EPUB package read whole, which a stream
-would replace, see B9); a card font read whole up to `MAX_FONT_BYTES` 4 MiB (B8's glyph cache
-replaces the whole read); the threads' stacks of paperust-net (12 to 24 KiB) and the layout
+would replace, see B9); the threads' stacks of paperust-net (12 to 24 KiB) and the layout
 window (`BATCH_PAGES`, `LOOKAHEAD_PAGES`; stage 3 and G10), with the C3's radio measurement.
+
+## Fonts: .epdfont version 2 and a glyph cache (B8)
+
+Version 1 of `.epdfont` has whole-pixel advances (`u8`), no kerning and no glyph identifiers, and
+a family from the card was read into memory whole: 280 KiB at the peak on the X3 for the novel in
+a family of two faces, the largest block the reader asked for. Version 2 (specified in the
+README of paperust-fonts) is a header with a section count and a directory of tagged sections:
+`METR` (line height, ascender, descender, the unit of the advances: 16 to a pixel), `CMAP`
+(intervals of code points), `GLYF` (per glyph: its box, the whole advance of version 1, the
+advance in sixteenths, a left and a right kerning class, where its bitmap is), `KERN` (a matrix
+of left by right classes, cells of 1 or 2 bytes in sixteenths), `NAME` (strings by identifier:
+family, style, source, license, converter) and `BITS`. A reader skips the sections it does not
+know and reads the known prefix of each record, whose size the array gives, so a later writer
+adds sections and fields without a new version. Kerning by classes: Roboto's 52,000 pairs per
+face are 81 to 91 left by 101 to 105 right classes, 8 to 19 KB a face, where a list of pairs
+would take 310 KB.
+
+Reading (paperust-fonts):
+
+- `EpdFont` reads both versions: from memory (`parse`, `from_shared`; every interval and glyph
+  checked once) or from a file in place (`open(file, &GlyphCache)`): the header, the directory
+  and the section headers are read and checked, then glyphs as they are needed. A face is 72
+  bytes, as in version 1 (a test keeps it; the reader holds dozens).
+- `GlyphCache::new(budget)` is shared by the faces of a family: a quarter of the budget for glyph
+  slots (an LRU list keyed by face and glyph, found by a Fibonacci hash), a sixteenth for
+  kerning cells (direct-mapped), the rest a ring of bitmaps (a bitmap older than half a ring is
+  copied to its head when used, so the glyphs of every page stay). The intervals of a face stay
+  in memory when they take at most 4 KiB (`MAX_INTERVAL_BYTES`), otherwise they are searched
+  in the file. A budget below 4 KiB is raised to it.
+- Bitmaps are lent to a closure (`with_bitmap`), as a font in a file has none to borrow; a
+  bitmap larger than the ring goes through a scratch buffer.
+- A failed read marks the face (`read_failed`): the glyph is missing, no panic, no retry.
+- `Spacing { fractional, kerning }` and `place` put the glyphs of a word at the pixel nearest a
+  pen in sixteenths, with the kerning of the classes of neighbouring base glyphs;
+  `Spacing::WHOLE` measures and draws exactly as version 1 (Arabic and Thai always do).
+- `FontBuilder` writes version 2; the converter `tools/epdfont` (a binary of the workspace, the
+  one user of ttf-parser) converts version 1 or 2, adding the fractional advances and the
+  kerning of an outline font at the pixel size the bitmaps were made at (found from the
+  advances, or given).
+
+The built-in fonts are version 2, read in place from flash as before. The twelve reader faces
+were converted with Roboto 3.016 (the bitmaps match its outlines at 25, 29, 33 and 38 px: 921
+of 926 rounded advances agree); the UI faces have whole advances and no kerning. The bitmaps
+and the whole advances are those of version 1, so with the switches below off every page is the
+same: the page digests and snapshots are unchanged, and the golden trace against `69298d6`
+gives 949 cases, 0 differ. The assets grow by 217,004 bytes (2,328,723 to 2,545,727): the
+kerning matrices and 2 bytes per glyph record.
+
+The app (`fonts.rs`, `ctx.rs`, `reader`, `shell`): a family from the card is opened in place
+(`Storage::open_std`) with one `GlyphCache` of `Limits::glyph_cache`, 16 KiB on the C3 and 32
+KiB on the X4 Pro, its files kept open (two of the eight the card is mounted with); a storage
+without platform files (the tests' memory storage) still reads them whole, up to
+`MAX_FONT_BYTES`. When the file stops reading (the card removed), `extend_step` and `draw_on`
+see `read_failed`, the layout stops with `AppError::FontLost`, the shell forgets the family
+(the renderer and memory let it go) and opens the book again at its place with the built-in
+font, as after a change of the font; the family is tried again when the settings screen lists
+the fonts. The C3 logs the counts of the cache (`glyph cache: ...`) when a book opens and closes.
+
+Over a book of 150 paragraphs and Greek on the C3 profile with a family of version 1 from the
+card (`shell::tests`, a cache of 16 KiB): the layout of the book and 8 page turns took 27,163
+glyph hits and 59 misses (99.8 %), 4,500 bitmap hits and 36 misses (99.2 %), 176 reads of
+3,949 bytes, and no turn read the card. Heap, `just heap` (the novel in that family on the X3,
+a new case): the novel opened cold peaks at 169.6 KiB against 432.0 KiB on `main` (the X4
+167.2 against 427.7): the whole read of 280 KiB is gone, and the cache takes 16.3 KiB (its 16
+KiB and the intervals); the same novel in the built-in font peaks at 151.8 KiB. Every other case
+of `just heap` is that of `main` to 0.1 KiB: the built-in faces are read in place as before, and
+a face takes the 72 bytes of version 1 again (at first it took 136, which showed as 5.5 KiB more
+on every screen of the C3). The budget of the cache is the one difference per frame, and only
+while a family from the card is in use.
+
+Fractional advances and kerning are two switches of `Typesetting` (`fractional_advances`,
+`kerning`), off in `CURRENT`, which stays `VERSION_3`; `Typesetting::FINE` is version 3 with
+both, and `Typesetting::spacing` gives the measure (`FontMeasure::with_spacing`) and the
+renderer (`draw_text_spaced`) the same `Spacing`. With them on, the typesetting test of the app
+(every book of the corpus in two layouts) keeps the text of version 3 and opens every place
+saved in version 3 on a page that holds its word, and changes 21,615 pages of about 66,000
+(txt 2,324, Markdown 2,488, FB2 5,693, HTML and EPUB 11,110). They are not on by default yet:
+the gain is visible but small (`draw_pages_with_fine_spacing` draws pages both ways into
+`out/b8`: the letters of a word more evenly spaced, kerned pairs closer), and the
+`Shaper` of B7 changes the measuring of every word again; turning them on with it makes one
+new layout version instead of two, and every book on the card is laid out again once.
+
+The C3 image grows by 231,264 bytes (4,951,744 against 4,720,480), the X4 Pro image by 233,152
+(4,924,352 against 4,691,200), within the app slot of 6,553,600: 217,004 bytes are the new data of
+the built-in fonts, and 14 to 16 KB code: the reading in place and the glyph cache, the parsing of
+version 2 beside version 1, the placing with fractional advances and kerning and its drawing, and
+the fallback of a lost font.
 
 ## Tests
 
@@ -1219,6 +1306,15 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   profile sets the limits of the books, the browser and the recent list (10,000 entries on
   `Full`, 4096 on `Lite`). The `zip` fuzz target looks every listed name up again and opens the
   archive within limits of 8 entries and 1 KiB.
+- **Fonts** (B8; `epdfont/tests.rs` of paperust-fonts, `fonts.rs` and `shell/tests.rs` of
+  paperust-app, the builtin-fonts and layout tests): version 1 converted to version 2 without
+  loss; advances, kerning, names and fine placing of a written font; files of a later writer
+  (unknown sections, longer records, another kerning format); truncated and 4000 mutated files
+  read from memory and through a cache, without a panic; a font in a file measures and draws as
+  the same font in memory, at budgets of 0, 16 and 64 KiB; a page read again reads nothing; a
+  file whose reads stop leaves the face marked, and in the shell the book opens again with the
+  built-in font; every built-in face is version 2 and the reader faces kern. The `epdfont` fuzz
+  target parses fonts from memory and through a cache of 4 KiB and draws with both spacings.
 - **Paginator, on scripted events** with a monospace measure (`paperust-layout/tests/paginator.rs`):
   batch sizes 0, 1, 2, 5 and 50 give equal pages; every word is placed once and no line is wider
   than the viewport; styles and alignment; page breaks without empty pages; blocks left open;

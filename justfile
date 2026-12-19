@@ -71,8 +71,9 @@ fuzz seconds="300" *targets=fuzz_targets:
         http) dir=crates/paperust-web/fuzz; seeds="" ;;
         # The test books of paperust-formats, the hostile ones among them, seed the book targets.
         book_*) dir=crates/paperust-app/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books {{siblings}}/paperust-formats/testdata/books/hostile" ;;
-        # The test images of paperust-image and the built-in fonts seed the renderer targets.
-        *) dir=crates/paperust-gfx/fuzz; seeds="{{siblings}}/paperust-image/testdata/images $root/crates/paperust-builtin-fonts/assets" ;;
+        # The test images of paperust-image, the built-in fonts (version 2) and a face of version 1
+        # seed the renderer targets.
+        *) dir=crates/paperust-gfx/fuzz; seeds="{{siblings}}/paperust-image/testdata/images $root/crates/paperust-builtin-fonts/assets $root/crates/paperust-app/testdata/fonts" ;;
       esac
       mkdir -p $dir/logs $dir/corpus/$target
       # New inputs go to corpus/<target>.

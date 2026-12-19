@@ -68,8 +68,9 @@ page.
   margins, four font sizes, four orientations, a light or dark theme; justified lines end
   exactly at the margin; page breaks avoid widows and orphans and keep a heading with the text
   after it; hyphenation for en, fr, de, ru, es, it and uk; 15 built-in faces and `.epdfont`
-  families from the card (`/.config/paperust/fonts/<family>/`, uploaded from the web file
-  manager's Fonts tab); Thai clusters and Arabic shaping;
+  families from the card, version 1 or 2 (`/.config/paperust/fonts/<family>/`, uploaded from
+  the web file manager's Fonts tab), read in place through a glyph cache of 16 KiB (32 KiB on
+  the X4 Pro); Thai clusters and Arabic shaping;
   optional grayscale text smoothing. Pages are cached on the card and laid out in the background;
   the cache commits each chapter of an EPUB book, so after a restart the layout goes on in the
   chapter it stopped in.
