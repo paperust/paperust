@@ -10,7 +10,7 @@ use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use paperust_net::http::{Handler, Method, Request, Response, UploadSink, read_request, write_response};
-use paperust_net::http_core::Conn;
+use paperust_net::http_core::{Conn, Socket};
 use paperust_web::access::{Credential, Gate};
 
 /// The port of the remote API: the web file manager of the reader keeps port 80.
@@ -173,10 +173,13 @@ impl Server {
         if stream.set_nonblocking(false).and_then(|()| stream.set_nodelay(true)).is_err() {
             return;
         }
-        let mut client = Conn::new(stream).with_budget(READ_BUDGET, BYTES_PER_SECOND).with_read_cap(self.read_cap);
+        // Over a `Socket` (without a stop flag) rather than the bare stream, so that the image
+        // holds one copy of the HTTP code, the one the web server and the services use.
+        let mut client =
+            Conn::new(Socket::new(stream)).with_budget(READ_BUDGET, BYTES_PER_SECOND).with_read_cap(self.read_cap);
         let mut guard = Guard { gate: &mut self.gate, hosts: &self.hosts, api };
         let Some(request) = read_request(&mut client, &mut guard) else { return };
-        let stream = client.into_inner();
+        let stream = client.into_inner().into_inner();
         let response = match self.check(&request, api) {
             Err(refused) => refused,
             Ok(()) => match api.wait(&request) {
@@ -220,9 +223,9 @@ impl Server {
 
 /// Sends `response` within [`WRITE_BUDGET`] and closes.
 fn respond(stream: TcpStream, response: Response) {
-    let mut client = Conn::new(stream).with_budget(WRITE_BUDGET, BYTES_PER_SECOND);
+    let mut client = Conn::new(Socket::new(stream)).with_budget(WRITE_BUDGET, BYTES_PER_SECOND);
     let _ = write_response(&mut client, no_store(response));
-    let _ = client.into_inner().shutdown(std::net::Shutdown::Both);
+    let _ = client.into_inner().into_inner().shutdown(std::net::Shutdown::Both);
 }
 
 fn no_store(mut response: Response) -> Response {

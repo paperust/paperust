@@ -101,7 +101,7 @@ fn card(name: &str) -> PathBuf {
 }
 
 /// Serves `script` on one connection; the script with what the server wrote.
-fn served(script: Script, server: &mut Server<Device>) -> Script {
+fn served<H: Host>(script: Script, server: &mut Server<H>) -> Script {
     let mut conn = Conn::new(script);
     serve(&mut conn, server);
     conn.into_inner()
@@ -911,11 +911,14 @@ fn the_server_thread_fits_its_stack() {
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     let mut news = Vec::new();
     while news.is_empty() && std::time::Instant::now() < deadline {
-        news.extend(link.poll());
+        news.extend(link.poll().into_iter().filter_map(|event| match event {
+            paperust_net::http::server::Event::News(path) => Some(path),
+            paperust_net::http::server::Event::Served { .. } => None,
+        }));
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(news, ["/Books/older.epub"]);
     assert!(!link.ended());
-    assert!(link.finish().is_empty());
+    link.finish();
     std::fs::remove_dir_all(&root).unwrap();
 }

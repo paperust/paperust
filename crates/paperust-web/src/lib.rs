@@ -43,6 +43,7 @@ pub fn thread_options() -> paperust_net::http::server::Options {
         bytes_per_second: BYTES_PER_SECOND,
         stack_size: SERVER_STACK,
         name: "web".into(),
+        at_end: None,
     }
 }
 
@@ -495,6 +496,9 @@ impl BodyStream for Listing {
 }
 
 /// A file sent in pieces.
+/// The bytes of a download read at a time.
+const DOWNLOAD_PIECE: usize = 4096;
+
 #[derive(Debug)]
 struct Download {
     file: File,
@@ -507,10 +511,12 @@ impl BodyStream for Download {
     }
 
     fn next(&mut self, out: &mut Vec<u8>) -> io::Result<bool> {
-        let mut buf = [0u8; 4096];
-        let read = self.file.read(&mut buf)?;
-        out.extend_from_slice(&buf[..read]);
-        Ok(read > 0)
+        // Straight into `out`, without a buffer on the server thread's stack.
+        let start = out.len();
+        out.resize(start + DOWNLOAD_PIECE, 0);
+        let read = self.file.read(&mut out[start..]);
+        out.truncate(start + *read.as_ref().unwrap_or(&0));
+        Ok(read? > 0)
     }
 }
 

@@ -24,7 +24,7 @@ use paperust_app::{
 use paperust_net::calibre;
 use paperust_net::calibre::net::{End, Options, Update};
 use paperust_net::card::FreeSpace;
-use paperust_net::http::server::Link as WebLink;
+use paperust_net::http::server::{Event as WebEvent, Link as WebLink, Options as WebOptions};
 use paperust_net::ipp;
 use paperust_net::localsend;
 use paperust_web::{Host, Server, Status};
@@ -170,6 +170,29 @@ struct Web {
     link: WebLink<String>,
 }
 
+/// The path of a deletion among the web server's events; a connection served is logged.
+fn deleted_path(event: WebEvent<String>) -> Option<String> {
+    match event {
+        WebEvent::News(path) => Some(path),
+        WebEvent::Served { peer, time } => {
+            // The address through `Ipv4Addr`'s formatting, which the image has anyway (lwIP
+            // runs IPv4 only); `SocketAddr`'s would bring IPv6's along.
+            let ip = match peer.ip() {
+                std::net::IpAddr::V4(ip) => ip,
+                std::net::IpAddr::V6(_) => Ipv4Addr::UNSPECIFIED,
+            };
+            log::info!("web: {ip}:{} served in {} ms", peer.port(), time.as_millis());
+            None
+        }
+    }
+}
+
+/// Logs how much of its stack the web server's thread used, as it ends.
+fn log_web_stack() {
+    let free = crate::esp_sys_ext::system::stack_high_water_mark();
+    log::info!("web: thread ends, {free} B of its {} B stack never used", paperust_web::SERVER_STACK);
+}
+
 pub struct Radio {
     wifi: EspWifi<'static>,
     link: Link,
@@ -217,6 +240,13 @@ impl Radio {
         page: (i32, i32),
         boot: Instant,
     ) -> Result<Self, sys::EspError> {
+        // The service threads started from here on (the web server, Calibre, LocalSend, the
+        // printer, SNTP) run at the main loop's priority, not at ESP-IDF's default above it, so
+        // a busy one shares the processor with the interface instead of taking it.
+        let configured = crate::esp_sys_ext::system::spawn_at_own_priority();
+        if configured != sys::ESP_OK {
+            log::warn!("net: thread priority not set ({configured})");
+        }
         let sysloop = EspSystemEventLoop::take()?;
         let wifi = EspWifi::new(modem, sysloop, None)?;
         Ok(Self {
@@ -509,8 +539,9 @@ impl Radio {
         server.restrict_hosts(vec![ip.to_string(), format!("{ip}:{HTTP_PORT}")]);
         // Anyone on the same network reaches the port: only who reads the screen gets in.
         server.require_code(code);
+        let options = WebOptions { at_end: Some(log_web_stack), ..paperust_web::thread_options() };
         let link = TcpListener::bind((Ipv4Addr::UNSPECIFIED, HTTP_PORT))
-            .and_then(|listener| WebLink::start(listener, server, paperust_web::thread_options()));
+            .and_then(|listener| WebLink::start(listener, server, options));
         match link {
             Ok(link) => {
                 log::info!("web: serving http://{ip}/");
@@ -525,10 +556,12 @@ impl Radio {
         }
     }
 
-    /// Stops the web server, waiting for its thread (at most [`paperust_net::http::server::JOIN_WAIT`]): the card
-    /// paths it deleted that were not taken yet.
+    /// Stops the web server, waiting for its thread (at most
+    /// [`paperust_net::http::server::JOIN_WAIT`]): the card paths it deleted that were not
+    /// taken yet.
     fn stop_server(&mut self) -> Vec<String> {
-        self.server.take().map(|web| web.link.finish()).unwrap_or_default()
+        let events = self.server.take().map(|web| web.link.finish()).unwrap_or_default();
+        events.into_iter().filter_map(deleted_path).collect()
     }
 
     /// Runs the web server while serving with the access `code`, on its own thread; the card
@@ -560,8 +593,8 @@ impl Radio {
             self.listen_failed = (!self.listen(ip, access_point, code)).then(Instant::now);
         }
         if let Some(web) = &mut self.server {
-            while let Some(path) = web.link.poll() {
-                deleted.push(path);
+            while let Some(event) = web.link.poll() {
+                deleted.extend(deleted_path(event));
             }
         }
         deleted

@@ -51,3 +51,26 @@ pub fn vfs_fat_info(path: &CStr) -> (sys::esp_err_t, u64, u64) {
     let error = unsafe { sys::esp_vfs_fat_info(path.as_ptr(), &mut total, &mut free) };
     (error, total, free)
 }
+
+/// `esp_pthread_set_cfg` with the default configuration at the priority of the calling task
+/// (`uxTaskPriorityGet`): the threads the calling thread spawns from now on run no higher than
+/// it. ESP-IDF gives a thread priority 5 by default, above the main task's 1, so a service
+/// thread would otherwise take the processor from the main loop. Their stack size and name
+/// still come from `std::thread::Builder`. The result of the call.
+pub fn spawn_at_own_priority() -> sys::esp_err_t {
+    // SAFETY: `esp_pthread_get_default_config` only fills a value; `uxTaskPriorityGet` with a
+    // null handle reads the calling task's priority; `esp_pthread_set_cfg` copies the
+    // configuration, borrowed for the call, into the calling thread's storage.
+    unsafe {
+        let mut config = sys::esp_pthread_get_default_config();
+        config.prio = sys::uxTaskPriorityGet(std::ptr::null_mut()) as _;
+        sys::esp_pthread_set_cfg(&config)
+    }
+}
+
+/// `uxTaskGetStackHighWaterMark` of the calling task: the fewest bytes of its stack that were
+/// ever free.
+pub fn stack_high_water_mark() -> u32 {
+    // SAFETY: a null handle names the calling task, whose stack this only reads the mark of.
+    unsafe { sys::uxTaskGetStackHighWaterMark(std::ptr::null_mut()) as u32 }
+}
