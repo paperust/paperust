@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 pub use paperust_net::card::{DATA_DIR, image_cache_path};
 use paperust_net::card::{forget_place, note_place};
+use paperust_net::http::server::Site;
 use paperust_net::http::{Body, BodyStream, Handler, Method, Request, Response, UploadSink};
 use paperust_net::names::{append_path_component, is_safe_web_path, prepare_file_name, prepare_web_path};
 
@@ -24,6 +25,27 @@ use access::{Credential, Gate};
 
 /// Where an uploaded firmware image goes (`PAPYRIX_FIRMWARE_FILE`).
 pub const FIRMWARE_PATH: &str = "/firmware.bin";
+/// The stack of the server's thread. Its buffers are on the heap; the test
+/// `the_server_thread_fits_its_stack` serves every kind of route through a thread of this size
+/// in a debug build on a 64-bit PC, which needs more stack than the 32-bit release firmware.
+pub const SERVER_STACK: usize = 16 * 1024;
+/// The server serves one client at a time: a connection gets this long, plus a second for each
+/// [`BYTES_PER_SECOND`] it moves either way, so a trickling client cannot hold it for long.
+pub const CONNECTION_BUDGET: std::time::Duration = std::time::Duration::from_secs(30);
+/// See [`CONNECTION_BUDGET`].
+pub const BYTES_PER_SECOND: u64 = 4 * 1024;
+
+/// How the server runs on its thread (`paperust_net::http::server::Link`), on the device and
+/// in the simulator.
+pub fn thread_options() -> paperust_net::http::server::Options {
+    paperust_net::http::server::Options {
+        budget: CONNECTION_BUDGET,
+        bytes_per_second: BYTES_PER_SECOND,
+        stack_size: SERVER_STACK,
+        name: "web".into(),
+    }
+}
+
 /// Where an uploaded translation goes, in the reader's data folder ([`DATA_DIR`]).
 pub const LOCALE_PATH: &str = "/.config/paperust/locale.txt";
 
@@ -1253,5 +1275,15 @@ impl<H: Host> Handler for Server<H> {
             Credential::Right => self.route(request),
             refused => self.refuse(refused),
         }
+    }
+}
+
+/// The server on its own thread ([`paperust_net::http::server`]): after each connection the
+/// main loop hears of the paths deleted through it, for the recent list.
+impl<H: Host + Send + 'static> Site for Server<H> {
+    type News = String;
+
+    fn news(&mut self) -> Vec<String> {
+        self.take_deleted()
     }
 }

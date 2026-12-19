@@ -1,15 +1,17 @@
 //! The web server of the reader on the PC: serves the simulated card on 127.0.0.1 only, one
-//! connection at a time, as the device does. Requests from pages of other origins or
+//! connection at a time on a thread of its own, as the device does (with its limits). Requests from pages of other origins or
 //! addressed to other names (DNS rebinding) are refused, and so are requests without the access
 //! code printed at the start, as on the device. Links on the card are followed (FAT has none).
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use paperust_net::http::serve;
-use paperust_net::http_core::Conn;
+use paperust_net::http::server::Link;
 use paperust_web::{Host, Server, Status};
+
+/// How often the waiting main thread looks at the server.
+const POLL_EVERY: Duration = Duration::from_millis(50);
 
 struct Simulator {
     started: Instant,
@@ -48,17 +50,14 @@ pub fn run(card: &Path, port: u16, code: Option<&str>) -> Result<(), String> {
         format!("localhost:{port}"),
     ]);
     server.require_code(&code);
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
-        let _ = stream.set_nodelay(true);
-        let mut conn = Conn::new(stream);
-        serve(&mut conn, &mut server);
-        let stream = conn.into_inner();
-        // No recent list to update here.
-        server.take_deleted();
-        let _ = stream.shutdown(std::net::Shutdown::Both);
+    let mut link = Link::start(listener, server, paperust_web::thread_options())
+        .map_err(|error| format!("cannot start the web server: {error}"))?;
+    // No recent list to update here: the news is only taken.
+    while !link.ended() {
+        while link.poll().is_some() {}
+        std::thread::sleep(POLL_EVERY);
     }
-    Ok(())
+    Err("the web server stopped".into())
 }
 
 #[cfg(test)]

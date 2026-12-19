@@ -1,7 +1,8 @@
 //! The radio and the web server of the file transfer screen: carries out the shell's
 //! [`NetRequest`]s (joining a network, scanning, the hotspot) with the ESP-IDF Wi-Fi driver
-//! and reports [`NetEvent`]s back; while the shell is serving, answers HTTP on port 80 with the
-//! web server of `paperust-net`; while it wants Calibre, runs the Calibre session of
+//! and reports [`NetEvent`]s back; while the shell is serving, runs the web server of
+//! `paperust-web` on port 80 on a thread of its own (`paperust_net::http::server`), so that the
+//! main loop never waits for a client; while it wants Calibre, runs the Calibre session of
 //! `paperust-net` on the network joined; while it wants LocalSend, runs the LocalSend receiver
 //! of `paperust-net` on the network joined or the hotspot; while it wants the printer, runs
 //! the IPP printer and its mDNS advertisement of `paperust-net` there. Port of the radio side
@@ -23,7 +24,7 @@ use paperust_app::{
 use paperust_net::calibre;
 use paperust_net::calibre::net::{End, Options, Update};
 use paperust_net::card::FreeSpace;
-use paperust_net::http_core::Conn;
+use paperust_net::http::server::Link as WebLink;
 use paperust_net::ipp;
 use paperust_net::localsend;
 use paperust_web::{Host, Server, Status};
@@ -83,8 +84,9 @@ pub fn news(radio: Option<&mut Radio>, app: &Shell, set_time: impl FnOnce(i64) -
         })
 }
 
-/// Answers a waiting client of the web server while the shell serves; the books deleted
-/// through it leave the shell's lists.
+/// Keeps the web server running while the shell serves; the books deleted through it leave the
+/// shell's lists. The server answers its clients on its own thread: this only starts it, stops
+/// it and takes its news.
 pub fn serve(radio: Option<&mut Radio>, app: &mut Shell) {
     let Some(radio) = radio else { return };
     let code = app.web_access_code().map(str::to_string);
@@ -104,13 +106,7 @@ pub fn hardware_random(out: &mut [u8]) {
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// A lost link is tried again this often, as the Arduino driver reconnects by itself.
 const RECONNECT_EVERY: Duration = Duration::from_secs(5);
-/// One slow client must not hold the reader for long.
-const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const HTTP_PORT: u16 = 80;
-/// The reader waits while a client is served: a connection gets this long, plus a second for
-/// each [`BYTES_PER_SECOND`] it moves either way, so a trickling client cannot hold it for long.
-const CONNECTION_BUDGET: Duration = Duration::from_secs(30);
-const BYTES_PER_SECOND: u64 = 4 * 1024;
 
 /// A scan asked for right after another one waits this long (the retry delay of C++).
 const SCAN_PAUSE: Duration = Duration::from_millis(500);
@@ -168,10 +164,16 @@ impl Host for Device {
     }
 }
 
+/// The web server running, and the access code it was started with.
+struct Web {
+    code: String,
+    link: WebLink<String>,
+}
+
 pub struct Radio {
     wifi: EspWifi<'static>,
     link: Link,
-    server: Option<(TcpListener, Server<Device>)>,
+    server: Option<Web>,
     /// When a station's port could not be opened, to try again later.
     listen_failed: Option<Instant>,
     calibre: calibre::net::Driver,
@@ -408,7 +410,8 @@ impl Radio {
     }
 
     fn stop(&mut self) {
-        self.server = None;
+        // What the web server deleted meanwhile is not told: the shell left its screen.
+        self.stop_server();
         self.listen_failed = None;
         // What the sessions already did to the card is still told by `calibre` and `localsend`.
         self.calibre.stop();
@@ -475,7 +478,7 @@ impl Radio {
                     return None;
                 }
                 log::info!("wifi: link lost");
-                self.server = None;
+                self.stop_server();
                 self.link = Link::Station { ip, lost_at: Some(Instant::now()) };
                 Some(NetEvent::Lost)
             }
@@ -500,66 +503,68 @@ impl Radio {
 
     /// Whether the server now listens.
     fn listen(&mut self, ip: Ipv4Addr, access_point: bool, code: &str) -> bool {
-        let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, HTTP_PORT)).and_then(|listener| {
-            listener.set_nonblocking(true)?;
-            Ok(listener)
-        });
-        let listener = match listener {
-            Ok(listener) => listener,
-            Err(error) => {
-                log::error!("web: cannot listen: {error}");
-                return false;
-            }
-        };
         let mut server = Server::new(self.card, Device { started: self.boot, ip, access_point });
         // Only pages of the device itself, addressed by its own IP (no DNS rebinding).
         server.restrict_origins(vec![format!("http://{ip}"), format!("http://{ip}:{HTTP_PORT}")]);
         server.restrict_hosts(vec![ip.to_string(), format!("{ip}:{HTTP_PORT}")]);
         // Anyone on the same network reaches the port: only who reads the screen gets in.
         server.require_code(code);
-        log::info!("web: serving http://{ip}/");
-        self.server = Some((listener, server));
-        log_heap("serving");
-        true
+        let link = TcpListener::bind((Ipv4Addr::UNSPECIFIED, HTTP_PORT))
+            .and_then(|listener| WebLink::start(listener, server, paperust_web::thread_options()));
+        match link {
+            Ok(link) => {
+                log::info!("web: serving http://{ip}/");
+                self.server = Some(Web { code: code.to_string(), link });
+                log_heap("serving");
+                true
+            }
+            Err(error) => {
+                log::error!("web: cannot listen: {error}");
+                false
+            }
+        }
     }
 
-    /// Answers one waiting client, if any, while serving with the access `code`; the card paths
-    /// it deleted. A new code (a new visit of the screen) starts a new server.
-    /// Port 80 is open only while serving, so Calibre and LocalSend never have it open; a port
-    /// that would not open is tried again every [`RECONNECT_EVERY`] (the screen shows the
+    /// Stops the web server, waiting for its thread (at most [`paperust_net::http::server::JOIN_WAIT`]): the card
+    /// paths it deleted that were not taken yet.
+    fn stop_server(&mut self) -> Vec<String> {
+        self.server.take().map(|web| web.link.finish()).unwrap_or_default()
+    }
+
+    /// Runs the web server while serving with the access `code`, on its own thread; the card
+    /// paths it deleted since the last call. A new code (a new visit of the screen) starts a new
+    /// server. Port 80 is open only while serving, so Calibre and LocalSend never have it open; a
+    /// port that would not open is tried again every [`RECONNECT_EVERY`] (the screen shows the
     /// address meanwhile).
     pub fn serve(&mut self, code: Option<&str>) -> Vec<String> {
-        let Some(code) = code else {
-            self.server = None;
-            return Vec::new();
-        };
+        let mut deleted = Vec::new();
         let up = match self.link {
             Link::Station { ip, lost_at: None } => Some((ip, false)),
             Link::Hotspot { ip } => Some((ip, true)),
             _ => None,
         };
+        let running = self.server.as_ref().map(|web| (web.code.as_str(), web.link.ended()));
+        let stale = match (running, code) {
+            (Some((running, ended)), Some(code)) => running != code || ended || up.is_none(),
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if stale {
+            deleted.extend(self.stop_server());
+        }
+        let Some(code) = code else { return deleted };
         if self.server.is_none()
             && let Some((ip, access_point)) = up
             && self.listen_failed.is_none_or(|at| at.elapsed() >= RECONNECT_EVERY)
         {
             self.listen_failed = (!self.listen(ip, access_point, code)).then(Instant::now);
         }
-        let Some((listener, server)) = self.server.as_mut() else { return Vec::new() };
-        let Ok((mut stream, peer)) = listener.accept() else { return Vec::new() };
-        let configured = stream
-            .set_nonblocking(false)
-            .and_then(|()| stream.set_read_timeout(Some(IO_TIMEOUT)))
-            .and_then(|()| stream.set_write_timeout(Some(IO_TIMEOUT)));
-        if configured.is_ok() {
-            let _ = stream.set_nodelay(true);
-            let start = Instant::now();
-            let mut client = Conn::new(stream).with_budget(CONNECTION_BUDGET, BYTES_PER_SECOND);
-            paperust_net::http::serve(&mut client, server);
-            stream = client.into_inner();
-            log::info!("web: {peer} served in {} ms", start.elapsed().as_millis());
+        if let Some(web) = &mut self.server {
+            while let Some(path) = web.link.poll() {
+                deleted.push(path);
+            }
         }
-        let _ = stream.shutdown(std::net::Shutdown::Both);
-        server.take_deleted()
+        deleted
     }
 
     /// Runs the Calibre session while `wanted` (the shell wants Calibre) and the station is

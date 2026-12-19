@@ -87,9 +87,8 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
 ```rust,ignore
 use std::net::TcpListener;
 
-use paperust_net::http::serve;
-use paperust_net::http_core::Conn;
-use paperust_web::{Host, Server, Status};
+use paperust_net::http::server::Link;
+use paperust_web::{Host, Server, Status, thread_options};
 
 struct Device;
 
@@ -99,10 +98,15 @@ impl Host for Device {
     }
 }
 
-let mut server = Server::new("/sdcard", Device);
-let listener = TcpListener::bind("0.0.0.0:8080")?;
-for stream in listener.incoming() {
-    serve(&mut Conn::new(stream?), &mut server);
+// The server answers on a thread of its own (16 KiB of stack, `SERVER_STACK`), one client at a
+// time within 30 s plus a second per 4 KiB moved; the main loop takes the paths it deleted.
+let server = Server::new("/sdcard", Device);
+let mut link = Link::start(TcpListener::bind("0.0.0.0:8080")?, server, thread_options())?;
+loop {
+    while let Some(deleted) = link.poll() {
+        println!("deleted {deleted}");
+    }
+    std::thread::sleep(std::time::Duration::from_millis(50));
 }
 ```
 
@@ -119,7 +123,8 @@ nix develop -c just fuzz 60 http # the fuzz target of this crate for 60 s
 ```
 
 `tests/server.rs` drives the routes and limits over scripted connections, tries to leave the
-card, and keeps the cases of the C++ `UploadStateTest.cpp` that need no failing card. The tests
+card, keeps the cases of the C++ `UploadStateTest.cpp` that need no failing card, and serves
+every kind of route through the server's thread with its stack of `SERVER_STACK`. The tests
 read none of the test-data directories.
 
 ## Fuzzing

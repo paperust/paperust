@@ -864,3 +864,58 @@ fn too_many_wrong_codes_lock_the_server() {
     assert_eq!(request(&mut server, right).status(), Some(403));
     assert_eq!(get(&mut server, "/").status(), Some(200), "the page still loads and shows the refusal");
 }
+
+/// A request over TCP to `port`: the whole answer.
+fn over_tcp(port: u16, request: &[u8]) -> String {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    stream.write_all(request).unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).unwrap();
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+#[test]
+fn the_server_thread_fits_its_stack() {
+    use paperust_net::http::server::Link;
+    let root = card("thread");
+    std::fs::create_dir_all(root.join("Books")).unwrap();
+    std::fs::write(root.join("Books/old.epub"), b"old").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut link = Link::start(listener, Server::new(&root, Device), paperust_web::thread_options()).unwrap();
+    let port = link.port();
+    let get = |target: &str| over_tcp(port, format!("GET {target} HTTP/1.1\r\nHost: reader\r\n\r\n").as_bytes());
+    let post = |target: &str| {
+        over_tcp(port, format!("POST {target} HTTP/1.1\r\nHost: reader\r\nContent-Length: 0\r\n\r\n").as_bytes())
+    };
+
+    assert!(get("/").starts_with("HTTP/1.1 200"));
+    assert!(get("/api/status").contains("\"version\":\"0.0.0\""));
+    assert!(get("/api/files?path=/Books").contains("old.epub"));
+    let book: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+    let answer = over_tcp(port, &multipart("/upload?path=%2FBooks", &[], Some(("new.epub", &book))));
+    assert!(answer.ends_with("File uploaded: new.epub"), "{answer}");
+    assert_eq!(std::fs::read(root.join("Books/new.epub")).unwrap(), book);
+    let download = get("/download?path=/Books/new.epub");
+    assert!(download.starts_with("HTTP/1.1 200") && download.len() > book.len(), "{}", short(&download));
+    let png = b"\x89PNG\r\n\x1a\n and the rest of a picture".to_vec();
+    assert!(over_tcp(port, &multipart("/api/sleep", &[], Some(("p.png", &png)))).ends_with("Sleep image uploaded"));
+    assert!(post("/mkdir?path=/Books&name=Shelf").starts_with("HTTP/1.1 200"));
+    assert!(post("/rename?path=/Books/old.epub&newName=older.epub").starts_with("HTTP/1.1 200"));
+    assert!(post("/delete?path=/Books/older.epub&type=file").starts_with("HTTP/1.1 200"));
+    assert!(get("/api/fonts").starts_with("HTTP/1.1 200"));
+    assert!(get("/missing").starts_with("HTTP/1.1 404"));
+
+    // The deletion reaches the main loop as news, and a stop ends the thread.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let mut news = Vec::new();
+    while news.is_empty() && std::time::Instant::now() < deadline {
+        news.extend(link.poll());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(news, ["/Books/older.epub"]);
+    assert!(!link.ended());
+    assert!(link.finish().is_empty());
+    std::fs::remove_dir_all(&root).unwrap();
+}

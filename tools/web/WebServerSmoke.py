@@ -84,7 +84,9 @@ def run(host, port):
         ("missing access code", f"GET /api/status HTTP/1.1\r\nHost: {host}\r\n\r\n".encode("ascii"), 401, 5, False, False),
         ("oversized header", prefix + b"X-Test: " + b"x" * 8192 + b"\r\n\r\n", 431, 5, False, False),
         ("oversized URI", b"GET /" + b"x" * 5000 + b" HTTP/1.1\r\nHost: " + host.encode("ascii") + b"\r\n\r\n", 414, 5, False, False),
-        ("incomplete headers with EOF", prefix, 408, 7, True, False),
+        # A head the client ends before its blank line is malformed (the HTTP core of
+        # paperust-net); waiting for one that never ends is a timeout.
+        ("incomplete headers with EOF", prefix, 400, 7, True, False),
         ("continuously incomplete header", prefix + b"X-Test: ", 408, 7, False, True),
         ("bare CR without LF", prefix + b"X-Test: value\r", 408, 7, False, False),
         ("valid request after faults", prefix + b"Connection: close\r\n\r\n", 200, 5, False, False),
