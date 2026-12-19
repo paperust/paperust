@@ -13,7 +13,7 @@ cargo build -q --release -p paperust-sim
 cargo test -q --release -p paperust-web --no-run 2>/dev/null
 # paperust-net is a workspace of its own; its tests build into the same target directory.
 (cd /paperust-net && cargo test -q --release --no-run 2>/dev/null)
-M="valgrind -q --tool=massif --detailed-freq=1 --threshold=0.0 --peak-inaccuracy=0.0"
+M="valgrind -q --tool=massif --detailed-freq=1 --threshold=0.0 --peak-inaccuracy=0.0 --time-unit=B --max-snapshots=1000"
 SIM=/target/release/paperust-sim
 OUT=/out/massif
 rm -rf "$OUT"; mkdir -p "$OUT"
