@@ -11,8 +11,9 @@
 //! - what each rule changes, and only that (the checks below, one per rule); `cargo test --test
 //!   typesetting -- --nocapture` prints how many pages of how many books each rule changes;
 //! - the fractional advances and the kerning of the reader faces (`Typesetting::FINE`, not on
-//!   yet) against version 3: the same text, the places saved in version 3 open on a page that
-//!   holds their word, and how many pages they change.
+//!   yet; the kerning is that of the faces of `testdata/fonts/kerned`) against version 3: the
+//!   same text, the places saved in version 3 open on a page that holds their word, and how
+//!   many pages they change.
 
 mod common;
 #[allow(dead_code)]
@@ -22,7 +23,7 @@ mod corpus {
 
 use std::path::{Path, PathBuf};
 
-use common::{READER_SMALL, reader_family};
+use common::READER_SMALL;
 use paperust_app::book::RenderConfig;
 use paperust_formats::BookSource;
 use paperust_layout::{BlockStyle, FontMeasure, Page, PageElement, TextLine, Typesetting};
@@ -113,7 +114,7 @@ fn pages(book: &Book, config: &RenderConfig, work: &Path) -> Vec<Page> {
 fn laid_out(book: &Book, config: &RenderConfig, work: &Path) -> (Vec<Page>, bool) {
     let _ = std::fs::remove_dir_all(work);
     std::fs::create_dir_all(work).unwrap();
-    let measure = FontMeasure::with_spacing(reader_family(), config.typesetting.spacing());
+    let measure = FontMeasure::with_spacing(common::family_for(&config.typesetting), config.typesetting.spacing());
     let Ok(mut parser) = paperust_app::book::open(&book.source, config.clone(), work) else {
         return (Vec::new(), false);
     };
@@ -488,7 +489,7 @@ fn draw(page: &Page, config: &RenderConfig) -> Vec<bool> {
     use paperust_platform::{Color, Framebuffer};
     let (width, height) = (i32::from(config.viewport_width) + 16, i32::from(config.viewport_height) + 16);
     let mut renderer = Renderer::new(Framebuffer::new(width as u16, height as u16));
-    renderer.insert_font(paperust_builtin_fonts::READER_SMALL, reader_family().clone());
+    renderer.insert_font(paperust_builtin_fonts::READER_SMALL, common::family_for(&config.typesetting).clone());
     let mut canvas = renderer.canvas(Orientation::LandscapeCounterClockwise);
     canvas.clear_screen(Color::White);
     for element in &page.elements {

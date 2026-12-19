@@ -34,6 +34,37 @@ pub fn reader_family() -> &'static FontFamily<'static> {
     })
 }
 
+/// The reader font with the kerning of Roboto (`testdata/fonts/kerned`, made by `just fonts`):
+/// the same faces with kerning classes, for the tests of `Typesetting::FINE`. The firmware's
+/// faces have none until the layout uses it.
+pub fn kerned_family() -> &'static FontFamily<'static> {
+    static FAMILY: OnceLock<FontFamily<'static>> = OnceLock::new();
+    FAMILY.get_or_init(|| {
+        let face = |bytes: &'static [u8]| EpdFont::parse(bytes).expect("test font");
+        let bold = face(include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/testdata/fonts/kerned/reader_small_bold.epdfont"
+        )));
+        FontFamily {
+            regular: face(include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/testdata/fonts/kerned/reader_small.epdfont"
+            ))),
+            italic: Some(face(include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/testdata/fonts/kerned/reader_small_italic.epdfont"
+            )))),
+            bold_italic: Some(bold.clone()),
+            bold: Some(bold),
+        }
+    })
+}
+
+/// The reader font for a typesetting: the kerned faces when it kerns.
+pub fn family_for(typesetting: &paperust_layout::Typesetting) -> &'static FontFamily<'static> {
+    if typesetting.kerning { kerned_family() } else { reader_family() }
+}
+
 /// The identifier of that font in the firmware; the layout records it in the cache key only.
 pub const READER_SMALL: i32 = -1_039_698_260;
 

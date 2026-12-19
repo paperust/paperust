@@ -107,13 +107,18 @@ mod tests {
             for style in [Style::Regular, Style::Bold, Style::Italic] {
                 let font = family.font(style);
                 assert_eq!(font.version(), 2, "font {id} {style:?}");
-                assert_eq!(font.has_kerning(), reader, "font {id} {style:?}");
-                let (a, v) = (font.glyph(u32::from('A')).unwrap(), font.glyph(u32::from('V')).unwrap());
+                // No kerning until the layout uses it (it would only take flash).
+                assert!(!font.has_kerning(), "font {id} {style:?}");
+                assert!(font.name(paperust_fonts::names::LICENSE).is_some_and(|text| text.contains("Licen")));
+                let fractional = (0x20..0x7f)
+                    .filter_map(|cp| font.glyph(cp))
+                    .filter(|glyph| glyph.advance != u16::from(glyph.advance_x) * 16)
+                    .count();
                 if reader {
-                    assert!(font.kerning(&a, &v) < 0, "font {id} {style:?}: AV is kerned");
+                    assert!(fractional > 50, "font {id} {style:?}: {fractional} fractional advances");
                     assert_eq!(font.name(paperust_fonts::names::FAMILY).as_deref(), Some("Roboto"));
                 } else {
-                    assert_eq!(a.advance, u16::from(a.advance_x) * 16, "font {id}: whole advances");
+                    assert_eq!(fractional, 0, "font {id}: whole advances");
                 }
             }
         }

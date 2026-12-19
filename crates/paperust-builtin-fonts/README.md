@@ -19,9 +19,10 @@ firmware and the simulator draw with them; the renderer's tests measure with the
   per pixel; small UI text is Noto Sans.
 - The faces are `.epdfont` version 2, read in place from flash: no copy in RAM. The reader faces
   carry, besides the whole-pixel advances of the files they were converted from, advances in
-  sixteenths of a pixel and the kerning classes of Roboto 3.016 (81 to 91 left and 101 to 105
-  right classes, from its GPOS `kern` feature), which the reader uses when its typesetting asks
-  for them; the UI faces have whole advances and no kerning.
+  sixteenths of a pixel from Roboto 3.016, which the reader uses when its typesetting asks for
+  them; no face has kerning yet (it would take about 160 KB of flash before the layout uses it;
+  the kerned reader faces of the tests are in `crates/paperust-app/testdata/fonts/kerned`). The
+  UI faces have whole advances. Each face names its family, style, source and license.
 
 ## Limits and security
 
@@ -61,10 +62,12 @@ The faces in `assets/*.epdfont` were exported once from the built-in fonts of
 [paperust-fonts](https://github.com/paperust/paperust-fonts)) and are now the project's own
 files (architecture review, D2). In December 2026 they were converted to version 2 by the
 converter of paperust-fonts (`tools/epdfont`), with the same bitmaps and whole advances: the
-reader faces with the outlines of Roboto 3.016 (`--outline Roboto-Regular.ttf`, `Roboto-Bold.ttf`,
-`Roboto-Italic.ttf`, the size found by the converter), the UI faces without outlines. They are
-data, not goldens: replacing a face changes the layout of every book and the snapshots of the
-renderer and the UI.
+reader faces with the outlines of Roboto 3.016, the UI faces without outlines. The inputs are
+pinned in `tools/fonts/convert.sh` of this repository (the faces of version 1 at commit
+`69298d6`, the release of Roboto by URL and SHA-256, the pixel size of each face); `just fonts`
+converts them again, and `just fonts-check` checks that the result is these files byte for
+byte. They are data, not goldens: replacing a face changes the layout of every book and the
+snapshots of the renderer and the UI.
 
 ## Paperust dependencies
 
@@ -85,5 +88,7 @@ Used by [paperust-app](../paperust-app), [paperust-ui](../paperust-ui), the test
 Licensed under either of [Apache License, Version 2.0](../../LICENSE-APACHE) or
 [MIT license](../../LICENSE-MIT) at your option. It contains code derived from PapyriX
 (https://github.com/bigbag/papyrix-reader, MIT, Copyright (c) 2026 Pavel Liashkov); see
-[NOTICE](../../NOTICE). The font data in `assets/` is converted from Roboto, Ubuntu and Noto
-Sans, which keep their own licenses.
+[NOTICE](../../NOTICE). The font data in `assets/` is converted from Roboto (SIL Open Font
+License 1.1), Ubuntu (Ubuntu Font Licence 1.0) and Noto Sans (SIL Open Font License 1.1), which
+keep their own licenses: their texts are in [LICENSES](LICENSES), and each face carries its
+copyright and license in its names.

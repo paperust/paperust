@@ -71,9 +71,9 @@ fuzz seconds="300" *targets=fuzz_targets:
         http) dir=crates/paperust-web/fuzz; seeds="" ;;
         # The test books of paperust-formats, the hostile ones among them, seed the book targets.
         book_*) dir=crates/paperust-app/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books {{siblings}}/paperust-formats/testdata/books/hostile" ;;
-        # The test images of paperust-image, the built-in fonts (version 2) and a face of version 1
-        # seed the renderer targets.
-        *) dir=crates/paperust-gfx/fuzz; seeds="{{siblings}}/paperust-image/testdata/images $root/crates/paperust-builtin-fonts/assets $root/crates/paperust-app/testdata/fonts" ;;
+        # The test images of paperust-image, the built-in fonts (version 2), a face of version 1
+        # and kerned faces seed the renderer targets.
+        *) dir=crates/paperust-gfx/fuzz; seeds="{{siblings}}/paperust-image/testdata/images $root/crates/paperust-builtin-fonts/assets $root/crates/paperust-app/testdata/fonts $root/crates/paperust-app/testdata/fonts/kerned" ;;
       esac
       mkdir -p $dir/logs $dir/corpus/$target
       # New inputs go to corpus/<target>.
@@ -120,6 +120,25 @@ remote-smoke board="x4pro":
 # The sibling repositories, read-only at /paperust-*, with the shared `[patch]` at /.cargo/config.toml:
 # its paths are relative to /, so the containers resolve the git dependencies as the host does.
 sibling_mounts := replace_regex(libraries, '(\S+)', '-v "' + siblings + '/$1":/$1:ro') + ' -v "' + justfile_directory() + '/tools/siblings/config.toml":/.cargo/config.toml:ro'
+
+# The built-in faces converted to .epdfont version 2 from pinned inputs (tools/fonts/convert.sh:
+# the faces of version 1 at 69298d6 and the Roboto 3.016 TTFs by SHA-256), and the kerned reader
+# faces of the tests (crates/paperust-app/testdata/fonts/kerned).
+fonts:
+    tools/fonts/convert.sh "{{siblings}}" crates/paperust-builtin-fonts/assets
+    tools/fonts/convert.sh "{{siblings}}" out/fonts/kerned --kerning
+    mkdir -p crates/paperust-app/testdata/fonts/kerned
+    cp out/fonts/kerned/reader_small.epdfont out/fonts/kerned/reader_small_bold.epdfont out/fonts/kerned/reader_small_italic.epdfont crates/paperust-app/testdata/fonts/kerned/
+
+# Checks that the conversion reproduces the built-in faces and the kerned test faces byte for byte.
+fonts-check:
+    #!/usr/bin/env sh
+    set -e
+    tools/fonts/convert.sh "{{siblings}}" out/fonts/check
+    tools/fonts/convert.sh "{{siblings}}" out/fonts/check-kerned --kerning
+    for face in crates/paperust-builtin-fonts/assets/*.epdfont; do cmp "$face" "out/fonts/check/$(basename "$face")"; done
+    for face in crates/paperust-app/testdata/fonts/kerned/*.epdfont; do cmp "$face" "out/fonts/check-kerned/$(basename "$face")"; done
+    echo "the fonts are reproduced byte for byte"
 
 # Peak heap of the reader under valgrind massif in a Linux container (tools/heap/run.sh):
 # the simulator on X3 and X4 and the network sessions; the table goes to out/heap/heap.txt.
