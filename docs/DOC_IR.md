@@ -1309,9 +1309,12 @@ a longer run, which no word of the corpus is, takes a heap buffer). `TextShaper`
 reader's: `TextShaper::VERSION_3` is the shaping of version 3 exactly (the old loops of the
 renderer moved into it), and with `runs` on (version 4) a run is drawn by a pen in sixteenths
 of a pixel with the kerning of the font's classes between base glyphs, Arabic letters joined to
-the presentation forms of the font in logical order (`arabic::join_in_place`), a right-to-left
-run from its end with its brackets mirrored, Thai text in clusters, and combining marks over
-their base. `FontMeasure::with_shaper` measures with a shaper and `Canvas::draw_run` of
+the presentation forms of the font in logical order (`arabic::join_in_place_with`: a letter
+whose forms the font lacks is drawn as itself and joins nothing; the letters of Persian and
+Urdu join too), a right-to-left run from its end with its brackets mirrored, Thai text in
+clusters, and marks over their base (combining marks and the other non-spacing marks of bidi:
+harakat and Hebrew points, which take no advance and keep the kerning of the letters around
+them). `FontMeasure::with_shaper` measures with a shaper and `Canvas::draw_run` of
 paperust-gfx draws with any shaper, so the layout and the renderer cannot drift: the reader
 measures and draws with `Typesetting::shaper()`. The screens, the remote mirror and the gray
 planes go through the same `draw_run`; the UI text keeps `TextShaper::VERSION_3` (the UI faces
@@ -1319,23 +1322,27 @@ have whole advances and no kerning), so no screen changed.
 
 Bidi (paperust-text, `bidi.rs`) is UAX #9 without explicit embeddings and isolates (the
 `Direction` event of a block is the only explicit level) and without bracket pairs (N0): the
-classes of the characters by a table of ranges, the paragraph level from the `Direction` event
-or else the first strong character (P2, P3), the weak types (W1 to W7), the neutrals between
-strong types (N1, N2), the implicit levels (I1, I2), separators and trailing white space at the
-paragraph level (L1), reordering by levels (L2) and mirroring (L4). The layout resolves a block
+classes of the characters by a table of ranges, the paragraph level from a `Direction` of `Ltr`
+or `Rtl` (HTML and EPUB give them for `dir` and `direction`, and `Auto` after the element) or
+else the first strong character (P2, P3), boundary neutrals removed for the rules (X9), the
+weak types (W1 to W7, a mark at the start of a paragraph taking its direction), the neutrals between
+strong types (N1, N2), the implicit levels (I1, I2), separators and white space before them or
+at the end at the paragraph level (L1), reordering by levels (L2) and mirroring (L4). The layout resolves a block
 a word at a time: each word gets a `Context` (the strong type before it, the one after it, from
 the words around it in the window) that gives the same levels as the whole paragraph would, so
 no buffer of the paragraph is needed. A word of more than one level is split into pieces of one
 level, each a `LineWord` with `rtl` set for odd levels; a line is reordered (L2) over its pieces
 and the gaps between them, set from its start, or from the right edge in a right-to-left
-paragraph. The page record keeps `rtl` in bit 15 of a word's `x`.
+paragraph; the gap between two glued pieces takes the lower of their levels, so it stays between
+them. The page record keeps `rtl` in bit 15 of a word's `x`.
 
 Line breaking (paperust-text, `linebreak.rs`) is the part of UAX #14 that CJK text needs: a
 break is allowed between two characters only next to an ideographic one (class ID: Han, kana,
 Hangul syllables, CJK symbols), and not before closing punctuation, small kana, the prolonged
 sound mark, iteration marks or other non-starters (CL, CP, EX, IS, NS, SY), nor after opening
-punctuation (OP), nor next to glue (GL, WJ, ZWJ) or combining marks; other words break at spaces
-as before. The pieces of a word broken so are glued: no gap between them, stretched like spaces
+punctuation (OP), nor next to glue (GL, WJ, ZWJ) or before combining marks and variation
+selectors, nor inside a number with its prefix and postfix (NU, PR, PO: fullwidth `１２`,
+`５０％`, `￥５`); halfwidth katakana are ideographic. Other words break at spaces as before. The pieces of a word broken so are glued: no gap between them, stretched like spaces
 in a justified line. Thai text is not segmented (it has no spaces between words; a dictionary
 would be needed), as before.
 
@@ -1351,8 +1358,11 @@ all on; `LAYOUT_VERSION` is 4, so every cached book is laid out again once:
 | `cjk_breaks` | CJK words break between characters by kinsoku instead of every character being a word with a space before it: no spaces in CJK text, no line that starts with "。" or "ょ" or ends with "「". |
 
 The built-in reader faces were converted again with the kerning of Roboto (`tools/fonts/
-convert.sh`; `just fonts-check` reproduces them byte for byte): 164,940 bytes more for the
-twelve faces (2,088,399 to 2,253,339), with the same bitmaps and advances, so the pages of
+convert.sh`; `just fonts-check` reproduces them byte for byte): 30,524 bytes more for the
+twelve faces (2,088,399 to 2,118,923), with the same bitmaps and advances. Their kerning
+matrices are 5 % full (about 870 of 8,500 cells), so they are stored as sparse rows, `KERN`
+format 1 of paperust-fonts (each left class's pairs that kern, sorted for a binary search),
+which an older reader ignores; the dense matrices of format 0 took 164,940 bytes. so the pages of
 version 3 are the same with them (the digests of version 3 unchanged). The kerned copies of
 the small faces in the tests, `Typesetting::FINE` and `Typesetting::VERSION_2` (B5) and
 `CssRules::VERSION_1` (B6) with their digest tables are gone: version 3 is the baseline now
@@ -1368,20 +1378,24 @@ the pages after):
 | `fractional_advances` | 2242 (2553) | 2483 (13817) | 3454 | 8865 (40911) |
 | `kerning` | 977 (2548) | 238 | 2853 | 4830 |
 | `advance_widths` | 2174 (2568) | 13107 (14490) | 5121 (10250) | 11936 (40909) |
-| `bidi` | 478 | 1008 | 988 | 3121 (40890) |
+| `bidi` | 478 | 1008 | 990 | 3254 (40895) |
 | `cjk_breaks` | 301 (2546) | 278 | 29 (10239) | 0 |
-| all | 2441 | 13446 | 7558 | 16272 |
+| all | 2441 | 13446 | 7558 | 16210 |
 
 The test checks for every rule alone and for all of them together that the words of all pages,
 concatenated without hyphens, are those of version 3 (a word drawn in pieces or broken into
 glued pieces is the same text in the same order); that `bidi` changes only books with
 right-to-left text and `cjk_breaks` only books with CJK text; and that the start of every page
 of version 3 (a saved place, D5) finds, as `PageStore::page_holding` does, a page of version 4
-that holds its word (65,627 places over the corpus, 65,560 of them in the first 7 lines, the
+that holds its word (65,634 places over the corpus, 65,568 of them in the first 7 lines, the
 lowest on line 21). The digest tests run with `VERSION_3` against the tables of version 3,
 unchanged, and with `CURRENT` against new tables; two page snapshots changed: `scripts.fb2`
 (its mixed Arabic lines, whose pieces the text dump shows with a space between them, as
-"( Lorem Ipsum )") and `features.md` (lines that break elsewhere). An ignored test
+"( Lorem Ipsum )") and `features.md` (lines that break elsewhere). The review of B7 (explicit
+directions, marks, missing forms, glued gaps, fullwidth numbers, joiners) changed the page
+digests of version 4 of 16 of 386 books, `scripts.fb2` again (an ideograph, a zero-width joiner
+and an ideograph are one word now), and the event digests of 68 of 258 HTML and EPUB inputs
+(those with `dir` or `direction`). An ignored test
 (`draw_pages_of_version_3_and_4`) draws pages of both versions side by side into `out/b7`.
 A fuzz target, `shape` (`crates/paperust-gfx/fuzz`), runs hostile text through bidi, line
 breaking and the shaper as the layout measures and the renderer draws it, and checks that the
@@ -1397,8 +1411,13 @@ Known limits, left as they are:
   resolve the neutrals at a window's edge as the paragraph direction.
 - The built-in faces have no Hebrew and no CJK glyphs: such text shows the replacement glyph
   in its right order and with its right breaks, and a card font gives the glyphs.
-- Arabic is joined only where the font has the presentation forms (the built-in faces do); a
-  card font without them draws the letters unjoined, as before.
+- Arabic is joined only where the font has the presentation forms, letter by letter: the
+  built-in faces have those of Arabic (FE70 to FEFC) but not those of Persian and Urdu (FB50 to
+  FDFF), so Peh, Tcheh, Jeh, Keheh, Gaf and Farsi Yeh are drawn unjoined, as are the letters of
+  a card font without forms.
+- Plain text, Markdown and FB2 have no direction markup: their sources turn the rest of a book
+  right to left from its first Arabic word (`Direction::Rtl`), and before it each paragraph
+  takes its own direction (`Auto`).
 - Thai is not broken between words, and there is no hyphenation of CJK, Thai or Arabic.
 
 The cost: no allocation more per page turn (13 or 14, 50 KB on the X4 Pro and 54 KB on the
@@ -1409,10 +1428,11 @@ novel on the X4, 3.0 KiB above, where the peak now falls while the lines of a 51
 are extracted (11.7 KiB of lines and widths) rather than in `extend_step`, and the cold
 Markdown novel on the X3, 20.4 KiB below, whose peak was on the home screen before; with the
 rules of version 3 in the same build the novel peaks at 147.2 KiB (`main` 146.8), so the code
-costs no memory and the new pages only move the moment massif catches. The C3 image is 181.4 KB
-larger (4,970,464 bytes against 4,789,088), the X4 Pro image 182.5 KB (4,945,888 against
-4,763,408): 164.9 KB of kerning in the reader faces, and 16.4 to 17.5 KB of code and tables:
-the bidi classes (243 ranges) and line-break classes (167 ranges), about 5 KB, the resolution
+costs no memory and the new pages only move the moment massif catches. The C3 image is 50.8 KB
+larger (4,839,936 bytes against 4,789,088), the X4 Pro image 52.2 KB (4,815,632 against
+4,763,408): 30.5 KB of kerning in the reader faces (sparse rows; 164.9 KB as matrices), and
+20.3 to 21.7 KB of code and tables: the bidi classes (243 ranges) and line-break classes
+(181 ranges), about 5 KB, the joining forms of Persian and Urdu, the resolution
 of levels and the reordering of lines, the shaper of version 4 beside that of version 3, the
 pieces and glued words of the line breaking. The golden trace against `6a67295` differs in 675
 of 949 cases (the default card 315, the EPUB card 180, the FB2 card 156, the card of many books

@@ -916,14 +916,18 @@ both images.
    Layout version 4 turns on, as switches of `Typesetting`, the fractional advances and kerning
    of B8, advance widths, bidi (words resolved with the context of the words around them, a word
    of two directions drawn in pieces, `LineWord::rtl`, each line reordered) and the CJK breaks
-   (glued pieces); the reader faces were converted again with kerning (165 KB). Version 3 is the
+   (glued pieces); the reader faces were converted again with kerning (30.5 KB as sparse rows,
+   `KERN` format 1). Version 3 is the
    baseline: `Typesetting::VERSION_2`, `CssRules::VERSION_1` and their digest tables went. Over
    the corpus every rule keeps the text and the places saved in version 3; bidi changes only
    books with right-to-left text, the CJK breaks only books with CJK text; all together change
-   39,717 of 67,498 pages. The golden trace differs in 675 of 949 cases (662 in page images
+   39,655 of 67,498 pages. The golden trace differs in 675 of 949 cases (662 in page images
    only). Allocations per page turn are the same (13 or 14); the peak heap is that of `main`
    within 1.0 KiB but the cold EPUB novel on the X4 (+3.0 KiB, a later moment of the layout;
-   +0.4 with the rules of version 3); the C3 image is 181.4 KB larger (164.9 KB of kerning).
+   +0.4 with the rules of version 3); the C3 image is 50.8 KB larger (30.5 KB of kerning). A
+   review then made an explicit `dir="ltr"` hold (`Direction::Auto`), drew harakat and Hebrew
+   points as marks and letters without presentation forms unjoined, joined Persian and Urdu
+   letters, kept glued gaps and fullwidth numbers in place, and resolved X9, W1 and L1 fully.
    With B7, stage 3 is done. Left: headings by size steps and Knuth-Plass (B5), `font-size` and
    `line-height` (B6), checkpoints inside a file (B3), explicit bidi embeddings and bracket
    pairs, Thai word breaking, and layout's dependency on fonts and hyphen (D4).
