@@ -12,10 +12,10 @@
 
 use std::io::{Read, Seek};
 
-use paperust_fonts::{FontFamily, Glyph, Spacing, Style};
+use paperust_fonts::{FontFamily, Glyph, Run, Shaper, Spacing, Style, TextShaper};
 use paperust_image::BmpReader;
 use paperust_platform::{Color, Framebuffer};
-use paperust_text::{Codepoints, Scripts, arabic, is_combining_mark, thai};
+use paperust_text::{Codepoints, Scripts};
 
 /// How the user holds the device, relative to the panel's native landscape layout.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -870,50 +870,16 @@ impl<'a, 'f> Canvas<'a, 'f> {
     }
 
     /// Draws a line of text. `y` is the top of the line; the baseline is `y` plus the ascender.
-    /// `black` selects ink colour in black-and-white mode.
+    /// `black` selects ink colour in black-and-white mode. The text is shaped as the screens
+    /// measure it ([`TextShaper::VERSION_3`]): Arabic text in its visual order, Thai text in
+    /// clusters, any other left to right.
     pub fn draw_text(&mut self, font_id: FontId, x: i32, y: i32, text: impl AsRef<[u8]>, black: bool, style: Style) {
-        // The fonts are borrowed apart from the framebuffer: nothing is cloned per call.
-        let Some(family) = self.view.fonts.family(font_id) else { return };
-        let text = text.as_ref();
-        let baseline = y + i32::from(family.regular.ascender());
-        // Text with Arabic letters is shaped and drawn in visual order, text with Thai ones in
-        // clusters; Arabic first, as in C++.
-        let scripts = Scripts::detect(text);
-        if scripts.arabic {
-            let mut cursor = x;
-            for cp in arabic::shape_text(text) {
-                cursor = self.render_char(family, cp, cursor, baseline, black, style);
-            }
-            return;
-        }
-        if scripts.thai {
-            let mut cursor = x;
-            for cluster in thai::build_clusters(text) {
-                cursor = self.render_thai_cluster(family, &cluster, cursor, baseline, black, style);
-            }
-            return;
-        }
-        let mut cursor = x;
-        let mut last_base_x = x;
-        let mut last_base_advance = 0;
-        for cp in Codepoints::new(text) {
-            if is_combining_mark(cp) {
-                // Centre the mark over the previous base glyph, one pixel higher.
-                if let Some(glyph) = family.glyph(cp, style) {
-                    let mark_x = last_base_x + last_base_advance / 2 - i32::from(glyph.width) / 2;
-                    self.render_char(family, cp, mark_x, baseline - 1, black, style);
-                }
-            } else {
-                last_base_x = cursor;
-                cursor = self.render_char(family, cp, cursor, baseline, black, style);
-                last_base_advance = cursor - last_base_x;
-            }
-        }
+        self.draw_run(font_id, x, y, Run::ltr(text.as_ref()), black, style, &TextShaper::VERSION_3);
     }
 
     /// Draws a line of text as [`Canvas::draw_text`] does, with its glyphs spaced by `spacing`
-    /// as [`Fonts::text_width_spaced`] measures them ([`paperust_fonts::EpdFont::place`]).
-    /// Arabic and Thai text, and [`Spacing::WHOLE`], are drawn as by `draw_text`.
+    /// as [`Fonts::text_width_spaced`] measures them (the shaping of version 3: Arabic and
+    /// Thai text, and [`Spacing::WHOLE`], are drawn as by `draw_text`).
     #[allow(clippy::too_many_arguments)]
     pub fn draw_text_spaced(
         &mut self,
@@ -925,90 +891,33 @@ impl<'a, 'f> Canvas<'a, 'f> {
         style: Style,
         spacing: Spacing,
     ) {
-        let text = text.as_ref();
-        let scripts = Scripts::detect(text);
-        if spacing == Spacing::WHOLE || scripts.arabic || scripts.thai {
-            return self.draw_text(font_id, x, y, text, black, style);
-        }
+        self.draw_run(font_id, x, y, Run::ltr(text.as_ref()), black, style, &TextShaper::version_3(spacing));
+    }
+
+    /// Draws a run of text with its glyphs where `shaper` places them, the run's origin at `x`
+    /// and `y` the top of the line, as the layout measured it with the same shaper. Nothing is
+    /// allocated but what the shaper takes for a long run to reorder.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_run(
+        &mut self,
+        font_id: FontId,
+        x: i32,
+        y: i32,
+        run: Run<'_>,
+        black: bool,
+        style: Style,
+        shaper: &dyn Shaper,
+    ) {
+        // The fonts are borrowed apart from the framebuffer: nothing is cloned per call.
         let Some(family) = self.view.fonts.family(font_id) else { return };
         let baseline = y + i32::from(family.regular.ascender());
         let font = family.font(style);
         let two_bit = font.is_two_bit();
-        font.place(text, spacing, true, &mut |placed, bitmap| {
+        shaper.shape(run, font, true, &mut |position, bitmap| {
             if let Some(bitmap) = bitmap {
-                // A mark one pixel higher, as `draw_text` draws it.
-                let baseline = if placed.mark { baseline - 1 } else { baseline };
-                self.blit_glyph(&placed.glyph, bitmap, two_bit, x + placed.x, baseline, black);
+                self.blit_glyph(&position.glyph, bitmap, two_bit, x + position.x, baseline + position.y, black);
             }
         });
-    }
-
-    /// Draws a Thai cluster from `x` and returns the cursor after it (`renderThaiCluster`).
-    /// Marks are drawn from the end of the glyph before them; the higher marks are lifted in
-    /// proportion to the font, the rest stay on the baseline.
-    fn render_thai_cluster(
-        &mut self,
-        family: &FontFamily<'_>,
-        cluster: &[thai::PositionedGlyph],
-        mut x: i32,
-        baseline: i32,
-        black: bool,
-        style: Style,
-    ) -> i32 {
-        let font = family.font(style);
-        // Offsets are in units of a 26-pixel font.
-        let y_scale = f32::from(font.advance_y()) / 26.0;
-        let mut base_x = x;
-        for positioned in cluster {
-            let Some(glyph) = font.glyph(positioned.codepoint).or_else(|| font.glyph(u32::from(b'?'))) else {
-                continue;
-            };
-            let glyph_x = if positioned.zero_advance { base_x } else { x } + i32::from(positioned.x_offset);
-            // Truncated toward zero, as the C++ cast.
-            let y_offset = if positioned.y_offset < -2 { (f32::from(positioned.y_offset) * y_scale) as i32 } else { 0 };
-            let two_bit = font.is_two_bit();
-            font.with_bitmap(&glyph, |bitmap| {
-                self.blit_glyph(&glyph, bitmap, two_bit, glyph_x, baseline + y_offset, black);
-            });
-            if !positioned.zero_advance {
-                x += i32::from(glyph.advance_x);
-                base_x = x;
-            }
-        }
-        x
-    }
-
-    /// Draws one glyph with its origin at `(x, baseline)` and returns the next cursor position.
-    fn render_char(
-        &mut self,
-        family: &FontFamily<'_>,
-        cp: u32,
-        x: i32,
-        baseline: i32,
-        black: bool,
-        style: Style,
-    ) -> i32 {
-        let font = family.font(style);
-        let glyph = match font.glyph(cp) {
-            Some(glyph) => glyph,
-            None => {
-                // Spaces missing from the font advance by the space width instead of drawing '?'.
-                if matches!(cp, 0x2002 | 0x2003 | 0x00A0)
-                    && let Some(space) = font.glyph(u32::from(b' '))
-                {
-                    let advance = i32::from(space.advance_x);
-                    return x + if cp == 0x2003 { 2 * advance } else { advance };
-                }
-                match font.glyph(u32::from(b'?')) {
-                    Some(glyph) => glyph,
-                    None => return x,
-                }
-            }
-        };
-
-        let two_bit = font.is_two_bit();
-        font.with_bitmap(&glyph, |bitmap| self.blit_glyph(&glyph, bitmap, two_bit, x, baseline, black));
-        if is_combining_mark(cp) { x } else { x + i32::from(glyph.advance_x) }
     }
 
     /// The size a bitmap is drawn at within `max_width` by `max_height` (0 for no limit): scaled
