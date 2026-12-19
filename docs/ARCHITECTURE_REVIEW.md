@@ -1098,6 +1098,27 @@ both images.
    (the thread stops within 2 s, the card stays mounted until it has), the heap lines
    `serving` and `alive` during an upload on the C3, and Calibre, LocalSend and printing once
    each.
+   After a review the same day: FatFs locks open files (`CONFIG_FATFS_FS_LOCK=16`, the 8 files
+   of the mount and as many directories; 0.7 KB of code, 256 B of .bss), and the web server
+   refuses to delete, rename or overwrite the open book or a folder above it (409; the shell
+   tells it through `Host::open_book`); the service threads run at the main task's priority
+   (`esp_pthread_set_cfg`; ESP-IDF's default 5 was above the main loop's 1); the firmware logs
+   `web: <peer> served in N ms` again and, as the web thread ends, its stack high-water mark;
+   after each answer the thread sends its FIN and reads for up to 200 ms what the client still
+   sends, so the answer is not lost to a reset; a stopping service writes nothing more of a
+   buffered upload; a connection that sent no byte is closed without a 408; the boundary is
+   found by its parameter name, and form fields past 32 are ignored instead of dropping the
+   request; downloads read into the response buffer, not a 4 KiB stack array; the remote
+   server reads through a `Socket`, so its image holds one copy of the HTTP code. The strict
+   chunk-extension parser stays: a byte check would save at most a few hundred bytes of the
+   1.7 KB of `feed_in_place`, and the ported LocalSend cases check it. Image sizes against
+   `c6f93cf` now: X4 Pro 4,836,560 B (+17,968), its remote image 4,915,744 B (+18,160), C3
+   4,862,848 B (+18,048), its remote image 4,942,272 B (+17,952); of the review's part, about
+   4.3 KB on the C3 is the logs, the priority, the linger and the events, 1.7 KB the open-book
+   guard and the lock. Left for a device besides the above: the reader with the FatFs lock
+   (open, close and reopen a book, a relayout after a settings change, the sleep frame, an
+   update from the card), since the simulator's card has no lock; and the stack line after an
+   upload.
 2. One mDNS responder with `paperust.local` (N6); `Rng`; signed images (D6, the rest).
 3. Fuzzing every network parser (N5).
 4. image: `RowSource`, `Pipeline`, `miniz_oxide` in place of its own inflate (I1, I2); dithering
