@@ -25,6 +25,7 @@ use std::path::{Path, PathBuf};
 
 use common::READER_SMALL;
 use paperust_app::book::RenderConfig;
+use paperust_fonts::{Dir, Run};
 use paperust_formats::BookSource;
 use paperust_layout::{BlockStyle, FontMeasure, Page, PageElement, TextLine, Typesetting};
 use paperust_text::Codepoints;
@@ -114,7 +115,7 @@ fn pages(book: &Book, config: &RenderConfig, work: &Path) -> Vec<Page> {
 fn laid_out(book: &Book, config: &RenderConfig, work: &Path) -> (Vec<Page>, bool) {
     let _ = std::fs::remove_dir_all(work);
     std::fs::create_dir_all(work).unwrap();
-    let measure = FontMeasure::with_spacing(common::family_for(&config.typesetting), config.typesetting.spacing());
+    let measure = FontMeasure::with_shaper(common::family_for(&config.typesetting), config.typesetting.shaper());
     let Ok(mut parser) = paperust_app::book::open(&book.source, config.clone(), work) else {
         return (Vec::new(), false);
     };
@@ -498,8 +499,9 @@ fn draw(page: &Page, config: &RenderConfig) -> Vec<bool> {
                 for word in &line.words {
                     let word_x = 8 + i32::from(*x) + i32::from(word.x);
                     let font = paperust_builtin_fonts::READER_SMALL;
-                    let spacing = config.typesetting.spacing();
-                    canvas.draw_text_spaced(font, word_x, 8 + i32::from(*y), &word.text, true, word.style, spacing);
+                    let shaper = config.typesetting.shaper();
+                    let run = Run::new(&word.text, if word.rtl { Dir::Rtl } else { Dir::Ltr });
+                    canvas.draw_run(font, word_x, 8 + i32::from(*y), run, true, word.style, &shaper);
                 }
             }
             PageElement::Image { x, y, width, height, .. } => {

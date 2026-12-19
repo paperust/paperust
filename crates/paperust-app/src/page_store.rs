@@ -22,8 +22,9 @@
 //!     count of elements, u16 count of words, the elements, the words and the arena. A line is
 //!     u8 kind 0, i16 x, i16 y, u8 block style and the u16 count of its words, which come in the
 //!     order of the lines; a picture is u8 kind 1, i16 x, i16 y, u16 width, u16 height and the
-//!     u16 length of its path. A word is its u16 x and a u16 of its font style (the two high
-//!     bits) and the length of its text. The arena holds the text of every word, then the path
+//!     u16 length of its path. A word is its u16 x (bit 15 set when it is drawn right to left,
+//!     [`LineWord::rtl`], which only layout version 4 sets) and a u16 of its font style (the two
+//!     high bits) and the length of its text. The arena holds the text of every word, then the path
 //!     of every picture, one after the other, so a page is read with one allocation and drawn
 //!     from the bytes as they are ([`PageView`]);
 //!   - a part end (kind 1), once a part is laid out to its end ([`PageStore::finish`]): the u16
@@ -806,7 +807,7 @@ fn emit(page: &Page, put: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result
                 return Err(invalid());
             }
             let style = FONT_STYLES.iter().position(|style| *style == word.style).unwrap_or(0) as u16;
-            let [x0, x1] = word.x.to_le_bytes();
+            let [x0, x1] = (word.x.min(X_MASK) | if word.rtl { RTL_BIT } else { 0 }).to_le_bytes();
             let [l0, l1] = (style << 14 | word.text.len() as u16).to_le_bytes();
             put(&[x0, x1, l0, l1])?;
         }
@@ -889,7 +890,12 @@ pub fn read_page_files(dir: &Path, data: &[u8]) {
     let _ = std::fs::create_dir_all(dir);
     let Ok(mut store) = PageStore::create(&path, key) else { return };
     if mode & 8 != 0 {
-        let word = |text: &str, x| paperust_layout::LineWord { text: text.as_bytes().to_vec(), x, style: Style::Bold };
+        let word = |text: &str, x| paperust_layout::LineWord {
+            text: text.as_bytes().to_vec(),
+            x,
+            style: Style::Bold,
+            rtl: false,
+        };
         for spine in [0, 0, 2, 3, 3] {
             let elements = vec![
                 PageElement::Line {
@@ -1084,7 +1090,12 @@ impl<'a> PageView<'a> {
             .map(|element| match element {
                 Element::Line { x, y, words } => {
                     let style = styles.next().expect("a style per line");
-                    let words = words.map(|word| LineWord { text: word.text.to_vec(), x: word.x, style: word.style });
+                    let words = words.map(|word| LineWord {
+                        text: word.text.to_vec(),
+                        x: word.x,
+                        style: word.style,
+                        rtl: word.rtl,
+                    });
                     PageElement::Line { line: TextLine { words: words.collect(), style }, x, y }
                 }
                 Element::Image { x, y, width, height, path } => {
@@ -1118,7 +1129,13 @@ pub struct Word<'a> {
     pub text: &'a [u8],
     pub x: u16,
     pub style: Style,
+    /// Drawn right to left ([`LineWord::rtl`]).
+    pub rtl: bool,
 }
+
+/// The bit of a word's `x` that says it is drawn right to left, and the bits of the place.
+const RTL_BIT: u16 = 0x8000;
+const X_MASK: u16 = 0x7FFF;
 
 /// The elements of a page, in order.
 pub struct Elements<'a> {
@@ -1169,7 +1186,8 @@ impl<'a> Iterator for Words<'a> {
         let (text, arena) = self.arena.split_at_checked(word_length(entry))?;
         (self.table, self.arena) = (table, arena);
         let style = FONT_STYLES[usize::from(entry[3] >> 6)];
-        Some(Word { text, x: u16::from_le_bytes([entry[0], entry[1]]), style })
+        let x = u16::from_le_bytes([entry[0], entry[1]]);
+        Some(Word { text, x: x & X_MASK, style, rtl: x & RTL_BIT != 0 })
     }
 }
 
@@ -1184,11 +1202,11 @@ mod tests {
 
     /// A page of the file `spine` with a line of three words, a picture and an empty line.
     fn page(seed: u16, spine: u16) -> Page {
-        let word = |text: &str, x: u16, style| LineWord { text: text.as_bytes().to_vec(), x, style };
+        let word = |text: &str, x: u16, style| LineWord { text: text.as_bytes().to_vec(), x, style, rtl: false };
         let line = TextLine {
             words: vec![
                 word("Слово", 0, Style::Regular),
-                word("bold", 60 + seed, Style::Bold),
+                LineWord { rtl: true, ..word("שלום", 60 + seed, Style::Bold) },
                 word("", 120, Style::BoldItalic),
             ],
             style: BlockStyle::Justified,
@@ -1589,15 +1607,15 @@ mod tests {
     #[test]
     fn a_page_record_is_its_counts_spans_and_arena() {
         // 6 bytes of start and 2 + 2 of counts; a line: kind, x, y, style, count; a picture:
-        // kind, x, y, width, height, path length; the two words: x and style with length; the
-        // arena: the texts, then the path.
+        // kind, x, y, width, height, path length; the two words: x (the second drawn right to
+        // left) and style with length; the arena: the texts, then the path.
         let page = Page {
             elements: vec![
                 PageElement::Line {
                     line: TextLine {
                         words: vec![
-                            LineWord { text: b"ab".to_vec(), x: 3, style: Style::Bold },
-                            LineWord { text: b"c".to_vec(), x: 0x0102, style: Style::BoldItalic },
+                            LineWord { text: b"ab".to_vec(), x: 3, style: Style::Bold, rtl: false },
+                            LineWord { text: b"c".to_vec(), x: 0x0102, style: Style::BoldItalic, rtl: true },
                         ],
                         style: BlockStyle::Left,
                     },
@@ -1614,7 +1632,7 @@ mod tests {
             2, 1, 6, 5, 4, 3, 2, 0, 2, 0, //
             0, 1, 0, 2, 0, 1, 2, 0, //
             1, 0xff, 0xff, 5, 0, 6, 0, 7, 0, 1, 0, //
-            3, 0, 2, 0x40, 2, 1, 1, 0xc0, //
+            3, 0, 2, 0x40, 2, 0x81, 1, 0xc0, //
             b'a', b'b', b'c', b'p',
         ];
         assert_eq!(record[..4], (payload.len() as u32).to_le_bytes());
@@ -1651,7 +1669,12 @@ mod tests {
         let long = Page {
             elements: vec![PageElement::Line {
                 line: TextLine {
-                    words: vec![LineWord { text: vec![b'a'; MAX_WORD_BYTES + 1], x: 0, style: Style::Regular }],
+                    words: vec![LineWord {
+                        text: vec![b'a'; MAX_WORD_BYTES + 1],
+                        x: 0,
+                        style: Style::Regular,
+                        rtl: false,
+                    }],
                     style: BlockStyle::Left,
                 },
                 x: 0,

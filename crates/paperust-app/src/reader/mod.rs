@@ -19,7 +19,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 use paperust_doc::SourcePos;
-use paperust_fonts::{FontFamily, Style};
+use paperust_fonts::{Dir, FontFamily, Run, Style};
 use paperust_formats::{BookSource, ZipLimits};
 use paperust_gfx::{Canvas, FontId, Orientation, Renderer};
 use paperust_hal::storage::Storage;
@@ -356,7 +356,7 @@ impl Reader {
             self.parser = Some(Box::new(parser));
         }
         let Some(parser) = self.parser.as_mut() else { return Ok(false) };
-        let measure = FontMeasure::with_spacing(&self.family, self.config.typesetting.spacing());
+        let measure = FontMeasure::with_shaper(&self.family, self.config.typesetting.shaper());
 
         let before = (self.store.len(), self.skip_pages);
         let mut failure = None;
@@ -744,20 +744,23 @@ impl Reader {
         self.load(self.current, &mut buf)?;
         canvas.clear_screen(background);
         self.pictures = None;
-        let spacing = self.config.typesetting.spacing();
+        // The words are drawn with the shaper the layout measured them with.
+        let shaper = self.config.typesetting.shaper();
         for element in buf.view().elements() {
             match element {
                 Element::Line { words, x, y } => {
                     for word in words {
                         let word_x = self.margin_side + i32::from(x) + i32::from(word.x);
-                        canvas.draw_text_spaced(
+                        let dir = if word.rtl { Dir::Rtl } else { Dir::Ltr };
+                        let run = Run::new(word.text, dir);
+                        canvas.draw_run(
                             self.font_id(),
                             word_x,
                             MARGIN_TOP + i32::from(y),
-                            word.text,
+                            run,
                             true,
                             word.style,
-                            spacing,
+                            &shaper,
                         );
                     }
                 }

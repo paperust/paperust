@@ -16,6 +16,8 @@ paperust-gfx = { path = ".." }
 paperust-fonts = { git = "https://github.com/paperust/paperust-fonts" }
 paperust-image = { git = "https://github.com/paperust/paperust-image" }
 paperust-platform = { path = "../../paperust-platform" }
+paperust-builtin-fonts = { path = "../../paperust-builtin-fonts" }
+paperust-text = { git = "https://github.com/paperust/paperust-text" }
 
 # Its own workspace: the fuzz build needs instrumentation flags the crate must not get.
 [workspace]
@@ -34,6 +36,13 @@ bench = false
 [[bin]]
 name = "epdfont"
 path = "fuzz_targets/epdfont.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shape"
+path = "fuzz_targets/shape.rs"
 test = false
 doc = false
 bench = false
