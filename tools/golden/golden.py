@@ -473,6 +473,18 @@ def main():
             jump = f"{many},idle,power,{','.join(['down'] * 20)},power"
             cases.append((board, settings, f"{jump},power,{','.join(['up'] * 24)},power,{font},down,down,restart,down,power", False, "many"))
             cases.append((board, settings, f"{jump},power,{','.join(['up'] * 24)},power,{margins},down,restart,down", False, "many"))
+    # D8: the time synced from the settings of an open book over the open network, the radio on;
+    # on X3 and X4 the book is closed meanwhile and opens again on its page. Left with Back, by
+    # sleep (on battery, or the clock on external power) and a wake, or by a restart. A book
+    # without chapters (long.txt), so that its menu opens on its first row.
+    sync = ",".join(["down"] * 5 + ["power", "down", "down", "down", "power", "down", "down", "power"]
+                    + ["down"] * 18 + ["power", "power", "down", "power"])
+    for board in BOARDS:
+        for settings in SETTINGS:
+            cases.append((board, settings, f"{sync},back,back,back,down", False))
+        cases.append((board, "default", f"{sync},power-hold,power-hold,back,back,down", False))
+        cases.append((board, "default", f"{sync},power-hold,power-hold,back,back,down", True))
+        cases.append((board, "default", f"{sync},restart,down", False))
     if only is not None:
         cases = cases[:only]
     with open(outfile, "w") as f:

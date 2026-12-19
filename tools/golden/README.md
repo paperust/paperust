@@ -1,9 +1,9 @@
 # Golden trace
 
-A differential test of the whole firmware in the simulator: `golden.py` runs 949 scripts
+A differential test of the whole firmware in the simulator: `golden.py` runs 973 scripts
 (hand-written walks through every screen, chapter jumps, font and margin changes in the middle
-of a book, restarts in the middle of a layout, and seeded random walks with touch, sleep and
-power) on fresh cards of generated and test books, on the X4 Pro, X4 and X3 profiles in five
+of a book, restarts in the middle of a layout, the time synced from the settings of an open
+book, and seeded random walks with touch, sleep and power) on fresh cards of generated and test books, on the X4 Pro, X4 and X3 profiles in five
 settings. For every frame it records the status line and a hash of the image. Two builds that
 show the same screens give the same trace, so comparing the trace of a change with the trace of
 `main` finds every screen the change alters. The differences a change means to make are then
