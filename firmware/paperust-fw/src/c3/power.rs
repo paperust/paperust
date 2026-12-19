@@ -13,15 +13,17 @@ use std::time::{Duration, Instant};
 use esp_idf_svc::sys;
 use paperust_platform::Board;
 
-pub const POWER_BUTTON: i32 = 3;
+use crate::C3_PINS;
+
+pub const POWER_BUTTON: i32 = C3_PINS.power_button as i32;
 /// X4 battery latch, X3 SD card power.
-pub const LATCH_OR_SD_POWER: i32 = 13;
-const DISPLAY_RESET: i32 = 5;
-const SD_CHIP_SELECT: i32 = 12;
+pub const LATCH_OR_SD_POWER: i32 = C3_PINS.power_rail as i32;
+const DISPLAY_RESET: i32 = C3_PINS.display.reset as i32;
+const SD_CHIP_SELECT: i32 = C3_PINS.card.chip_select.expect("the card shares the panel's bus") as i32;
 /// SD chip select, SCLK, MISO and MOSI: inputs for sleep, so the unpowered card is not fed.
-const SD_PINS: [i32; 4] = [SD_CHIP_SELECT, 8, 7, 10];
+const SD_PINS: &[u8] = C3_PINS.card.sleep_inputs;
 /// Pins whose pulls are switched off for sleep (`disableGpioPullsForSleep`), all but Power.
-const PULL_FREE_PINS: [i32; 13] = [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 13, 20, 21];
+const PULL_FREE_PINS: &[u8] = C3_PINS.sleep_pull_free;
 
 /// How long the power button must be held to wake the device or to send it to sleep.
 pub const HOLD_TO_TOGGLE: Duration = Duration::from_millis(400);
@@ -137,9 +139,9 @@ pub fn deep_sleep_with_timer(board: Board, delay: Duration) -> ! {
 fn sleep(board: Board, gpio13_high: bool, clock: bool) -> ! {
     // SAFETY: GPIO and sleep configuration calls with valid arguments; nothing runs afterwards.
     unsafe {
-        for pin in PULL_FREE_PINS {
-            sys::gpio_pullup_dis(pin);
-            sys::gpio_pulldown_dis(pin);
+        for &pin in PULL_FREE_PINS {
+            sys::gpio_pullup_dis(i32::from(pin));
+            sys::gpio_pulldown_dis(i32::from(pin));
         }
         sys::gpio_pullup_en(POWER_BUTTON);
         let error = sys::esp_deep_sleep_enable_gpio_wakeup(
@@ -153,11 +155,11 @@ fn sleep(board: Board, gpio13_high: bool, clock: bool) -> ! {
 
         // The card loses power on X3 unless the timer wakes the chip; on X4 the same low
         // releases the latch.
-        for pin in SD_PINS {
-            sys::gpio_set_direction(pin, sys::gpio_mode_t_GPIO_MODE_INPUT);
+        for &pin in SD_PINS {
+            sys::gpio_set_direction(i32::from(pin), sys::gpio_mode_t_GPIO_MODE_INPUT);
         }
         hold_output(LATCH_OR_SD_POWER, gpio13_high);
-        if board == Board::X3 || clock {
+        if board.power().panel_reset_held_in_sleep || clock {
             hold_output(DISPLAY_RESET, true);
         }
 

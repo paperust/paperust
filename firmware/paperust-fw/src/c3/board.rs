@@ -20,16 +20,19 @@ use esp_idf_svc::sys::{self, EspError};
 use paperust_epd::probe::{Report, Verdict};
 use paperust_epd::x3_controller::{self, Controller};
 use paperust_platform::Board;
+use paperust_platform::board::I2cPins;
 use paperust_platform::xteink_c3::{self, PanelLooks, ProbePass, Selection, StoredKey};
 
 /// `kI2cTimeoutMs` of C++: a missing part must not hold the start.
 const TIMEOUT_MS: u64 = 6;
 /// `kInterPassDelayMs`.
 const BETWEEN_PASSES: Duration = Duration::from_millis(2);
-const I2C_SDA: i32 = 20;
-const I2C_SCL: i32 = 0;
+/// The probe's bus: the I2C bus of X3, the USB detection and the battery ADC of X4.
+const PROBE_BUS: I2cPins = Board::X3.pins().i2c.expect("the X3 has its parts on I2C");
+const I2C_SDA: i32 = PROBE_BUS.sda as i32;
+const I2C_SCL: i32 = PROBE_BUS.scl as i32;
 /// The panel's BUSY line: UC controllers hold it high when idle, SSD1677 low.
-const BUSY: i32 = 6;
+const BUSY: i32 = crate::C3_PINS.display.busy as i32;
 
 fn read(i2c: &mut I2cDriver<'_>, address: u8, register: u8, out: &mut [u8]) -> bool {
     i2c.write_read(address, &[register], out, TickType::new_millis(TIMEOUT_MS).ticks()).is_ok()

@@ -158,7 +158,8 @@ remote_marker := "paperust-remote-api"
 fw_remote_features := ",remote" + fw_extra_arg
 
 # Build the firmware in Docker and write the application image to out/fw/paperust-<board>.bin.
-# Boards: x4pro (ESP32-S3), xteink-c3 (X3 and X4 on ESP32-C3, one image for both).
+# One image per chip family, named by its firmware tag: x4pro (ESP32-S3, feature `esp32s3`),
+# xteink-c3 (X3 and X4 on ESP32-C3, feature `esp32c3`); the boards are data in paperust-platform.
 fw board="x4pro": (_fw board fw_extra_arg "")
 
 # The remote image (docs/REMOTE.md), version `<version>+remote`, to out/fw/paperust-<board>-remote.bin;
@@ -166,12 +167,13 @@ fw board="x4pro": (_fw board fw_extra_arg "")
 fw-remote board="x4pro": (_fw board fw_remote_features "-remote")
 
 _fw board features suffix:
+    {{ if board == "x4pro" { "" } else if board == "xteink-c3" { "" } else { error("unknown image " + board + ": x4pro or xteink-c3") } }}
     mkdir -p out/fw
     # Named volumes start root-owned; the image builds as user `esp`.
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
       chown esp:esp /work/firmware/paperust-fw/target /work/firmware/paperust-fw/.embuild /home/esp/.cargo/registry
     docker run --rm {{fw_mounts}} {{ if board == "xteink-c3" { fw_c3_env } else { "" } }} -w /work/firmware/paperust-fw {{fw_image}} \
-      {{ if board == "xteink-c3" { "bash -c 'cargo build --release --target riscv32imc-esp-espidf --no-default-features --features xteink-c3" + features + " && espflash save-image --chip esp32c3 --flash-size 16mb --partition-table partitions.csv target/riscv32imc-esp-espidf/release/paperust-fw-c3 target/paperust-xteink-c3" + suffix + ".bin'" } else { "bash -c 'cargo build --release --no-default-features --features " + board + features + " && espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv target/xtensa-esp32s3-espidf/release/paperust-fw target/paperust-" + board + suffix + ".bin'" } }}
+      {{ if board == "xteink-c3" { "bash -c 'cargo build --release --target riscv32imc-esp-espidf --no-default-features --features esp32c3" + features + " && espflash save-image --chip esp32c3 --flash-size 16mb --partition-table partitions.csv target/riscv32imc-esp-espidf/release/paperust-fw-c3 target/paperust-xteink-c3" + suffix + ".bin'" } else { "bash -c 'cargo build --release --no-default-features --features esp32s3" + features + " && espflash save-image --chip esp32s3 --flash-size 16mb --partition-table partitions.csv target/xtensa-esp32s3-espidf/release/paperust-fw target/paperust-" + board + suffix + ".bin'" } }}
     # The build user cannot write to the bind mount on every host; copy the image out as root.
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
       bash -c 'cp /work/firmware/paperust-fw/target/paperust-{{board}}{{suffix}}.bin /work/out/fw/ && chown {{uid}} /work/out/fw/paperust-{{board}}{{suffix}}.bin'

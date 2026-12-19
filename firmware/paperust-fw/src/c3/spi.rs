@@ -31,7 +31,7 @@ pub const CHUNK: usize = 4092;
 pub const DMA_BYTES: usize = 4096;
 
 /// The panel's chip select.
-const PANEL_CS: i32 = 21;
+const PANEL_CS: i32 = crate::C3_PINS.display.cs as i32;
 
 /// The panel's hold on the bus, from chip select low to chip select high.
 pub struct Window {

@@ -32,9 +32,9 @@ use paperust_net::sntp;
 /// A line of the free heap in the device log where the network's share of the C3's memory is
 /// measured (D8 of docs/ARCHITECTURE_REVIEW.md); the X4 Pro, with PSRAM, logs none here.
 fn log_heap(when: &str) {
-    #[cfg(feature = "xteink-c3")]
+    #[cfg(feature = "esp32c3")]
     crate::log_heap(when);
-    #[cfg(not(feature = "xteink-c3"))]
+    #[cfg(not(feature = "esp32c3"))]
     let _ = when;
 }
 
@@ -413,13 +413,13 @@ impl Radio {
 
     /// True when the radio is off and nothing runs on it, so the driver can go. Only the C3
     /// image drops its driver; X4 Pro keeps it.
-    #[cfg(feature = "xteink-c3")]
+    #[cfg(feature = "esp32c3")]
     pub fn is_off(&self) -> bool {
         self.is_stopped() && paperust_net::workers_running() == 0
     }
 
     /// True when the link is down and the web server gone; a receiver thread may still end.
-    #[cfg(feature = "xteink-c3")]
+    #[cfg(feature = "esp32c3")]
     pub fn is_stopped(&self) -> bool {
         matches!(self.link, Link::Off) && self.server.is_none()
     }

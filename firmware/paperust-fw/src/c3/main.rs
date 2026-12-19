@@ -58,7 +58,8 @@ use paperust_gfx::Renderer;
 use paperust_hal::storage::StdStorage;
 use paperust_platform::power::BatterySource;
 use paperust_platform::xteink_c3;
-use paperust_platform::{Board, Framebuffer};
+use paperust_platform::board::Pins;
+use paperust_platform::{Board, Chip, Framebuffer};
 #[cfg(not(feature = "remote"))]
 use paperust_runtime::Runtime;
 use probe_io::{GpioProbeIo, ProbePins};
@@ -83,8 +84,13 @@ static PAPYRIX_BOARD_TAG: [u8; 27] = *b"PAPYRIX-BOARD-V1:xteink_c3;";
 const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_BOARD_TAG, Board::X4));
 const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_BOARD_TAG, Board::X3));
 
+/// The pins the image drives before it knows the board: the panel, the power button, GPIO13,
+/// the card and the sleep pulls, the same on X3 and X4 (a test of paperust-platform checks
+/// it). The typed pins `main` gives the drivers are these too.
+const C3_PINS: &Pins = Chip::Esp32C3.boards()[0].pins();
+
 /// Display pins of X3 and X4 (`DisplayConfig` of both C++ profiles).
-const DISPLAY_PINS: ProbePins = ProbePins { sclk: 8, sda: 10, cs: 21, dc: 4, reset: 5, busy: 6 };
+const DISPLAY_PINS: ProbePins = ProbePins::of(&C3_PINS.display);
 
 /// Mount point of the SD card; `std::fs` works below it.
 const SD_ROOT: &str = "/sd";

@@ -44,12 +44,17 @@ use paperust_gfx::Renderer;
 use paperust_hal::Clock;
 use paperust_hal::storage::StdStorage;
 use paperust_platform::touch::{RawTouch, TouchConfig, TouchTracker};
-use paperust_platform::{Board, Button, ButtonTracker, Framebuffer, InputEvent};
+use paperust_platform::{Board, Button, ButtonTracker, Chip, Framebuffer, InputEvent};
 #[cfg(not(feature = "remote"))]
 use paperust_runtime::Runtime;
 use probe_io::{GpioProbeIo, ProbePins};
 
-const BOARD: Board = Board::X4Pro;
+/// The board of this image: the one board of the ESP32-S3, so no choice at start (P6). Its
+/// descriptor holds the pins, the panel, the capabilities and the power policy; a second S3
+/// board fails this `const`, and the image must then find its board at start as the C3 image
+/// does. The typed pins `main` gives the drivers (SDMMC, SPI, I2C, LEDC, buttons) are the
+/// descriptor's.
+const BOARD: Board = Chip::Esp32S3.only_board();
 
 #[global_allocator]
 static HEAP: heap::PsramForLargeBlocks = heap::PsramForLargeBlocks;
@@ -73,7 +78,7 @@ static PAPYRIX_BOARD_TAG: [u8; 23] = *b"PAPYRIX-BOARD-V1:x4pro;";
 const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_BOARD_TAG, BOARD));
 
 /// Display pins of X4 Pro. `PinDriver` and `SpiDriver` below take the same pins after the probe.
-const DISPLAY_PINS: ProbePins = ProbePins { sclk: 12, sda: 11, cs: 13, dc: 18, reset: 14, busy: 6 };
+const DISPLAY_PINS: ProbePins = ProbePins::of(&BOARD.pins().display);
 
 /// No driver for the panel, or no memory for it: sending commands of another controller is
 /// unsafe, so the display stays off.

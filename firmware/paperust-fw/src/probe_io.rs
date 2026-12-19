@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use esp_idf_svc::sys;
 use paperust_epd::probe::ProbeIo;
+use paperust_platform::board::DisplayPins;
 
 /// Display pin numbers.
 #[derive(Debug, Clone, Copy)]
@@ -14,6 +15,20 @@ pub struct ProbePins {
     pub dc: i32,
     pub reset: i32,
     pub busy: i32,
+}
+
+impl ProbePins {
+    /// The probe's pins from a board's display pins; MOSI is the probe's SDA.
+    pub const fn of(pins: &DisplayPins) -> Self {
+        Self {
+            sclk: pins.sclk as i32,
+            sda: pins.mosi as i32,
+            cs: pins.cs as i32,
+            dc: pins.dc as i32,
+            reset: pins.reset as i32,
+            busy: pins.busy as i32,
+        }
+    }
 }
 
 pub struct GpioProbeIo {

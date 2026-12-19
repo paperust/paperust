@@ -7,12 +7,13 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [features]
-default = ["x4pro"]
-# Xteink X4 Pro (ESP32-S3).
-x4pro = []
-# Xteink X3 and X4 (ESP32-C3): one image that tells the boards apart at start, as in C++.
+default = ["esp32s3"]
+# One image per chip family; the boards are data (`paperust_platform::board`, architecture review
+# P6). The ESP32-S3 image serves the one S3 board, the X4 Pro (`just fw x4pro`).
+esp32s3 = []
+# The ESP32-C3 image serves the X3 and the X4 and tells them apart at start, as in C++.
 # Build for `riscv32imc-esp-espidf` with `sdkconfig.c3.defaults` (`just fw xteink-c3`).
-xteink-c3 = []
+esp32c3 = []
 # A test image that panics 10 s after its first screen while it is still pending, to check that
 # the next start goes back to the other slot (`PAPERUST_FW_FEATURES=rollback-test just fw x4pro`).
 # Never for release.
@@ -25,12 +26,12 @@ remote = ["dep:paperust-remote"]
 [[bin]]
 name = "paperust-fw"
 path = "src/main.rs"
-required-features = ["x4pro"]
+required-features = ["esp32s3"]
 
 [[bin]]
 name = "paperust-fw-c3"
 path = "src/c3/main.rs"
-required-features = ["xteink-c3"]
+required-features = ["esp32c3"]
 
 [dependencies]
 # The SPI bus the C3 panel shares with the SD card implements its traits; the same version
