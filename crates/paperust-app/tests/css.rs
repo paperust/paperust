@@ -27,6 +27,10 @@ use paperust_formats::{BookSource, CssRules};
 use paperust_layout::{BlockStyle, FontMeasure, Page, PageElement, Typesetting};
 use paperust_text::Codepoints;
 
+/// Every part off: the styles of parser version 1.
+const RULES_OFF: CssRules =
+    CssRules { cascade: false, text_indent: false, page_breaks: false, white_space: false, display: false };
+
 /// The layouts: the snapshots' (justified, no indent), and a small screen with an indent, wide
 /// spacing and taller lines.
 fn configs() -> [RenderConfig; 2] {
@@ -41,7 +45,7 @@ fn configs() -> [RenderConfig; 2] {
         viewport_width: 464,
         viewport_height: 765,
         typesetting: Typesetting::CURRENT,
-        css: CssRules::VERSION_1,
+        css: RULES_OFF,
     };
     let small = RenderConfig {
         indent_level: 2,
@@ -57,7 +61,7 @@ fn configs() -> [RenderConfig; 2] {
 /// Each part alone, by name.
 fn parts() -> Vec<(&'static str, CssRules)> {
     let alone = |set: fn(&mut CssRules)| {
-        let mut rules = CssRules::VERSION_1;
+        let mut rules = RULES_OFF;
         set(&mut rules);
         rules
     };
@@ -301,8 +305,8 @@ fn page_starts(rules: CssRules) -> Vec<String> {
 /// of a document), after the `div.end` and before the paragraph that asks for it in its `style`.
 #[test]
 fn page_breaks_start_pages() {
-    let before = page_starts(CssRules::VERSION_1);
-    let after = page_starts(CssRules { page_breaks: true, ..CssRules::VERSION_1 });
+    let before = page_starts(RULES_OFF);
+    let after = page_starts(CssRules { page_breaks: true, ..RULES_OFF });
     let parts = |starts: &[String]| starts.iter().filter(|start| *start == "Part").count();
     assert!(parts(&before) < 3, "{before:?}");
     assert_eq!(parts(&after), 3, "{after:?}");

@@ -84,8 +84,8 @@ impl Schedule {
 const SCHEDULES: [Schedule; 4] = [Schedule::Reader, Schedule::Fixed(1), Schedule::Fixed(3), Schedule::Fixed(0)];
 
 /// Everything a batch tells the reader, as text.
-fn run(parser: &mut dyn ContentParser, schedule: Schedule) -> String {
-    let measure = FontMeasure::new(reader_family());
+fn run(parser: &mut dyn ContentParser, schedule: Schedule, typesetting: Typesetting) -> String {
+    let measure = FontMeasure::with_shaper(reader_family(), typesetting.shaper());
     let mut out = String::new();
     let mut pages = 0usize;
     let mut batches = 0;
@@ -125,7 +125,7 @@ fn digest(path: &Path, typesetting: Typesetting) -> (usize, u64) {
         for schedule in SCHEDULES {
             let work = path.with_extension("work");
             let mut parser = paperust_app::book::open(&BookSource::file(path), config.clone(), &work).unwrap();
-            let batches = run(parser.as_mut(), schedule);
+            let batches = run(parser.as_mut(), schedule, typesetting);
             pages += batches.lines().filter(|line| line.starts_with("Page")).count();
             all.push_str(&batches);
         }
@@ -159,10 +159,12 @@ fn check_digests(typesetting: Typesetting, expected: &[(&str, u64)]) {
     assert!(digests == expected, "the digests differ; now:\n{digests}");
 }
 
-/// With the typesetting rules of layout version 3 off, the pages are those of version 2.
+/// With the typesetting rules of layout version 4 off, the pages are those of version 3, with the
+/// reader faces that kern now: the baseline the tests of version 4 (`tests/typesetting.rs`)
+/// compare with.
 #[test]
-fn markdown_pages_of_version_2_keep_their_digests() {
-    check_digests(Typesetting::VERSION_2, VERSION_2_DIGESTS);
+fn markdown_pages_of_version_3_keep_their_digests() {
+    check_digests(Typesetting::VERSION_3, VERSION_3_DIGESTS);
 }
 
 /// The pages of the reader, with every typesetting rule on.
@@ -172,8 +174,82 @@ fn markdown_pages_keep_their_digests() {
 }
 
 /// Digests of the batches of every file, in every layout and batch size, with every typesetting
-/// rule on.
+/// rule on (layout version 4; `tests/typesetting.rs` shows what changed from version 3).
 const DIGESTS: &[(&str, u64)] = &[
+    ("features.md", 0x7a9f83c065981ac7),
+    ("features.md.zip:docs/features.md", 0x7a9f83c065981ac7),
+    ("library.zip:Лорем/Ипсум/features.md", 0x7a9f83c065981ac7),
+    ("reference.md", 0xd7fb920a62e36739),
+    ("hostile/bom.md", 0x761a9c54ce69c95d),
+    ("hostile/nested.md.zip:nested.md", 0x6cb4965ba2caef5e),
+    ("empty", 0xfe66925e800eea61),
+    ("blank", 0xe5e50ac2d031afa1),
+    ("one word", 0xed76c25e2063921d),
+    ("bom only", 0xc873890489fd6311),
+    ("headings", 0xfec7f7747dc4b36a),
+    ("text after blocks", 0x03266ba293e55eeb),
+    ("lists", 0x35ecfb18a3166501),
+    ("code", 0x5ef4fa16c62159cc),
+    ("glued styles", 0x90d00f6c95639654),
+    ("paragraph 511", 0x26498872918cef63),
+    ("paragraph 512", 0xc76841e1ebd17a08),
+    ("paragraph 513", 0x35b4ef040058afd8),
+    ("lines of 10", 0xfe36701234dffe70),
+    ("lines of 37", 0x17b2d891b0db3600),
+    ("lines of 600", 0xdeb7bd4c18e19630),
+    ("one line of 6000", 0x7fbab77c4d714ccd),
+    ("list item of 1500", 0x4e458c9f3518df30),
+    ("quote of 800", 0xd5fde5407e2b6578),
+    ("heading of 700", 0x6e5369a5cc1dd489),
+    ("line over the buffer", 0xb747d6360efaaadd),
+    ("line over the buffer without spaces", 0x74b64d6084d7ee7d),
+    ("long words", 0x616d5a4b1ba138c5),
+    ("arabic", 0x7db73e780737ecd7),
+    ("arabic after 512", 0x301e7ac520e69d73),
+    ("cjk", 0x067d96fdd2922b78),
+    ("crlf", 0x11bc3b797c10afc7),
+    ("lone cr", 0xbb8d36a7f3763e78),
+    ("broken utf-8", 0x08608f637dbababd),
+    ("nfd", 0xf33d919216533930),
+    ("many headings", 0xda904ee4eb4888c4),
+    ("oversized words", 0xf735a2ce47d0c844),
+    ("cp1251", 0x7f84117f2983dd86),
+    ("koi8-r", 0xf6a4d87c5ac74984),
+    ("windows-1252", 0xc89c8ce77953e25e),
+    ("random 0", 0x28ade4cadcee6300),
+    ("random 1", 0x31dee9ffd486fe78),
+    ("random 2", 0x031b161f43feff2a),
+    ("random 3", 0xa4934f9ca4a21322),
+    ("random 4", 0xb51f9f2132fcccd2),
+    ("random 5", 0x122c7d597aafff7f),
+    ("random 6", 0x70623b894f076e79),
+    ("random 7", 0x92af912c2dc58be5),
+    ("random 8", 0xa8bcbdaee2fd7896),
+    ("random 9", 0x8625458052bc591c),
+    ("random 10", 0x615b06ae42dff459),
+    ("random 11", 0x4f31bfd9fca4511a),
+    ("random 12", 0x7cc4d4a06670dc65),
+    ("random 13", 0x292c93ad28c804f2),
+    ("random 14", 0xe05cee853774dfac),
+    ("random 15", 0x77adf38fa8f95887),
+    ("random 16", 0x47ace37131459a85),
+    ("random 17", 0xb09a2717b56a848c),
+    ("random 18", 0x04202ea5bfbdfdc4),
+    ("random 19", 0xce659d44c55c7c5a),
+    ("random 20", 0xad67db42bf6c99a6),
+    ("random 21", 0x207831ef8caf61cb),
+    ("random 22", 0xdd8ad932706dc600),
+    ("random 23", 0x9579c4f62ad49fd3),
+    ("random 24", 0x607ca709e695efc9),
+    ("random 25", 0xfcc0a2587f0330f2),
+    ("random 26", 0x3e54b758a03a2918),
+    ("random 27", 0x167ede357fe6fafd),
+    ("random 28", 0x1895768db5c679b7),
+    ("random 29", 0x91cbbf5c04f37357),
+];
+/// The digests of layout version 3 (`Typesetting::VERSION_3`), unchanged since then: the
+/// kerned reader faces leave the pages of version 3 alone.
+const VERSION_3_DIGESTS: &[(&str, u64)] = &[
     ("features.md", 0x9ce2110cec10cb80),
     ("features.md.zip:docs/features.md", 0x9ce2110cec10cb80),
     ("library.zip:Лорем/Ипсум/features.md", 0x9ce2110cec10cb80),
@@ -244,80 +320,6 @@ const DIGESTS: &[(&str, u64)] = &[
     ("random 27", 0xadc3de4165c95a32),
     ("random 28", 0x508a0350a055701d),
     ("random 29", 0xb0570a6148a76b8f),
-];
-
-/// Digests of the batches of every file, in every layout and batch size: layout version 2.
-const VERSION_2_DIGESTS: &[(&str, u64)] = &[
-    ("features.md", 0xd83e0a380f90515e),
-    ("features.md.zip:docs/features.md", 0xd83e0a380f90515e),
-    ("library.zip:Лорем/Ипсум/features.md", 0xd83e0a380f90515e),
-    ("reference.md", 0x22596034530132ac),
-    ("hostile/bom.md", 0x45ce59f7d922f0d1),
-    ("hostile/nested.md.zip:nested.md", 0x2e48d424ab54883d),
-    ("empty", 0xfe66925e800eea61),
-    ("blank", 0xe5e50ac2d031afa1),
-    ("one word", 0x4e577038b1b5fe75),
-    ("bom only", 0xc873890489fd6311),
-    ("headings", 0x16b4b09817f62337),
-    ("text after blocks", 0xd6d37661a1013342),
-    ("lists", 0xe92882945231d17d),
-    ("code", 0x88748ac1198aa764),
-    ("glued styles", 0x336940cf66c4837c),
-    ("paragraph 511", 0x82ed2483ce5ca3ed),
-    ("paragraph 512", 0xd89fa4a286943f70),
-    ("paragraph 513", 0xc65b4b11a2e6536c),
-    ("lines of 10", 0xee4398e9d2644e8e),
-    ("lines of 37", 0x9b7c0d38db42697a),
-    ("lines of 600", 0xf85d743d7440e6c1),
-    ("one line of 6000", 0x935b5bea092962fb),
-    ("list item of 1500", 0xd7e8765986ff2d1c),
-    ("quote of 800", 0x9a4e50a9b262aa22),
-    ("heading of 700", 0xf9fbab7e43933c91),
-    ("line over the buffer", 0x8708812c03319357),
-    ("line over the buffer without spaces", 0xda92eff69d7a5b19),
-    ("long words", 0xbc2dfba64f1e4635),
-    ("arabic", 0x41bc861d589d4ff3),
-    ("arabic after 512", 0x868ee94bdcf4ff07),
-    ("cjk", 0x061b09505d8c332d),
-    ("crlf", 0x67b326ff79f5487a),
-    ("lone cr", 0x6a06497e5612d8b2),
-    ("broken utf-8", 0xe067e6c4e8332508),
-    ("nfd", 0x6e186fc97616ac2b),
-    ("many headings", 0xda904ee4eb4888c4),
-    ("oversized words", 0xe827169b25302ab8),
-    ("cp1251", 0x69b52c0c46b8422e),
-    ("koi8-r", 0x80e5d7421b4087cf),
-    ("windows-1252", 0x04bdaa6ce5208514),
-    ("random 0", 0x0cd41cb9b8a0adcf),
-    ("random 1", 0x47656ddbdeee1de2),
-    ("random 2", 0xbd332635bc8ba4e4),
-    ("random 3", 0x1cc43fe9b172d5fc),
-    ("random 4", 0x650d9f465eacc2ee),
-    ("random 5", 0x4065a1ef01c66a13),
-    ("random 6", 0xcf2d81d67822a26e),
-    ("random 7", 0x1b6826d3d5cfcbcd),
-    ("random 8", 0x1e00dfb06e208632),
-    ("random 9", 0xd2dab6f6be6d68f4),
-    ("random 10", 0x2d1e5298a480da82),
-    ("random 11", 0xff4961432b3272b6),
-    ("random 12", 0x18e0eae2556de779),
-    ("random 13", 0xf7dee23fb652cedd),
-    ("random 14", 0x2154cfb708a0150f),
-    ("random 15", 0x7f25f4e3b43c4aff),
-    ("random 16", 0xe1d5846422cd5eb4),
-    ("random 17", 0xb64856ee742af7e3),
-    ("random 18", 0x6358bf187017e797),
-    ("random 19", 0xb2de4e908fc6df3c),
-    ("random 20", 0x21b247dcb2deece3),
-    ("random 21", 0xcbdfe0f543b7925a),
-    ("random 22", 0x1a1355a61be8b7e2),
-    ("random 23", 0x264f0eb55efd2c45),
-    ("random 24", 0x426c365e032acf85),
-    ("random 25", 0xe1de275e890999dc),
-    ("random 26", 0x83d2177f99e1d354),
-    ("random 27", 0xd27e5d832bb5fa58),
-    ("random 28", 0xff67a14ccedcab0b),
-    ("random 29", 0xd65532fffa42da59),
 ];
 
 fn paginate(path: &Path, first_batch: u32) -> Vec<Page> {

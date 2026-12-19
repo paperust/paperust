@@ -77,8 +77,8 @@ impl Schedule {
 const SCHEDULES: [Schedule; 4] = [Schedule::Reader, Schedule::Fixed(1), Schedule::Fixed(3), Schedule::Fixed(0)];
 
 /// Everything a batch tells the reader, as text.
-fn run(parser: &mut dyn ContentParser, schedule: Schedule) -> String {
-    let measure = FontMeasure::new(reader_family());
+fn run(parser: &mut dyn ContentParser, schedule: Schedule, typesetting: Typesetting) -> String {
+    let measure = FontMeasure::with_shaper(reader_family(), typesetting.shaper());
     let mut out = String::new();
     let mut pages = 0usize;
     let mut batches = 0;
@@ -117,7 +117,7 @@ fn digest(path: &Path, typesetting: Typesetting) -> (usize, u64) {
         for schedule in SCHEDULES {
             let work = path.with_extension("work");
             let mut parser = paperust_app::book::open(&BookSource::file(path), config.clone(), &work).unwrap();
-            let batches = run(parser.as_mut(), schedule);
+            let batches = run(parser.as_mut(), schedule, typesetting);
             pages += batches.lines().filter(|line| line.starts_with("Page")).count();
             all.push_str(&batches);
         }
@@ -149,14 +149,12 @@ fn check_digests(typesetting: Typesetting, expected: &[(&str, u64)]) {
     assert!(digests == expected, "the digests differ; now:\n{digests}");
 }
 
-/// With the typesetting rules of layout version 3 off, the pages are those of version 2: the
-/// digests were taken from `PlainTextParser` while it and the paginator were compared batch by
-/// batch (paperust-formats e307af0, `tests/txt_differential.rs`); they show that plain text kept
-/// its pages when it moved onto the document events, and they moved here from paperust-formats
-/// unchanged when the formats stopped laying out their pages.
+/// With the typesetting rules of layout version 4 off, the pages are those of version 3, with the
+/// reader faces that kern now: the baseline the tests of version 4 (`tests/typesetting.rs`)
+/// compare with.
 #[test]
-fn text_pages_of_version_2_are_those_of_the_old_parser() {
-    check_digests(Typesetting::VERSION_2, VERSION_2_DIGESTS);
+fn text_pages_of_version_3_keep_their_digests() {
+    check_digests(Typesetting::VERSION_3, VERSION_3_DIGESTS);
 }
 
 /// The pages of the reader, with every typesetting rule on.
@@ -166,8 +164,67 @@ fn text_pages_keep_their_digests() {
 }
 
 /// Digests of the batches of every file, in every layout and batch size, with every typesetting
-/// rule on.
+/// rule on (layout version 4; `tests/typesetting.rs` shows what changed from version 3).
 const DIGESTS: &[(&str, u64)] = &[
+    ("library.zip:Лорем/reference.txt", 0xcf7d17fbc1cb4065),
+    ("reference.fb2.zip:readme.txt", 0x2829e376083275b9),
+    ("reference.txt", 0xcf7d17fbc1cb4065),
+    ("reference.txt.zip:reference.txt", 0xcf7d17fbc1cb4065),
+    ("two.txt.zip:first.txt", 0xa9dc93135a1fb6ad),
+    ("two.txt.zip:second.txt", 0x1dcff40873c5b155),
+    ("hostile/bom.txt", 0xc6252941e2e97fd4),
+    ("hostile/utf16be.txt", 0xe26594b64fa4b67d),
+    ("hostile/utf16le-no-bom.txt", 0xb44ae09e5f735ffb),
+    ("hostile/utf16le.txt", 0x2efe70d0bd661527),
+    ("empty", 0x822dce8ddea734b5),
+    ("blank", 0x5cef9d8ca81425e5),
+    ("one word", 0x2aef0c5825413701),
+    ("window 1500", 0xb46a55ea1bca4c6c),
+    ("window 511", 0x215774c6f2fddb54),
+    ("window 512", 0x5781064e7ce63db8),
+    ("window 513", 0xa2c46f28d5a89f57),
+    ("window 1024 end", 0x4bef6814eecd84ad),
+    ("window 512 line", 0x4d74da6e2084f723),
+    ("arabic after window", 0x8d72b7ba223c9007),
+    ("arabic first", 0x1410105b8833e065),
+    ("cjk", 0x5f74b38a05087814),
+    ("cjk window", 0x50d5ebdb3ab7a636),
+    ("crlf", 0xe3493cd21bd8a43a),
+    ("long runs", 0x7884d037d290b085),
+    ("long run at the end", 0xbe4dc2dae09189b1),
+    ("bom only", 0x412c328bd1e26bad),
+    ("broken utf-8", 0xf406f901b892fae6),
+    ("cp1251", 0x3574b9f435ff0de3),
+    ("koi8-r", 0x3574b9f435ff0de3),
+    ("windows-1252", 0x4544d34afdd407d0),
+    ("random 0", 0x3792dc67d2ae6792),
+    ("random 1", 0x02ccb514de69d768),
+    ("random 2", 0xe46b300b5b55691e),
+    ("random 3", 0xf02a0ea9ee94679b),
+    ("random 4", 0xba989a3734d7c6bc),
+    ("random 5", 0xf15c8cb3abbb031c),
+    ("random 6", 0xc521c8645f7d5d7a),
+    ("random 7", 0x8d99ab1289682767),
+    ("random 8", 0x0ab38a30a46e634e),
+    ("random 9", 0x94dc9770b5b8232b),
+    ("random 10", 0xfd3613970ccff5bb),
+    ("random 11", 0xfd3b563584f4a6e1),
+    ("random 12", 0x5d32cf98d87d513b),
+    ("random 13", 0x0febda1314a0a033),
+    ("random 14", 0xc8bd8b949427f222),
+    ("random 15", 0x2cbb30551a307648),
+    ("random 16", 0xe907cec4a11ba8ce),
+    ("random 17", 0x7aec91f21ed36fb6),
+    ("random 18", 0x42678efaf82577e2),
+    ("random 19", 0xd6649ff780e15a2a),
+    ("random 20", 0xeba281ea46924b18),
+    ("random 21", 0x4524b1dcbe727be0),
+    ("random 22", 0x4578b46688bd2f9c),
+    ("random 23", 0xecc7b3cb24c64e98),
+];
+/// The digests of layout version 3 (`Typesetting::VERSION_3`), unchanged since then: the
+/// kerned reader faces leave the pages of version 3 alone.
+const VERSION_3_DIGESTS: &[(&str, u64)] = &[
     ("library.zip:Лорем/reference.txt", 0xa80c5080e4eb43ad),
     ("reference.fb2.zip:readme.txt", 0x1c842025d2a9b98d),
     ("reference.txt", 0xa80c5080e4eb43ad),
@@ -223,66 +280,6 @@ const DIGESTS: &[(&str, u64)] = &[
     ("random 21", 0x40c0145162174494),
     ("random 22", 0x2989833f3ac86570),
     ("random 23", 0xac9a4840a086a742),
-];
-
-/// Digests of the batches of every file, in every layout and batch size, as `PlainTextParser`
-/// gave them: layout version 2.
-const VERSION_2_DIGESTS: &[(&str, u64)] = &[
-    ("library.zip:Лорем/reference.txt", 0x5cc23f11b7236680),
-    ("reference.fb2.zip:readme.txt", 0xdcc73caf2236cee5),
-    ("reference.txt", 0x5cc23f11b7236680),
-    ("reference.txt.zip:reference.txt", 0x5cc23f11b7236680),
-    ("two.txt.zip:first.txt", 0x5e688930779593b5),
-    ("two.txt.zip:second.txt", 0xa8b0783d9449ad25),
-    ("hostile/bom.txt", 0xaf6a168183b740a2),
-    ("hostile/utf16be.txt", 0x15892b327b0ec54b),
-    ("hostile/utf16le-no-bom.txt", 0x17524dffa0ad8c01),
-    ("hostile/utf16le.txt", 0x5b462e5556c8d080),
-    ("empty", 0x822dce8ddea734b5),
-    ("blank", 0x5cef9d8ca81425e5),
-    ("one word", 0x6370b1ec0d7dbffd),
-    ("window 1500", 0x80ad0cd2dbd160b6),
-    ("window 511", 0x879ab4db0da054e6),
-    ("window 512", 0x6dfe2971f8f0cae6),
-    ("window 513", 0xf6f58966005ea0a3),
-    ("window 1024 end", 0x44a16ef86a2095c1),
-    ("window 512 line", 0xe8a90a0cc75017db),
-    ("arabic after window", 0xe3a803b31830f289),
-    ("arabic first", 0xa13a8c70a6e7e1b9),
-    ("cjk", 0x453fe0258e14be30),
-    ("cjk window", 0x8a7bee2c8f4aa22c),
-    ("crlf", 0x1608dd3afb715e9c),
-    ("long runs", 0x62b5d80a303b9a03),
-    ("long run at the end", 0xde6d820e8e71f7c5),
-    ("bom only", 0x412c328bd1e26bad),
-    ("broken utf-8", 0x3b4c2cf4b30d4853),
-    ("cp1251", 0xca03467297d7b6d9),
-    ("koi8-r", 0xca03467297d7b6d9),
-    ("windows-1252", 0x7eca43cf005176be),
-    ("random 0", 0xe5ee5eba8e086110),
-    ("random 1", 0xa37fb517cb612445),
-    ("random 2", 0x929a8c0b6b2f0e7c),
-    ("random 3", 0x4b93b08de6cedd3c),
-    ("random 4", 0x50a6f260223698d7),
-    ("random 5", 0x5804f5d2111bbb48),
-    ("random 6", 0xfd4c16d6d235cbef),
-    ("random 7", 0x16d99440feef8641),
-    ("random 8", 0xef337ce829295f7e),
-    ("random 9", 0x270d943ffc804f1e),
-    ("random 10", 0x8237b6220c612c3b),
-    ("random 11", 0xf7b79f23c7d10c3a),
-    ("random 12", 0x64133fc61a0a0ee6),
-    ("random 13", 0xec6dc01bc51b7502),
-    ("random 14", 0x257ca21f90eaff9e),
-    ("random 15", 0x4caa4f96d593d980),
-    ("random 16", 0x2b42d323562e0642),
-    ("random 17", 0x79f1b4a53585a215),
-    ("random 18", 0x13caedc3d89b6d69),
-    ("random 19", 0x7efbf093d3da2526),
-    ("random 20", 0x24f07a8fd1fa559e),
-    ("random 21", 0x4e753c225944cbc6),
-    ("random 22", 0xe8fed99b79949cfc),
-    ("random 23", 0x58f513a42f6f5e3a),
 ];
 
 /// One line per text line, every word followed by a space, characters without a glyph as `?`,

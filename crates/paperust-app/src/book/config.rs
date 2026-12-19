@@ -141,8 +141,8 @@ mod tests {
             |c| c.show_images = false,
             |c| c.viewport_width = 465,
             |c| c.viewport_height = 761,
-            |c| c.typesetting = Typesetting::VERSION_2,
-            |c| c.css = CssRules::VERSION_1,
+            |c| c.typesetting = Typesetting::VERSION_3,
+            |c| c.css = CssRules { cascade: false, ..CssRules::CURRENT },
         ];
         let mut keys = vec![base];
         for change in changes {
@@ -156,12 +156,12 @@ mod tests {
     }
 
     /// The key is part of files on the card: it must not change between builds or platforms
-    /// unless [`LAYOUT_VERSION`] or the settings do. It changed with layout version 3 and the
-    /// typesetting rules in it, so the page caches of version 2 on the cards are laid out again.
+    /// unless [`LAYOUT_VERSION`] or the settings do. It changed with layout version 4 (bidi, CJK
+    /// breaks, fine metrics), so the page caches of version 3 on the cards are laid out again.
     #[test]
     fn the_cache_key_is_stable() {
         assert_eq!(config().cache_key(), STABLE_KEY);
     }
 
-    const STABLE_KEY: u64 = 0x1a42_b7df_3c49_4e59;
+    const STABLE_KEY: u64 = 0x1e79_bc2b_c419_25c8;
 }

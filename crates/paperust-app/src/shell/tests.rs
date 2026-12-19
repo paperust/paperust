@@ -1233,7 +1233,10 @@ fn a_font_from_the_card_is_read_in_place_and_a_lost_one_gives_way_to_the_builtin
     std::fs::create_dir_all(&family).unwrap();
     let v1 = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/fonts/reader_small_v1.epdfont"));
     std::fs::write(family.join("regular.epdfont"), v1).unwrap();
-    let bold = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/fonts/kerned/reader_small_bold.epdfont"));
+    let bold = include_bytes!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../paperust-builtin-fonts/assets/reader_small_bold.epdfont"
+    ));
     std::fs::write(family.join("bold.epdfont"), bold).unwrap();
     std::fs::write(root.join(crate::DATA_DIR).join("settings.txt"), "reader_font_small=Card\n").unwrap();
 

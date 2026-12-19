@@ -19,10 +19,10 @@ firmware and the simulator draw with them; the renderer's tests measure with the
   per pixel; small UI text is Noto Sans.
 - The faces are `.epdfont` version 2, read in place from flash: no copy in RAM. The reader faces
   carry, besides the whole-pixel advances of the files they were converted from, advances in
-  sixteenths of a pixel from Roboto 3.016, which the reader uses when its typesetting asks for
-  them; no face has kerning yet (it would take about 160 KB of flash before the layout uses it;
-  the kerned reader faces of the tests are in `crates/paperust-app/testdata/fonts/kerned`). The
-  UI faces have whole advances. Each face names its family, style, source and license.
+  sixteenths of a pixel and the kerning classes of Roboto 3.016, which the reader lays out and
+  draws with (layout version 4; the kerning takes 165 KB of flash for the 12 faces). The UI faces
+  have whole advances and no kerning, as the screens are drawn with the shaping of layout
+  version 3. Each face names its family, style, source and license.
 
 ## Limits and security
 
@@ -62,7 +62,8 @@ The faces in `assets/*.epdfont` were exported once from the built-in fonts of
 [paperust-fonts](https://github.com/paperust/paperust-fonts)) and are now the project's own
 files (architecture review, D2). In December 2026 they were converted to version 2 by the
 converter of paperust-fonts (`tools/epdfont`), with the same bitmaps and whole advances: the
-reader faces with the outlines of Roboto 3.016, the UI faces without outlines. The inputs are
+reader faces with the outlines of Roboto 3.016 (and, since layout version 4, its kerning), the
+UI faces without outlines. The inputs are
 pinned in `tools/fonts/convert.sh` of this repository (the faces of version 1 at commit
 `69298d6`, the release of Roboto by URL and SHA-256, the pixel size of each face); `just fonts`
 converts them again, and `just fonts-check` checks that the result is these files byte for

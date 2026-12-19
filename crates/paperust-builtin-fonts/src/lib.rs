@@ -107,8 +107,12 @@ mod tests {
             for style in [Style::Regular, Style::Bold, Style::Italic] {
                 let font = family.font(style);
                 assert_eq!(font.version(), 2, "font {id} {style:?}");
-                // No kerning until the layout uses it (it would only take flash).
-                assert!(!font.has_kerning(), "font {id} {style:?}");
+                // The reader faces kern (layout version 4), the UI faces do not.
+                assert_eq!(font.has_kerning(), reader, "font {id} {style:?}");
+                if reader {
+                    let (a, v) = (font.glyph(u32::from(b'A')).unwrap(), font.glyph(u32::from(b'V')).unwrap());
+                    assert!(font.kerning(&a, &v) < 0, "font {id} {style:?}: AV does not kern");
+                }
                 assert!(font.name(paperust_fonts::names::LICENSE).is_some_and(|text| text.contains("Licen")));
                 let fractional = (0x20..0x7f)
                     .filter_map(|cp| font.glyph(cp))

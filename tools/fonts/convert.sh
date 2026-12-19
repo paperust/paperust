@@ -2,17 +2,14 @@
 # Converts the built-in faces to .epdfont version 2 from pinned inputs, with the converter of
 # paperust-fonts (tools/epdfont): the faces of version 1 as they were at commit 69298d6, and the
 # outlines of Roboto 3.016 (the unhinted TTFs of its release, checked by SHA-256) at the pixel
-# sizes the bitmaps were made at. The UI faces (Ubuntu, Noto Sans) keep whole advances.
+# sizes the bitmaps were made at, with the kerning classes of Roboto for the reader faces
+# (layout version 4 kerns). The UI faces (Ubuntu, Noto Sans) keep whole advances and no kerning.
 #
-# usage: tools/fonts/convert.sh SIBLINGS OUT_DIR [--kerning]
-#   OUT_DIR gets the 15 faces; --kerning adds the kerning classes of Roboto to the reader
-#   faces (the test data of crates/paperust-app/testdata/fonts/kerned; the firmware's faces have
-#   none until the layout uses it).
+# usage: tools/fonts/convert.sh SIBLINGS OUT_DIR
+#   OUT_DIR gets the 15 faces.
 set -eu
 siblings=$1
 out=$2
-kerning=--no-kerning
-[ "${3:-}" = --kerning ] && kerning=
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$root/out/fonts
 mkdir -p "$work/v1" "$out"
@@ -42,9 +39,8 @@ https://openfontlicense.org"
 # face, outline, pixel size (the sizes the converter finds, in steps of 1/64 px)
 while read -r face outline size; do
   git -C "$root" show "69298d6:crates/paperust-builtin-fonts/assets/$face.epdfont" > "$work/v1/$face.epdfont"
-  # shellcheck disable=SC2086
   "$epdfont" convert "$work/v1/$face.epdfont" "$out/$face.epdfont" \
-    --outline "$work/Roboto-$outline.ttf" --size "$size" $kerning 2>/dev/null
+    --outline "$work/Roboto-$outline.ttf" --size "$size" 2>/dev/null
 done <<FACES
 reader_xsmall Regular 25.015625
 reader_xsmall_bold Bold 25

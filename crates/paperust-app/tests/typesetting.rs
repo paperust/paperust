@@ -1,19 +1,17 @@
-//! The typesetting rules of layout version 3 (`Typesetting` of paperust-layout), each against the
-//! pages of version 2, on every book of the corpus of paperust-formats (plain text, Markdown,
-//! FB2, HTML and EPUB, the test books and the generated ones) in two layouts:
+//! The typesetting rules of layout version 4 (`Typesetting` of paperust-layout), each alone
+//! against the pages of version 3, on every book of the corpus of paperust-formats (plain text,
+//! Markdown, FB2, HTML and EPUB, the test books and the generated ones) in two layouts:
 //!
 //! - the words: whatever the rules move, the text of a book is the same, so no word is lost or
-//!   repeated. The words of all pages, concatenated without the hyphens and the indent, are those
-//!   of version 2 for every rule alone and for all of them together; split into words where a
-//!   space separates them, they are too, except where a rule joins or splits words on purpose;
-//! - the places saved in version 2 (the starts of pages, D5) open on a page of version 3 that
+//!   repeated. The words of all pages, concatenated without the hyphens, are those of version 3
+//!   for every rule alone and for all of them together (a word that bidi draws in pieces, or a
+//!   CJK word broken into glued pieces, is the same text in the same order);
+//! - the places saved in version 3 (the starts of pages, D5) open on a page of version 4 that
 //!   holds their word;
-//! - what each rule changes, and only that (the checks below, one per rule); `cargo test --test
-//!   typesetting -- --nocapture` prints how many pages of how many books each rule changes;
-//! - the fractional advances and the kerning of the reader faces (`Typesetting::FINE`, not on
-//!   yet; the kerning is that of the faces of `testdata/fonts/kerned`) against version 3: the
-//!   same text, the places saved in version 3 open on a page that holds their word, and how
-//!   many pages they change.
+//! - what each rule changes, and only that (the checks below, one per rule): bidi only books
+//!   with right-to-left text, the CJK breaks only books with ideographic text; `cargo test
+//!   --test typesetting -- --nocapture` prints how many pages of how many books each rule
+//!   changes.
 
 mod common;
 #[allow(dead_code)]
@@ -28,7 +26,7 @@ use paperust_app::book::RenderConfig;
 use paperust_fonts::{Dir, Run};
 use paperust_formats::BookSource;
 use paperust_layout::{BlockStyle, FontMeasure, Page, PageElement, TextLine, Typesetting};
-use paperust_text::Codepoints;
+use paperust_text::{Codepoints, bidi, linebreak};
 
 /// The layouts: the snapshots' (justified, no indent), and a small screen with an indent, wide
 /// spacing and taller lines.
@@ -43,9 +41,8 @@ fn configs() -> [RenderConfig; 2] {
         show_images: true,
         viewport_width: 464,
         viewport_height: 765,
-        typesetting: Typesetting::VERSION_2,
-        // The pages of layout version 2 were those of parser version 1.
-        css: paperust_formats::CssRules::VERSION_1,
+        typesetting: Typesetting::VERSION_3,
+        css: paperust_formats::CssRules::CURRENT,
     };
     let small = RenderConfig {
         indent_level: 2,
@@ -58,19 +55,19 @@ fn configs() -> [RenderConfig; 2] {
     [base, small]
 }
 
-/// Each rule alone, by name.
+/// Each rule of version 4 alone, on the rules of version 3, by name.
 fn rules() -> Vec<(&'static str, Typesetting)> {
     let alone = |set: fn(&mut Typesetting)| {
-        let mut typesetting = Typesetting::VERSION_2;
+        let mut typesetting = Typesetting::VERSION_3;
         set(&mut typesetting);
         typesetting
     };
     vec![
-        ("hyphen_flag", alone(|rules| rules.hyphen_flag = true)),
-        ("spread_leftover", alone(|rules| rules.spread_leftover = true)),
-        ("indent_box", alone(|rules| rules.indent_box = true)),
-        ("widows_orphans", alone(|rules| rules.widows_orphans = true)),
-        ("keep_with_next", alone(|rules| rules.keep_with_next = true)),
+        ("fractional_advances", alone(|rules| rules.fractional_advances = true)),
+        ("kerning", alone(|rules| rules.kerning = true)),
+        ("advance_widths", alone(|rules| rules.advance_widths = true)),
+        ("bidi", alone(|rules| rules.bidi = true)),
+        ("cjk_breaks", alone(|rules| rules.cjk_breaks = true)),
     ]
 }
 
@@ -78,16 +75,11 @@ fn rules() -> Vec<(&'static str, Typesetting)> {
 struct Book {
     name: String,
     source: BookSource,
-    /// The bytes of the book file (not of an archive entry), for the checks that look into it.
-    bytes: Vec<u8>,
 }
 
 fn books(kind: &str, dir: &Path) -> Vec<Book> {
     let testdata = common::testdata();
-    let file = |name: String, path: PathBuf| {
-        let bytes = std::fs::read(&path).unwrap_or_default();
-        Book { name, source: BookSource::file(&path), bytes }
-    };
+    let file = |name: String, path: PathBuf| Book { name, source: BookSource::file(&path) };
     match kind {
         "txt" => corpus::txt(&testdata, dir).into_iter().map(|(name, path)| file(name, path)).collect(),
         "md" => corpus::markdown(&testdata, dir).into_iter().map(|(name, path)| file(name, path)).collect(),
@@ -95,9 +87,7 @@ fn books(kind: &str, dir: &Path) -> Vec<Book> {
             let all = if kind == "fb2" { corpus::fb2(&testdata, dir) } else { corpus::html(&testdata, dir) };
             all.into_iter()
                 .map(|book| match book.entry {
-                    Some(entry) => {
-                        Book { name: book.name, source: BookSource::zip_entry(&book.path, entry), bytes: Vec::new() }
-                    }
+                    Some(entry) => Book { name: book.name, source: BookSource::zip_entry(&book.path, entry) },
                     None => file(book.name, book.path),
                 })
                 .collect()
@@ -115,7 +105,7 @@ fn pages(book: &Book, config: &RenderConfig, work: &Path) -> Vec<Page> {
 fn laid_out(book: &Book, config: &RenderConfig, work: &Path) -> (Vec<Page>, bool) {
     let _ = std::fs::remove_dir_all(work);
     std::fs::create_dir_all(work).unwrap();
-    let measure = FontMeasure::with_shaper(common::family_for(&config.typesetting), config.typesetting.shaper());
+    let measure = FontMeasure::with_shaper(common::reader_family(), config.typesetting.shaper());
     let Ok(mut parser) = paperust_app::book::open(&book.source, config.clone(), work) else {
         return (Vec::new(), false);
     };
@@ -132,10 +122,9 @@ fn laid_out(book: &Book, config: &RenderConfig, work: &Path) -> (Vec<Page>, bool
 }
 
 /// Characters that a line end may add to a word or take from it: hyphens (a hyphen shown at a
-/// split, or a word split after its own), the soft hyphen, and the em and en spaces of the
-/// indent of version 2.
+/// split, or a word split after its own) and the soft hyphen.
 fn is_dropped(cp: u32) -> bool {
-    matches!(cp, 0x2D | 0xAD | 0x2002 | 0x2003 | 0x058A | 0x2010..=0x2015 | 0x2212)
+    matches!(cp, 0x2D | 0xAD | 0x058A | 0x2010..=0x2015 | 0x2212)
 }
 
 /// Whether a word ends with a hyphen, after which the next word may be the rest of it.
@@ -169,41 +158,6 @@ fn lines(pages: &[Page]) -> impl Iterator<Item = &TextLine> {
     pages.iter().flat_map(|page| page.lines().map(|(line, ..)| line))
 }
 
-/// The text of each line of the pages, with the indent of version 2 left out, and the page and
-/// the place on it of each line.
-fn line_texts(pages: &[Page]) -> Vec<(usize, i16, String)> {
-    let mut out = Vec::new();
-    for (index, page) in pages.iter().enumerate() {
-        for (line, _, y) in page.lines() {
-            let words: Vec<String> = line
-                .words
-                .iter()
-                .map(|word| {
-                    String::from_utf8_lossy(&word.text).trim_start_matches(['\u{2002}', '\u{2003}']).to_string()
-                })
-                .collect();
-            out.push((index, y, words.join(" ")));
-        }
-    }
-    out
-}
-
-/// The lines of the pages in order, wherever they are.
-fn lines_in_order(pages: &[Page]) -> Vec<TextLine> {
-    lines(pages).cloned().collect()
-}
-
-/// The pages with every word at the start of its line.
-fn without_x(pages: &[Page]) -> Vec<Page> {
-    let mut pages = pages.to_vec();
-    for element in pages.iter_mut().flat_map(|page| page.elements.iter_mut()) {
-        if let PageElement::Line { line, .. } = element {
-            line.words.iter_mut().for_each(|word| word.x = 0);
-        }
-    }
-    pages
-}
-
 /// Asserts that the words, concatenated, are the same text, showing where they differ first; of
 /// a broken book, one is the start of the other.
 fn assert_same_text(after: &[String], before: &[String], broken: bool, what: &str) {
@@ -234,9 +188,9 @@ fn line_of(page: &Page, word: &str) -> Option<usize> {
 /// Asserts that a place saved in `before` (D5: the start of the page shown) opens in `after` on
 /// a page that holds its word: the last page that starts at or before it, as
 /// `PageStore::page_holding` finds it. This is what a reader sees after the update: the cache of
-/// version 2 is laid out again, and the saved place finds its page by its start. Returns on
-/// which line of that page each word is. `joined`: the book has words that version 2 joined to
-/// the next across a trailing soft hyphen ([`Typesetting::hyphen_flag`]).
+/// version 3 is laid out again, and the saved place finds its page by its start. Returns on
+/// which line of that page each word is. `joined`: the book has words that version 4 draws in
+/// pieces (bidi) or glues to others (CJK), so the word may be on the page inside another.
 fn assert_places_kept(before: &[Page], after: &[Page], joined: bool, what: &str) -> Vec<usize> {
     let mut lines = Vec::new();
     for (index, page) in before.iter().enumerate() {
@@ -294,7 +248,7 @@ struct Layouts {
 fn layouts(book: &Book, config: &RenderConfig, work: &Path) -> Layouts {
     let with = |typesetting| pages(book, &RenderConfig { typesetting, ..config.clone() }, work);
     let (none, finished) =
-        laid_out(book, &RenderConfig { typesetting: Typesetting::VERSION_2, ..config.clone() }, work);
+        laid_out(book, &RenderConfig { typesetting: Typesetting::VERSION_3, ..config.clone() }, work);
     Layouts {
         broken: !finished,
         none,
@@ -303,115 +257,53 @@ fn layouts(book: &Book, config: &RenderConfig, work: &Path) -> Layouts {
     }
 }
 
+/// Whether a word of the pages has a character of `class`.
+fn has_text(pages: &[Page], class: fn(u32) -> bool) -> bool {
+    lines(pages).flat_map(|line| &line.words).any(|word| Codepoints::new(&word.text).any(class))
+}
+
+/// Whether the pages have a line set from the right (the paragraph is right to left).
+fn has_right_to_left_line(pages: &[Page]) -> bool {
+    lines(pages).any(|line| line.style == BlockStyle::Right)
+}
+
 /// Checks the words of a book under every rule, and what each rule changed. Returns the pages of
-/// version 2, per rule the pages it changed and the pages it made, and the line of each saved
+/// version 3, per rule the pages it changed and the pages it made, and the line of each saved
 /// place on the page it opens on.
 fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(usize, usize)>, Vec<usize>, usize) {
     let layouts = layouts(book, config, work);
     let none = words(&layouts.none);
     let name = &book.name;
+    let right_to_left = has_text(&layouts.none, bidi::is_rtl) || has_right_to_left_line(&layouts.none);
+    let ideographic = has_text(&layouts.none, linebreak::is_ideographic);
     let place_lines = if layouts.broken {
         Vec::new()
     } else {
-        assert_places_kept(&layouts.none, &layouts.all, has_trailing_soft_hyphen(&book.bytes), name)
+        assert_places_kept(&layouts.none, &layouts.all, right_to_left || ideographic, name)
     };
     let mut changed = Vec::new();
     for ((rule, _), pages) in rules().iter().zip(&layouts.alone) {
         let words = words(pages);
         assert_same_text(&words, &none, layouts.broken, &format!("{name}: {rule}"));
         let count = changed_pages(&layouts.none, pages);
-        match *rule {
-            // A word of the content that ends with a soft hyphen is no longer joined to the next.
-            "hyphen_flag" => {
-                if count > 0 {
-                    assert!(has_trailing_soft_hyphen(&book.bytes), "{name}: {rule} changed {count} pages");
-                }
-            }
-            // Only the words of justified lines move, each by less than a pixel per word: to the
-            // right, or to the left in right-to-left lines.
-            "spread_leftover" => {
-                assert_eq!(words, none, "{name}: {rule} changed the words");
-                assert_eq!(without_x(pages), without_x(&layouts.none), "{name}: {rule} changed more than places");
-                for (after, before) in lines(pages).zip(lines(&layouts.none)) {
-                    for (a, b) in after.words.iter().zip(&before.words) {
-                        let moved = usize::from(a.x.abs_diff(b.x));
-                        assert!(
-                            moved == 0 || (after.style == BlockStyle::Justified && moved < after.words.len()),
-                            "{name}: {rule} moved a word from {} to {}",
-                            b.x,
-                            a.x
-                        );
-                    }
-                }
-            }
-            // The em and en spaces leave the first word of each paragraph and become space before
-            // it: nothing changes without an indent, and the lines stay the lines.
-            // The text is the same (above); the words split at a line end may be split
-            // elsewhere, so the words are not compared one by one: a piece that now ends with a
-            // hyphen of the word itself joins the next word in `words`.
-            "indent_box" => {
-                if config.indent_level == 0 {
-                    assert_eq!(count, 0, "{name}: {rule} changed pages without an indent");
-                }
-                // A line breaks elsewhere where a word wider than the line starts a paragraph,
-                // whose first piece is split to fit after the indent (version 2 split it against
-                // the whole line and the indent pushed it past the edge), and where the indent is
-                // wider than it was: it is the em of the regular face now, and was that of the
-                // first word's face (the italic em of the test font is a pixel narrower).
-                let (after, before) = (line_texts(pages), line_texts(&layouts.none));
-                if after != before {
-                    let first = after.iter().zip(&before).find(|(a, b)| a != b).map(|(a, _)| a.clone());
-                    eprintln!("{name}: {rule} moved a line break, first at {first:?}");
-                }
-            }
-            // Lines go to the next page, a line or two, or the headings before a block: the same
-            // lines in the same order, each as it was, and at most a quarter more pages, or half
-            // with headings ("many headings" of 1100 chapters of one line each, three lines to
-            // a page in the small layout: every other page ended with a heading).
-            "widows_orphans" | "keep_with_next" => {
-                let (after, before) = (lines_in_order(pages), lines_in_order(&layouts.none));
-                if layouts.broken {
-                    let common = after.len().min(before.len());
-                    assert_eq!(after[..common], before[..common], "{name}: {rule} changed the lines");
-                } else {
-                    assert_eq!(words, none, "{name}: {rule} changed the words");
-                    assert_eq!(after, before, "{name}: {rule} changed the lines");
-                    assert!(pages.len() >= layouts.none.len(), "{name}: {rule} took pages away");
-                    let most = if *rule == "keep_with_next" { 2 } else { 4 };
-                    assert!(
-                        pages.len() - layouts.none.len() <= 1 + layouts.none.len() / most,
-                        "{name}: {rule} made {} pages of {}",
-                        pages.len(),
-                        layouts.none.len()
-                    );
-                }
-            }
-            _ => assert_eq!(words, none, "{name}: {rule} changed the words"),
+        // Only right-to-left text is resolved and reordered: a book without a character of
+        // classes R, AL or AN, nor a right-to-left paragraph, keeps its pages. Only words with
+        // ideographic characters break otherwise. The other rules move words and break lines
+        // elsewhere; a word split at a line end may be split elsewhere, which the concatenated
+        // text (above) allows.
+        let only = match *rule {
+            "bidi" => right_to_left,
+            "cjk_breaks" => ideographic,
+            _ => true,
+        };
+        assert!(count == 0 || only, "{name}: {rule} changed {count} pages without the text it is for");
+        if !layouts.broken {
+            assert_places_kept(&layouts.none, pages, right_to_left || ideographic, &format!("{name}: {rule}"));
         }
         changed.push((count, pages.len()));
     }
     assert_same_text(&words(&layouts.all), &none, layouts.broken, &format!("{name}: the rules"));
-    // The rules but the soft hyphens and the indent, which split words elsewhere, keep the
-    // words as they are.
-    let split = Typesetting { hyphen_flag: true, indent_box: true, ..Typesetting::VERSION_2 };
-    let flagged = pages(book, &RenderConfig { typesetting: split, ..config.clone() }, work);
-    if !layouts.broken {
-        assert_eq!(words(&layouts.all), words(&flagged), "{name}: the rules changed the words");
-    }
-    // Fractional advances and kerning move words and line breaks, and nothing else: the text is
-    // that of version 3, and its saved places open on their word.
-    let fine = pages(book, &RenderConfig { typesetting: Typesetting::FINE, ..config.clone() }, work);
-    assert_same_text(&words(&fine), &words(&layouts.all), layouts.broken, &format!("{name}: fine spacing"));
-    if !layouts.broken {
-        assert_places_kept(&layouts.all, &fine, false, &format!("{name}: fine spacing"));
-    }
-    (layouts.none.len(), changed, place_lines, changed_pages(&layouts.all, &fine))
-}
-
-/// Whether the text has a soft hyphen at the end of a word (before white space or at its end), in
-/// UTF-8. Books of other encodings or in archives are not looked into; none of the corpus has one.
-fn has_trailing_soft_hyphen(bytes: &[u8]) -> bool {
-    bytes.windows(3).any(|w| w[..2] == [0xC2, 0xAD] && w[2].is_ascii_whitespace()) || bytes.ends_with(&[0xC2, 0xAD])
+    (layouts.none.len(), changed, place_lines, changed_pages(&layouts.none, &layouts.all))
 }
 
 fn check_kind(kind: &str) {
@@ -424,13 +316,13 @@ fn check_kind(kind: &str) {
     let (mut pages_total, mut changed, mut books_changed) = (0, vec![0; rules.len()], vec![0; rules.len()]);
     let mut made = vec![0; rules.len()];
     let mut place_lines = Vec::new();
-    let (mut fine_changed, mut fine_books) = (0, 0);
+    let (mut all_changed, mut all_books) = (0, 0);
     for config in configs() {
         for book in &books {
-            let (pages, changes, lines, fine) = check_book(book, &config, &work);
+            let (pages, changes, lines, all) = check_book(book, &config, &work);
             pages_total += pages;
-            fine_changed += fine;
-            fine_books += usize::from(fine > 0);
+            all_changed += all;
+            all_books += usize::from(all > 0);
             place_lines.extend(lines);
             for (index, (count, pages)) in changes.into_iter().enumerate() {
                 changed[index] += count;
@@ -450,11 +342,11 @@ fn check_kind(kind: &str) {
         );
     }
     eprintln!(
-        "{kind}: fine spacing changes {fine_changed} pages of version 3, in {fine_books} of {} layouts of books",
+        "{kind}: the rules together change {all_changed} of {pages_total} pages, in {all_books} of {} layouts of books",
         books.len() * 2
     );
-    // Pages that move lines to the next one start a line or more earlier than in version 2, so
-    // the word of a saved place can be lower on its page, more so after a run of such pages.
+    // Lines that break elsewhere move the words of a page up or down, more so after a run of
+    // such pages, so the word of a saved place can be lower on its page.
     let top = place_lines.iter().filter(|line| **line < 7).count();
     eprintln!(
         "{kind}: {} saved places open on their word, {top} of them in the first 7 lines, the lowest on line {}",
@@ -490,7 +382,7 @@ fn draw(page: &Page, config: &RenderConfig) -> Vec<bool> {
     use paperust_platform::{Color, Framebuffer};
     let (width, height) = (i32::from(config.viewport_width) + 16, i32::from(config.viewport_height) + 16);
     let mut renderer = Renderer::new(Framebuffer::new(width as u16, height as u16));
-    renderer.insert_font(paperust_builtin_fonts::READER_SMALL, common::family_for(&config.typesetting).clone());
+    renderer.insert_font(paperust_builtin_fonts::READER_SMALL, common::reader_family().clone());
     let mut canvas = renderer.canvas(Orientation::LandscapeCounterClockwise);
     canvas.clear_screen(Color::White);
     for element in &page.elements {
@@ -518,54 +410,6 @@ fn draw(page: &Page, config: &RenderConfig) -> Vec<bool> {
         .collect()
 }
 
-/// Not a check, a picture for the eye: for each rule, the first pages of some books that the rule
-/// changes, before (version 2) and after (the rule alone), side by side with a third panel of the
-/// pixels that differ, as PGM files in `out/b5/<rule>/` of the repository.
-/// `cargo test --release -p paperust-app --test typesetting -- --ignored --nocapture`.
-#[test]
-#[ignore]
-fn draw_pages_before_and_after() {
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/b5");
-    let dir = std::env::temp_dir().join(format!("paperust-typesetting-draw-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let work = dir.join("work");
-    let books = common::testdata().join("books");
-    let picked: Vec<(&str, &str, RenderConfig)> = vec![
-        ("reference.txt", "txt", RenderConfig { indent_level: 2, ..configs()[0].clone() }),
-        ("features.md", "md", configs()[1].clone()),
-        ("reference.fb2", "fb2", configs()[0].clone()),
-        ("reference.epub", "epub", configs()[1].clone()),
-    ];
-    for (rule, typesetting) in rules() {
-        let rule_dir = out.join(rule);
-        let _ = std::fs::remove_dir_all(&rule_dir);
-        std::fs::create_dir_all(&rule_dir).unwrap();
-        for (file, short, config) in &picked {
-            let path = books.join(file);
-            let book = Book { name: file.to_string(), source: BookSource::file(&path), bytes: Vec::new() };
-            let before = pages(&book, &RenderConfig { typesetting: Typesetting::VERSION_2, ..config.clone() }, &work);
-            let after = pages(&book, &RenderConfig { typesetting, ..config.clone() }, &work);
-            let differing = (0..before.len().max(after.len()))
-                .filter(|index| before.get(*index) != after.get(*index))
-                .take(3)
-                .collect::<Vec<_>>();
-            for index in &differing {
-                let empty = Page::default();
-                let (before, after) = (before.get(*index).unwrap_or(&empty), after.get(*index).unwrap_or(&empty));
-                let pgm = side_by_side((before, config), (after, config));
-                std::fs::write(rule_dir.join(format!("{short}-page{index}.pgm")), pgm).unwrap();
-            }
-            eprintln!(
-                "{rule}: {file}: {} of {} pages differ, drawn {:?}",
-                (0..before.len().max(after.len())).filter(|index| before.get(*index) != after.get(*index)).count(),
-                before.len(),
-                differing
-            );
-        }
-    }
-    std::fs::remove_dir_all(&dir).unwrap();
-}
-
 /// A PGM of two pages drawn side by side, each with the spacing of its configuration, and a third
 /// panel of the pixels that differ.
 fn side_by_side(before: (&Page, &RenderConfig), after: (&Page, &RenderConfig)) -> Vec<u8> {
@@ -586,35 +430,49 @@ fn side_by_side(before: (&Page, &RenderConfig), after: (&Page, &RenderConfig)) -
     pgm
 }
 
-/// Not a check, a picture for the eye: the first pages of the test books in whole-pixel advances
-/// (version 3) and with the fractional advances and the kerning of the reader faces
-/// (`Typesetting::FINE`), side by side with the pixels that differ, as PGM files in `out/b8/`.
-/// `cargo test --release -p paperust-app --test typesetting -- --ignored --nocapture fine`.
+/// Not a check, a picture for the eye: pages of version 3 and of version 4 side by side, with
+/// a third panel of the pixels that differ, as PGM files in `out/b7/` of the repository: Latin
+/// with kerning and fractional advances, Arabic mixed with Latin and digits, the generated
+/// right-to-left HTML and the CJK book (the built-in faces have no CJK or Hebrew glyphs, which
+/// show as `?`; the breaks are what to look at).
+/// `cargo test --release -p paperust-app --test typesetting -- --ignored --nocapture draw`.
 #[test]
 #[ignore]
-fn draw_pages_with_fine_spacing() {
-    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/b8");
+fn draw_pages_of_version_3_and_4() {
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/b7");
     let _ = std::fs::remove_dir_all(&out);
     std::fs::create_dir_all(&out).unwrap();
-    let dir = std::env::temp_dir().join(format!("paperust-typesetting-fine-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("paperust-typesetting-draw-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
     let work = dir.join("work");
-    let books = common::testdata().join("books");
+    let all: Vec<Book> = ["txt", "fb2", "html"].iter().flat_map(|kind| books(kind, &dir)).collect();
     let with = |config: &RenderConfig, typesetting| RenderConfig { typesetting, ..config.clone() };
-    for (file, short, config) in [
-        ("reference.txt", "txt", configs()[0].clone()),
-        ("features.md", "md", configs()[1].clone()),
-        ("reference.fb2", "fb2", configs()[0].clone()),
-        ("reference.epub", "epub", configs()[1].clone()),
-    ] {
-        let path = books.join(file);
-        let book = Book { name: file.to_string(), source: BookSource::file(&path), bytes: Vec::new() };
-        let (whole, fine) = (with(&config, Typesetting::VERSION_3), with(&config, Typesetting::FINE));
-        let (before, after) = (pages(&book, &whole, &work), pages(&book, &fine, &work));
-        for index in [0, 1, 2, before.len() / 2].into_iter().filter(|index| *index < before.len().min(after.len())) {
-            let pgm = side_by_side((&before[index], &whole), (&after[index], &fine));
+    let picked = [
+        ("reference.txt", "latin", configs()[0].clone()),
+        ("scripts.fb2", "arabic", configs()[0].clone()),
+        ("rtl", "rtl-html", configs()[1].clone()),
+        ("cjk", "cjk", configs()[1].clone()),
+    ];
+    for (name, short, config) in picked {
+        let named = |book: &&Book| {
+            let file = book.name.rsplit(':').next().unwrap_or_default();
+            file == name || file.split('.').next() == Some(name)
+        };
+        let Some(book) = all.iter().find(named) else { panic!("no book {name}") };
+        let (v3, v4) = (with(&config, Typesetting::VERSION_3), with(&config, Typesetting::CURRENT));
+        let (before, after) = (pages(book, &v3, &work), pages(book, &v4, &work));
+        let differing: Vec<usize> =
+            (0..before.len().min(after.len())).filter(|index| before[*index] != after[*index]).take(2).collect();
+        for index in &differing {
+            let pgm = side_by_side((&before[*index], &v3), (&after[*index], &v4));
             std::fs::write(out.join(format!("{short}-page{index}.pgm")), pgm).unwrap();
         }
-        eprintln!("{file}: {} pages whole, {} fine", before.len(), after.len());
+        eprintln!(
+            "{}: {} pages in version 3, {} in version 4, drawn {differing:?}",
+            book.name,
+            before.len(),
+            after.len()
+        );
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
