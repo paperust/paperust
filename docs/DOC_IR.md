@@ -851,6 +851,8 @@ pages on purpose, unlike the steps above. Each rule is a switch of `Typesetting`
 (every rule on) is what the reader uses, `Typesetting::VERSION_2` (every rule off) gives the
 pages of version 2 exactly. `RenderConfig::cache_key` of the app hashes the switches only when
 they are not `CURRENT`, so the key of the reader's settings is one value per layout version.
+`VERSION_2`, like `CssRules::VERSION_1` of B6, stays for the tests that compare with it, to be
+dropped at the next layout (or parser) version, with the digest tables kept for it.
 
 | Rule | What changes on the page |
 | --- | --- |
@@ -949,13 +951,15 @@ Parser version 2 (`PARSER_VERSION` of paperust-formats) reads the style sheets o
 books write them. Like the typesetting rules, each part is a switch, of `CssRules`, set on the
 source by `BookEvents::set_css_rules` and carried in `RenderConfig::css` of the app, which the
 cache key hashes only when it is not `CURRENT`: `CssRules::CURRENT` is the reader's,
-`CssRules::VERSION_1` gives the events, and so the pages, of version 1 exactly.
+`CssRules::VERSION_1` gives the events, and so the pages, of version 1 exactly, for style sheets
+within the caps below (past them version 2 keeps what fits differently). It stays only for the
+tests, to be dropped at the next version, as `Typesetting::VERSION_2`.
 
 | Part | What it reads |
 | --- | --- |
 | `cascade` | Selectors compiled to the hashes of a tag (or `*`), up to two classes and an id, with one ancestor compound before them through a descendant (`div.poem p`) or child (`ol > li`) combinator, matched against the stack of open elements; ordered by specificity and then by order, the `style` attribute after them and `!important` last; tags in any case. Version 1 knew `tag`, `.class` and `tag.class` as written, in the order of the element's classes. |
 | `text_indent` | `text-indent`, inherited, as `Block::indent` in pixels: the first-line indent of the block instead of the reader's setting, as CSS `text-align` replaces the alignment setting. At most two line heights; a hanging (negative) indent is none; the line after a `<br>` or a kept line break has none. The paginator puts it in the indent box of B5 (with `indent_box` off, in the em spaces of the setting's level). |
-| `page_breaks` | `break-before`, `break-after` (`page`, `left`, `right`, `recto`, `verso`, `always`) and `page-break-before`/`-after` (`always`, `left`, `right`) as `Block::break_before`; after a block, on the block that follows. The paginator ends the page before such a block unless the page is empty, and never ends a part there, so a document still ends with a page of its own and the parts of page cache v2 stay. |
+| `page_breaks` | `break-before`, `break-after` (`page`, `left`, `right`, `recto`, `verso`, `always`) and `page-break-before`/`-after` (`always`, `left`, `right`) as `Block::break_before`; after a block, on the block that follows. The paginator ends the page before such a block unless the page is empty, and never ends a part there, so a document still ends with a page of its own and the parts of page cache v2 stay; a page that only such a break started and that is still empty when the part ends (`break-after` on the last element of a document) is left out. |
 | `white_space` | `white-space`, inherited: `pre`, `pre-wrap` and `break-spaces` keep spaces (U+00A0) and line breaks as `<pre>` does, in a block of the element's own role and alignment; `pre-line` keeps line breaks; `nowrap` joins the words of a line with U+00A0, which the line breaking does not break at. `<pre>` with `white-space: normal` stays preformatted. |
 | `display` | `block` (and `list-item`, `table`, `flex` and the other block boxes) makes an inline element a block; `inline` (and `inline-block`) keeps a block element in the line of the block around it: an inline heading is bold text, no heading or chapter, an inline list item has no marker. `br` and `pre` stay themselves. `none` hid already in version 1. |
 
@@ -975,33 +979,39 @@ each, 16 more for one with an ancestor compound) and 2048 declarations (`MAX_DEC
 8 bytes each), 38 KiB at most whatever the style sheets hold (hostile ones included); a style
 sheet of 286 selectors takes 12.3 KiB. Styling an element allocates nothing: the
 `class`, `id` and `style` attributes are borrowed from the markup, the matches sorted in an
-array of 64 on the stack, and the open elements (tag, id and four classes, 24 bytes each) kept
+array of 64 on the stack (past 64, those that would apply first are left out), and the open elements (tag, id and four classes, 24 bytes each) kept
 only when some selector has an ancestor, in a vector that grows to the depth of the document
 once. Over a generated CSS-heavy EPUB (20 documents of 200 paragraphs, a style sheet of 286
 selectors, 8040 blocks, every element with two or three classes), parsing allocates 5,542 times
 (123,164 on `main`: two `format!` per class of each element), 3.26 MB in all (3.74), with a peak
 of 85.8 KiB live (85.8 on `main` built alike; the peak is the XML buffer and the zip window, as
-before, and falls on the first document). The peak heap of `just heap` is from 2.2 KiB below to
-3.1 KiB above `main` (`ff3ee0b`), the most in the cold EPUB novel on the X4 (+3.1), whose book
-has no style sheet: the peak falls at another moment of the layout (the lines being extracted,
-the page being filled, the read buffer), as it does for FB2 (+1.6 on the X3), which reads no
-CSS. The C3 image is 7.0 KiB larger (4,714,976 bytes against 4,707,840); of the code, the new
+before, and falls on the first document). The peak heap of `just heap` is from 0.7 KiB below to 1.6 KiB above `main` (`ff3ee0b`): +1.6
+in the reference FB2 on the X3, which reads no CSS, and +1.5 in the cold EPUB novel on the X4,
+whose book has no style sheet. The peak falls at another moment of the layout (the lines being
+extracted, the page being filled, the read buffer): with `CssRules::VERSION_1` in the reader,
+which allocates exactly as the current rules do for that book, the novel peaks at 189.1 KiB
+against 189.7, and before the last fixes of B6 it peaked at 191.3 with the same allocations as
+now, so differences of a KiB or two here are the moment massif catches, not memory that reads
+CSS. The C3 image is 7.8 KiB larger (4,715,808 bytes against 4,707,840); of the code, the new
 properties in the source and the declaration parser take 7.2 KiB more, the compiled selectors
-1.5, the page break and the indent of the paginator (inlined into the reader) 0.5, and the hash
-map of version 1 with its SipHash, gone, 5.0 less; the selectors and matches are sorted by an insertion sort,
-as the sort of the standard library cost 7.7 KiB more for its two instances.
+1.5, the page break and the indent of the paginator (inlined into the reader) 0.5, the bounds
+and edge cases of the review 0.8, and the hash map of version 1 with its SipHash, gone, 5.0
+less; the selectors and matches are sorted by an insertion sort, as the sort of the standard
+library cost 7.7 KiB more for its two instances.
 
 What the parts change, measured by `crates/paperust-app/tests/css.rs` over every HTML and EPUB
 book of the corpus of paperust-formats in two layouts, against `VERSION_1`: the test books
 (reference, images, the hostile ones) keep every page, as their style sheets use only what
 version 1 read. `text_indent` changes the generated books that give an indent (`insets`, `many`,
-the random books: 3,951 of their 6,922 pages in the two layouts) and `css.epub`, a generated
+the random books: 3,940 of their 6,922 pages in the two layouts) and `css.epub`, a generated
 book that uses every selector and property above (105 pages in the two layouts, of which
 `cascade` changes 2, `text_indent` 14, `page_breaks` 59, `white_space` 21, `display` 23 and all
 together 105); `cascade`, `page_breaks`, `white_space` and `display` change only `css.epub`. The test checks for every part alone and all together that the text of every book
 (its words concatenated, without hyphens and no-break spaces) is that of version 1, except the
 list markers of inline list items in `css.epub`; that every start of a page of version 1 (a
-saved place, D5) finds, as `PageStore::page_holding` does, a page that holds its word; and
+saved place, D5) finds, as `PageStore::page_holding` does, a page that holds its first word as
+a word of its own, or starts with it at the same position (a piece of a word split at a line end,
+or of one that no-break spaces joined, may be cut elsewhere); and
 which books each part changes. The event digests of paperust-formats and the page digests of
 the app run with `VERSION_1` against the tables of version 1, unchanged, and with `CURRENT`
 against tables that differ for exactly the books above.

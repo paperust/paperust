@@ -857,8 +857,8 @@ both images.
    new book that uses every part change, the text of every book stays (but the markers of inline
    list items), and every saved place opens on its word. Styling an element allocates nothing
    (5,542 allocations against 123,164 for a CSS-heavy EPUB), a book's sheets take at most 38 KiB,
-   the peak heap per frame is from 2.2 KiB below to 3.1 KiB above `main` (the peak falls at
-   another moment of the layout, FB2 too, which reads no CSS), and the C3 image is 7.0 KiB
+   the peak heap per frame is from 0.7 KiB below to 1.6 KiB above `main` (the peak falls at
+   another moment of the layout: FB2, which reads no CSS, moves most), and the C3 image is 7.8 KiB
    larger. Left of B6: `font-size` and `line-height`, as size steps with the headings of B5.
 5. ZIP index opened once (B9); `Limits` (B11).
 6. `.epdfont` v2 with a glyph cache (B8), and then the `Shaper` and bidi (B7).
