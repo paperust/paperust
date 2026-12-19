@@ -861,6 +861,27 @@ both images.
    another moment of the layout: FB2, which reads no CSS, moves most), and the C3 image is 7.8 KiB
    larger. Left of B6: `font-size` and `line-height`, as size steps with the headings of B5.
 5. ZIP index opened once (B9); `Limits` (B11).
+   Done 2026-12-19 ([DOC_IR.md](DOC_IR.md), "Zip archives: one index per book (B9)" and "Limits
+   (B11)"). An archive is opened once per book into an index of 8 bytes an entry (the FNV-1a
+   hash of the name and the offset of its record); a lookup reads the record and compares the
+   name, the directory is read through 2 KiB and never kept, and no file stays open (each lookup
+   and read opens it, as an open file costs FatFs 512 bytes on the device). The EPUB source
+   keeps the archive from the package to the end of the book and opens it again if the file
+   changed (`is_current`). The cover search opens its own: it runs after the reader drops its
+   parser, so the `Rc` of the target would have had no second owner. A book of 2000 files is
+   laid out with 2 indexes built instead of 202, 347 KB of directory read instead of 41 MB, and
+   378.9 KiB of peak heap on the X3 instead of 509.3; the other cases of `just heap` are those
+   of `main` within 0.1 KiB, but the EPUB novel on the X3, 0.5 KiB above (its index kept), and
+   the EPUBs with pictures, 0.8 KiB below. `ZipLimits` (entries, directory bytes) are the
+   caller's, 10,000 and 4 MiB by default. `Limits` gets `zip_entries`, 4096 on `Lite` (a 32 KiB
+   index) and 10,000 on `Full`: on the C3 an archive of more than 4096 entries does not open,
+   which no book of the corpus or the golden trace comes near (the trace against `3a003d6`: 949
+   cases, 0 differ). The inventory of the limits (356 named constants across the repositories)
+   is in DOC_IR.md, each kept constant with its reason; the image limits, the package read
+   whole, a card font read whole, the threads' stacks and the layout window are the candidates
+   for `Limits` when a measurement asks. `just heap` now finds the peak among 1000 snapshots and
+   charges the simulator's copies of a shown frame to the simulator. The C3 image is 3.6 KB
+   larger (the index and its lookups).
 6. `.epdfont` v2 with a glyph cache (B8), and then the `Shaper` and bidi (B7).
 
 ### Stage 4. Power and panels (M)

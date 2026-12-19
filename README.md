@@ -60,7 +60,8 @@ page.
 
 - **Books:** EPUB 2/3 with CSS, FB2 (also `.fb2.zip` and `.fbz`), HTML, Markdown and plain text in
   UTF-8, Windows-1251, KOI8-R or Windows-1252; a zip with exactly one book inside opens as the
-  book. Images in EPUB and FB2 (BMP, baseline and progressive JPEG, PNG), dithered to the panel.
+  book. An archive (an EPUB too) opens with up to 4096 files on the X3 and X4 and up to 10,000
+  on the X4 Pro. Images in EPUB and FB2 (BMP, baseline and progressive JPEG, PNG), dithered to the panel.
   The book's CSS gives alignment, bold and italic, margins, first-line indents, page breaks,
   kept spaces and line breaks, and what is shown as a block, inline or not at all.
 - **Layout and text:** justified or left-aligned text, line spacing, first-line indent, page
@@ -277,8 +278,9 @@ nix develop -c just remote-smoke            # tools/remote/example_test.py again
   manager (`crates/paperust-web/fuzz`); the events of the parsers and the HTTP core in their
   repositories (paperust-formats, paperust-image, paperust-net).
 - **Heap.** `nix develop -c just heap` measures the peak heap of the simulator on the X3 and X4
-  profiles and of the network sessions under valgrind massif; the table goes to
-  `out/heap/heap.txt`.
+  profiles (books of every format, an EPUB of 2000 files among them) and of the network sessions
+  under valgrind massif, at the exact peak among 1000 snapshots; the simulator's own copies of
+  the shown frame do not count. The table goes to `out/heap/heap.txt`.
 - **Golden trace.** `tools/golden` runs 949 scripts in the simulator and records every frame,
   for a build of `main` and for the checkout, and lists the screens that differ
   ([tools/golden/README.md](tools/golden/README.md)).

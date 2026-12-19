@@ -1016,6 +1016,156 @@ which books each part changes. The event digests of paperust-formats and the pag
 the app run with `VERSION_1` against the tables of version 1, unchanged, and with `CURRENT`
 against tables that differ for exactly the books above.
 
+## Zip archives: one index per book (B9)
+
+Before, `ZipArchive::open` read the last 64 KiB of the file and the whole central directory into
+memory and kept a `ZipEntry` with its name as a `String` for every entry, about 100 bytes each.
+The EPUB source opened the archive again for the package, for every document and for the
+pictures of every batch, and let it go at the end of each batch. A book of 2000 files
+(`novel-many.epub` of `tools/heap/genbook.py`: 200 chapters and 1800 pictures, a directory of
+135.5 KiB) was opened 202 times to be laid out, reading 41 MB of directory, and the directory
+and its entries took 325 KiB at the peak.
+
+Now an archive is opened once per book and keeps an index of 8 bytes an entry:
+
+- **Opening** finds the end record by searching the end of the file backwards in pieces of 1 KiB
+  (one piece for an archive without a comment) and reads the central directory once, in pieces
+  of 2 KiB. Each record leaves a slot: the 32-bit FNV-1a hash of its name (as decoded: UTF-8, or
+  Latin-1 when the bytes are not UTF-8) and the offset of its record in the directory. Nothing
+  else stays; the directory is never in memory whole, and no file stays open.
+- **A lookup** (`find`) hashes the name, reads the record of each slot with that hash (one read
+  of 256 bytes; more only for a collision or a longer name) and compares the names, so a
+  collision costs a read, never a wrong entry. The record gives the sizes, the checksum and
+  where the data is, as `ZipEntry` did; the first entry of a name wins, as before. `lookups`
+  shares one opening of the file and one record buffer among many names (the package's spine);
+  `entry` is `find` with an error for a missing name.
+- **Listing** (`entries`) reads the directory again in order, in pieces of 2 KiB; the browser,
+  `single_book` and the corpus tests use it.
+- Each lookup and each `read` opens the file. An open file costs FatFs a sector cache of 512
+  bytes on the device (which the simulator does not show) and one of the 8 files the card is
+  mounted with, so an archive kept for a book holds none. `is_current` compares the size and the
+  time of the file with those at the opening.
+
+Who keeps an archive:
+
+- **The EPUB source** (`HtmlSource`) opens it to read the package (`EpubBook::open` takes the
+  archive) and keeps it for every document and picture until the book ends. Before each use it
+  checks `is_current` (a `stat`) and opens it again if the file changed, as it does after a
+  lookup that failed as a card fails: a book replaced while it is read is read from its new
+  directory, as when the archive was opened for every document.
+- **FB2 and HTML in an archive** (`.fb2.zip`, `.fbz`, `.html.zip`) open it when they open the
+  book: the text once per layout, the index of the binaries once, the entry of a picture again
+  only when the reading goes back. Their directory is one record, as a rule.
+- **The cover search** opens it once per search, as before. It does not share the book's: the
+  reader drops its parser once the book is laid out, before it makes the thumbnail, and a cover
+  is made once per book (the cover and the thumbnail are kept on the card), so an `Rc` shared
+  with the book, as the review proposed, would have no second owner. The archive is owned where
+  it is used.
+- **The browser and the recent list** open an archive, look up or list, and drop it. The recent
+  list opens each archive once for all its books.
+
+The limits are the caller's: `ZipLimits { max_entries, max_directory_bytes }`, 10,000 entries and
+4 MiB by default. `ZipArchive::open_with` takes them, and so do `paperust_formats::open` (for the
+sources it makes), `find_cover` and `book_metadata`. The entries bound the index (80 KB at
+10,000); the directory is read through 2 KiB, so its size bounds only the time to open it. The
+app gives them from `Limits::zip_entries` of the board's profile (B11): 4096 on the C3, 10,000 on
+the X4 Pro and the PC.
+
+Measured on `novel-many.epub` laid out to its end in the simulator on the X3
+(`power,power,idle`), against `main` (`3a003d6`), with the same frames:
+
+| | `main` | now |
+| --- | --- | --- |
+| Indexes built (archive opened) | 202: the package, 200 documents, the cover search | 2: the book, the cover search |
+| Directory read | 41 MB: 202 × (64 KiB of the end + 135.5 KiB of the directory) | 347 KB in 397 reads: per index one piece of the end, the end record and 68 pieces of the directory; then 256 bytes per lookup |
+| Files opened | 407: 202 archives, 205 entries | 413: 2 indexes, 206 lookups, 205 entries; and 200 `stat`s |
+| Peak heap, X3 / X4 (`just heap`) | 509.3 / 505.5 KiB | 378.9 / 375.6 KiB |
+
+The 40-chapter `novel.epub` reads 21 KB of directory in 63 reads, where `main` read about 2.9 MB
+(42 openings of 64 KiB and its directory). The index of the large book takes 15.7 KiB. What is
+left at its peak is the package file, read whole (135 KiB), and its 2000 manifest items, kept as
+strings while it is parsed (about 147 KiB on the X3). A book of thousands of files therefore
+still does not open on the C3. The next step for such books, outside B9, is to read the package
+as a stream and keep only the items of the spine.
+
+The other cases of `just heap` are those of `main` within 0.1 KiB, except for three. The EPUBs
+with pictures take 0.8 KiB less on both boards. The EPUB novel takes 0.5 KiB more on the X3
+(151.8 KiB against 151.3) and 0.4 KiB less on the X4: a book keeps its index for as long as it
+is read (44 entries: 0.4 KiB with the path). `main` opened the archive for every document
+instead, and its buffers (64 KiB for the end of the file, then the directory and its entries)
+came and went with it. The C3 image is 3.6 KB larger (4,719,408 bytes against 4,715,808). About
+2.1 KB of that is the index and its reads (`Window`, `find`, `record`, `Entries`, `entry`), 0.3
+KB the reopening on a changed file, and the rest the lookups' errors at their callers. The
+reading of the package is kept out of the HTML source's event loop (`#[inline(never)]`), into
+which it was inlined; that alone made the loop 7 KB smaller and the image 0.2 KB smaller.
+
+`just heap` changed on the way: massif takes the exact peak and 1000 snapshots timed by bytes
+(it took 100 by instructions, between which the app's peak often fell), and the simulator's
+copies of a shown frame no longer count as the app's (`analyze.py` charged every frame buffer to
+the app, so a case peaked where a frame was shown). The numbers include the board's frame
+buffer (51 KiB on the X3) and are not those of the sections before; `main` was measured again
+with the same tool.
+
+API changes of paperust-formats (with the app, its tests and the fuzz targets):
+- `entries()` yields `io::Result<ZipEntry>` read from the directory, instead of a slice;
+- `find`, `entry`, `lookups`, `len`, `is_current`, `open_with` and `ZipLimits` are new;
+- `single_book` returns `io::Result<Option<ZipEntry>>`;
+- `open`, `find_cover` and `book_metadata` take `ZipLimits`.
+
+`PARSER_VERSION` is unchanged: every entry is found as before, and the events are the same.
+
+## Limits (B11)
+
+The limits are of three kinds. Those that must differ between the boards are in
+`paperust_platform::Limits`, which the board's `Profile` gives (`Lite` on the C3 boards X3 and
+X4, `Full` on the X4 Pro; the simulator takes the profile of the board it runs, the host tests
+`Full`); the shell keeps them in its `Ctx` and hands them on (`Ctx::set_limits`). The libraries,
+which know no boards (D1), take theirs as parameters with defaults, which the app sets from
+`Limits`. Everything else stays a constant where it is, for one of the reasons below.
+
+| `Limits` field | Lite (C3) | Full (S3, PC) | Where it goes | What it bounds |
+| --- | --- | --- | --- | --- |
+| `sleep_image_block` | 112 KiB | none | app, `Shell` | the free block the custom sleep image waits for before it is converted |
+| `remote_parked` | 2 | 4 (simulator 8) | paperust-remote | requests of the remote API waiting at once |
+| `zip_entries` | 4096 | 10,000 | `ZipLimits::max_entries` of paperust-formats, through `book::zip_limits` | entries of an archive that opens: the index, 8 bytes each (32 KiB, 80 KB) |
+
+`zip_entries` is new, and it is the one value that changes for a board: on the C3 an archive of
+4097 to 10,000 entries no longer opens, with the error of an archive too large. Before, opening
+one took about 100 bytes an entry and a copy of the directory (1 MB and more), which the C3 does
+not have, so such a book failed there anyway, by running out of memory; 4096 keeps the index
+within a block the C3 can give while a book is open. No book of the test corpus or the golden
+trace comes near it, so no page changes, and nothing changes on the X4 Pro and the PC.
+
+The library parameters with defaults: `ZipLimits` of paperust-formats (above; the directory's
+4 MiB is the same everywhere, as it bounds only the time to open), `CssRules` and
+`Typesetting`, which are switches rather than limits, and `Server::set_read_cap` of
+paperust-remote.
+
+The constants that stay, by why they are not per board. Counted over this repository and the
+sibling libraries, 356 named limits, chunk sizes and caps: 101 in paperust-net, 89 in
+paperust-formats, 47 in the app, 32 in paperust-image, 23 in paperust-epd, the rest a few per
+crate; the firmware adds its pins, timeouts and the two chips' memory settings.
+
+| Kind | Examples (value, where) | Why one value everywhere |
+| --- | --- | --- |
+| They decide the pages, the chapters or the positions | `MAX_RUN_BYTES` 256 (doc, the pieces a position names), `MAX_WORDS_PER_BLOCK` 512 (layout, the window of the line breaking), `MAX_SECTIONS` 1000 and `MAX_TOC_ENTRIES` 1000, `MAX_SECTION_TITLE_BYTES` 120, `MAX_KEPT_HEADING_LINES` 4, `MAX_PENDING_ANCHORS` 32 (layout), `TEXT_RUN_BYTES` 32 KiB (the HTML normalizer cuts text there), `MAX_WORD_BYTES` 100 to 200, `MAX_STYLE_SHEET_BYTES` 64 KiB (a book with a larger sheet is read without any), `MAX_SELECTORS` 512, `MAX_DECLARATIONS` 2048, `MAX_MATCHES` 64 (CSS), `MAX_BINARIES` 1000 (FB2), `LANGUAGE_SAMPLE_BYTES` 4096 (text), the reader's `BATCH_PAGES` 5 (the pages of the formats without the HTML rules depend on it) | A book must read the same on every board (D8: the same features; the page cache and the places of D5 depend on them). A smaller value on the C3 would change its pages. |
+| The C++ firmware had them, and a book reads as it did | `MAX_COVER_IMAGE_BYTES` 512 KiB, `MAX_COVER_PAGE_BYTES` 64 KiB, `MAX_COVER_LINKS` 32, `MAX_COVER_DEPTH` 50 (cover search), Thai `MAX_SEGMENT_TEXT_BYTES` 511 (text), `MAX_WORD_BYTES` 160 and `MAX_WORD_CHARS` 70 (hyphen) | The same reason; they are small. |
+| They bound one element or one request of damaged or hostile input to a few KiB | `MAX_DEPTH` 100 (FB2, HTML: one bit per level in a `u128`), `MAX_OPEN_ELEMENTS` 10,000 and `MAX_OPEN_NAME_BYTES` 64 KiB, `MAX_EVENT_BYTES` 128 KiB (formats), `MAX_ID_BYTES`, `MAX_SRC_BYTES`, `MAX_HREF_BYTES`, `MAX_CLASS_BYTES`, `MAX_STYLE_BYTES`, `MAX_LINE_BYTES` 64 KiB (Markdown), `MAX_TAG_BYTES`, `MAX_PAGE_LEN` 32 KiB (page store), most of the about 100 caps of paperust-net (names, UUIDs, JSON fields, URIs, header lines, chunk lines) | No real input comes near them; they only stop growth. A real book never needs a larger value on the S3, and a smaller one on the C3 would only cut real books sooner. |
+| They are part of a file format or a protocol | the zip, PNG, JPEG, BMP and `.epdfont` structure sizes, `DICT_SIZE` 32 KiB (deflate), `MAX_RECORD_LEN` (24 bits) and `MAX_WORD_BYTES` 0x3fff (fields of the page records), `APP_SLOT_SIZE` (the partition table), `UPLOAD_CHUNK` 1436 (one TCP segment), IPP and PWG header sizes | Fixed by the format. |
+| They bound files written to the card or streamed, not memory | `MAX_UNPACKED_BYTES` 64 MiB, `MAX_IMAGE_FILE_BYTES` 16 MiB, `MAX_FB2_COVER_BYTES` 16 MiB (formats, app), `MAX_FONT_BYTES` and `MAX_SLEEP_IMAGE_BYTES` 4 MiB (web), `MAX_BOOK_SIZE` 100 MiB (Calibre), `MAX_FILE_BYTES` 256 MiB (LocalSend), the settings, Wi-Fi, recent, bookmark and statistics files (16 to 192 KiB, read whole but small) | The card's space, the same on every board. |
+| Buffers of a few KiB | read chunks of 256 B to 4 KiB in formats, net, the page store and the firmware update, the zip pieces (1 and 2 KiB, 256 B), `COPY_CHUNK` 4 KiB | A smaller buffer on the C3 would save a few KiB at most, at the price of more reads; not worth two code paths. |
+| Counts of the interface | `MAX_RECENT` 20, `MAX_BOOKMARKS` 50, `MAX_FAMILIES` 64, `MAX_NETWORKS` 8, `MAX_PRINTOUTS` 64, `MAX_DIRTY` 8 (gfx), `MAX_NET_EVENTS` 8 (runtime), `MAX_QUEUED` 64 (remote) | The same screens on every board. |
+| The firmware of one chip | `PSRAM_FROM_BYTES` 16 KiB and `INTERNAL_RESERVE_BYTES` 64 KiB (the S3's allocator), `CHUNK` 4092 and `DMA_BYTES` 4096 bytes (the C3's SPI) | Only one board has them. |
+
+Limits that would move to `Limits` when a measurement asks for it, each with the stage that
+brings it: the image limits of paperust-image (2048 × 3072, a progressive JPEG up to 512 KiB, a
+PNG scanline up to 64 KiB; the D8 table plans smaller ones on the C3, which would change the
+pages of books with large pictures there, so they wait for the device's numbers and I4's
+`MemoryBudget`); `MAX_PACKAGE_FILE_BYTES` 4 MiB (an EPUB package read whole, which a stream
+would replace, see B9); a card font read whole up to `MAX_FONT_BYTES` 4 MiB (B8's glyph cache
+replaces the whole read); the threads' stacks of paperust-net (12 to 24 KiB) and the layout
+window (`BATCH_PAGES`, `LOOKAHEAD_PAGES`; stage 3 and G10), with the C3's radio measurement.
+
 ## Tests
 
 - **paperust-doc**: the type rules (order of positions, saturation) and a lending source behind
@@ -1040,6 +1190,18 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   `book::open` and lay it out with the paginator to its end, as the reader does
   (`book_fb2_images` and `book_epub_images` with the pictures converted), and check that the
   chapters of a finished book are on its pages or at its end.
+- **Zip archives** (B9; `zip.rs`, `html/source.rs` of paperust-formats, `browser.rs` and
+  `shell/tests.rs` of paperust-app): an archive of 3001 entries finds every entry by its name and
+  the first of two with one name; names with the same 32-bit hash ("costarring" and "liquid")
+  are told apart; Latin-1 and long names are found; the end record is found behind comments of
+  every length around the 1 KiB pieces, up to 64 KiB, and not behind a longer one; archives
+  beyond the entries or the directory bytes of their `ZipLimits` do not open; a rewritten file
+  is no longer current. An EPUB book opens its archive once for three
+  documents and their pictures, with the source paused after every event, and once more after
+  its file is rewritten. The browser refuses an archive beyond the board's limits, and the
+  profile sets the limits of the books, the browser and the recent list (10,000 entries on
+  `Full`, 4096 on `Lite`). The `zip` fuzz target looks every listed name up again and opens the
+  archive within limits of 8 entries and 1 KiB.
 - **Paginator, on scripted events** with a monospace measure (`paperust-layout/tests/paginator.rs`):
   batch sizes 0, 1, 2, 5 and 50 give equal pages; every word is placed once and no line is wider
   than the viewport; styles and alignment; page breaks without empty pages; blocks left open;
