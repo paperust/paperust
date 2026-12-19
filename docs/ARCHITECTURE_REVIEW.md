@@ -880,8 +880,8 @@ both images.
    is in DOC_IR.md, each kept constant with its reason; the image limits, the package read
    whole, a card font read whole, the threads' stacks and the layout window are the candidates
    for `Limits` when a measurement asks. `just heap` now finds the peak among 1000 snapshots and
-   charges the simulator's copies of a shown frame to the simulator. The C3 image is 3.6 KB
-   larger (the index and its lookups).
+   charges the simulator's copies of a shown frame to the simulator. The C3 image is 3.7 KB
+   larger, the X4 Pro image 2.7 KB (the index and its lookups).
 6. `.epdfont` v2 with a glyph cache (B8), and then the `Shaper` and bidi (B7).
 
 ### Stage 4. Power and panels (M)

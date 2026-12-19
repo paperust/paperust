@@ -1093,11 +1093,13 @@ with pictures take 0.8 KiB less on both boards. The EPUB novel takes 0.5 KiB mor
 (151.8 KiB against 151.3) and 0.4 KiB less on the X4: a book keeps its index for as long as it
 is read (44 entries: 0.4 KiB with the path). `main` opened the archive for every document
 instead, and its buffers (64 KiB for the end of the file, then the directory and its entries)
-came and went with it. The C3 image is 3.6 KB larger (4,719,408 bytes against 4,715,808). About
-2.1 KB of that is the index and its reads (`Window`, `find`, `record`, `Entries`, `entry`), 0.3
-KB the reopening on a changed file, and the rest the lookups' errors at their callers. The
-reading of the package is kept out of the HTML source's event loop (`#[inline(never)]`), into
-which it was inlined; that alone made the loop 7 KB smaller and the image 0.2 KB smaller.
+came and went with it. The C3 image is 3.7 KB larger (4,719,536 bytes against 4,715,808), the X4
+Pro image 2.7 KB (4,690,240 against 4,687,552). About 2.1 KB of that is the index and its reads
+(`Window`, `find`, `record`, `Entries`, `entry`, `lookups`), 0.3 KB the reopening on a changed
+file, and the rest the lookups' errors at their callers; inlining moves the total by about 0.2
+KB from build to build. The reading of the package is kept out of the HTML source's event loop
+(`#[inline(never)]`), into which it was inlined; that alone made the loop 7 KB smaller and the
+image 0.2 KB smaller.
 
 `just heap` changed on the way: massif takes the exact peak and 1000 snapshots timed by bytes
 (it took 100 by instructions, between which the app's peak often fell), and the simulator's
