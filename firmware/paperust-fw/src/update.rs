@@ -22,6 +22,8 @@ use paperust_platform::firmware::{
 };
 use paperust_runtime::{Host, Runtime};
 
+use crate::esp_sys_ext::ota;
+
 /// "Update complete" stays this long before the restart, as in C++.
 pub const UPDATED_WAIT: Duration = Duration::from_secs(2);
 /// The message that `force_update.bin` stayed is read before the reader starts.
@@ -48,9 +50,7 @@ impl UpdateSlot for OtaSlot<'_> {
 
 /// Makes the running image the boot slot again, after an update that must not take effect.
 pub fn boot_running() {
-    // SAFETY: the running partition is a static entry of the partition table; setting it as
-    // the boot partition only writes `otadata`.
-    let set = unsafe { sys::esp_ota_set_boot_partition(sys::esp_ota_get_running_partition()) };
+    let set = ota::set_boot_partition(ota::running_partition());
     if set == sys::ESP_OK {
         log::info!("update: the running image boots again");
     } else {
@@ -164,15 +164,9 @@ pub fn forced_at_start<H: Host>(runtime: &mut Runtime<H>, card: &Path, rules: &I
 /// refuses to start an update from such an image, so an update at start waits for a boot
 /// that has been confirmed.
 pub fn pending_verify() -> bool {
-    // SAFETY: the returned pointer refers to a static partition table entry or is null.
-    let partition = unsafe { sys::esp_ota_get_running_partition() };
-    if partition.is_null() {
-        return false;
-    }
-    let mut state: sys::esp_ota_img_states_t = 0;
-    // SAFETY: a valid partition entry and a pointer to a local integer.
-    let read = unsafe { sys::esp_ota_get_state_partition(partition, &mut state) };
-    read == sys::ESP_OK && state == sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY
+    ota::running_partition().is_some_and(|partition| {
+        ota::state_partition(partition) == Ok(sys::esp_ota_img_states_t_ESP_OTA_IMG_PENDING_VERIFY)
+    })
 }
 
 /// How long a new image has to run after its first screen before it is confirmed.
@@ -255,13 +249,8 @@ impl Confirmation {
 
 /// The running slot and its address, for the log.
 pub fn running_partition() -> String {
-    // SAFETY: the returned pointer refers to a static partition table entry or is null.
-    let partition = unsafe { sys::esp_ota_get_running_partition() };
-    if partition.is_null() {
+    let Some(partition) = ota::running_partition() else {
         return "unknown".into();
-    }
-    // SAFETY: non-null entries stay valid for the program lifetime; `label` is NUL-terminated.
-    let partition = unsafe { &*partition };
-    let label = unsafe { std::ffi::CStr::from_ptr(partition.label.as_ptr()) };
-    format!("{} @ {:#x}", label.to_string_lossy(), partition.address)
+    };
+    format!("{} @ {:#x}", ota::label(partition).to_string_lossy(), partition.address)
 }

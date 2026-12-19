@@ -4,13 +4,12 @@
 //! RTC memory holds only [`FRAME_WORDS`] words, sealed by [`ClockFrame::to_words`] and checked
 //! by [`ClockFrame::from_words`]; every start takes them out, so a stale frame never draws.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use paperust_app::{ClockFrame, FRAME_WORDS, next_minute_delay};
 
-#[unsafe(link_section = ".rtc.data")]
-static FRAME: [AtomicU32; FRAME_WORDS] = [const { AtomicU32::new(0) }; FRAME_WORDS];
+use crate::esp_sys_ext::retained::CLOCK_FRAME as FRAME;
 
 /// Added to the timer delay: the RC timer of deep sleep may run a little fast.
 const WAKE_MARGIN: Duration = Duration::from_secs(1);

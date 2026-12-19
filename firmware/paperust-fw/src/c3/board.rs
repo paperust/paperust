@@ -16,12 +16,14 @@ use esp_idf_svc::hal::gpio::{Gpio0, Gpio20};
 use esp_idf_svc::hal::i2c::{I2C0, I2cConfig, I2cDriver};
 use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::nvs::{EspDefaultNvsPartition, EspNvs, NvsDefault};
-use esp_idf_svc::sys::{self, EspError};
+use esp_idf_svc::sys::EspError;
 use paperust_epd::probe::{Report, Verdict};
 use paperust_epd::x3_controller::{self, Controller};
 use paperust_platform::Board;
 use paperust_platform::board::I2cPins;
 use paperust_platform::xteink_c3::{self, PanelLooks, ProbePass, Selection, StoredKey};
+
+use crate::esp_sys_ext::{gpio, peripherals};
 
 /// `kI2cTimeoutMs` of C++: a missing part must not hold the start.
 const TIMEOUT_MS: u64 = 6;
@@ -68,10 +70,9 @@ pub fn i2c_bus(i2c: I2C0<'static>, sda: Gpio20<'static>, scl: Gpio0<'static>) ->
 /// the USB detection), and the peripherals are free again.
 pub fn probe_i2c(i2c: &mut I2C0<'static>, sda: &mut Gpio20<'static>, scl: &mut Gpio0<'static>) -> Option<Board> {
     let config = I2cConfig::new().baudrate(Hertz(400_000));
-    // SAFETY: the driver made of the reborrowed peripherals is dropped at the end of this
-    // function, never forgotten, so the peripherals are free again afterwards.
-    let (i2c, sda, scl) = unsafe { (i2c.reborrow(), sda.reborrow(), scl.reborrow()) };
-    let board = match I2cDriver::new(i2c, sda, scl, &config) {
+    // The probe's driver is dropped when the closure returns, never forgotten, so the
+    // peripherals are free again afterwards.
+    let board = peripherals::lend_i2c(i2c, sda, scl, |i2c, sda, scl| match I2cDriver::new(i2c, sda, scl, &config) {
         Ok(mut driver) => {
             let first = pass(&mut driver);
             std::thread::sleep(BETWEEN_PASSES);
@@ -84,15 +85,12 @@ pub fn probe_i2c(i2c: &mut I2C0<'static>, sda: &mut Gpio20<'static>, scl: &mut G
             log::error!("board: no I2C for the probe: {error}");
             None
         }
-    };
-    // SAFETY: GPIO calls with pin numbers that exist on the chip; the I2C driver that owned
-    // them is gone.
-    unsafe {
-        for pin in [I2C_SDA, I2C_SCL] {
-            sys::gpio_set_direction(pin, sys::gpio_mode_t_GPIO_MODE_INPUT);
-            sys::gpio_pullup_dis(pin);
-            sys::gpio_pulldown_dis(pin);
-        }
+    });
+    // The I2C driver that owned the pins is gone.
+    for pin in [I2C_SDA, I2C_SCL] {
+        gpio::set_input(pin);
+        gpio::disable_pullup(pin);
+        gpio::disable_pulldown(pin);
     }
     board
 }
@@ -100,8 +98,8 @@ pub fn probe_i2c(i2c: &mut I2C0<'static>, sda: &mut Gpio20<'static>, scl: &mut G
 /// The level of BUSY now; call right after the panel probe, which leaves the controller reset
 /// and idle and BUSY an input.
 pub fn busy_idle_high() -> bool {
-    // SAFETY: a GPIO read of a pin that exists on the chip; the probe made it an input.
-    unsafe { sys::gpio_get_level(BUSY) != 0 }
+    // The probe made it an input.
+    gpio::is_high(BUSY)
 }
 
 /// What the panel looks like from the probe report and the BUSY level.

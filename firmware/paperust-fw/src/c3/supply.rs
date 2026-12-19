@@ -15,13 +15,19 @@ use std::time::{Duration, Instant};
 use embedded_hal::delay::DelayNs;
 use esp_idf_svc::hal::gpio::{Input, PinDriver};
 use esp_idf_svc::hal::i2c::I2cDriver;
-use esp_idf_svc::sys;
 use paperust_drivers::bq27220::{self, Bq27220};
 use paperust_platform::Board;
 use paperust_platform::battery::{GaugeMonitor, Status};
 use paperust_platform::battery_estimate::{AdcBattery, RetainedEstimate};
 use paperust_platform::power::PowerSigns;
 
+// The X4 estimate kept through deep sleep (`RTC_NOINIT_ATTR retainedX4Estimate`) in RTC memory,
+// which is loaded anew, zeroed, at every reset other than a deep-sleep wake. C++ clears its
+// estimate only at a power-on reset and keeps it through a software restart; here such a restart
+// starts the estimate over.
+use crate::esp_sys_ext::retained::{
+    BATTERY_ESTIMATE_MAGIC as RETAINED_MAGIC, BATTERY_ESTIMATE_SCALED as RETAINED_SCALED,
+};
 use crate::i2c::SharedI2c;
 
 /// The BQ27220 transfer timeout (`kBqTimeoutMs`).
@@ -31,15 +37,6 @@ const GAUGE_TIMEOUT_MS: u64 = 6;
 const POWER_GONE_AFTER: Duration = Duration::from_secs(10);
 /// "No value" in [`LAST`].
 const UNKNOWN: u32 = 0xFFFF;
-
-/// The X4 estimate kept through deep sleep (`RTC_NOINIT_ATTR retainedX4Estimate`): `.rtc.data`
-/// is loaded anew, zeroed, at every reset other than a deep-sleep wake. C++ clears its estimate
-/// only at a power-on reset and keeps it through a software restart; here such a restart
-/// starts the estimate over.
-#[unsafe(link_section = ".rtc.data")]
-static RETAINED_MAGIC: AtomicU32 = AtomicU32::new(0);
-#[unsafe(link_section = ".rtc.data")]
-static RETAINED_SCALED: AtomicU32 = AtomicU32::new(0);
 
 /// The X4 battery published by the input thread: percentage in the high half, millivolts in
 /// the low half, [`UNKNOWN`] for none.
@@ -111,8 +108,7 @@ fn gauge_bus(i2c: Arc<Mutex<I2cDriver<'static>>>) -> SharedI2c<'static> {
 
 /// A computer on the USB Serial/JTAG port.
 pub fn usb_host() -> bool {
-    // SAFETY: a plain query of the USB Serial/JTAG controller.
-    unsafe { sys::usb_serial_jtag_is_connected() }
+    crate::esp_sys_ext::system::usb_serial_jtag_is_connected()
 }
 
 /// Where the battery and the signs of power come from.

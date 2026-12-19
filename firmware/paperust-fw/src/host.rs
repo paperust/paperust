@@ -19,7 +19,7 @@ use paperust_platform::firmware::ImageRules;
 use paperust_runtime::{Host, Power, Screen};
 
 use crate::{BUTTON_SAMPLE_MS, POWER_HELD, REPEAT_WAITING, TOUCH_IGNORED};
-use crate::{battery, clock, clock_wake, light, net, power, update};
+use crate::{battery, clock, clock_wake, esp_sys_ext, light, net, power, update};
 
 /// The panel's bus: SPI2 with chip select, DC, RESET and BUSY as plain pins.
 pub type PanelBus = SpiPanelBus<
@@ -185,14 +185,11 @@ impl<Card> Host for X4Pro<Card> {
         }
         if self.last_report.elapsed() >= REPORT_EVERY {
             self.last_report = Instant::now();
-            // SAFETY: plain queries of allocator statistics.
-            let (heap, psram, psram_block) = unsafe {
-                (
-                    sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL),
-                    sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM),
-                    sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_SPIRAM),
-                )
-            };
+            let (heap, psram, psram_block) = (
+                esp_sys_ext::heap::free_size(sys::MALLOC_CAP_INTERNAL),
+                esp_sys_ext::heap::free_size(sys::MALLOC_CAP_SPIRAM),
+                esp_sys_ext::heap::largest_free_block(sys::MALLOC_CAP_SPIRAM),
+            );
             let charge = battery::last();
             log::info!(
                 "alive {}s, free internal RAM {heap} B, free PSRAM {psram} B (largest block {psram_block} B), battery {:?}% {:?} mV, utc {:?}, charging and USB host {:?}",

@@ -1,0 +1,53 @@
+//! The system: the reset, the USB port, the random generator, busy waits, the radio's signal
+//! and the card's file system.
+
+use std::ffi::CStr;
+
+use esp_idf_svc::sys;
+
+/// `esp_reset_reason`: why the chip started.
+pub fn reset_reason() -> sys::esp_reset_reason_t {
+    // SAFETY: a query without arguments.
+    unsafe { sys::esp_reset_reason() }
+}
+
+/// `esp_restart`.
+pub fn restart() -> ! {
+    // SAFETY: no arguments; the call does not return.
+    unsafe { sys::esp_restart() }
+}
+
+/// `usb_serial_jtag_is_connected`: a computer on the USB Serial/JTAG port.
+pub fn usb_serial_jtag_is_connected() -> bool {
+    // SAFETY: a query of the controller without arguments.
+    unsafe { sys::usb_serial_jtag_is_connected() }
+}
+
+/// `esp_fill_random`: `out` filled from the hardware generator.
+pub fn fill_random(out: &mut [u8]) {
+    // SAFETY: ESP-IDF writes exactly `out.len()` bytes to `out`, which is borrowed mutably for
+    // the call.
+    unsafe { sys::esp_fill_random(out.as_mut_ptr().cast(), out.len()) }
+}
+
+/// `esp_rom_delay_us`: a busy wait in ROM code.
+pub fn delay_us(microseconds: u32) {
+    // SAFETY: a wait without memory access.
+    unsafe { sys::esp_rom_delay_us(microseconds) }
+}
+
+/// `esp_wifi_sta_get_rssi`: the signal of the network the station is connected to, written to
+/// `rssi`, which stays as it is when there is none (the error the call then returns).
+pub fn wifi_sta_get_rssi(rssi: &mut i32) -> sys::esp_err_t {
+    // SAFETY: ESP-IDF writes one integer to `rssi`, borrowed mutably for the call.
+    unsafe { sys::esp_wifi_sta_get_rssi(rssi) }
+}
+
+/// `esp_vfs_fat_info`: the result, and the total and free bytes of the FAT volume mounted at
+/// `path` (0 when the call fails).
+pub fn vfs_fat_info(path: &CStr) -> (sys::esp_err_t, u64, u64) {
+    let (mut total, mut free) = (0u64, 0u64);
+    // SAFETY: `path` is NUL-terminated and outlives the call, which only writes the two locals.
+    let error = unsafe { sys::esp_vfs_fat_info(path.as_ptr(), &mut total, &mut free) };
+    (error, total, free)
+}

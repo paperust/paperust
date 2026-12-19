@@ -33,8 +33,7 @@ fn order(size: usize) -> [Option<u32>; 2] {
     if size >= PSRAM_FROM_BYTES {
         return [Some(PSRAM), Some(INTERNAL)];
     }
-    // SAFETY: a plain query of allocator statistics.
-    let internal_free = unsafe { sys::heap_caps_get_free_size(INTERNAL) };
+    let internal_free = super::heap::free_size(INTERNAL);
     if internal_free < INTERNAL_RESERVE_BYTES.saturating_add(size) {
         [Some(PSRAM), None]
     } else {

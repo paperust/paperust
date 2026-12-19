@@ -59,13 +59,11 @@ pub struct Options {
 /// Free memory for `/api/status`: internal RAM and PSRAM (none on the C3).
 fn heap() -> Heap {
     const INTERNAL: u32 = sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT;
-    // SAFETY: plain queries of allocator statistics.
-    unsafe {
-        Heap {
-            free: sys::heap_caps_get_free_size(INTERNAL) as u32,
-            largest: sys::heap_caps_get_largest_free_block(INTERNAL) as u32,
-            psram_free: sys::heap_caps_get_free_size(sys::MALLOC_CAP_SPIRAM) as u32,
-        }
+    use crate::esp_sys_ext::heap;
+    Heap {
+        free: heap::free_size(INTERNAL) as u32,
+        largest: heap::largest_free_block(INTERNAL) as u32,
+        psram_free: heap::free_size(sys::MALLOC_CAP_SPIRAM) as u32,
     }
 }
 

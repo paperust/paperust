@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use esp_idf_svc::hal::i2c::I2cDriver;
-use esp_idf_svc::sys;
 use paperust_drivers::gt911::{self, Gt911};
 use paperust_platform::board::TouchPins;
 
+use crate::esp_sys_ext::gpio;
 use crate::i2c::SharedI2c;
 
 /// The controller's pins in the board's descriptor.
@@ -23,12 +23,9 @@ const INTERRUPT: i32 = PINS.interrupt as i32;
 const TIMEOUT_MS: u64 = 10;
 
 fn output(pin: i32, high: bool) {
-    // SAFETY: GPIO calls with pin numbers that exist on the board.
-    unsafe {
-        sys::gpio_set_level(pin, u32::from(high));
-        sys::gpio_set_direction(pin, sys::gpio_mode_t_GPIO_MODE_OUTPUT);
-        sys::gpio_set_level(pin, u32::from(high));
-    }
+    gpio::set_level(pin, high);
+    gpio::set_output(pin);
+    gpio::set_level(pin, high);
 }
 
 fn pause(milliseconds: u64) {
@@ -44,20 +41,16 @@ fn reset(interrupt_high: bool) {
     pause(10);
     output(INTERRUPT, interrupt_high);
     pause(50);
-    // SAFETY: GPIO call with a pin number that exists on the board.
-    unsafe { sys::gpio_set_direction(INTERRUPT, sys::gpio_mode_t_GPIO_MODE_INPUT) };
+    gpio::set_input(INTERRUPT);
     pause(50);
 }
 
 /// Powers the controller up and finds it on the bus, which it shares with the battery gauge.
 /// `None` if it does not answer.
 pub fn start(i2c: Arc<Mutex<I2cDriver<'_>>>) -> Option<Gt911<SharedI2c<'_>>> {
-    // SAFETY: GPIO calls with pin numbers that exist on the board.
-    unsafe {
-        for pin in [POWER, RESET, INTERRUPT] {
-            sys::gpio_hold_dis(pin);
-            sys::gpio_reset_pin(pin);
-        }
+    for pin in [POWER, RESET, INTERRUPT] {
+        gpio::release_hold(pin);
+        gpio::reset(pin);
     }
     output(POWER, false);
     pause(50);

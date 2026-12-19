@@ -11,6 +11,8 @@ use paperust_app::Light;
 use paperust_hal::Clock;
 use paperust_platform::frontlight::{Change, Duties, Output};
 
+use crate::esp_sys_ext::ledc;
+
 const SPEED_MODE: sys::ledc_mode_t = sys::ledc_mode_t_LEDC_LOW_SPEED_MODE;
 
 pub struct FrontLight<'d> {
@@ -49,20 +51,18 @@ impl<'d> FrontLight<'d> {
         let channels = [(self.cool.channel(), change.duties.cool), (self.warm.channel(), change.duties.warm)];
         let mut ok = true;
         for (channel, duty) in channels {
-            // SAFETY: LEDC calls on a channel configured by its `LedcDriver`, which lives as
-            // long as `self`; the fade service was installed when the driver was made. A fade
-            // under way is stopped before the next change, as `stopFades` does.
-            let error = unsafe {
-                sys::ledc_fade_stop(SPEED_MODE, channel);
-                if change.fade_ms == 0 {
-                    sys::ledc_set_duty_and_update(SPEED_MODE, channel, duty, 0)
+            // The channel was configured by its `LedcDriver`, which lives as long as `self`, and
+            // the fade service installed with it. A fade under way is stopped before the next
+            // change, as `stopFades` does.
+            let _ = ledc::fade_stop(SPEED_MODE, channel);
+            let error = if change.fade_ms == 0 {
+                ledc::set_duty_and_update(SPEED_MODE, channel, duty, 0)
+            } else {
+                let error = ledc::set_fade_with_time(SPEED_MODE, channel, duty, change.fade_ms as i32);
+                if error == sys::ESP_OK {
+                    ledc::fade_start(SPEED_MODE, channel, sys::ledc_fade_mode_t_LEDC_FADE_NO_WAIT)
                 } else {
-                    let error = sys::ledc_set_fade_with_time(SPEED_MODE, channel, duty, change.fade_ms as i32);
-                    if error == sys::ESP_OK {
-                        sys::ledc_fade_start(SPEED_MODE, channel, sys::ledc_fade_mode_t_LEDC_FADE_NO_WAIT)
-                    } else {
-                        error
-                    }
+                    error
                 }
             };
             ok &= error == sys::ESP_OK;

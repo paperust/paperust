@@ -9,9 +9,14 @@
 //! GPIO20, on X3 the BQ27220 gauge. X3 keeps time in its DS3231 ([`wall_clock`]), which a time
 //! sync sets; with it the shell shows the clock on external power and, on battery, the clock
 //! asleep ([`clock_wake`]). X4 has no real-time clock: a synced time is not kept, as in C++.
+// Every `unsafe` is in `esp_sys_ext` (architecture review P7).
+#![deny(unsafe_code)]
 
 #[path = "../app_desc.rs"]
 mod app_desc;
+#[path = "../esp_sys_ext/mod.rs"]
+#[allow(unsafe_code)]
+mod esp_sys_ext;
 #[path = "../i2c.rs"]
 mod i2c;
 #[path = "../kept_frame.rs"]
@@ -48,6 +53,7 @@ use esp_idf_svc::hal::sd::{SdCardConfiguration, SdCardDriver};
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::nvs::EspDefaultNvsPartition;
 use esp_idf_svc::sys;
+use esp_sys_ext::image::PAPYRIX_BOARD_TAG;
 use paperust_app::Shell;
 use paperust_builtin_fonts as builtin;
 use paperust_drivers::rtc::Ds3231;
@@ -56,33 +62,25 @@ use paperust_epd::probe::{self, BitBang};
 use paperust_epd::x3_controller::Controller;
 use paperust_gfx::Renderer;
 use paperust_hal::storage::StdStorage;
+use paperust_platform::board::Pins;
 use paperust_platform::power::BatterySource;
 use paperust_platform::xteink_c3;
-use paperust_platform::board::Pins;
 use paperust_platform::{Board, Chip, Framebuffer};
 #[cfg(not(feature = "remote"))]
 use paperust_runtime::Runtime;
 use probe_io::{GpioProbeIo, ProbePins};
 
-/// The Paperust descriptor (`app_desc`), the same for X3 and X4: the updater of Paperust
-/// accepts an image for these boards by its `project_name`.
+/// The `project_name` of the Paperust descriptor (`app_desc`, placed by `esp_sys_ext::image`),
+/// the same for X3 and X4: the updater of Paperust accepts an image for these boards by it.
 const APP_NAME: &str = "paperust-xteink_c3";
 const _: () = assert!(paperust_platform::firmware::app_name_names_board(APP_NAME.as_bytes(), Board::X4));
 const _: () = assert!(paperust_platform::firmware::app_name_names_board(APP_NAME.as_bytes(), Board::X3));
-#[used]
-#[unsafe(no_mangle)]
-#[unsafe(link_section = ".rodata_desc")]
-#[allow(non_upper_case_globals)]
-static esp_app_desc: sys::esp_app_desc_t = app_desc::app_desc(APP_NAME);
 
-/// The PapyriX board tag, the same for X3 and X4: an install shim only, so that the PapyriX
-/// updater accepts this image (architecture review D2). Keep exactly one occurrence in the image;
-/// the updater of Paperust passes it as the rules' tag.
-#[used]
-#[unsafe(no_mangle)]
-static PAPYRIX_BOARD_TAG: [u8; 27] = *b"PAPYRIX-BOARD-V1:xteink_c3;";
-const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_BOARD_TAG, Board::X4));
-const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_BOARD_TAG, Board::X3));
+/// The PapyriX board tag, the same for X3 and X4, which `esp_sys_ext::image` puts in the image
+/// as [`PAPYRIX_BOARD_TAG`], its one occurrence: the code reads that static, never this constant.
+const PAPYRIX_TAG: [u8; 27] = *b"PAPYRIX-BOARD-V1:xteink_c3;";
+const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_TAG, Board::X4));
+const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_TAG, Board::X3));
 
 /// The pins the image drives before it knows the board: the panel, the power button, GPIO13,
 /// the card and the sleep pulls, the same on X3 and X4 (a test of paperust-platform checks
@@ -100,14 +98,12 @@ type C3Clock = wall_clock::WallClock<Ds3231<i2c::SharedI2c<'static>>>;
 
 /// Free heap, the lowest it has been since start, and the largest free block, in bytes.
 fn heap() -> (usize, usize, usize) {
-    // SAFETY: plain queries of allocator statistics.
-    unsafe {
-        (
-            sys::heap_caps_get_free_size(sys::MALLOC_CAP_8BIT),
-            sys::heap_caps_get_minimum_free_size(sys::MALLOC_CAP_8BIT),
-            sys::heap_caps_get_largest_free_block(sys::MALLOC_CAP_8BIT),
-        )
-    }
+    use esp_sys_ext::heap;
+    (
+        heap::free_size(sys::MALLOC_CAP_8BIT),
+        heap::minimum_free_size(sys::MALLOC_CAP_8BIT),
+        heap::largest_free_block(sys::MALLOC_CAP_8BIT),
+    )
 }
 
 fn log_heap(when: &str) {
@@ -138,8 +134,7 @@ fn main() -> Result<(), sys::EspError> {
     power::release_sleep_holds();
 
     log::info!("Paperust {} for X3 and X4 (ESP32-C3), image {APP_NAME}", app_desc::version!());
-    // SAFETY: a plain query.
-    let reset_reason = unsafe { sys::esp_reset_reason() };
+    let reset_reason = esp_sys_ext::system::reset_reason();
     log::info!(
         "running from {}, reset reason {reset_reason}, wake cause {}",
         update::running_partition(),

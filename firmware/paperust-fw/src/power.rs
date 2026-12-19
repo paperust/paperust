@@ -10,6 +10,7 @@ use paperust_platform::board::{Pins, TouchPins};
 use paperust_platform::power::SleepRail;
 
 use crate::BOARD;
+use crate::esp_sys_ext::{gpio, sleep, system};
 
 /// The pins of the board's descriptor.
 const PINS: &Pins = BOARD.pins();
@@ -39,31 +40,25 @@ pub const HOLD_TO_TOGGLE: Duration = Duration::from_millis(400);
 /// Releases the pin holds left by deep sleep. Call first thing after boot, once the latch pin
 /// is driven.
 pub fn release_sleep_holds() {
-    // SAFETY: GPIO calls with pin numbers that exist on the board.
-    unsafe {
-        sys::gpio_deep_sleep_hold_dis();
-        for pin in HELD_PINS {
-            sys::gpio_hold_dis(pin);
-        }
+    gpio::release_deep_sleep_holds();
+    for pin in HELD_PINS {
+        gpio::release_hold(pin);
     }
 }
 
 /// Raw wake-up cause, for the log.
 pub fn wake_cause() -> u32 {
-    // SAFETY: plain query.
-    unsafe { sys::esp_sleep_get_wakeup_cause() }
+    sleep::wakeup_cause()
 }
 
 /// True if the power button woke the device from deep sleep.
 pub fn woke_by_power_button() -> bool {
-    // SAFETY: plain query.
-    unsafe { sys::esp_sleep_get_wakeup_cause() == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_EXT1 }
+    sleep::wakeup_cause() == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_EXT1
 }
 
 /// True if the timer woke the device from deep sleep: the clock asleep on battery.
 pub fn woke_by_timer() -> bool {
-    // SAFETY: plain query.
-    unsafe { sys::esp_sleep_get_wakeup_cause() == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_TIMER }
+    sleep::wakeup_cause() == sys::esp_sleep_source_t_ESP_SLEEP_WAKEUP_TIMER
 }
 
 /// After a power-button wake: waits up to one second for the button and checks that it stays
@@ -82,22 +77,18 @@ pub fn wake_press_confirmed(boot: Instant, pressed: impl Fn() -> bool) -> bool {
 }
 
 fn hold_output(pin: i32, high: bool) {
-    // SAFETY: GPIO calls with pin numbers that exist on the board.
-    unsafe {
-        sys::gpio_hold_dis(pin);
-        sys::gpio_set_level(pin, u32::from(high));
-        sys::gpio_set_direction(pin, sys::gpio_mode_t_GPIO_MODE_OUTPUT);
-        sys::gpio_set_level(pin, u32::from(high));
-        sys::gpio_hold_en(pin);
-    }
+    gpio::release_hold(pin);
+    gpio::set_level(pin, high);
+    gpio::set_output(pin);
+    gpio::set_level(pin, high);
+    gpio::hold(pin);
 }
 
 /// As [`deep_sleep`], and the timer wakes the device too, after `delay` (`enterClockDeepSleep`).
 /// Without the timer, only the power button wakes.
 pub fn deep_sleep_with_timer(delay: Duration) -> ! {
     let micros = u64::try_from(delay.as_micros()).unwrap_or(u64::MAX);
-    // SAFETY: a sleep configuration call with a valid argument.
-    let error = unsafe { sys::esp_sleep_enable_timer_wakeup(micros) };
+    let error = sleep::enable_timer_wakeup(micros);
     if error != sys::ESP_OK {
         log::error!("timer wake setup failed ({error}); sleeping until Power");
     }
@@ -109,45 +100,42 @@ pub fn deep_sleep_with_timer(delay: Duration) -> ! {
 /// The caller must have put the panel to sleep and unmounted the SD card. Restarts the chip if
 /// sleep cannot be entered.
 pub fn deep_sleep() -> ! {
-    // SAFETY: GPIO and sleep configuration calls with valid arguments; nothing runs afterwards.
-    unsafe {
-        for &pin in PULL_FREE_PINS {
-            sys::gpio_pullup_dis(i32::from(pin));
-            sys::gpio_pulldown_dis(i32::from(pin));
-        }
-
-        // EXT1 uses separate RTC pulls; the SDK holds them through deep sleep.
-        let mut error = sys::rtc_gpio_pulldown_dis(POWER_BUTTON);
-        if error == sys::ESP_OK {
-            error = sys::rtc_gpio_pullup_en(POWER_BUTTON);
-        }
-        if error == sys::ESP_OK {
-            error = sys::esp_sleep_enable_ext1_wakeup_io(
-                1u64 << POWER_BUTTON,
-                sys::esp_sleep_ext1_wakeup_mode_t_ESP_EXT1_WAKEUP_ANY_LOW,
-            );
-        }
-        if error != sys::ESP_OK {
-            log::error!("power wake setup failed ({error}); restarting");
-            sys::esp_restart();
-        }
-
-        hold_output(TOUCH_RESET, false);
-        // Touch and SD rails are active low: high switches them off.
-        hold_output(TOUCH_POWER, true);
-        for &pin in SD_PINS {
-            sys::gpio_hold_dis(i32::from(pin));
-            sys::gpio_set_direction(i32::from(pin), sys::gpio_mode_t_GPIO_MODE_INPUT);
-        }
-        hold_output(SD_POWER, true);
-        hold_output(DISPLAY_RESET, true);
-        // The latch stays asserted: deep sleep is the off state of this board.
-        hold_output(POWER_LATCH, true);
-        for pin in FRONT_LIGHT {
-            hold_output(pin, false);
-        }
-
-        sys::gpio_deep_sleep_hold_en();
-        sys::esp_deep_sleep_start();
+    for &pin in PULL_FREE_PINS {
+        gpio::disable_pullup(i32::from(pin));
+        gpio::disable_pulldown(i32::from(pin));
     }
+
+    // EXT1 uses separate RTC pulls; the SDK holds them through deep sleep.
+    let mut error = gpio::rtc_disable_pulldown(POWER_BUTTON);
+    if error == sys::ESP_OK {
+        error = gpio::rtc_enable_pullup(POWER_BUTTON);
+    }
+    if error == sys::ESP_OK {
+        error = sleep::enable_ext1_wakeup_io(
+            1u64 << POWER_BUTTON,
+            sys::esp_sleep_ext1_wakeup_mode_t_ESP_EXT1_WAKEUP_ANY_LOW,
+        );
+    }
+    if error != sys::ESP_OK {
+        log::error!("power wake setup failed ({error}); restarting");
+        system::restart();
+    }
+
+    hold_output(TOUCH_RESET, false);
+    // Touch and SD rails are active low: high switches them off.
+    hold_output(TOUCH_POWER, true);
+    for &pin in SD_PINS {
+        gpio::release_hold(i32::from(pin));
+        gpio::set_input(i32::from(pin));
+    }
+    hold_output(SD_POWER, true);
+    hold_output(DISPLAY_RESET, true);
+    // The latch stays asserted: deep sleep is the off state of this board.
+    hold_output(POWER_LATCH, true);
+    for pin in FRONT_LIGHT {
+        hold_output(pin, false);
+    }
+
+    gpio::hold_in_deep_sleep();
+    sleep::deep_sleep_start()
 }

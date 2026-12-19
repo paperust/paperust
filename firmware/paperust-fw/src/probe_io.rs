@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use esp_idf_svc::sys;
+use crate::esp_sys_ext::{gpio, system};
 use paperust_epd::probe::ProbeIo;
 use paperust_platform::board::DisplayPins;
 
@@ -37,40 +37,27 @@ pub struct GpioProbeIo {
 
 impl GpioProbeIo {
     pub fn new(pins: ProbePins) -> Self {
-        // SAFETY: GPIO configuration calls with pin numbers that exist on the board. Nothing else
-        // owns these pins yet.
-        unsafe {
-            for pin in [pins.sclk, pins.sda, pins.cs, pins.dc, pins.reset, pins.busy] {
-                sys::gpio_hold_dis(pin);
-                sys::gpio_reset_pin(pin);
-                sys::gpio_set_pull_mode(pin, sys::gpio_pull_mode_t_GPIO_FLOATING);
-            }
+        // Nothing else owns these pins yet.
+        for pin in [pins.sclk, pins.sda, pins.cs, pins.dc, pins.reset, pins.busy] {
+            gpio::release_hold(pin);
+            gpio::reset(pin);
+            gpio::set_pull(pin, false);
         }
         Self { pins }
     }
 
     fn output(pin: i32, high: bool) {
-        // SAFETY: see `new`.
-        unsafe {
-            sys::gpio_set_level(pin, u32::from(high));
-            sys::gpio_set_direction(pin, sys::gpio_mode_t_GPIO_MODE_OUTPUT);
-        }
+        gpio::set_level(pin, high);
+        gpio::set_output(pin);
     }
 
     fn input(pin: i32, pull_up: bool) {
-        let pull = if pull_up { sys::gpio_pull_mode_t_GPIO_PULLUP_ONLY } else { sys::gpio_pull_mode_t_GPIO_FLOATING };
-        // SAFETY: see `new`.
-        unsafe {
-            sys::gpio_set_direction(pin, sys::gpio_mode_t_GPIO_MODE_INPUT);
-            sys::gpio_set_pull_mode(pin, pull);
-        }
+        gpio::set_input(pin);
+        gpio::set_pull(pin, pull_up);
     }
 
     fn level(pin: i32, high: bool) {
-        // SAFETY: see `new`.
-        unsafe {
-            sys::gpio_set_level(pin, u32::from(high));
-        }
+        gpio::set_level(pin, high);
     }
 }
 
@@ -100,11 +87,8 @@ impl ProbeIo for GpioProbeIo {
     }
 
     fn sda_output(&mut self) {
-        // SAFETY: see `new`.
-        unsafe {
-            sys::gpio_set_pull_mode(self.pins.sda, sys::gpio_pull_mode_t_GPIO_FLOATING);
-            sys::gpio_set_direction(self.pins.sda, sys::gpio_mode_t_GPIO_MODE_OUTPUT);
-        }
+        gpio::set_pull(self.pins.sda, false);
+        gpio::set_output(self.pins.sda);
     }
 
     fn sda_input_pullup(&mut self) {
@@ -116,13 +100,11 @@ impl ProbeIo for GpioProbeIo {
     }
 
     fn read_sda(&mut self) -> bool {
-        // SAFETY: see `new`.
-        unsafe { sys::gpio_get_level(self.pins.sda) != 0 }
+        gpio::is_high(self.pins.sda)
     }
 
     fn delay_us(&mut self, microseconds: u32) {
-        // SAFETY: busy-wait in ROM code.
-        unsafe { sys::esp_rom_delay_us(microseconds) }
+        system::delay_us(microseconds);
     }
 
     fn delay_ms(&mut self, milliseconds: u32) {

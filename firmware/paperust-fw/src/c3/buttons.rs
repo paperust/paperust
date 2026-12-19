@@ -20,6 +20,7 @@ use paperust_hal::Clock;
 use paperust_platform::xteink_c3::{self, ADC_NO_BUTTON, Debouncer};
 use paperust_platform::{Board, Button, ButtonTracker, InputEvent};
 
+use crate::esp_sys_ext::peripherals;
 use crate::supply;
 
 /// How often the thread samples the buttons.
@@ -89,9 +90,8 @@ fn sample(
             // Without calibration in eFuse `analogReadMilliVolts` converts by the nominal
             // curve; so does the channel without calibration.
             log::warn!("battery: no ADC calibration ({error}); reading uncalibrated");
-            // SAFETY: the driver that took GPIO0 failed to build and is gone; nothing else
-            // owns the pin.
-            let pin = unsafe { Gpio0::steal() };
+            // The driver that took GPIO0 failed to build and is gone; nothing else owns the pin.
+            let pin = peripherals::gpio0_after_failed_driver();
             let uncalibrated = AdcChannelConfig { attenuation: DB_12, ..AdcChannelConfig::new() };
             AdcChannelDriver::new(&adc, pin, &uncalibrated)
                 .inspect_err(|error| log::error!("battery: no ADC channel: {error}"))

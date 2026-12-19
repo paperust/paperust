@@ -97,8 +97,7 @@ pub fn serve(radio: Option<&mut Radio>, app: &mut Shell) {
 /// Random bytes of the hardware generator, for the shell's secrets. They are truly random only
 /// while the radio is on, which is when the shell asks for them.
 pub fn hardware_random(out: &mut [u8]) {
-    // SAFETY: writes `out.len()` bytes into `out`.
-    unsafe { sys::esp_fill_random(out.as_mut_ptr().cast(), out.len()) }
+    crate::esp_sys_ext::system::fill_random(out);
 }
 
 /// `updateConnection` gives up on a network after 15 s.
@@ -155,16 +154,15 @@ impl Host for Device {
     fn status(&self) -> Status {
         let mut rssi = 0;
         if !self.access_point {
-            // SAFETY: writes one integer; fails harmlessly when not connected.
-            unsafe { sys::esp_wifi_sta_get_rssi(&mut rssi) };
+            // Fails harmlessly when not connected: `rssi` stays 0.
+            let _ = crate::esp_sys_ext::system::wifi_sta_get_rssi(&mut rssi);
         }
         Status {
             version: crate::app_desc::version!().into(),
             ip: self.ip.to_string(),
             access_point: self.access_point,
             rssi,
-            // SAFETY: a plain query of the allocator.
-            free_heap: unsafe { sys::heap_caps_get_free_size(sys::MALLOC_CAP_INTERNAL) } as u32,
+            free_heap: crate::esp_sys_ext::heap::free_size(sys::MALLOC_CAP_INTERNAL) as u32,
             uptime_seconds: self.started.elapsed().as_secs(),
         }
     }
@@ -837,9 +835,6 @@ impl Radio {
 /// while). `None` if the volume cannot tell.
 fn free_space(mount_point: &str) -> Option<u64> {
     let path = std::ffi::CString::new(mount_point).ok()?;
-    let (mut total, mut free) = (0u64, 0u64);
-    // SAFETY: `path` is a NUL-terminated string that outlives the call, and both out-pointers
-    // point to live `u64`s that the call only writes.
-    let error = unsafe { sys::esp_vfs_fat_info(path.as_ptr(), &mut total, &mut free) };
+    let (error, _, free) = crate::esp_sys_ext::system::vfs_fat_info(&path);
     (error == sys::ESP_OK).then_some(free)
 }

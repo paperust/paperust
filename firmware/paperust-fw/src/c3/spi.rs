@@ -15,15 +15,16 @@
 //! the main loop ends it after every panel operation ([`Window::close`]), whatever failed in
 //! between. A card transfer can therefore wait for at most one panel operation.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use embedded_hal::digital::ErrorKind;
-use esp_idf_svc::hal::delay::BLOCK;
 use esp_idf_svc::hal::gpio::{Output, PinDriver};
 use esp_idf_svc::hal::spi::{SpiDeviceDriver, SpiDriver};
-use esp_idf_svc::sys::{self, EspError};
+use esp_idf_svc::sys::EspError;
+
+use crate::esp_sys_ext::gpio;
+use crate::esp_sys_ext::spi::BusDevice;
 
 /// The largest transfer of one transaction; below the DMA buffer of the bus.
 pub const CHUNK: usize = 4092;
@@ -33,46 +34,33 @@ pub const DMA_BYTES: usize = 4096;
 /// The panel's chip select.
 const PANEL_CS: i32 = crate::C3_PINS.display.cs as i32;
 
-/// The panel's hold on the bus, from chip select low to chip select high.
+/// The panel's hold on the bus, from chip select low to chip select high. It owns the panel's
+/// device, so the device stays registered as long as a window can open.
 pub struct Window {
-    device: sys::spi_device_handle_t,
-    held: Cell<bool>,
+    device: BusDevice,
 }
 
 impl Window {
+    /// Waiting forever only waits for a card transfer.
     fn open(&self) -> Result<(), EspError> {
-        if !self.held.get() {
-            // SAFETY: the handle belongs to the panel device, registered for as long as the
-            // `PanelSpi` that made this window; waiting forever only waits for a card transfer.
-            sys::esp!(unsafe { sys::spi_device_acquire_bus(self.device, BLOCK) })?;
-            self.held.set(true);
-        }
-        Ok(())
+        self.device.acquire_bus()
     }
 
     /// Ends the window, if one is open: the panel deselected, the bus released.
     pub fn close(&self) {
-        if self.held.replace(false) {
-            // SAFETY: a GPIO write to the panel's chip select, an output since `PanelCs` took
-            // it; the bus was acquired by this device in `open`.
-            unsafe {
-                sys::gpio_set_level(PANEL_CS, 1);
-                sys::spi_device_release_bus(self.device);
-            }
-        }
+        // The panel's chip select is an output since `PanelCs` took it.
+        self.device.release_bus(|| gpio::set_level(PANEL_CS, true));
     }
 }
 
 /// The panel's device on the shared bus, without a hardware chip select.
 pub struct PanelSpi {
-    device: SpiDeviceDriver<'static, Arc<SpiDriver<'static>>>,
     window: Rc<Window>,
 }
 
 impl PanelSpi {
     pub fn new(device: SpiDeviceDriver<'static, Arc<SpiDriver<'static>>>) -> Self {
-        let window = Rc::new(Window { device: device.device(), held: Cell::new(false) });
-        Self { device, window }
+        Self { window: Rc::new(Window { device: BusDevice::new(device) }) }
     }
 
     /// The window [`PanelCs`] opens and the main loop closes.
@@ -82,15 +70,7 @@ impl PanelSpi {
 
     fn send(&mut self, words: &[u8]) -> Result<(), EspError> {
         for chunk in words.chunks(CHUNK) {
-            let mut transaction = sys::spi_transaction_t {
-                length: chunk.len() * 8,
-                __bindgen_anon_1: sys::spi_transaction_t__bindgen_ty_1 { tx_buffer: chunk.as_ptr().cast() },
-                ..Default::default()
-            };
-            // SAFETY: the device is registered on the bus for the life of `self`, the buffer
-            // outlives the call, which returns only when the transfer is done; the driver copies a
-            // buffer DMA cannot reach (a table in flash) into one it can.
-            sys::esp!(unsafe { sys::spi_device_polling_transmit(self.device.device(), &mut transaction) })?;
+            self.window.device.polling_transmit(chunk)?;
         }
         Ok(())
     }

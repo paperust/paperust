@@ -8,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use esp_idf_svc::hal::gpio::{Input, PinDriver};
 use esp_idf_svc::hal::i2c::I2cDriver;
-use esp_idf_svc::sys;
 use paperust_drivers::rtc::Bm8563;
 
+use crate::esp_sys_ext::system;
 use crate::i2c::SharedI2c;
 use crate::wall_clock::{RTC_TIMEOUT_MS, WallClock};
 
@@ -48,14 +48,12 @@ impl<'d> ExternalPower<'d> {
 
     /// The raw signs of power, for the log: charging, USB host.
     pub fn signals(&self) -> (bool, bool) {
-        // SAFETY: a plain query of the USB Serial/JTAG controller.
-        (self.charge_status.is_high(), unsafe { sys::usb_serial_jtag_is_connected() })
+        (self.charge_status.is_high(), system::usb_serial_jtag_is_connected())
     }
 
     /// `battery`: the charge in percent, if known; `clock_shown`: the clock is on the screen.
     pub fn connected(&mut self, battery: Option<u16>, clock_shown: bool) -> bool {
-        // SAFETY: a plain query of the USB Serial/JTAG controller.
-        let host = unsafe { sys::usb_serial_jtag_is_connected() };
+        let host = system::usb_serial_jtag_is_connected();
         let full = battery.is_some_and(|percent| percent >= if clock_shown { KEEP_PERCENT } else { FULL_PERCENT });
         if self.charge_status.is_high() || host || full {
             self.seen = Some(Instant::now());

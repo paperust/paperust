@@ -1,10 +1,13 @@
 //! Paperust firmware. Phase 1 bring-up for Xteink X4 Pro: power latch, SD card, panel, buttons.
+// Every `unsafe` is in `esp_sys_ext` (architecture review P7).
+#![deny(unsafe_code)]
 
 mod app_desc;
 mod battery;
 mod clock;
 mod clock_wake;
-mod heap;
+#[allow(unsafe_code)]
+mod esp_sys_ext;
 mod host;
 mod i2c;
 mod kept_frame;
@@ -36,6 +39,7 @@ use esp_idf_svc::hal::spi::{SpiBusDriver, SpiDriver};
 use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::sys;
+use esp_sys_ext::image::PAPYRIX_BOARD_TAG;
 use paperust_app::Shell;
 use paperust_builtin_fonts as builtin;
 use paperust_epd::probe::{self, BitBang};
@@ -57,25 +61,17 @@ use probe_io::{GpioProbeIo, ProbePins};
 const BOARD: Board = Chip::Esp32S3.only_board();
 
 #[global_allocator]
-static HEAP: heap::PsramForLargeBlocks = heap::PsramForLargeBlocks;
+static HEAP: esp_sys_ext::alloc::PsramForLargeBlocks = esp_sys_ext::alloc::PsramForLargeBlocks;
 
-/// The Paperust descriptor (`app_desc`): the updater of Paperust accepts an image for this board
-/// by its `project_name`.
+/// The `project_name` of the Paperust descriptor (`app_desc`, placed by `esp_sys_ext::image`):
+/// the updater of Paperust accepts an image for this board by it.
 const APP_NAME: &str = "paperust-x4pro";
 const _: () = assert!(paperust_platform::firmware::app_name_names_board(APP_NAME.as_bytes(), BOARD));
-#[used]
-#[unsafe(no_mangle)]
-#[unsafe(link_section = ".rodata_desc")]
-#[allow(non_upper_case_globals)]
-static esp_app_desc: sys::esp_app_desc_t = app_desc::app_desc(APP_NAME);
 
-/// The PapyriX board tag: an install shim only, so that the PapyriX updater accepts this image
-/// (architecture review D2). Keep exactly one occurrence in the image; the updater of Paperust
-/// passes it as the rules' tag.
-#[used]
-#[unsafe(no_mangle)]
-static PAPYRIX_BOARD_TAG: [u8; 23] = *b"PAPYRIX-BOARD-V1:x4pro;";
-const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_BOARD_TAG, BOARD));
+/// The PapyriX board tag, which `esp_sys_ext::image` puts in the image as
+/// [`PAPYRIX_BOARD_TAG`], its one occurrence: the code reads that static, never this constant.
+const PAPYRIX_TAG: [u8; 23] = *b"PAPYRIX-BOARD-V1:x4pro;";
+const _: () = assert!(paperust_platform::firmware::tag_names_board(&PAPYRIX_TAG, BOARD));
 
 /// Display pins of X4 Pro. `PinDriver` and `SpiDriver` below take the same pins after the probe.
 const DISPLAY_PINS: ProbePins = ProbePins::of(&BOARD.pins().display);
@@ -108,9 +104,7 @@ const SD_ROOT: &str = "/sd";
 
 /// Logs the capacity and the first entries of the SD card root.
 fn report_sd() {
-    let (mut total, mut free) = (0u64, 0u64);
-    // SAFETY: the path is a NUL-terminated literal and both outputs are valid for writes.
-    let info = unsafe { sys::esp_vfs_fat_info(c"/sd".as_ptr(), &mut total, &mut free) };
+    let (info, total, free) = esp_sys_ext::system::vfs_fat_info(c"/sd");
     log::info!("sd: info={info}, total {} MiB, free {} MiB", total >> 20, free >> 20);
     match std::fs::read_dir(SD_ROOT) {
         Ok(entries) => {
@@ -185,8 +179,7 @@ fn main() -> Result<(), sys::EspError> {
     let (width, height) = BOARD.panel_size();
     log::info!("Paperust {} on {} ({width}x{height})", app_desc::version!(), BOARD.name());
     log::info!("image {APP_NAME}, tag {}", String::from_utf8_lossy(&PAPYRIX_BOARD_TAG));
-    // SAFETY: a plain query.
-    let reset_reason = unsafe { sys::esp_reset_reason() };
+    let reset_reason = esp_sys_ext::system::reset_reason();
     log::info!(
         "running from {}, reset reason {reset_reason}, wake cause {}",
         update::running_partition(),
