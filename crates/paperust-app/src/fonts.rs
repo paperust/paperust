@@ -190,9 +190,12 @@ mod tests {
         let whole = load(&memory, Path::new("/sd"), "Serif", BUDGET).unwrap();
         assert_eq!(whole.family.regular.text_width("Жук".as_bytes()), width);
         assert_eq!(whole.cache.stats().reads, 0);
-        // A file that changed changes the key, and with it the cached pages.
+        // A file that changed changes the key, and with it the cached pages. The family read in
+        // place keeps its files open, and FAT refuses to write a file that is open.
+        let key = serif.key.clone();
+        drop(serif);
         std::fs::write(fonts.join("Serif/bold.epdfont"), &builtin_bytes()[..100]).unwrap();
-        assert_ne!(load(&StdStorage, &root, "Serif", BUDGET).unwrap().key, serif.key);
+        assert_ne!(load(&StdStorage, &root, "Serif", BUDGET).unwrap().key, key);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -212,6 +215,7 @@ mod tests {
             assert_eq!(old.family.regular.render_width(text.as_bytes()), new.render_width(text.as_bytes()), "{text}");
         }
         assert!(old.cache.stats().read_bytes < 8 * 1024, "{:?}", old.cache.stats());
+        drop(old);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

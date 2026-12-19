@@ -272,6 +272,7 @@ fn the_touch_screen_turns_pages_and_opens_rows() {
     assert_eq!(shell.reading_position(), None);
     // A tap above the rows does nothing.
     assert_eq!(tap(&mut shell, &mut renderer, 200, 5), Action::None);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -325,6 +326,7 @@ fn the_back_key_opens_the_menu_and_returns() {
     assert_eq!(back(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half));
     assert!(!shell.in_book_menu());
     assert_eq!(shell.ctx.settings.row(Setting::FontSize, crate::strings::Language::English).1, "Medium");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -346,6 +348,7 @@ fn a_swipe_scrolls_a_long_list() {
     assert_eq!(swipe(&mut shell, &mut renderer, (200, 200), (210, 600)), Action::None);
     // A horizontal swipe does nothing in a list.
     assert_eq!(swipe(&mut shell, &mut renderer, (100, 300), (400, 300)), Action::None);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -415,6 +418,7 @@ fn recent_books_are_listed_first_newest_first() {
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.reading_position(), None);
     assert!(shell.ctx.recent.load().is_empty());
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -470,6 +474,7 @@ fn reading_time_and_pages_are_counted() {
     assert!(progress > 0 && progress < 10, "{progress}");
 
     // Waking: a new session adds up with the saved one.
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     press(&mut shell, &mut renderer, DOWN);
@@ -485,6 +490,7 @@ fn reading_time_and_pages_are_counted() {
     start(&mut shell, &mut renderer);
     assert!(shell.ctx.session.is_active());
     assert_eq!(shell.ctx.session.snapshot(shell.ctx.now_ms).seconds, 0);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -589,6 +595,7 @@ fn the_settings_hand_a_firmware_update_to_the_platform() {
     assert!(shell.top() == Kind::Page);
     assert_eq!(shell.draw_firmware_notice(&mut renderer), Action::Refresh(RefreshMode::Full));
     assert_eq!(shell.draw_firmware_file_kept(&mut renderer), Action::Refresh(RefreshMode::Full));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -623,6 +630,7 @@ fn a_step_returns_the_request_before_its_frame_and_the_update_after_it() {
     assert_eq!(shell.step(&mut renderer, Step::Settle), []);
 
     // A step that turns the radio off and sleeps: the stop comes first.
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     open_transfer(&mut shell, &mut renderer);
     press(&mut shell, &mut renderer, DOWN);
@@ -630,6 +638,7 @@ fn a_step_returns_the_request_before_its_frame_and_the_update_after_it() {
     assert_eq!(shell.take_net_request(), Some(NetRequest::StartHotspot));
     let held = shell.step(&mut renderer, Step::Input { event: InputEvent::LongPress(POWER), now_ms: clock() });
     assert_eq!(held, [Effect::Radio(NetRequest::Stop), Effect::Show(Action::Sleep)]);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -703,6 +712,7 @@ fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
     );
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.service(), Some(Service::Calibre));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -772,6 +782,7 @@ fn home_comes_first_and_leads_everywhere() {
     press(&mut shell, &mut renderer, POWER);
     assert!(shell.top() == Kind::Home);
     assert!(shell.ctx.home.is_none(), "forgotten among the recent books");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -830,23 +841,27 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     assert_eq!(crate::wifi::saved_count(Rc::new(StdStorage), &shell.ctx.data_root), 1, "the imported networks stay");
 
     // Not asked twice.
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     shell.start(&mut renderer, clock());
     assert!(shell.top() == Kind::Home);
 
     // "No" keeps them, and is not asked again either.
     let kept = papyrix_card("papyrix-no");
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &kept, "test");
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, POWER);
     assert!(shell.top() == Kind::Home);
     assert_eq!(papyrix_files(&kept), ["settings.bin", "state.bin", "wifi.bin"]);
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &kept, "test");
     shell.start(&mut renderer, clock());
     assert!(shell.top() == Kind::Home);
 
     // A tap on "Yes" answers too.
     let tapped = papyrix_card("papyrix-tap");
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &tapped, "test");
     shell.start(&mut renderer, clock());
     let theme = paperust_ui::Theme::light();
@@ -859,6 +874,7 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     // A list that stays on the card (a folder in the way of its backup keeps it from being
     // removed or emptied) is not asked about again before the next start.
     let stuck = papyrix_card("papyrix-stuck");
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &stuck, "test");
     let mark = shell.ctx.data_root.join("papyrix-import.txt");
     std::fs::create_dir_all(paperust_hal::storage::backup_path(&mark).join("x")).unwrap();
@@ -873,16 +889,19 @@ fn the_papyrix_import_asks_once_whether_to_erase_what_it_read() {
     // Nothing imported, no question: a card without PapyriX data, and one that already has
     // Paperust's.
     let plain = card("papyrix-none");
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &plain, "test");
     shell.start(&mut renderer, clock());
     assert!(shell.top() == Kind::Home);
     let used = papyrix_card("papyrix-used");
     Settings::default().save(&StdStorage, &used.join(crate::DATA_DIR)).unwrap();
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &used, "test");
     shell.start(&mut renderer, clock());
     assert!(shell.top() == Kind::Home);
     assert_eq!(crate::wifi::saved_count(Rc::new(StdStorage), &shell.ctx.data_root), 0);
     assert_eq!(papyrix_files(&used), ["settings.bin", "state.bin", "wifi.bin"]);
+    drop(shell);
     for root in [root, kept, tapped, stuck, plain, used] {
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -917,6 +936,7 @@ fn the_sleep_screen_shows_the_cover() {
     shell.ctx.settings.cycle(Setting::SleepScreen);
     shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("novel.fb2")), Return::Library);
     assert!(sleep(&mut shell, &mut renderer) == text);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -947,6 +967,7 @@ fn opening_the_open_book_closes_it_first() {
     let (_, total) = shell.reading_position().unwrap();
     press(&mut shell, &mut renderer, UP);
     assert_eq!(shell.reading_position().unwrap(), (page - 1, total));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -982,6 +1003,7 @@ fn the_sleep_screen_shows_the_custom_image_or_falls_back() {
     let bitmap =
         paperust_image::BmpReader::new(std::io::BufReader::new(std::fs::File::open(&frame).unwrap()), false).unwrap();
     assert_eq!((bitmap.width(), bitmap.height()), (300, 200), "not enlarged");
+    drop(bitmap);
     assert!(sleep(&mut shell, &mut renderer) == custom, "from the frame made before");
     // A picture the reader cannot read: the cover again, and no frame is kept.
     std::fs::write(&image, b"\xFF\xD8\xFF broken").unwrap();
@@ -992,6 +1014,7 @@ fn the_sleep_screen_shows_the_custom_image_or_falls_back() {
     shell.go_home(&mut renderer);
     shell.ctx.home = None;
     assert!(sleep(&mut shell, &mut renderer) == text, "no book: the text");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1042,6 +1065,7 @@ fn the_custom_image_is_converted_only_with_the_radio_off_and_memory_to_spare() {
     shell.set_largest_free_block(|| 0);
     open_transfer(&mut shell, &mut renderer);
     assert!(sleep(&mut shell, &mut renderer) == custom);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1060,6 +1084,7 @@ fn only_the_lite_profile_waits_for_a_block_for_the_custom_image() {
     assert!(!shell.sleep_image_memory());
     shell.set_profile(Profile::Full);
     assert!(shell.sleep_image_memory());
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1074,6 +1099,7 @@ fn the_profile_sets_the_zip_limits_of_the_books_the_browser_and_the_recent_list(
     assert_eq!(entries(&shell), (10_000, 10_000, 10_000), "the full profile, the default");
     shell.set_profile(Profile::Lite);
     assert_eq!(entries(&shell), (4096, 4096, 4096));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1104,6 +1130,7 @@ fn the_dark_theme_inverts_the_screens_and_switches_with_a_full_refresh() {
     let mut woken = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut woken, &mut renderer);
     assert!(woken.inverted(), "kept across a restart");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1146,6 +1173,7 @@ fn home_shows_the_cover_of_the_last_book() {
     shell.redraw(&mut renderer, RefreshMode::Half);
     assert!(renderer.framebuffer() == &placeholder);
     assert!(shell.ctx.home.as_ref().unwrap().thumbnail.is_none());
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1167,6 +1195,7 @@ fn the_status_bar_shows_the_battery_charge() {
     assert!(shell.top() == Kind::Reader, "not in the book");
     let reader = shell.ctx.book.as_deref().expect("the book");
     assert_eq!(reader.battery, Some(Some(75)));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1213,8 +1242,10 @@ fn the_library_starts_at_the_books_folder() {
 
     // A books folder the card does not have: the whole card.
     std::fs::write(root.join(crate::DATA_DIR).join("settings.txt"), "books_folder=/missing\n").unwrap();
+    drop(shell);
     let shell = Shell::new(Rc::new(StdStorage), &root, "test");
     assert!(shell.ctx.browser.row_names().contains(&"book.txt".to_string()));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1278,8 +1309,14 @@ fn a_font_from_the_card_is_read_in_place_and_a_lost_one_gives_way_to_the_builtin
     while shell.idle() {}
     assert!(matches!(&shell.ctx.card_font, Some((name, Some(_))) if name == "Card"), "read again");
 
-    // The card goes away: the file reads no more. The last page has glyphs not drawn yet.
-    std::fs::write(family.join("regular.epdfont"), b"").unwrap();
+    // The card goes away: the file reads no more. The last page has glyphs not drawn yet. It
+    // is emptied by another process, as the file is open here and FAT refuses to write it.
+    let emptied = std::process::Command::new("sh")
+        .args(["-c", ": > \"$0\""])
+        .arg(family.join("regular.epdfont"))
+        .status()
+        .unwrap();
+    assert!(emptied.success());
     for _ in 0..pages {
         press(&mut shell, &mut renderer, DOWN);
     }
@@ -1289,6 +1326,7 @@ fn a_font_from_the_card_is_read_in_place_and_a_lost_one_gives_way_to_the_builtin
     while shell.idle() {}
     let builtin_pages = shell.reading_position().unwrap().1;
     assert!(builtin_pages > 0);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1336,17 +1374,22 @@ fn a_font_family_from_the_card_lays_the_book_out() {
     assert!(saved.contains("reader_font_small=Big"), "{saved}");
 
     // The same book on the next start: the family is loaded again, the pages are kept.
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     assert_eq!(shell.reading_position().unwrap().1, big_pages);
 
     // A broken family falls back to the built-in font.
     std::fs::write(root.join(crate::DATA_DIR).join("settings.txt"), "reader_font_small=Broken\n").unwrap();
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     while shell.idle() {}
     assert_eq!(shell.reading_position().unwrap().1, builtin_pages);
     assert!(matches!(&shell.ctx.card_font, Some((name, None)) if name == "Broken"), "the failure is remembered");
+    drop(shell);
+    // The renderer holds the family from the card open.
+    drop(renderer);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1389,6 +1432,7 @@ fn holding_an_arrow_scrolls_lists_but_not_the_book() {
     let selected = shell.menu_selection().unwrap();
     assert_eq!(shell.handle(&mut renderer, InputEvent::Repeat(DOWN), clock()), Action::Refresh(RefreshMode::Fast));
     assert_ne!(shell.menu_selection(), Some(selected));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1433,6 +1477,7 @@ fn opens_a_book_and_turns_pages() {
     assert_eq!(leave_book(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.reading_position(), None);
     assert!(root.join(".config/paperust/cache").is_dir(), "working files go to .config/paperust on the card");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1451,6 +1496,7 @@ fn reads_to_the_last_page_and_stops() {
     let (page, known) = shell.reading_position().unwrap();
     assert_eq!(page + 1, known, "the last page is the last laid-out page");
     assert!(known > 50, "400 paragraphs make more than 50 pages, got {known}");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1466,6 +1512,7 @@ fn opens_an_fb2_book() {
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
     // Three sections, each on its own page.
     assert_eq!(shell.reading_position(), Some((0, 3)));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1541,6 +1588,7 @@ fn an_error_message_is_drawn_again_at_a_wake() {
     assert_eq!(shell.start(&mut renderer, clock()), Action::Refresh(RefreshMode::Full));
     assert!(shell.top() == Kind::Message);
     assert!(*renderer.framebuffer() == message, "the message again");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1560,6 +1608,7 @@ fn remembers_the_book_and_the_page_across_restarts() {
     assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(Button::Power), clock()), Action::Sleep);
 
     // A restart, as after deep sleep: the same book on the same page, without parsing.
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     assert_eq!(start(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Full));
     assert_eq!(shell.reading_position(), Some((7, known_before)));
@@ -1583,6 +1632,7 @@ fn remembers_the_book_and_the_page_across_restarts() {
 
     // Leaving the book forgets it as the last book but keeps its page.
     leave_book(&mut shell, &mut renderer);
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     assert_eq!(shell.reading_position(), None, "the browser shows after the book was closed");
@@ -1593,6 +1643,7 @@ fn remembers_the_book_and_the_page_across_restarts() {
     assert_eq!(shell.reading_position(), Some((27, total)), "the book opens on its page, fully laid out");
     assert!(shell.book_is_complete());
     assert!(!shell.idle(), "nothing is left to lay out");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1648,10 +1699,12 @@ fn holding_up_or_down_jumps_between_chapters() {
     assert_eq!(hold(&mut shell, &mut renderer, UP), Action::None);
 
     // The chapter starts are kept with the pages: a restart jumps without parsing.
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     hold(&mut shell, &mut renderer, DOWN);
     assert_eq!(shell.reading_position().unwrap().0, second);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1710,9 +1763,11 @@ fn the_book_menu_lists_chapters_and_jumps_to_them() {
 
     // Sleep from the menu keeps the place; the device wakes in the book.
     assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     assert_eq!(shell.reading_position().unwrap().0, third);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1778,6 +1833,7 @@ fn changing_the_font_size_keeps_the_place_in_the_chapter() {
     assert!(before.abs_diff(after) < 30, "about the same place: {before} and {after} thousandths");
 
     // The settings are saved: a restart uses them and opens on the same page.
+    drop(shell);
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     assert_eq!(shell.reading_position(), Some((large_page, large_total)));
@@ -1788,6 +1844,7 @@ fn changing_the_font_size_keeps_the_place_in_the_chapter() {
     let (small_page, small_total) = shell.reading_position().unwrap();
     assert_eq!(small_total, total);
     assert!(small_page.abs_diff(page) <= 2, "page {small_page} after {page}");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1839,6 +1896,7 @@ fn changing_the_margins_keeps_the_place_in_the_chapter() {
     assert_eq!(shell.current_chapter(), Some(1));
     let after = narrow_page * 1000 / narrow_total;
     assert!(before.abs_diff(after) < 30, "about the same place: {before} and {after} thousandths");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -1912,6 +1970,7 @@ fn every_format_reopens_on_the_page_with_the_saved_word_in_any_layout() {
         start(&mut shell, &mut renderer);
         assert_eq!(shell.reading_position().unwrap().0, place.0, "{book} after the pages are lost");
         assert_eq!(shell.page_bounds().0, start_now);
+        drop(shell);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
@@ -1930,6 +1989,7 @@ fn unchanged_settings_return_to_the_menu() {
     assert!(shell.in_book_menu());
     assert_eq!(shell.menu_selection(), Some(MENU_SETTINGS));
     assert_eq!(shell.reading_position().unwrap(), page);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2006,6 +2066,7 @@ fn go_to_lays_out_the_book_and_opens_the_percent() {
     press(&mut shell, &mut renderer, DOWN);
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.reading_position().unwrap().0, 0);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2062,6 +2123,7 @@ fn a_bookmark_finds_its_words_again_after_the_font_changes() {
     press(&mut shell, &mut renderer, POWER);
     tap_row(&mut shell, &mut renderer, MENU_BOOKMARK);
     assert!(shell.page_and_bookmarks().1.is_empty());
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2085,6 +2147,7 @@ fn a_bookmark_without_a_chapter_is_found_again_and_can_be_removed() {
     press(&mut shell, &mut renderer, POWER);
     tap_row(&mut shell, &mut renderer, MENU_BOOKMARK);
     assert!(shell.page_and_bookmarks().1.is_empty(), "the bookmark is removed, not doubled");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2112,6 +2175,7 @@ fn a_bookmark_leads_to_the_page_with_its_word_in_any_layout() {
     press(&mut shell, &mut renderer, POWER);
     tap_row(&mut shell, &mut renderer, MENU_BOOKMARK);
     assert!(shell.page_and_bookmarks().1.is_empty());
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2190,8 +2254,6 @@ fn the_place_and_bookmarks_of_the_old_form_are_converted_once() {
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
     assert_eq!(shell.reading_position().unwrap().0, 7, "the saved page");
-    let header = std::fs::read(dir.join("pages.bin")).unwrap();
-    assert_eq!(header[4..6], crate::page_store::FORMAT_VERSION.to_le_bytes(), "the old page file is made again");
     assert!(shell.page_and_bookmarks().0.starts_with(&words[7]));
     let position = std::fs::read_to_string(dir.join("position.txt")).unwrap();
     assert!(position.starts_with("pos=0:"), "converted: {position}");
@@ -2208,6 +2270,9 @@ fn the_place_and_bookmarks_of_the_old_form_are_converted_once() {
     menu_row(&mut shell, &mut renderer, MENU_FIRST_BOOKMARK);
     assert_eq!(shell.reading_position().unwrap().0, 3);
     drop(shell);
+    // Read once the book is closed: FAT refuses to open its page file while it is written.
+    let header = std::fs::read(dir.join("pages.bin")).unwrap();
+    assert_eq!(header[4..6], crate::page_store::FORMAT_VERSION.to_le_bytes(), "the old page file is made again");
 
     // Saved in another layout: the distance into the chapter, as before; once converted the
     // files are not read again as pages.
@@ -2236,6 +2301,7 @@ fn the_place_and_bookmarks_of_the_old_form_are_converted_once() {
     assert!(!cache.contains("6:1:2:3"), "the cache state is of this layout: {cache}");
     start(&mut shell, &mut renderer);
     assert_eq!(shell.reading_position().unwrap().0, page, "not page 7 as if it were exact");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2283,6 +2349,7 @@ fn text_smoothing_asks_for_gray_planes_without_a_new_layout() {
 
     // Lists stay black and white.
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2315,6 +2382,7 @@ fn a_page_with_a_picture_is_shown_in_two_steps() {
         |frame: &paperust_platform::Framebuffer| frame.as_bytes().iter().map(|byte| byte.count_ones()).sum::<u32>();
     assert!(white(&blanked) > white(&bw));
     assert!(bw.as_bytes().iter().zip(blanked.as_bytes()).all(|(bw, blanked)| bw & !blanked == 0));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2339,6 +2407,7 @@ fn the_gray_planes_of_a_landscape_page_lie_under_its_ink() {
         assert!(planes.clone().any(|(_, gray)| *gray != 0), "{plane:?} marks gray pixels");
         assert!(planes.into_iter().all(|(bw, gray)| bw & gray == 0), "{plane:?} lies under the ink");
     }
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2393,6 +2462,7 @@ fn a_landscape_book_turns_by_touch_and_its_menu_stays_portrait() {
     // Sleep and the wake-up screen are in portrait too.
     shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock());
     assert_eq!(shown(&shell, &renderer).screen_width(), 480);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2423,6 +2493,7 @@ fn russian_is_chosen_without_a_new_layout() {
         Shell::new(Rc::new(StdStorage), &root, "test").ctx.settings.language(),
         crate::strings::Language::Russian
     );
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2439,6 +2510,7 @@ fn a_book_without_chapters_has_a_menu_of_six_rows() {
         press(&mut shell, &mut renderer, DOWN);
     }
     assert_eq!(shell.menu_selection(), Some(MENU_CONTINUE), "six rows wrap around");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2459,6 +2531,7 @@ fn a_book_without_chapters_ignores_chapter_jumps() {
     assert_eq!(hold(&mut shell, &mut renderer, DOWN), Action::None);
     assert_eq!(hold(&mut shell, &mut renderer, UP), Action::None);
     assert_eq!(shell.reading_position().unwrap().0, 4);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2588,6 +2661,7 @@ fn a_restart_goes_on_laying_out_an_epub_book_in_the_document_it_stopped_in() {
     shell.idle();
     assert_eq!(shell.ctx.book.as_ref().unwrap().resumed_part(), Some(part));
     assert_eq!(all_pages(&mut shell, &mut renderer), (pages, chapters));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2616,10 +2690,13 @@ fn a_lost_page_file_does_not_lose_the_place() {
     press(&mut shell, &mut renderer, DOWN);
     press(&mut shell, &mut renderer, UP);
     let restored = renderer.framebuffer().clone();
+    let complete = shell.book_is_complete();
+    drop(shell);
     let mut reference = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut reference, &mut renderer);
     assert!(renderer.framebuffer() == &restored, "a restart shows the same page");
-    assert!(restored != page_thirty || shell.book_is_complete());
+    assert!(restored != page_thirty || complete);
+    drop(reference);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2683,6 +2760,7 @@ fn asleep_on_external_power_the_clock_shows() {
     assert_eq!(shell.tick(&mut renderer), Action::Sleep);
     assert!(!shell.shows_clock());
     assert_eq!(shell.tick(&mut renderer), Action::None);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2736,6 +2814,7 @@ fn asleep_on_battery_in_power_saving_the_clock_sleeps_with_a_timer() {
     shell.set_clock(Some(1_772_892_400), false);
     assert_eq!(shell.tick(&mut renderer), Action::Sleep);
     assert_eq!(shell.sleep_clock().map(|frame| frame.utc_seconds), Some(1_772_892_400));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2765,6 +2844,7 @@ fn the_time_zone_is_a_setting() {
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.ctx.settings.utc_offset(), 3);
     assert_eq!(Settings::load(&StdStorage, &shell.ctx.data_root).utc_offset(), 3);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2817,6 +2897,7 @@ fn auto_sleep_comes_after_the_time_without_input() {
     // "Never".
     shell.ctx.settings = Settings::parse("auto_sleep=Never\n");
     assert_eq!(shell.idle_sleep(&mut renderer, now() + 100 * TEN_MINUTES), Action::None);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2916,6 +2997,7 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
     assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Full));
     assert!(shell.shows_clock());
     assert_eq!(shell.front_light(), crate::Light { brightness: 0, warmth: 70, smooth: false }, "off at once");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2957,6 +3039,7 @@ fn the_radio_keeps_the_device_awake() {
     assert_eq!(shell.idle_sleep(&mut renderer, scanning), Action::None);
     assert_eq!(shell.idle_sleep(&mut renderer, scanning + FIVE_MINUTES), Action::Sleep);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -2978,6 +3061,7 @@ fn long_work_counts_to_its_end() {
     assert_eq!(shell.idle_sleep(&mut renderer, done), Action::None, "not at once after the work");
     assert_eq!(shell.idle_sleep(&mut renderer, done + TEN_MINUTES - 1), Action::None);
     assert_eq!(shell.idle_sleep(&mut renderer, done + TEN_MINUTES), Action::Sleep);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3042,6 +3126,7 @@ fn the_time_syncs_from_the_settings_over_a_station() {
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     assert_eq!(shell.menu_selection(), Some(row));
     assert!(shell.in_book_menu());
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3063,6 +3148,7 @@ fn a_changed_book_is_laid_out_again() {
     while shell.idle() {}
     let shorter = shell.reading_position().unwrap().1;
     assert!(shorter < total && shorter > total / 3, "{shorter} pages after {total}");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3094,6 +3180,7 @@ fn reads_books_from_archives() {
         press(&mut shell, &mut renderer, DOWN);
     }
     assert_eq!(pages_laid_out[1], pages_laid_out[3], "the zipped text file lays out like the plain one");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3107,6 +3194,7 @@ fn an_empty_file_shows_a_message_and_returns() {
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.reading_position(), None);
     assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Half), "any button goes back");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3120,6 +3208,7 @@ fn a_long_power_press_sleeps_from_anywhere() {
     // The release of a long press must not open the selected entry.
     let release = InputEvent::Release { button: Button::Power, long: true };
     assert_eq!(shell.handle(&mut renderer, release, clock()), Action::None);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3193,6 +3282,7 @@ fn saved_networks_are_tried_in_order_and_the_one_that_answers_goes_first() {
     assert!((shell.top() == Kind::Apps && shell.menu_selection() == Some(TRANSFER_ROW)));
     assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.1".into() }), Action::None);
     assert_eq!(shell.take_net_request(), None);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3215,6 +3305,7 @@ fn when_every_saved_network_fails_the_modes_return() {
     press(&mut shell, &mut renderer, Button::Back);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     assert!(shell.top() == Kind::Apps);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3254,6 +3345,7 @@ fn a_hotspot_serves_until_the_device_sleeps() {
     shell.start(&mut renderer, clock());
     assert!(shell.top() == Kind::Apps);
     assert_eq!(shell.take_net_request(), None);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3272,6 +3364,7 @@ fn a_connection_can_be_cancelled() {
     // The answer to the cancelled request is ignored.
     assert_eq!(shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.2".into() }), Action::None);
     assert!(!serving(&shell));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3398,6 +3491,7 @@ fn join_network_lists_the_scan_and_asks_again_when_it_is_empty() {
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     assert!(shell.top() == Kind::Transfer);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3440,6 +3534,7 @@ fn a_secured_network_takes_a_typed_password_which_yes_saves() {
     assert_eq!(shell.take_net_request(), connect("Secure", "zebra"));
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.5".into() });
     assert!(serving(&shell));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3494,6 +3589,7 @@ fn saved_and_open_networks_join_without_the_keyboard_and_no_keeps_nothing() {
     shell.net_event(&mut renderer, NetEvent::Connected { ip: "10.0.0.7".into() });
     assert!(serving(&shell));
     assert_eq!(stored(&root), [("Saved".into(), "stored".into())]);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3533,6 +3629,7 @@ fn books_deleted_over_the_web_are_forgotten() {
     let titles: Vec<String> = shell.ctx.recent.load().into_iter().map(|book| book.title).collect();
     assert_eq!(titles, ["novel.fb2"]);
     assert_eq!(shell.ctx.last_book.stored(), None, "the last book was deleted");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3559,6 +3656,7 @@ fn only_the_server_screen_with_a_link_serves() {
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     assert!(!serving(&shell), "list of applications");
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3669,6 +3767,7 @@ fn calibre_joins_a_saved_network_and_takes_books_until_it_disconnects() {
     shell.open_library(&mut renderer);
     assert_eq!(shell.ctx.browser.root(), root.join("books"));
     assert_eq!(shell.ctx.browser.row_names(), ["a.epub"]);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3733,6 +3832,7 @@ fn calibre_keeps_a_typed_password_and_follows_the_link() {
     assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     assert_eq!(shell.service(), None);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3747,6 +3847,7 @@ fn calibre_news_elsewhere_only_keeps_the_library_current() {
     assert_eq!(shell.ctx.browser.root(), root.join("books"));
     assert_eq!(calibre_event(&mut shell, &mut renderer, crate::CalibreStatus::NotFound), Action::None);
     assert_eq!(shell.service(), None);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3838,6 +3939,7 @@ fn localsend_receives_files_on_a_saved_network() {
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     assert!((shell.top() == Kind::Apps && shell.menu_selection() == Some(LOCALSEND_ROW)));
     assert_eq!(shell.service(), None);
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3868,6 +3970,7 @@ fn localsend_serves_on_the_hotspot() {
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     assert!((shell.top() == Kind::Apps && shell.menu_selection() == Some(LOCALSEND_ROW)));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -3998,6 +4101,7 @@ fn the_printer_shows_its_pages_and_pages_through_them() {
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     assert!((shell.top() == Kind::Apps && shell.menu_selection() == Some(PRINTER_ROW)));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -4017,6 +4121,7 @@ fn the_printer_serves_on_the_hotspot() {
     assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::None, "no printouts yet");
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+    drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
 

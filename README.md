@@ -175,6 +175,7 @@ crates/paperust-web            the web file manager: the routes of the web serve
 crates/paperust-remote         the remote image: the board wrapped for a browser or a test, the mirror of the frames
 firmware/paperust-fw           ESP-IDF firmware: the boards under the runtime (separate Cargo workspace, built in Docker)
 bins/paperust-sim              PC simulator: a simulated board under the runtime
+tools/fatlock                  the file locking of FatFs on the PC, under the tests, the simulator and the golden trace
 tools/golden                   the golden trace: every screen of 973 simulator scripts against a commit of main
 tools/heap                     heap measurements under valgrind
 tools/otadata.py               builds and decodes the OTA boot-slot selector
@@ -219,7 +220,7 @@ already hold the patched packages. More in
 
 ```sh
 nix develop -c just check   # cargo fmt --check, clippy -D warnings (also with the simulator window), all tests
-nix develop -c just test    # tests only
+nix develop -c just test    # tests only (both with the FatFs file locking of tools/fatlock)
 nix develop -c just bless   # rewrite the snapshots that support it (pages, the image frames of paperust-image)
 ```
 
@@ -298,6 +299,14 @@ nix develop -c just remote-smoke            # tools/remote/example_test.py again
 - **Golden trace.** `tools/golden` runs 973 scripts in the simulator and records every frame,
   for a build of `main` and for the checkout, and lists the screens that differ
   ([tools/golden/README.md](tools/golden/README.md)).
+- **File locking.** The firmware builds FatFs with `CONFIG_FATFS_FS_LOCK`: a file open for
+  writing is not opened again, an open file is not opened for writing, and an open file or
+  folder is not deleted or renamed (`EACCES`, as the FAT VFS of ESP-IDF maps `FR_LOCKED`).
+  `tools/fatlock` holds the same rules for the PC: a library preloaded into the test binaries
+  (`just test`, `just check`, `just bless`), the simulator (`just sim`, `just sim-window`,
+  `just sim-remote`, `just remote-smoke`) and the simulator under the golden trace, which
+  reports every refusal on stderr; `PAPERUST_FATLOCK=0` turns it off. The limit on files open
+  at once is not emulated.
 
 See [Verification and fuzzing](https://paperust-site.paperust.workers.dev/developers/verification/).
 

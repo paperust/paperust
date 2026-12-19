@@ -1234,6 +1234,15 @@ mod tests {
         dir
     }
 
+    /// The bytes of the store's file, read through its own handle: FAT refuses to open a file
+    /// that is open for writing (`CONFIG_FATFS_FS_LOCK`).
+    fn file_bytes(store: &PageStore) -> Vec<u8> {
+        use std::os::unix::fs::FileExt;
+        let mut bytes = vec![0; store.file.metadata().unwrap().len() as usize];
+        store.file.read_exact_at(&mut bytes, 0).unwrap();
+        bytes
+    }
+
     fn load(store: &PageStore, index: usize) -> Page {
         let mut buf = PageBuf::default();
         store.load(index, &mut buf).unwrap();
@@ -1277,6 +1286,7 @@ mod tests {
         let store = PageStore::open(&path, KEY).unwrap();
         assert_eq!((store.len(), store.is_finished()), (6, true));
         assert_eq!(load(&store, 5), page(9, 0));
+        drop(store);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1321,6 +1331,7 @@ mod tests {
         assert_eq!(starts, pages.iter().map(|page| page.start).collect::<Vec<_>>());
         assert_eq!(pages[6], page(6, 3));
         assert_eq!(pages[7], page(7, 5));
+        drop(store);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1354,6 +1365,7 @@ mod tests {
         let store = PageStore::open(&path, KEY).unwrap();
         assert_eq!(store.page_holding(SourcePos::new(3, 75_500)).unwrap(), Some(4));
         assert_eq!(store.page_holding(SourcePos::new(1, 72_500)).unwrap(), Some(1));
+        drop(store);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1419,12 +1431,12 @@ mod tests {
             store.append(page).unwrap();
         }
         store.sync().unwrap();
-        let synced = fs::read(&path).unwrap();
+        let synced = file_bytes(&store);
         for page in &expected[69..72] {
             store.append(page).unwrap();
         }
         store.sync().unwrap();
-        let appended = fs::read(&path).unwrap();
+        let appended = file_bytes(&store);
         // Part 0 ends: its end is appended and synced, then slot B is written.
         store.finish(false, &mut |_| vec![(1, 2), (3, 4)]).unwrap();
         drop(store);
@@ -1446,7 +1458,7 @@ mod tests {
             let mut store = PageStore::open(&path, KEY).unwrap_or_else(|error| panic!("{context}: {error}"));
             let pages = all(&store);
             assert_eq!(pages[..], expected[..pages.len()], "{context}");
-            if !laid_on.insert(fs::read(&path).unwrap()) {
+            if !laid_on.insert(file_bytes(&store)) {
                 return (pages.len(), store.resume());
             }
             // Laid out on from there, to the end.
@@ -1601,6 +1613,7 @@ mod tests {
         assert_ne!(store.slot_index, slot);
         assert_eq!(store.resume(), Some((1, 2, 4)), "part 0 ended, the others are walked again");
         assert_eq!(all(&store), expected);
+        drop(store);
         fs::remove_dir_all(&dir).unwrap();
     }
 

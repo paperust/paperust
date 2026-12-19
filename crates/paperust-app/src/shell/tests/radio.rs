@@ -118,6 +118,9 @@ fn on_lite_the_book_closes_while_the_radio_is_on_and_opens_again_on_its_page() {
     assert!(shell.top() == Kind::Reader);
     assert_eq!(shell.page_bounds().0, start);
     assert_eq!(shell.reading_position(), Some((3, known)));
+    drop(shell);
+    // The renderer holds the family from the card open.
+    drop(renderer);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -141,6 +144,9 @@ fn on_full_the_book_stays_while_the_radio_is_on() {
     assert!(shell.top() == Kind::Reader);
     assert_eq!(shell.page_bounds().0, start);
     assert_eq!(shell.reading_position(), Some((3, known)));
+    drop(shell);
+    // The renderer holds the family from the card open.
+    drop(renderer);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -166,6 +172,9 @@ fn a_connection_given_up_keeps_the_book_closed_until_the_network_screen_is_left(
     press(&mut shell, &mut renderer, Button::Back);
     press(&mut shell, &mut renderer, Button::Back);
     assert_eq!(shell.page_bounds().0, start);
+    drop(shell);
+    // The renderer holds the family from the card open.
+    drop(renderer);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -207,6 +216,9 @@ fn the_services_of_the_applications_run_without_the_book_on_every_board() {
             assert_eq!(shell.reading_position(), Some((3, known)), "{profile:?} row {row}");
             assert_eq!(shell.page_bounds().0, start);
         }
+        drop(shell);
+        // The renderer holds the family from the card open.
+        drop(renderer);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
@@ -259,6 +271,9 @@ fn one_network_service_runs_at_a_time() {
     assert_eq!(slept, Action::Sleep);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     assert!(!shell.nav.holds(Kind::Transfer) && !shell.nav.holds(Kind::Notice));
+    drop(shell);
+    // The renderer holds the family from the card open.
+    drop(renderer);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -295,6 +310,9 @@ fn a_book_deleted_or_the_card_emptied_while_the_radio_is_on_returns_to_the_libra
         if gone == "book" {
             assert!(book_dir(&root).join("position.txt").exists(), "the place is kept");
         }
+        drop(shell);
+        // The renderer holds the family from the card open.
+        drop(renderer);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
@@ -315,6 +333,9 @@ fn a_book_replaced_while_the_radio_is_on_opens_again_near_its_place() {
     assert!(shell.top() == Kind::Settings);
     assert!(shell.in_book_menu());
     assert_holds(&shell, start, "the replaced book");
+    drop(shell);
+    // The renderer holds the family from the card open.
+    drop(renderer);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -352,9 +373,13 @@ fn sleep_with_the_radio_on_wakes_with_the_book_on_its_page() {
         assert_eq!(shell.page_bounds().0, start);
 
         // After a restart (the C3 wakes from deep sleep as a new start): the page itself.
+        drop(shell);
         let shell = shell_on(&root, Profile::Lite, &mut renderer);
         assert!(shell.top() == Kind::Reader);
         assert_eq!(shell.page_bounds().0, start);
+        drop(shell);
+        // The renderer holds the family from the card open.
+        drop(renderer);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
@@ -402,6 +427,9 @@ fn a_failed_return_from_the_radio_leaves_the_settings_over_the_book() {
             assert!(matches!(&shell.ctx.card_font, Some((name, None)) if name == "Big"), "{failure}");
             assert!(shell.reading_position().is_some(), "{failure}");
         }
+        drop(shell);
+        // The renderer holds the family from the card open.
+        drop(renderer);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
@@ -470,5 +498,8 @@ fn on_lite_a_book_being_laid_out_goes_on_after_the_radio() {
     let (page, known) = shell.reading_position().unwrap();
     assert_eq!(page, before.0);
     assert!(known > before.1, "{known} pages after {before:?}");
+    drop(shell);
+    // The renderer holds the family from the card open.
+    drop(renderer);
     std::fs::remove_dir_all(&root).unwrap();
 }

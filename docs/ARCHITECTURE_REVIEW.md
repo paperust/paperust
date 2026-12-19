@@ -1115,10 +1115,15 @@ both images.
    `c6f93cf` now: X4 Pro 4,836,560 B (+17,968), its remote image 4,915,744 B (+18,160), C3
    4,862,848 B (+18,048), its remote image 4,942,272 B (+17,952); of the review's part, about
    4.3 KB on the C3 is the logs, the priority, the linger and the events, 1.7 KB the open-book
-   guard and the lock. Left for a device besides the above: the reader with the FatFs lock
-   (open, close and reopen a book, a relayout after a settings change, the sleep frame, an
-   update from the card), since the simulator's card has no lock; and the stack line after an
-   upload.
+   guard and the lock. The lock rules run on the PC too (`tools/fatlock`, preloaded into the
+   tests, the simulator and the golden trace; `EACCES`, as the FAT VFS of ESP-IDF 5.5 maps
+   `FR_LOCKED`). They found two double opens that would fail on the device: a page file
+   without pages was made again while still open, so such a book no longer opened; and the
+   remote image's C3 slot files were reopened for the third gray frame while the first
+   frame's handle was still open. The rest were tests and the simulator's restart keeping the
+   old reader alive. Left for a device besides the above: the reader with the lock once (open,
+   close and reopen a book, a relayout after a settings change, the sleep frame, an update
+   from the card); and the stack line after an upload.
 2. One mDNS responder with `paperust.local` (N6); `Rng`; signed images (D6, the rest).
 3. Fuzzing every network parser (N5).
 4. image: `RowSource`, `Pipeline`, `miniz_oxide` in place of its own inflate (I1, I2); dithering

@@ -6,7 +6,8 @@ usage: golden.py SIM OUTFILE [--only N]
 
 PAPERUST_SIBLINGS is the directory of the sibling checkouts (the test books of
 paperust-formats); GOLDEN_PRE_SIM the simulator that leaves the saved state of the firmware
-before the positions (default: out/golden/sim-a174f54 of this repository).
+before the positions (default: out/golden/sim-a174f54 of this repository). SIM runs with the file
+locking of FatFs in the firmware (tools/fatlock); PAPERUST_FATLOCK=0 turns it off.
 """
 
 import hashlib
@@ -353,6 +354,9 @@ def random_script(rng, touch):
 # The firmware of main before the positions (a174f54) that leaves the saved state of a
 # migration case (D5).
 MAIN_SIM = os.environ.get("GOLDEN_PRE_SIM", os.path.join(REPO, "out", "golden", "sim-a174f54"))
+# The simulator under test runs with the FatFs lock rules: a refusal shows on its screens or in
+# its stderr, which the trace records.
+FATLOCK = os.path.join(REPO, "tools", "fatlock", "run.sh")
 
 
 def run(sim, board, settings, script, plugged, card="all", pre=None):
@@ -364,7 +368,7 @@ def run(sim, board, settings, script, plugged, card="all", pre=None):
             # The saved state of main's firmware on the card, then the firmware under test.
             subprocess.run([MAIN_SIM, "--board", board, "--sd", sd, "--out", out + "-pre", "--script", pre],
                            capture_output=True, text=True, timeout=600, check=True)
-        args = [sim, "--board", board, "--sd", sd, "--out", out, "--script", script]
+        args = [FATLOCK, sim, "--board", board, "--sd", sd, "--out", out, "--script", script]
         if plugged:
             args += ["--plugged", "1765900000"]
         proc = subprocess.run(args, capture_output=True, text=True, timeout=600)
@@ -383,6 +387,8 @@ def run(sim, board, settings, script, plugged, card="all", pre=None):
 
 def main():
     sim, outfile = sys.argv[1], sys.argv[2]
+    # Built once here, not by the cases running in parallel.
+    subprocess.run([os.path.join(REPO, "tools", "fatlock", "build.sh")], check=True, stdout=subprocess.DEVNULL)
     only = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[3] == "--only" else None
     rng = random.Random(20261217)
     cases = []

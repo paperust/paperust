@@ -199,6 +199,9 @@ fn run_headless(args: &Args) -> Result<Device, String> {
                     device.set_clock(clock)
                 }
                 Step::Restart => {
+                    // The old device goes first, as on a reboot: its open files close (FAT
+                    // refuses to open the page file for writing while it is open).
+                    drop(device);
                     device = Device::new_at(args.board, &args.sd, clock);
                     device.set_ntp_servers(args.ntp.clone());
                     if let Some(utc) = args.plugged {

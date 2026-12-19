@@ -600,6 +600,8 @@ mod tests {
         assert!(!device.set_clock(1_099_999));
         assert!(device.set_clock(1_100_000));
         assert!(device.status().ends_with("asleep"));
+        // The book's page file stays open while the device lives.
+        drop(device);
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -15,21 +15,23 @@ libraries := "paperust-epd paperust-drivers paperust-image paperust-net paperust
 default:
     @just --list
 
-# Format, lint and test the host workspace.
+# Format, lint and test the host workspace. The tests and the simulator run with the file
+# locking of FatFs in the firmware (tools/fatlock): a file open for writing is not opened again,
+# an open file is not opened for writing, deleted or renamed.
 check:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
     cargo clippy -p paperust-sim --all-targets --features window -- -D warnings
-    cargo test --workspace
+    tools/fatlock/cargo.sh test --workspace
 
 test:
-    cargo test --workspace
+    tools/fatlock/cargo.sh test --workspace
 
 # Rewrite the snapshots the tests support blessing for from the current code: the page snapshots
 # of crates/paperust-app/testdata/pages and the image frames `images_*.pbm` of paperust-image
 # (through PAPERUST_IMAGE_DIR).
 bless:
-    PAPERUST_BLESS=1 cargo test --workspace
+    PAPERUST_BLESS=1 tools/fatlock/cargo.sh test --workspace
 
 # Install the shared Cargo configuration of the sibling repositories (tools/siblings/config.toml)
 # as .cargo/config.toml of the directory above the checkouts; see docs/PLAN.md 4.8.
@@ -93,16 +95,16 @@ fuzz seconds="300" *targets=fuzz_targets:
 
 # Run the simulator headless: applies a script of button events and writes frames to out/sim.
 sim board="x4pro" *args="":
-    cargo run -q -p paperust-sim -- --board {{board}} {{args}}
+    tools/fatlock/cargo.sh run -q -p paperust-sim -- --board {{board}} {{args}}
 
 # Run the simulator in a window: arrows = Up/Down, P = Power (hold to sleep or wake), Esc = quit.
 sim-window board="x4pro" *args="":
-    cargo run -q -p paperust-sim --features window -- --board {{board}} --window {{args}}
+    tools/fatlock/cargo.sh run -q -p paperust-sim --features window -- --board {{board}} --window {{args}}
 
 # Run the remote image in the simulator: the remote API and its page on http://127.0.0.1:PORT/
 # (docs/REMOTE.md); the access code is in remote.txt on the card, or give --remote-code.
 sim-remote port="8080" board="x4pro" *args="":
-    cargo run -q -p paperust-sim -- --board {{board}} --remote {{port}} {{args}}
+    tools/fatlock/cargo.sh run -q -p paperust-sim -- --board {{board}} --remote {{port}} {{args}}
 
 # The example client of the remote API (tools/remote) against the simulator's remote image.
 remote-smoke board="x4pro":
@@ -112,7 +114,7 @@ remote-smoke board="x4pro":
     sd="$(mktemp -d)"
     log="$sd.log"; : > "$log"
     printf 'Lorem ipsum dolor sit amet.\n\n%.0s' $(seq 200) > "$sd/book.txt"
-    "$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug/paperust-sim" \
+    tools/fatlock/run.sh "$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug/paperust-sim" \
       --board {{board}} --sd "$sd" --remote 0 --remote-code SMOKE123 > "$log" 2>&1 &
     sim=$!
     trap 'kill $sim 2>/dev/null; rm -rf "$sd" "$log"' EXIT

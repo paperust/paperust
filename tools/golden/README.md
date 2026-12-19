@@ -36,6 +36,8 @@ tools/golden/check.sh 1366c99         # this checkout against it
   that differs in each case that differs (for a case with more or fewer lines, its frames
   before and after), and the count. It exits with 1 when any case differs.
 - `golden.py SIM OUT [--only N]` runs the trace of one simulator, or of its first N cases.
+  The simulator runs with the file locking of FatFs (`tools/fatlock`): a refusal shows in its
+  frames or in the stderr the trace records. `PAPERUST_FATLOCK=0` turns it off.
 
 The migration cases (D5) start from a card that the firmware before the positions left: they
 run the scripts of their `pre=` first with `out/golden/sim-a174f54` (or `GOLDEN_PRE_SIM`), then
