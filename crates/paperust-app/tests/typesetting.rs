@@ -308,14 +308,18 @@ fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(u
             }
             // The em and en spaces leave the first word of each paragraph and become space before
             // it: nothing changes without an indent, and the lines stay the lines.
+            // The text is the same (above); the words split at a line end may be split
+            // elsewhere, so the words are not compared one by one: a piece that now ends with a
+            // hyphen of the word itself joins the next word in `words`.
             "indent_box" => {
-                assert_eq!(words, none, "{name}: {rule} changed the words");
                 if config.indent_level == 0 {
                     assert_eq!(count, 0, "{name}: {rule} changed pages without an indent");
                 }
-                // A line breaks elsewhere only where the indent is wider than it was: it is the em
-                // of the regular face now, and was that of the first word's face (the italic em
-                // of the test font is a pixel narrower), so the line holds a word less.
+                // A line breaks elsewhere where a word wider than the line starts a paragraph,
+                // whose first piece is split to fit after the indent (version 2 split it against
+                // the whole line and the indent pushed it past the edge), and where the indent is
+                // wider than it was: it is the em of the regular face now, and was that of the
+                // first word's face (the italic em of the test font is a pixel narrower).
                 let (after, before) = (line_texts(pages), line_texts(&layouts.none));
                 if after != before {
                     let first = after.iter().zip(&before).find(|(a, b)| a != b).map(|(a, _)| a.clone());
@@ -349,8 +353,10 @@ fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(u
         changed.push((count, pages.len()));
     }
     assert_same_text(&words(&layouts.all), &none, layouts.broken, &format!("{name}: the rules"));
-    // Every rule but the soft hyphens keeps the words as they are.
-    let flagged = pages(book, &RenderConfig { typesetting: rules()[0].1, ..config.clone() }, work);
+    // The rules but the soft hyphens and the indent, which split words elsewhere, keep the
+    // words as they are.
+    let split = Typesetting { hyphen_flag: true, indent_box: true, ..Typesetting::VERSION_2 };
+    let flagged = pages(book, &RenderConfig { typesetting: split, ..config.clone() }, work);
     if !layouts.broken {
         assert_eq!(words(&layouts.all), words(&flagged), "{name}: the rules changed the words");
     }
