@@ -60,6 +60,7 @@ fn rules() -> Vec<(&'static str, Typesetting)> {
         ("hyphen_flag", alone(|rules| rules.hyphen_flag = true)),
         ("spread_leftover", alone(|rules| rules.spread_leftover = true)),
         ("indent_box", alone(|rules| rules.indent_box = true)),
+        ("widows_orphans", alone(|rules| rules.widows_orphans = true)),
     ]
 }
 
@@ -96,20 +97,28 @@ fn books(kind: &str, dir: &Path) -> Vec<Book> {
 
 /// The pages of a book laid out at once to its end, its pictures converted in `work`.
 fn pages(book: &Book, config: &RenderConfig, work: &Path) -> Vec<Page> {
+    laid_out(book, config, work).0
+}
+
+/// The pages of a book laid out at once, and whether the layout reached the end: a broken book
+/// stops at the page being filled, which is never emitted.
+fn laid_out(book: &Book, config: &RenderConfig, work: &Path) -> (Vec<Page>, bool) {
     let _ = std::fs::remove_dir_all(work);
     std::fs::create_dir_all(work).unwrap();
     let measure = FontMeasure::new(reader_family());
-    let Ok(mut parser) = paperust_app::book::open(&book.source, config.clone(), work) else { return Vec::new() };
+    let Ok(mut parser) = paperust_app::book::open(&book.source, config.clone(), work) else {
+        return (Vec::new(), false);
+    };
     let mut pages = Vec::new();
     let mut batches = 0;
     while parser.has_more_content() {
         if !parser.parse_pages(&measure, &mut |page| pages.push(page), 0, &mut || false) {
-            break;
+            return (pages, false);
         }
         batches += 1;
         assert!(batches < 1000, "{}: no progress", book.name);
     }
-    pages
+    (pages, true)
 }
 
 /// Characters that a line end may add to a word or take from it: hyphens (a hyphen shown at a
@@ -169,6 +178,11 @@ fn line_texts(pages: &[Page]) -> Vec<(usize, i16, String)> {
     out
 }
 
+/// The lines of the pages in order, wherever they are.
+fn lines_in_order(pages: &[Page]) -> Vec<TextLine> {
+    lines(pages).cloned().collect()
+}
+
 /// The pages with every word at the start of its line.
 fn without_x(pages: &[Page]) -> Vec<Page> {
     let mut pages = pages.to_vec();
@@ -180,6 +194,24 @@ fn without_x(pages: &[Page]) -> Vec<Page> {
     pages
 }
 
+/// Asserts that the words, concatenated, are the same text, showing where they differ first; of
+/// a broken book, one is the start of the other.
+fn assert_same_text(after: &[String], before: &[String], broken: bool, what: &str) {
+    let (after, before) = (after.concat(), before.concat());
+    if broken && (after.starts_with(&before) || before.starts_with(&after)) {
+        return;
+    }
+    if after != before {
+        let at = after.chars().zip(before.chars()).take_while(|(a, b)| a == b).count();
+        let around = |text: &str| text.chars().skip(at.saturating_sub(40)).take(80).collect::<String>();
+        panic!(
+            "{what} changed the text at character {at}:\n  now:    {}\n  before: {}",
+            around(&after),
+            around(&before)
+        );
+    }
+}
+
 /// How many of `after` differ from the page of `before` at the same place, with the pages one has
 /// more.
 fn changed_pages(before: &[Page], after: &[Page]) -> usize {
@@ -189,6 +221,9 @@ fn changed_pages(before: &[Page], after: &[Page]) -> usize {
 
 /// What the layouts of one book give, by rule.
 struct Layouts {
+    /// The layout stopped before the end of the book: the text of the page being filled is
+    /// missing, more or less of it as lines went there.
+    broken: bool,
     none: Vec<Page>,
     all: Vec<Page>,
     alone: Vec<Vec<Page>>,
@@ -196,25 +231,26 @@ struct Layouts {
 
 fn layouts(book: &Book, config: &RenderConfig, work: &Path) -> Layouts {
     let with = |typesetting| pages(book, &RenderConfig { typesetting, ..config.clone() }, work);
+    let (none, finished) =
+        laid_out(book, &RenderConfig { typesetting: Typesetting::VERSION_2, ..config.clone() }, work);
     Layouts {
-        none: with(Typesetting::VERSION_2),
+        broken: !finished,
+        none,
         all: with(Typesetting::CURRENT),
         alone: rules().into_iter().map(|(_, typesetting)| with(typesetting)).collect(),
     }
 }
 
 /// Checks the words of a book under every rule, and what each rule changed. Returns the pages of
-/// version 2 and per rule the pages it changed.
-fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<usize>) {
+/// version 2 and per rule the pages it changed and the pages it made.
+fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(usize, usize)>) {
     let layouts = layouts(book, config, work);
     let none = words(&layouts.none);
-    let concatenated = |words: &[String]| words.concat();
     let name = &book.name;
-    assert_eq!(concatenated(&words(&layouts.all)), concatenated(&none), "{name}: the text of the book changed");
     let mut changed = Vec::new();
     for ((rule, _), pages) in rules().iter().zip(&layouts.alone) {
         let words = words(pages);
-        assert_eq!(concatenated(&words), concatenated(&none), "{name}: {rule} changed the text of the book");
+        assert_same_text(&words, &none, layouts.broken, &format!("{name}: {rule}"));
         let count = changed_pages(&layouts.none, pages);
         match *rule {
             // A word of the content that ends with a soft hyphen is no longer joined to the next.
@@ -256,13 +292,36 @@ fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<us
                     eprintln!("{name}: {rule} moved a line break, first at {first:?}");
                 }
             }
+            // Lines go to the next page, a line or two at a time: the same lines in the same
+            // order, each as it was; at most two lines leave a page, so a page of ten lines or
+            // more makes at most a quarter more pages.
+            "widows_orphans" => {
+                let (after, before) = (lines_in_order(pages), lines_in_order(&layouts.none));
+                if layouts.broken {
+                    let common = after.len().min(before.len());
+                    assert_eq!(after[..common], before[..common], "{name}: {rule} changed the lines");
+                } else {
+                    assert_eq!(words, none, "{name}: {rule} changed the words");
+                    assert_eq!(after, before, "{name}: {rule} changed the lines");
+                    assert!(pages.len() >= layouts.none.len(), "{name}: {rule} took pages away");
+                    assert!(
+                        pages.len() - layouts.none.len() <= 1 + layouts.none.len() / 4,
+                        "{name}: {rule} made {} pages of {}",
+                        pages.len(),
+                        layouts.none.len()
+                    );
+                }
+            }
             _ => assert_eq!(words, none, "{name}: {rule} changed the words"),
         }
-        changed.push(count);
+        changed.push((count, pages.len()));
     }
+    assert_same_text(&words(&layouts.all), &none, layouts.broken, &format!("{name}: the rules"));
     // Every rule but the soft hyphens keeps the words as they are.
     let flagged = pages(book, &RenderConfig { typesetting: rules()[0].1, ..config.clone() }, work);
-    assert_eq!(words(&layouts.all), words(&flagged), "{name}: the rules changed the words");
+    if !layouts.broken {
+        assert_eq!(words(&layouts.all), words(&flagged), "{name}: the rules changed the words");
+    }
     (layouts.none.len(), changed)
 }
 
@@ -280,12 +339,14 @@ fn check_kind(kind: &str) {
     assert!(books.len() > 50, "only {} books", books.len());
     let rules = rules();
     let (mut pages_total, mut changed, mut books_changed) = (0, vec![0; rules.len()], vec![0; rules.len()]);
+    let mut made = vec![0; rules.len()];
     for config in configs() {
         for book in &books {
             let (pages, changes) = check_book(book, &config, &work);
             pages_total += pages;
-            for (index, count) in changes.into_iter().enumerate() {
+            for (index, (count, pages)) in changes.into_iter().enumerate() {
                 changed[index] += count;
+                made[index] += pages;
                 books_changed[index] += usize::from(count > 0);
             }
         }
@@ -293,8 +354,9 @@ fn check_kind(kind: &str) {
     std::fs::remove_dir_all(&dir).unwrap();
     for (index, (rule, _)) in rules.iter().enumerate() {
         eprintln!(
-            "{kind}: {rule} changes {} of {pages_total} pages, in {} of {} layouts of books",
+            "{kind}: {rule} changes {} of {pages_total} pages ({} pages after), in {} of {} layouts of books",
             changed[index],
+            made[index],
             books_changed[index],
             books.len() * 2
         );
