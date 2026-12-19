@@ -336,3 +336,50 @@ fn sleep_with_the_radio_on_wakes_with_the_book_on_its_page() {
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
+
+/// Every way the book closed for the radio can fail to come back leaves the settings over it
+/// first (the shell asserts that no settings are being edited when a screen replaces them all):
+/// the family from the card lost while it opens, or while its page is drawn, gives way to the
+/// built-in font; another error shows and returns to the library.
+#[test]
+fn a_failed_return_from_the_radio_leaves_the_settings_over_the_book() {
+    for failure in ["font while opening", "font while drawing", "drawing"] {
+        let root = card_with_family(&format!("radio-failed-{}", failure.replace(' ', "-")));
+        saved_networks(&root, &[("Home", "secret")]);
+        let mut renderer = renderer();
+        let mut shell = shell_on(&root, Profile::Lite, &mut renderer);
+        read_a_little(&mut shell, &mut renderer);
+        sync_time_from_the_book(&mut shell, &mut renderer);
+        let shown = if failure == "font while opening" {
+            // What the work of opening it again does when the family stops reading.
+            let source = shell.parked.take().expect("closed for the radio");
+            shell.nav.pop();
+            assert!(shell.ctx.edited.is_some(), "the settings are being edited");
+            // The family loaded with the book, whose file then fails.
+            drop(shell.ctx.begin_reader(&source, &mut renderer).expect("opens"));
+            assert!(matches!(&shell.ctx.card_font, Some((name, Some(_))) if name == "Big"));
+            shell.resume_failed(&mut renderer, &source, AppError::FontLost)
+        } else {
+            // Opened again under the settings; drawing its page fails, as `opened` would see it.
+            press(&mut shell, &mut renderer, Button::Back);
+            assert!(shell.top() == Kind::Settings && shell.ctx.book.is_some(), "{failure}");
+            assert!(shell.ctx.edited.is_some(), "the settings are being edited");
+            let error = if failure == "drawing" { AppError::Unreadable } else { AppError::FontLost };
+            shell.show_error(&mut renderer, error, Return::Library)
+        };
+        assert!(shell.ctx.edited.is_none(), "{failure}: the settings are left");
+        assert!(shell.parked.is_none(), "{failure}");
+        if failure == "drawing" {
+            assert!(shell.top() == Kind::Message, "{failure}");
+            assert_eq!(shell.message_home(), Some(false), "{failure}: back to the library");
+            assert!(shell.ctx.book.is_none(), "{failure}");
+        } else {
+            assert_eq!(shown, Action::Refresh(RefreshMode::Fast), "{failure}: the message of the work");
+            settle(&mut shell, &mut renderer, shown);
+            assert!(shell.top() == Kind::Reader, "{failure}: the page in the built-in font");
+            assert!(matches!(&shell.ctx.card_font, Some((name, None)) if name == "Big"), "{failure}");
+            assert!(shell.reading_position().is_some(), "{failure}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

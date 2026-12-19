@@ -16,7 +16,6 @@ use crate::screens::go_to::GoTo;
 use crate::screens::home::Home;
 use crate::screens::message::{Return, Working};
 use crate::screens::reading::Reading;
-use crate::screens::settings::SettingsScreen;
 use crate::strings::Text;
 
 /// Long work that a message on screen announces.
@@ -160,10 +159,11 @@ impl Shell {
         opening: Opening,
         error: AppError,
     ) -> Action {
-        if matches!(error, AppError::FontLost) {
-            return self.reopen_with_builtin_font(renderer, reader.source().clone());
-        }
         match opening {
+            Opening::Resume { .. } => self.resume_failed(renderer, reader.source(), error),
+            _ if matches!(error, AppError::FontLost) => {
+                self.reopen_with_builtin_font(renderer, reader.source().clone())
+            }
             Opening::Book { back } => {
                 let source = reader.source().clone();
                 self.not_opened(renderer, &source, error, back)
@@ -176,17 +176,23 @@ impl Shell {
                 self.redraw(renderer, RefreshMode::Full)
             }
             Opening::Settings => self.show_error(renderer, error, Return::Library),
-            Opening::Resume { .. } => self.resume_failed(renderer, error),
         }
     }
 
-    /// The book closed for the radio did not open again (gone from the card, or the card
-    /// changed): its error, which returns to the library. Its place stays saved and the book
-    /// among the recent ones; settings being edited over it are kept as when they are left
-    /// without a book.
-    fn resume_failed(&mut self, renderer: &mut Renderer, error: AppError) -> Action {
-        if self.ctx.edited.is_some() {
-            SettingsScreen::leave(&mut self.ctx);
+    /// The book closed for the radio did not open again. Settings being edited over it are
+    /// kept first, as when they are left without a book; then a family from the card that no
+    /// longer reads gives way to the built-in font, and any other error (the book gone from
+    /// the card, or the card changed) shows and returns to the library. Its place stays saved
+    /// and the book among the recent ones.
+    pub(super) fn resume_failed(
+        &mut self,
+        renderer: &mut Renderer,
+        source: &paperust_formats::BookSource,
+        error: AppError,
+    ) -> Action {
+        self.leave_settings();
+        if matches!(error, AppError::FontLost) {
+            return self.reopen_with_builtin_font(renderer, source.clone());
         }
         self.show_error(renderer, error, Return::Library)
     }
@@ -240,7 +246,9 @@ impl Shell {
         if let Some((source, opening)) = opening {
             work = match self.ctx.begin_reader(&source, renderer) {
                 Ok(reader) => Work::Open(Box::new(reader), opening),
-                Err(error) if matches!(opening, Opening::Resume { .. }) => return self.resume_failed(renderer, error),
+                Err(error) if matches!(opening, Opening::Resume { .. }) => {
+                    return self.resume_failed(renderer, &source, error);
+                }
                 Err(error) => return self.show_error(renderer, error, Return::Library),
             };
         }

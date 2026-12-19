@@ -320,18 +320,31 @@ impl Shell {
         self.nav = Nav::new(screen);
     }
 
+    /// Leaves settings being edited before a screen takes the place of every other: saved if
+    /// changed, as from home; the book they were opened over, if still open, is left alone.
+    fn leave_settings(&mut self) {
+        if self.ctx.edited.is_some() {
+            let book = self.ctx.book.take();
+            crate::screens::settings::SettingsScreen::leave(&mut self.ctx);
+            self.ctx.book = book;
+        }
+    }
+
     /// Shows an error message in place of every screen, which returns to `back`; the open book
     /// closes.
     fn show_error(&mut self, renderer: &mut Renderer, error: AppError, back: Return) -> Action {
+        // Settings being edited over the book are kept as when they are left without one.
+        let book = self.ctx.book.take();
+        self.leave_settings();
         if matches!(error, AppError::FontLost) {
             self.ctx.forget_card_font(renderer);
-            if let Some(reader) = self.ctx.book.take() {
+            if let Some(reader) = book {
                 reader.save_position();
                 return self.reopen_with_builtin_font(renderer, reader.source().clone());
             }
         }
         // The reading session ends without the place of a book the error closed.
-        self.ctx.book = None;
+        drop(book);
         self.ctx.end_session();
         self.show_alone(Box::new(Message { error, back }));
         self.redraw(renderer, RefreshMode::Half)
@@ -344,6 +357,7 @@ impl Shell {
         renderer: &mut Renderer,
         source: paperust_formats::BookSource,
     ) -> Action {
+        self.leave_settings();
         self.ctx.forget_card_font(renderer);
         self.show_work(renderer, Work::Reopen(source))
     }
