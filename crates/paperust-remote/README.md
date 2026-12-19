@@ -85,7 +85,7 @@ and runs in the simulator as on the device.
   in with a form posted to `/` (a code in the address is ignored), so a page of another origin
   cannot count wrong codes until the gate locks. It has no file and no firmware routes. A
   client gets 2 s to send its request and 2 s to take its answer, plus a second per 64 KiB
-  (`Budgeted`), and a request is at most `READ_CAP` (64 KiB; in display mode the three planes
+  (`paperust_net::http_core::Conn::with_budget`), and a request is at most `READ_CAP` (64 KiB; in display mode the three planes
   of a frame more); at most 4 clients are accepted a poll; a request waits at most `MAX_WAIT`
   (30 s), and only as many as the server was given (503 beyond).
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`).

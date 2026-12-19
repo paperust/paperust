@@ -88,6 +88,7 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
 use std::net::TcpListener;
 
 use paperust_net::http::serve;
+use paperust_net::http_core::Conn;
 use paperust_web::{Host, Server, Status};
 
 struct Device;
@@ -101,7 +102,7 @@ impl Host for Device {
 let mut server = Server::new("/sdcard", Device);
 let listener = TcpListener::bind("0.0.0.0:8080")?;
 for stream in listener.incoming() {
-    serve(&mut stream?, &mut server);
+    serve(&mut Conn::new(stream?), &mut server);
 }
 ```
 
@@ -125,8 +126,8 @@ read none of the test-data directories.
 
 `fuzz/` is a separate Cargo workspace for `cargo fuzz`, with one target:
 
-- `http`: arbitrary bytes as a request to `paperust_net::http::serve` with a `Server` over a
-  scratch card in the temporary folder.
+- `http`: arbitrary bytes as a request to `paperust_net::http::serve` (over an
+  `http_core::Conn`) with a `Server` over a scratch card in the temporary folder.
 
 `just fuzz` at the repository root runs it with the renderer targets of
 [paperust-gfx](../paperust-gfx).

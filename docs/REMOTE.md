@@ -222,7 +222,7 @@ gets only general changes (2.1). The server runs on the main loop, as the web se
 (N3 moves both to a worker later):
 
 - Non-blocking accept from `serve`, `pass` and `rest`; one request read at a time through
-  `Budgeted` with a 2 s budget plus a second per 64 KiB (a slow client cannot stall the reader
+  `Budgeted` (since stage 5, `http_core::Conn::with_budget`) with a 2 s budget plus a second per 64 KiB (a slow client cannot stall the reader
   for 30 s). As built, after a review: the address and the code are checked as soon as the
   headers are in (`Handler::accepts` of paperust-net), so a client without them sends no body;
   a request is at most 64 KiB (display mode: plus the three planes of a frame in PackBits at

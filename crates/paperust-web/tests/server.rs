@@ -6,7 +6,8 @@ use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use paperust_net::http::{Connection, UploadSink, serve};
+use paperust_net::http::{UploadSink, serve};
+use paperust_net::http_core::{Conn, Transport};
 use paperust_web::{
     FONTS_PATH, Host, MAX_FONT_BYTES, MAX_FONT_FAMILIES, MAX_SLEEP_IMAGE_BYTES, SLEEP_FRAME_PATH, SLEEP_IMAGE_PATH,
     SLEEP_STAMP_PATH, Server, Status, image_cache_path, matches_etag,
@@ -54,7 +55,7 @@ impl Script {
     }
 }
 
-impl Connection for Script {
+impl Transport for Script {
     fn read_within(&mut self, buf: &mut [u8], wait: Duration) -> io::Result<usize> {
         let Some(mut piece) = self.pieces.pop_front() else {
             if self.close {
@@ -71,7 +72,7 @@ impl Connection for Script {
         Ok(n)
     }
 
-    fn write_all(&mut self, data: &[u8]) -> io::Result<()> {
+    fn write_within(&mut self, data: &[u8], _wait: Duration) -> io::Result<()> {
         self.out.extend_from_slice(data);
         Ok(())
     }
@@ -99,10 +100,15 @@ fn card(name: &str) -> PathBuf {
     dir
 }
 
+/// Serves `script` on one connection; the script with what the server wrote.
+fn served(script: Script, server: &mut Server<Device>) -> Script {
+    let mut conn = Conn::new(script);
+    serve(&mut conn, server);
+    conn.into_inner()
+}
+
 fn request(server: &mut Server<Device>, text: &[u8]) -> Script {
-    let mut script = Script::new(text);
-    serve(&mut script, server);
-    script
+    served(Script::new(text), server)
 }
 
 fn get(server: &mut Server<Device>, target: &str) -> Script {
@@ -246,8 +252,7 @@ fn uploads_replace_files_safely() {
     data.extend_from_slice(b"end\r");
     let form = multipart("/upload?path=%2FBooks", &[], Some(("book.epub", &data)));
     // Delivered in small pieces, as a slow network does.
-    let mut script = Script::pieces(form.chunks(7).map(<[u8]>::to_vec).collect());
-    serve(&mut script, &mut server);
+    let script = served(Script::pieces(form.chunks(7).map(<[u8]>::to_vec).collect()), &mut server);
     assert_eq!(script.status(), Some(200), "{}", String::from_utf8_lossy(&script.out));
     assert_eq!(String::from_utf8(script.body()).unwrap(), "File uploaded: book.epub");
     assert_eq!(std::fs::read(root.join("Books/book.epub")).unwrap(), data);
@@ -296,8 +301,7 @@ fn the_sleep_image_goes_where_the_reader_reads_it() {
     // Any name: the format is told by the first bytes, delivered in pieces.
     let png = b"\x89PNG\r\n\x1a\n and the rest of a picture".to_vec();
     let form = multipart("/api/sleep", &[], Some(("photo.unknown", &png)));
-    let mut script = Script::pieces(form.chunks(3).map(<[u8]>::to_vec).collect());
-    serve(&mut script, &mut server);
+    let script = served(Script::pieces(form.chunks(3).map(<[u8]>::to_vec).collect()), &mut server);
     assert_eq!(script.body(), b"Sleep image uploaded");
     assert_eq!(std::fs::read(&image).unwrap(), png);
     assert_eq!(
@@ -679,7 +683,7 @@ fn requests_cannot_leave_the_card() {
 }
 
 #[test]
-fn protocol_limits_follow_the_patched_webserver() {
+fn protocol_limits_follow_the_http_core() {
     let root = card("limits");
     let mut server = Server::new(&root, Device);
     let prefix = b"GET /api/status HTTP/1.1\r\nHost: reader\r\n".to_vec();
@@ -688,11 +692,11 @@ fn protocol_limits_follow_the_patched_webserver() {
     assert_eq!(request(&mut server, &header).status(), Some(431));
     let uri = [b"GET /".to_vec(), vec![b'x'; 5000], b" HTTP/1.1\r\n\r\n".to_vec()].concat();
     assert_eq!(request(&mut server, &uri).status(), Some(414));
-    assert_eq!(request(&mut server, &prefix).status(), Some(408), "incomplete headers and EOF");
+    assert_eq!(request(&mut server, &prefix).status(), Some(400), "incomplete headers and EOF");
     let mut bare_cr = prefix.clone();
-    bare_cr.extend_from_slice(b"X-Test: value\rx");
-    assert_eq!(request(&mut server, &bare_cr).status(), Some(408), "CR without LF");
-    assert!(request(&mut server, b"GET\r\n\r\n").out.is_empty(), "a request line without a target is dropped");
+    bare_cr.extend_from_slice(b"X-Test: value\rx\r\n\r\n");
+    assert_eq!(request(&mut server, &bare_cr).status(), Some(400), "CR without LF");
+    assert_eq!(request(&mut server, b"GET\r\n\r\n").status(), Some(400), "a request line without a target");
 
     let storm = format!("/api/files?path=/&{}", "&".repeat(3500));
     assert_eq!(get(&mut server, &storm).status(), Some(200));
@@ -717,7 +721,7 @@ fn protocol_limits_follow_the_patched_webserver() {
     }
     let long_boundary =
         format!("POST /upload HTTP/1.1\r\nContent-Type: multipart/form-data; boundary={}\r\n\r\n", "b".repeat(71));
-    assert!(request(&mut server, long_boundary.as_bytes()).out.is_empty());
+    assert_eq!(request(&mut server, long_boundary.as_bytes()).status(), Some(400));
 }
 
 #[test]

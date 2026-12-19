@@ -23,7 +23,7 @@ use paperust_app::{
 use paperust_net::calibre;
 use paperust_net::calibre::net::{End, Options, Update};
 use paperust_net::card::FreeSpace;
-use paperust_net::http::Budgeted;
+use paperust_net::http_core::Conn;
 use paperust_net::ipp;
 use paperust_net::localsend;
 use paperust_web::{Host, Server, Status};
@@ -553,7 +553,7 @@ impl Radio {
         if configured.is_ok() {
             let _ = stream.set_nodelay(true);
             let start = Instant::now();
-            let mut client = Budgeted::new(stream, CONNECTION_BUDGET, BYTES_PER_SECOND);
+            let mut client = Conn::new(stream).with_budget(CONNECTION_BUDGET, BYTES_PER_SECOND);
             paperust_net::http::serve(&mut client, server);
             stream = client.into_inner();
             log::info!("web: {peer} served in {} ms", start.elapsed().as_millis());

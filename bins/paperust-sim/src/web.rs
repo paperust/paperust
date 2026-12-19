@@ -8,6 +8,7 @@ use std::path::Path;
 use std::time::Instant;
 
 use paperust_net::http::serve;
+use paperust_net::http_core::Conn;
 use paperust_web::{Host, Server, Status};
 
 struct Simulator {
@@ -48,9 +49,11 @@ pub fn run(card: &Path, port: u16, code: Option<&str>) -> Result<(), String> {
     ]);
     server.require_code(&code);
     for stream in listener.incoming() {
-        let Ok(mut stream) = stream else { continue };
+        let Ok(stream) = stream else { continue };
         let _ = stream.set_nodelay(true);
-        serve(&mut stream, &mut server);
+        let mut conn = Conn::new(stream);
+        serve(&mut conn, &mut server);
+        let stream = conn.into_inner();
         // No recent list to update here.
         server.take_deleted();
         let _ = stream.shutdown(std::net::Shutdown::Both);
