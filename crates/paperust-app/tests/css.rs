@@ -179,28 +179,62 @@ fn assert_same_text(after: &str, before: &str, broken: bool, what: &str) {
     }
 }
 
+/// Whether a word ends with a hyphen: a piece of a word split at a line end, or a word with a
+/// hyphen of its own, which a line end may split there.
+fn ends_with_hyphen(word: &[u8]) -> bool {
+    Codepoints::new(word).last().is_some_and(|cp| matches!(cp, 0x2D | 0xAD | 0x058A | 0x2010..=0x2015 | 0x2212))
+}
+
 /// Asserts that a place saved in `before` (D5: the start of the page shown) opens in `after` on
-/// a page that holds its word: the last page that starts at or before it, as
-/// `PageStore::page_holding` finds it. A word split at the end of a line may be split elsewhere
-/// now, so the page holds the word, or its first piece, in its text. A word that `removed` is
-/// (a marker an inline list item has no more) is not looked for, but the next one.
+/// a page that holds its first word as a word of its own: the last page that starts at or
+/// before it, as `PageStore::page_holding` finds it. A page that starts at the same position
+/// starts with the same word (of the pages that start in one long word, one does). Only a piece
+/// of a word split at a line end (the page before ends with a hyphen, or a piece does) may be
+/// split elsewhere now, so then the page holds the word in its text, or starts with another
+/// piece of it. A word that `removed` is (a marker an inline list item has no more) is not looked
+/// for, but the next one.
 fn assert_places_kept(before: &[Page], after: &[Page], removed: Option<&str>, what: &str) {
+    let first_word = |page: &Page| {
+        let Some(PageElement::Line { line, .. }) = page.elements.first() else { return None };
+        line.words.iter().find(|word| Some(word_text(&word.text).as_str()) != removed).cloned()
+    };
     for (index, page) in before.iter().enumerate() {
         // A page that starts with a picture starts at it.
-        let Some(PageElement::Line { line, .. }) = page.elements.first() else { continue };
+        let Some(first) = first_word(page) else { continue };
+        let word = word_text(&first.text);
         let found = after.partition_point(|other| other.start <= page.start).saturating_sub(1);
         let Some(other) = after.get(found) else { panic!("{what}: no page for the place of page {index}") };
+        let piece = ends_with_hyphen(&first.text)
+            || index
+                .checked_sub(1)
+                .and_then(|previous| before[previous].lines().last())
+                .is_some_and(|(last, ..)| last.words.last().is_some_and(|last| ends_with_hyphen(&last.text)));
+        let place = format!("{what}: the place of page {index} ({:?}) opens on page {found}", page.start);
         if other.start == page.start {
+            // Pages that start in the same long word share its position: one of them starts with
+            // the same piece.
+            let same = after.iter().filter(|other| other.start == page.start).any(|other| {
+                let Some(other) = first_word(other) else { return false };
+                let (split, other_word) = (piece || ends_with_hyphen(&other.text), word_text(&other.text));
+                other_word == word || (split && (other_word.starts_with(&word) || word.starts_with(&other_word)))
+            });
+            assert!(same, "{place}, which starts at it with another word than `{word}`");
             continue;
         }
-        let mut words = line.words.iter().map(|word| word_text(&word.text));
-        let Some(word) = words.find(|word| Some(word.as_str()) != removed) else { continue };
-        let piece = word.chars().take(3).collect::<String>();
-        assert!(
-            text(std::slice::from_ref(other)).contains(&piece),
-            "{what}: the place of page {index} ({:?}) opens on page {found}, without the word `{word}`",
-            page.start
-        );
+        // `white-space` may join words with no-break spaces: each of them counts, and a word
+        // they made wider than the line is cut anywhere.
+        let mut joined = false;
+        let holds = other.lines().any(|(line, ..)| {
+            line.words.iter().any(|other| {
+                let other = String::from_utf8_lossy(&other.text);
+                joined |= other.contains('\u{a0}');
+                other.split('\u{a0}').any(|part| word_text(part.as_bytes()) == word)
+            })
+        });
+        // Inline list items, which lose their markers, join their words when no space is
+        // between them (`<li>one</li><li>two</li>`), as CSS has it.
+        let contained = (piece || joined || removed.is_some()) && text(std::slice::from_ref(other)).contains(&word);
+        assert!(holds || contained, "{place}, without the word `{word}`");
     }
 }
 
