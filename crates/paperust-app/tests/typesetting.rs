@@ -215,28 +215,56 @@ fn assert_same_text(after: &[String], before: &[String], broken: bool, what: &st
     }
 }
 
+fn word_text(text: &[u8]) -> String {
+    Codepoints::new(text).filter(|cp| !is_dropped(*cp)).filter_map(char::from_u32).collect()
+}
+
+/// The line of a page that has `word`, as a word of its own.
+fn line_of(page: &Page, word: &str) -> Option<usize> {
+    page.lines().position(|(line, ..)| line.words.iter().any(|other| word_text(&other.text) == word))
+}
+
 /// Asserts that a place saved in `before` (D5: the start of the page shown) opens in `after` on
 /// a page that holds its word: the last page that starts at or before it, as
 /// `PageStore::page_holding` finds it. This is what a reader sees after the update: the cache of
-/// version 2 is laid out again, and the saved place finds its page by its start.
-fn assert_places_kept(before: &[Page], after: &[Page], what: &str) {
+/// version 2 is laid out again, and the saved place finds its page by its start. Returns on
+/// which line of that page each word is. `joined`: the book has words that version 2 joined to
+/// the next across a trailing soft hyphen ([`Typesetting::hyphen_flag`]).
+fn assert_places_kept(before: &[Page], after: &[Page], joined: bool, what: &str) -> Vec<usize> {
+    let mut lines = Vec::new();
     for (index, page) in before.iter().enumerate() {
-        // The first word as it is on the page: a piece of a split word, whose pieces have the
-        // position of the word, may start several pages. A page that starts with a picture
-        // starts at it.
+        // The first word as it is on the page. A page that starts with a picture starts at it.
         let Some(PageElement::Line { line, .. }) = page.elements.first() else { continue };
-        let word: String =
-            Codepoints::new(&line.words[0].text).filter(|cp| !is_dropped(*cp)).filter_map(char::from_u32).collect();
+        let word = word_text(&line.words[0].text);
         let found = after.partition_point(|other| other.start <= page.start).saturating_sub(1);
-        let text = words(&after[found..after.len().min(found + 1)]).concat();
+        let Some(other) = after.get(found) else { panic!("{what}: no page for the place of page {index}") };
         // A page that starts at the same position starts with the same word, maybe another
         // piece of it: positions are of words, not of their pieces.
-        let same_start = after.get(found).is_some_and(|other| other.start == page.start);
+        if other.start == page.start {
+            lines.push(0);
+            continue;
+        }
+        if let Some(at) = line_of(other, &word) {
+            lines.push(at);
+            continue;
+        }
+        // A piece of a split word (the page before ends with a hyphen, or it does), or a word
+        // with a hyphen of its own, may be split elsewhere now: the word is on the page, in
+        // other pieces.
+        let ends_split = |text: &[u8]| ends_with_hyphen(text);
+        let raw = &line.words[0].text;
+        let piece = (0..raw.len()).any(|end| ends_split(&raw[..=end]))
+            || index
+                .checked_sub(1)
+                .and_then(|before_index| before[before_index].lines().last())
+                .is_some_and(|(last, ..)| last.words.last().is_some_and(|word| ends_split(&word.text)));
+        let text = words(std::slice::from_ref(other)).concat();
         assert!(
-            same_start || text.contains(&word),
-            "{what}: the place of page {index} opens on page {found}, without `{word}`"
+            (piece || joined) && text.contains(&word),
+            "{what}: the place of page {index} opens on page {found}, without the word `{word}`"
         );
     }
+    lines
 }
 
 /// How many of `after` differ from the page of `before` at the same place, with the pages one has
@@ -269,14 +297,17 @@ fn layouts(book: &Book, config: &RenderConfig, work: &Path) -> Layouts {
 }
 
 /// Checks the words of a book under every rule, and what each rule changed. Returns the pages of
-/// version 2 and per rule the pages it changed and the pages it made.
-fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(usize, usize)>) {
+/// version 2, per rule the pages it changed and the pages it made, and the line of each saved
+/// place on the page it opens on.
+fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(usize, usize)>, Vec<usize>) {
     let layouts = layouts(book, config, work);
     let none = words(&layouts.none);
     let name = &book.name;
-    if !layouts.broken {
-        assert_places_kept(&layouts.none, &layouts.all, name);
-    }
+    let place_lines = if layouts.broken {
+        Vec::new()
+    } else {
+        assert_places_kept(&layouts.none, &layouts.all, has_trailing_soft_hyphen(&book.bytes), name)
+    };
     let mut changed = Vec::new();
     for ((rule, _), pages) in rules().iter().zip(&layouts.alone) {
         let words = words(pages);
@@ -360,7 +391,7 @@ fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(u
     if !layouts.broken {
         assert_eq!(words(&layouts.all), words(&flagged), "{name}: the rules changed the words");
     }
-    (layouts.none.len(), changed)
+    (layouts.none.len(), changed, place_lines)
 }
 
 /// Whether the text has a soft hyphen at the end of a word (before white space or at its end), in
@@ -378,10 +409,12 @@ fn check_kind(kind: &str) {
     let rules = rules();
     let (mut pages_total, mut changed, mut books_changed) = (0, vec![0; rules.len()], vec![0; rules.len()]);
     let mut made = vec![0; rules.len()];
+    let mut place_lines = Vec::new();
     for config in configs() {
         for book in &books {
-            let (pages, changes) = check_book(book, &config, &work);
+            let (pages, changes, lines) = check_book(book, &config, &work);
             pages_total += pages;
+            place_lines.extend(lines);
             for (index, (count, pages)) in changes.into_iter().enumerate() {
                 changed[index] += count;
                 made[index] += pages;
@@ -399,6 +432,14 @@ fn check_kind(kind: &str) {
             books.len() * 2
         );
     }
+    // Pages that move lines to the next one start a line or more earlier than in version 2, so
+    // the word of a saved place can be lower on its page, more so after a run of such pages.
+    let top = place_lines.iter().filter(|line| **line < 7).count();
+    eprintln!(
+        "{kind}: {} saved places open on their word, {top} of them in the first 7 lines, the lowest on line {}",
+        place_lines.len(),
+        place_lines.iter().max().map_or(0, |line| line + 1)
+    );
 }
 
 #[test]
