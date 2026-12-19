@@ -9,7 +9,10 @@
 //! - the places saved in version 2 (the starts of pages, D5) open on a page of version 3 that
 //!   holds their word;
 //! - what each rule changes, and only that (the checks below, one per rule); `cargo test --test
-//!   typesetting -- --nocapture` prints how many pages of how many books each rule changes.
+//!   typesetting -- --nocapture` prints how many pages of how many books each rule changes;
+//! - the fractional advances and the kerning of the reader faces (`Typesetting::FINE`, not on
+//!   yet) against version 3: the same text, the places saved in version 3 open on a page that
+//!   holds their word, and how many pages they change.
 
 mod common;
 #[allow(dead_code)]
@@ -110,7 +113,7 @@ fn pages(book: &Book, config: &RenderConfig, work: &Path) -> Vec<Page> {
 fn laid_out(book: &Book, config: &RenderConfig, work: &Path) -> (Vec<Page>, bool) {
     let _ = std::fs::remove_dir_all(work);
     std::fs::create_dir_all(work).unwrap();
-    let measure = FontMeasure::new(reader_family());
+    let measure = FontMeasure::with_spacing(reader_family(), config.typesetting.spacing());
     let Ok(mut parser) = paperust_app::book::open(&book.source, config.clone(), work) else {
         return (Vec::new(), false);
     };
@@ -301,7 +304,7 @@ fn layouts(book: &Book, config: &RenderConfig, work: &Path) -> Layouts {
 /// Checks the words of a book under every rule, and what each rule changed. Returns the pages of
 /// version 2, per rule the pages it changed and the pages it made, and the line of each saved
 /// place on the page it opens on.
-fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(usize, usize)>, Vec<usize>) {
+fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(usize, usize)>, Vec<usize>, usize) {
     let layouts = layouts(book, config, work);
     let none = words(&layouts.none);
     let name = &book.name;
@@ -393,7 +396,14 @@ fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(u
     if !layouts.broken {
         assert_eq!(words(&layouts.all), words(&flagged), "{name}: the rules changed the words");
     }
-    (layouts.none.len(), changed, place_lines)
+    // Fractional advances and kerning move words and line breaks, and nothing else: the text is
+    // that of version 3, and its saved places open on their word.
+    let fine = pages(book, &RenderConfig { typesetting: Typesetting::FINE, ..config.clone() }, work);
+    assert_same_text(&words(&fine), &words(&layouts.all), layouts.broken, &format!("{name}: fine spacing"));
+    if !layouts.broken {
+        assert_places_kept(&layouts.all, &fine, false, &format!("{name}: fine spacing"));
+    }
+    (layouts.none.len(), changed, place_lines, changed_pages(&layouts.all, &fine))
 }
 
 /// Whether the text has a soft hyphen at the end of a word (before white space or at its end), in
@@ -412,10 +422,13 @@ fn check_kind(kind: &str) {
     let (mut pages_total, mut changed, mut books_changed) = (0, vec![0; rules.len()], vec![0; rules.len()]);
     let mut made = vec![0; rules.len()];
     let mut place_lines = Vec::new();
+    let (mut fine_changed, mut fine_books) = (0, 0);
     for config in configs() {
         for book in &books {
-            let (pages, changes, lines) = check_book(book, &config, &work);
+            let (pages, changes, lines, fine) = check_book(book, &config, &work);
             pages_total += pages;
+            fine_changed += fine;
+            fine_books += usize::from(fine > 0);
             place_lines.extend(lines);
             for (index, (count, pages)) in changes.into_iter().enumerate() {
                 changed[index] += count;
@@ -434,6 +447,10 @@ fn check_kind(kind: &str) {
             books.len() * 2
         );
     }
+    eprintln!(
+        "{kind}: fine spacing changes {fine_changed} pages of version 3, in {fine_books} of {} layouts of books",
+        books.len() * 2
+    );
     // Pages that move lines to the next one start a line or more earlier than in version 2, so
     // the word of a saved place can be lower on its page, more so after a run of such pages.
     let top = place_lines.iter().filter(|line| **line < 7).count();
@@ -480,7 +497,8 @@ fn draw(page: &Page, config: &RenderConfig) -> Vec<bool> {
                 for word in &line.words {
                     let word_x = 8 + i32::from(*x) + i32::from(word.x);
                     let font = paperust_builtin_fonts::READER_SMALL;
-                    canvas.draw_text(font, word_x, 8 + i32::from(*y), &word.text, true, word.style);
+                    let spacing = config.typesetting.spacing();
+                    canvas.draw_text_spaced(font, word_x, 8 + i32::from(*y), &word.text, true, word.style, spacing);
                 }
             }
             PageElement::Image { x, y, width, height, .. } => {
@@ -530,26 +548,8 @@ fn draw_pages_before_and_after() {
                 .collect::<Vec<_>>();
             for index in &differing {
                 let empty = Page::default();
-                let (a, b) = (
-                    draw(before.get(*index).unwrap_or(&empty), config),
-                    draw(after.get(*index).unwrap_or(&empty), config),
-                );
-                let (width, height) =
-                    (usize::from(config.viewport_width) + 16, usize::from(config.viewport_height) + 16);
-                let mut pgm = format!("P5\n{} {height}\n255\n", width * 3 + 8).into_bytes();
-                for y in 0..height {
-                    let row = |image: &[bool]| {
-                        image[y * width..(y + 1) * width]
-                            .iter()
-                            .map(|black| if *black { 0u8 } else { 255 })
-                            .collect::<Vec<_>>()
-                    };
-                    pgm.extend(row(&a));
-                    pgm.extend([128; 4]);
-                    pgm.extend(row(&b));
-                    pgm.extend([128; 4]);
-                    pgm.extend((0..width).map(|x| if a[y * width + x] != b[y * width + x] { 0u8 } else { 255 }));
-                }
+                let (before, after) = (before.get(*index).unwrap_or(&empty), after.get(*index).unwrap_or(&empty));
+                let pgm = side_by_side((before, config), (after, config));
                 std::fs::write(rule_dir.join(format!("{short}-page{index}.pgm")), pgm).unwrap();
             }
             eprintln!(
@@ -561,4 +561,57 @@ fn draw_pages_before_and_after() {
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A PGM of two pages drawn side by side, each with the spacing of its configuration, and a third
+/// panel of the pixels that differ.
+fn side_by_side(before: (&Page, &RenderConfig), after: (&Page, &RenderConfig)) -> Vec<u8> {
+    let config = before.1;
+    let (a, b) = (draw(before.0, before.1), draw(after.0, after.1));
+    let (width, height) = (usize::from(config.viewport_width) + 16, usize::from(config.viewport_height) + 16);
+    let mut pgm = format!("P5\n{} {height}\n255\n", width * 3 + 8).into_bytes();
+    for y in 0..height {
+        let row = |image: &[bool]| {
+            image[y * width..(y + 1) * width].iter().map(|black| if *black { 0u8 } else { 255 }).collect::<Vec<_>>()
+        };
+        pgm.extend(row(&a));
+        pgm.extend([128; 4]);
+        pgm.extend(row(&b));
+        pgm.extend([128; 4]);
+        pgm.extend((0..width).map(|x| if a[y * width + x] != b[y * width + x] { 0u8 } else { 255 }));
+    }
+    pgm
+}
+
+/// Not a check, a picture for the eye: the first pages of the test books in whole-pixel advances
+/// (version 3) and with the fractional advances and the kerning of the reader faces
+/// (`Typesetting::FINE`), side by side with the pixels that differ, as PGM files in `out/b8/`.
+/// `cargo test --release -p paperust-app --test typesetting -- --ignored --nocapture fine`.
+#[test]
+#[ignore]
+fn draw_pages_with_fine_spacing() {
+    let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/b8");
+    let _ = std::fs::remove_dir_all(&out);
+    std::fs::create_dir_all(&out).unwrap();
+    let dir = std::env::temp_dir().join(format!("paperust-typesetting-fine-{}", std::process::id()));
+    let work = dir.join("work");
+    let books = common::testdata().join("books");
+    let with = |config: &RenderConfig, typesetting| RenderConfig { typesetting, ..config.clone() };
+    for (file, short, config) in [
+        ("reference.txt", "txt", configs()[0].clone()),
+        ("features.md", "md", configs()[1].clone()),
+        ("reference.fb2", "fb2", configs()[0].clone()),
+        ("reference.epub", "epub", configs()[1].clone()),
+    ] {
+        let path = books.join(file);
+        let book = Book { name: file.to_string(), source: BookSource::file(&path), bytes: Vec::new() };
+        let (whole, fine) = (with(&config, Typesetting::VERSION_3), with(&config, Typesetting::FINE));
+        let (before, after) = (pages(&book, &whole, &work), pages(&book, &fine, &work));
+        for index in [0, 1, 2, before.len() / 2].into_iter().filter(|index| *index < before.len().min(after.len())) {
+            let pgm = side_by_side((&before[index], &whole), (&after[index], &fine));
+            std::fs::write(out.join(format!("{short}-page{index}.pgm")), pgm).unwrap();
+        }
+        eprintln!("{file}: {} pages whole, {} fine", before.len(), after.len());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
