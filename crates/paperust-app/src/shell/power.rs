@@ -116,14 +116,16 @@ impl Shell {
             self.nav.pop();
             self.nav.top_mut().resume(&mut self.ctx);
         }
-        let sleeping_book = match &self.ctx.book {
-            Some(reader) => {
+        // A book closed for the radio has its place saved, and opens again at the wake.
+        let sleeping_book = match (&self.ctx.book, &self.parked) {
+            (Some(reader), _) => {
                 reader.save_position();
                 Some(reader.source().clone())
             }
-            None => self.ctx.home.as_ref().map(|book| book.source.clone()),
+            (None, Some(parked)) => Some(parked.clone()),
+            (None, None) => self.ctx.home.as_ref().map(|book| book.source.clone()),
         };
-        if self.ctx.book.is_some() {
+        if self.ctx.book.is_some() || self.parked.is_some() {
             self.ctx.end_session();
         }
         let time = self.wall_clock.filter(|utc| *utc >= paperust_platform::rtc::EARLIEST_VALID_UTC);

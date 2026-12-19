@@ -82,7 +82,9 @@ page.
   folder, recent books, the 2048 game, English and Russian interface, on-screen keyboard.
 - **Network:** Wi-Fi (saved networks, scan, WPA2 hotspot `Paperust`), a web server for file
   transfer with a QR code and an access code on the screen, Calibre wireless device, LocalSend receiver, a driverless IPP printer
-  with mDNS, time sync over NTP.
+  with mDNS, time sync over NTP; one network service at a time. On the X3 and X4 the open book
+  is closed while Wi-Fi is on (time sync from its settings) and reopens at the same place
+  after it, so that the book and the radio never share the memory.
 - **Power and clock:** sleep screen with the cover, text or your own picture (uploaded from the
   web file manager's Sleep tab), a clock while on external power, an optional deep-sleep clock
   on battery, auto-sleep, front light on the X4 Pro.
@@ -172,7 +174,7 @@ crates/paperust-web            the web file manager: the routes of the web serve
 crates/paperust-remote         the remote image: the board wrapped for a browser or a test, the mirror of the frames
 firmware/paperust-fw           ESP-IDF firmware: the boards under the runtime (separate Cargo workspace, built in Docker)
 bins/paperust-sim              PC simulator: a simulated board under the runtime
-tools/golden                   the golden trace: every screen of 949 simulator scripts against a commit of main
+tools/golden                   the golden trace: every screen of 973 simulator scripts against a commit of main
 tools/heap                     heap measurements under valgrind
 tools/otadata.py               builds and decodes the OTA boot-slot selector
 tools/web                      HTTP limit and load checks of the web server on a reader
@@ -280,12 +282,13 @@ nix develop -c just remote-smoke            # tools/remote/example_test.py again
   manager (`crates/paperust-web/fuzz`); the events of the parsers and the HTTP core in their
   repositories (paperust-formats, paperust-image, paperust-net).
 - **Heap.** `nix develop -c just heap` measures the peak heap of the simulator on the X3 and X4
-  profiles (books of every format, an EPUB of 2000 files among them) and of the network sessions
+  profiles (books of every format, an EPUB of 2000 files among them, a book with the radio on)
+  and of the network sessions
   under valgrind massif, at the exact peak among 1000 snapshots; the simulator's own copies of
   the shown frame do not count. The table goes to `out/heap/heap.txt`. The app's peak is the
   largest app share among the snapshots, so it is sampled, not exact: compare `main` and a
   change measured with the same tool, and do not cite an `out/heap/heap.txt` of an older run.
-- **Golden trace.** `tools/golden` runs 949 scripts in the simulator and records every frame,
+- **Golden trace.** `tools/golden` runs 973 scripts in the simulator and records every frame,
   for a build of `main` and for the checkout, and lists the screens that differ
   ([tools/golden/README.md](tools/golden/README.md)).
 

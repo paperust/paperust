@@ -8,6 +8,10 @@
 //! panel's refreshes and the gray planes of a page. Holding Power sends the device to sleep from
 //! anywhere. The open book and the page are remembered, so the device wakes up where the reader
 //! stopped.
+//!
+//! On a board whose memory holds the book or the radio but not both (the C3, D8), the open book
+//! closes before the radio goes on and opens again on its place when the radio is off: the
+//! screens over it stay, and only one network service runs at a time.
 
 mod opening;
 mod power;
@@ -26,9 +30,10 @@ use crate::library::book_dir;
 use crate::screens::home::Home;
 use crate::screens::import_question::ImportQuestion;
 use crate::screens::library::Library;
-use crate::screens::message::{Message, Return};
+use crate::screens::message::{Message, Notice, Return};
 use crate::screens::reading::Reading;
 use crate::screens::{Drawn, Event, Kind, Nav, Screen, Transition};
+use crate::strings::Text;
 use crate::transfer::{CalibreStatus, LocalSendStatus, NetEvent, NetRequest, PrinterStatus, Service};
 use crate::{Action, Plane};
 
@@ -77,6 +82,10 @@ pub struct Shell {
     /// are mapped with it, the gray planes of a page are drawn in it, and the platform shows
     /// the frame in it ([`Shell::shown_orientation`]).
     shown: Orientation,
+    /// The open book, closed with its place saved while the radio is on, on a board that does
+    /// not keep it then ([`paperust_platform::Limits::book_with_radio`]); the screens over it
+    /// stay on the stack, and it opens again under them when the radio is off.
+    parked: Option<paperust_formats::BookSource>,
 }
 
 impl Shell {
@@ -100,6 +109,7 @@ impl Shell {
             bw_drawn: false,
             shown: Orientation::Portrait,
             largest_free_block: None,
+            parked: None,
         }
     }
 
@@ -203,6 +213,10 @@ impl Shell {
         self.power = Power::Awake { light_off: false };
         let (width, height) = (renderer.framebuffer().width().into(), renderer.framebuffer().height().into());
         self.screen = (i32::min(width, height), i32::max(width, height));
+        // Asleep with the radio on and the book closed for it: the radio is off now.
+        if let Some(action) = self.resume_parked(renderer, true) {
+            return action;
+        }
         // The question about the imported PapyriX files comes before anything else, until it is
         // answered.
         if self.nav.top().kind() == Kind::Home
@@ -298,6 +312,7 @@ impl Shell {
     fn show_alone(&mut self, screen: Box<dyn Screen>) {
         if screen.kind() != Kind::Reader {
             self.ctx.book = None;
+            self.parked = None;
         }
         // The settings are left only through their screen, which takes what was edited.
         debug_assert!(self.ctx.edited.is_none());
@@ -395,8 +410,35 @@ impl Shell {
     /// files ([`Shell::release_card_font`]).
     fn apply(&mut self, renderer: &mut Renderer, transition: Transition) -> Action {
         let action = self.carry_out(renderer, transition);
+        self.park_for_radio();
         self.release_card_font(renderer);
         action
+    }
+
+    /// Closes the open book before the radio goes on, on a board that does not keep it then
+    /// ([`paperust_platform::Limits::book_with_radio`]): its place is saved, and the reader, its
+    /// pages, pictures and the glyph cache of a family from the card go before the platform
+    /// starts the radio, which it does after the step. [`Shell::resume_parked`] opens it again.
+    fn park_for_radio(&mut self) {
+        if self.ctx.limits.book_with_radio || !self.wants_radio() {
+            return;
+        }
+        let Some(reader) = self.ctx.book.take() else { return };
+        reader.save_position();
+        crate::ctx::note_progress(&mut self.ctx.session, &reader);
+        self.parked = Some(reader.source().clone());
+    }
+
+    /// Opens the book closed for the radio again, once no screen on the stack uses the radio:
+    /// as long work, after the platform has turned the radio off (it does so after the step
+    /// that asked), on the place saved, under the screens that were over it. `wake`: at a start
+    /// after sleep, which shows the book's screen with a full refresh.
+    fn resume_parked(&mut self, renderer: &mut Renderer, wake: bool) -> Option<Action> {
+        if self.parked.is_none() || self.nav.holds(Kind::Transfer) {
+            return None;
+        }
+        let source = self.parked.take()?;
+        Some(self.show_work(renderer, Work::Resume { source, wake }))
     }
 
     /// No book, open or being opened: the family from the card closes its files before any
@@ -411,17 +453,30 @@ impl Shell {
         match transition {
             Transition::Stay => Action::None,
             Transition::Redraw(mode) => self.redraw(renderer, mode),
+            // One network service at a time: the shell runs the service of the screen on top, and
+            // the C3 has the memory for one.
+            Transition::Push(screen, _) if screen.kind() == Kind::Transfer && self.nav.holds(Kind::Transfer) => {
+                let notice = Notice { title: Text::OneNetworkService, hint: Text::LeaveTheRunningService };
+                self.nav.push(Box::new(notice));
+                self.redraw(renderer, RefreshMode::Half)
+            }
             Transition::Push(screen, mode) => {
                 self.nav.push(screen);
                 self.redraw(renderer, mode)
             }
             Transition::Pop => {
                 self.nav.pop();
+                if let Some(action) = self.resume_parked(renderer, false) {
+                    return action;
+                }
                 self.nav.top_mut().resume(&mut self.ctx);
                 self.redraw(renderer, RefreshMode::Half)
             }
             Transition::PopToRoot => {
                 self.nav.pop_to_root();
+                if let Some(action) = self.resume_parked(renderer, false) {
+                    return action;
+                }
                 self.redraw(renderer, RefreshMode::Half)
             }
             Transition::Turned { chapter } => {
@@ -470,7 +525,6 @@ impl Shell {
     }
 
     /// True if a request other than [`NetRequest::Stop`] waits for [`Shell::take_net_request`].
-    #[cfg(test)]
     fn wants_radio(&self) -> bool {
         self.ctx.net_request.as_ref().is_some_and(|request| !matches!(request, NetRequest::Stop))
     }

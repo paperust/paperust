@@ -94,6 +94,32 @@ impl<Card> Screen for XteinkC3<Card> {
     fn light(&mut self, _: Light) {}
 }
 
+impl<Card> XteinkC3<Card> {
+    /// Logs the heap when a book opened or closed since the last look, with the counts of the
+    /// glyph cache of a family from the card.
+    fn note_book(&mut self, app: &Shell) {
+        let book_open = app.reading_position().is_some();
+        if book_open != self.book_open {
+            self.book_open = book_open;
+            log_heap(if book_open { "with a book open" } else { "with the book closed" });
+            // The glyph cache of a font from the card (B8): how often a glyph came from it.
+            if let Some(stats) = app.glyph_cache_stats() {
+                log::info!(
+                    "glyph cache: glyphs {} hits {} misses, bitmaps {} hits {} misses, kerning {} hits {} misses, {} reads ({} B)",
+                    stats.glyph_hits,
+                    stats.glyph_misses,
+                    stats.bitmap_hits,
+                    stats.bitmap_misses,
+                    stats.kerning_hits,
+                    stats.kerning_misses,
+                    stats.reads,
+                    stats.read_bytes
+                );
+            }
+        }
+    }
+}
+
 impl<Card> Host for XteinkC3<Card> {
     fn sleep(&mut self, clock: Option<ClockFrame>) {
         // A deep sleep is a start: a new image past its first screen is confirmed first.
@@ -162,6 +188,8 @@ impl<Card> Host for XteinkC3<Card> {
     fn radio_demand(&mut self, wanted: bool, app: &Shell) {
         match &self.radio {
             None if wanted => {
+                // The book closed for the radio (D8) shows in the heap before the driver starts.
+                self.note_book(app);
                 log_heap("before the radio");
                 // SAFETY: `main` keeps the modem peripheral and never uses it; only one driver
                 // owns the modem at a time, and a dropped driver has released it.
@@ -196,25 +224,7 @@ impl<Card> Host for XteinkC3<Card> {
     fn serve(&mut self, app: &mut Shell) {
         net::serve(self.radio.as_mut(), app);
         // Once a pass, with the shell at hand: the heap with a book open (D8).
-        let book_open = app.reading_position().is_some();
-        if book_open != self.book_open {
-            self.book_open = book_open;
-            log_heap(if book_open { "with a book open" } else { "with the book closed" });
-            // The glyph cache of a font from the card (B8): how often a glyph came from it.
-            if let Some(stats) = app.glyph_cache_stats() {
-                log::info!(
-                    "glyph cache: glyphs {} hits {} misses, bitmaps {} hits {} misses, kerning {} hits {} misses, {} reads ({} B)",
-                    stats.glyph_hits,
-                    stats.glyph_misses,
-                    stats.bitmap_hits,
-                    stats.bitmap_misses,
-                    stats.kerning_hits,
-                    stats.kerning_misses,
-                    stats.reads,
-                    stats.read_bytes
-                );
-            }
-        }
+        self.note_book(app);
     }
 
     fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {

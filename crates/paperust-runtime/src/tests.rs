@@ -54,6 +54,9 @@ struct Scripted {
     /// What [`Host::keeps_awake`] answers.
     awake: bool,
     calls: Vec<Call>,
+    /// At each [`Host::radio_demand`]: whether the radio was wanted, and whether a book was in
+    /// memory.
+    demands: Vec<(bool, bool)>,
 }
 
 impl Scripted {
@@ -69,6 +72,7 @@ impl Scripted {
             ota: FirmwareResult::Updated,
             awake: false,
             calls: Vec::new(),
+            demands: Vec::new(),
         }
     }
 
@@ -134,8 +138,9 @@ impl Host for Scripted {
         self.awake
     }
 
-    fn radio_demand(&mut self, wanted: bool, _: &Shell) {
+    fn radio_demand(&mut self, wanted: bool, app: &Shell) {
         self.calls.push(Call::Demand(wanted));
+        self.demands.push((wanted, app.reading_position().is_some()));
     }
 
     fn radio(&mut self, request: NetRequest, _: &mut Shell) -> Option<NetEvent> {
@@ -570,4 +575,49 @@ fn an_update_asked_for_outside_an_input_event_waits_for_the_next_one() {
     let calls = pass(&mut runtime, &[InputEvent::Press(Button::Down)]);
     assert_eq!(shown(&calls).iter().filter(|call| **call == Call::Ota).count(), 1, "{calls:?}");
     assert!(runtime.core.update.is_none());
+}
+
+#[test]
+fn on_lite_the_book_is_out_of_memory_before_the_radio_starts_and_back_after_it_stops() {
+    let card = Card::new("exclusive", "");
+    let mut store = paperust_app::wifi::WifiStore::new(Rc::new(StdStorage), &card.0.join(paperust_app::DATA_DIR));
+    assert!(store.add(b"Home", b"secret"));
+    let mut runtime = card.runtime(Scripted::new(), false);
+    runtime.app_mut().set_profile(paperust_platform::Profile::Lite);
+    open_book(&mut runtime);
+    pass(&mut runtime, &press(Button::Down));
+    let page = runtime.app().reading_position();
+    // The menu, its settings, "Sync time" (the 19th row after the first), then "Recent".
+    pass(&mut runtime, &press(Button::Power));
+    for _ in 0..2 {
+        pass(&mut runtime, &press(Button::Down));
+    }
+    pass(&mut runtime, &press(Button::Power));
+    for _ in 0..18 {
+        pass(&mut runtime, &press(Button::Down));
+    }
+    pass(&mut runtime, &press(Button::Power));
+    assert!(runtime.app().in_book_menu(), "the network screen is over the book");
+    runtime.host_mut().demands.clear();
+    let calls = pass(&mut runtime, &press(Button::Power));
+    assert!(calls.contains(&Call::Radio(NetRequest::Connect { ssid: b"Home".to_vec(), password: b"secret".to_vec() })));
+    // The radio driver starts with the book out of memory.
+    let wanted: Vec<_> = runtime.host().demands.iter().filter(|(wanted, _)| *wanted).collect();
+    assert_eq!(wanted, [&(true, false)], "{calls:?}");
+    assert_eq!(runtime.app().service(), Some(paperust_app::Service::Time));
+
+    // Back: the radio goes off and its driver goes, then the book opens again, its message and
+    // the settings after the radio's pass.
+    runtime.host_mut().demands.clear();
+    let calls = pass(&mut runtime, &press(Button::Back));
+    let stop = calls.iter().position(|call| *call == Call::Radio(NetRequest::Stop)).expect("stopped");
+    let dropped = stop + 1 + calls[stop + 1..].iter().position(|call| *call == Call::Demand(false)).unwrap();
+    let shows: Vec<_> = calls.iter().enumerate().filter(|(_, call)| matches!(call, Call::Show { .. })).collect();
+    assert_eq!(shows.len(), 2, "{calls:?}");
+    assert!(shows[0].0 > dropped, "the book opens after the radio is off: {calls:?}");
+    assert_eq!(*shows[0].1, Call::Show { mode: RefreshMode::Fast, gray: None });
+    assert_eq!(*shows[1].1, Call::Show { mode: RefreshMode::Half, gray: None });
+    assert!(runtime.host().demands.iter().all(|&(wanted, book)| !wanted && !book), "{:?}", runtime.host().demands);
+    assert!(runtime.app().in_book_menu());
+    assert_eq!(runtime.app().reading_position(), page);
 }

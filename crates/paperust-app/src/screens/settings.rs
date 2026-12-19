@@ -152,7 +152,7 @@ impl SettingsScreen {
     /// Leaves the settings screen. Changed settings are saved; from a book they apply to it:
     /// laid out again on the same place when the layout changed, and the book menu again when
     /// nothing did.
-    fn leave(ctx: &mut Ctx) -> Transition {
+    pub(crate) fn leave(ctx: &mut Ctx) -> Transition {
         let edited = ctx.edited.take().unwrap_or_else(|| ctx.settings.clone());
         if ctx.book.is_none() {
             // From home: saved if changed, and home again.

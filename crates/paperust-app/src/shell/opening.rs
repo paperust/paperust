@@ -1,7 +1,7 @@
 //! Opening a book and the long work a message on the screen announces: finding the place in a
 //! book being opened, laying it out again after the settings changed, laying it out to its end
-//! for "Go to". The work runs in batches through [`Shell::settle`], with its progress on the
-//! screen now and then.
+//! for "Go to", opening the book closed for the radio again. The work runs in batches through
+//! [`Shell::settle`], with its progress on the screen now and then.
 
 use paperust_gfx::{Orientation, Renderer};
 use paperust_hal::RefreshMode;
@@ -16,6 +16,7 @@ use crate::screens::go_to::GoTo;
 use crate::screens::home::Home;
 use crate::screens::message::{Return, Working};
 use crate::screens::reading::Reading;
+use crate::screens::settings::SettingsScreen;
 use crate::strings::Text;
 
 /// Long work that a message on screen announces.
@@ -26,6 +27,9 @@ pub(crate) enum Work {
     Open(Box<Reader>, Opening),
     /// Lay out the whole book and show the "Go to" screen, whose percents need all the pages.
     LayOut(Box<Reader>),
+    /// Open the book closed while the radio was on again, on its place, under the screens that
+    /// were over it; `wake`: at a start after sleep.
+    Resume { source: paperust_formats::BookSource, wake: bool },
 }
 
 /// Why a book is being opened, which decides what follows.
@@ -37,6 +41,9 @@ pub(crate) enum Opening {
     Start,
     /// Again, after the settings changed.
     Settings,
+    /// Again, after the radio it was closed for went off, under the screens that were over it;
+    /// `wake`: at a start after sleep.
+    Resume { wake: bool },
 }
 
 impl Work {
@@ -44,6 +51,7 @@ impl Work {
     fn texts(&self) -> (Text, Text) {
         match self {
             Work::Reopen(_) | Work::Open(_, Opening::Settings) => (Text::ApplyingSettings, Text::LayingOutAgain),
+            Work::Resume { .. } | Work::Open(_, Opening::Resume { .. }) => (Text::OpeningBook, Text::BackToYourPage),
             Work::Open(..) => (Text::OpeningBook, Text::FindingThePlace),
             Work::LayOut(_) => (Text::GoTo, Text::LayingOutToEnd),
         }
@@ -52,9 +60,14 @@ impl Work {
     /// How far the work got, as parts of a whole.
     fn progress(&self) -> (u64, u64) {
         match self {
-            Work::Reopen(_) => (0, 1),
+            Work::Reopen(_) | Work::Resume { .. } => (0, 1),
             Work::Open(reader, _) | Work::LayOut(reader) => reader.layout_progress(),
         }
+    }
+
+    /// The screens stay on the stack under the message: the book opens again under them.
+    fn keeps_screens(&self) -> bool {
+        matches!(self, Work::Resume { .. } | Work::Open(_, Opening::Resume { .. }))
     }
 }
 
@@ -66,14 +79,19 @@ const PROGRESS_STEP: u64 = 50;
 const PROGRESS_BATCHES: usize = 64;
 
 impl Shell {
-    /// Shows the screen of long work, alone on the stack, which [`Shell::settle`] then does.
+    /// Shows the screen of long work, which [`Shell::settle`] then does: alone on the stack, or
+    /// over the screens of a book being opened again under them, which get no event before the
+    /// work ends (the platform settles before it reads the next one).
     pub(super) fn show_work(&mut self, renderer: &mut Renderer, work: Work) -> Action {
         let (title, hint) = work.texts();
         let language = self.ctx.settings.language();
         let mut canvas = self.frame(renderer, Orientation::Portrait);
         draw_working(&mut canvas, &self.ctx.theme, title.get(language), hint.get(language), work.progress());
+        let alone = !work.keeps_screens();
         self.work = Some(work);
-        self.show_alone(Box::new(Working));
+        if alone {
+            self.show_alone(Box::new(Working));
+        }
         Action::Refresh(RefreshMode::Fast)
     }
 
@@ -158,7 +176,19 @@ impl Shell {
                 self.redraw(renderer, RefreshMode::Full)
             }
             Opening::Settings => self.show_error(renderer, error, Return::Library),
+            Opening::Resume { .. } => self.resume_failed(renderer, error),
         }
+    }
+
+    /// The book closed for the radio did not open again (gone from the card, or the card
+    /// changed): its error, which returns to the library. Its place stays saved and the book
+    /// among the recent ones; settings being edited over it are kept as when they are left
+    /// without a book.
+    fn resume_failed(&mut self, renderer: &mut Renderer, error: AppError) -> Action {
+        if self.ctx.edited.is_some() {
+            SettingsScreen::leave(&mut self.ctx);
+        }
+        self.show_error(renderer, error, Return::Library)
     }
 
     /// Shows the page of a book that opened; an error drawing it returns to `on_error`.
@@ -180,6 +210,14 @@ impl Shell {
                 mode = RefreshMode::Full;
             }
             Opening::Settings => reader.save_position(),
+            Opening::Resume { wake } => {
+                if !self.ctx.session.is_active() {
+                    self.ctx.session.begin(reader.source(), self.ctx.now_ms);
+                }
+                self.ctx.book = Some(reader);
+                self.nav.top_mut().resume(&mut self.ctx);
+                return self.draw_top(renderer, if wake { RefreshMode::Full } else { RefreshMode::Half }, on_error);
+            }
         }
         self.ctx.book = Some(reader);
         self.show_alone(Box::new(Reading));
@@ -194,10 +232,15 @@ impl Shell {
         // The platform runs the work to its end before it looks at the auto-sleep again, which
         // then counts the work as activity up to then.
         self.activity.worked = true;
-        if let Work::Reopen(source) = &work {
-            let source = source.clone();
+        let opening = match &work {
+            Work::Reopen(source) => Some((source.clone(), Opening::Settings)),
+            Work::Resume { source, wake } => Some((source.clone(), Opening::Resume { wake: *wake })),
+            _ => None,
+        };
+        if let Some((source, opening)) = opening {
             work = match self.ctx.begin_reader(&source, renderer) {
-                Ok(reader) => Work::Open(Box::new(reader), Opening::Settings),
+                Ok(reader) => Work::Open(Box::new(reader), opening),
+                Err(error) if matches!(opening, Opening::Resume { .. }) => return self.resume_failed(renderer, error),
                 Err(error) => return self.show_error(renderer, error, Return::Library),
             };
         }
@@ -208,7 +251,7 @@ impl Shell {
             let step = match &mut work {
                 Work::Open(reader, _) => reader.open_step(),
                 Work::LayOut(reader) => reader.lay_out_step(),
-                Work::Reopen(_) => Ok(false),
+                Work::Reopen(_) | Work::Resume { .. } => Ok(false),
             };
             match step {
                 Ok(true) if thousandths(work.progress()) >= shown + PROGRESS_STEP => {
@@ -233,7 +276,7 @@ impl Shell {
             // Opened as long work: an error drawing its page returns to the library.
             Work::Open(reader, opening) => self.finish_opening(renderer, reader, opening, Return::Library),
             Work::LayOut(reader) => self.open_go_to(renderer, reader),
-            Work::Reopen(_) => self.go_home(renderer),
+            Work::Reopen(_) | Work::Resume { .. } => self.go_home(renderer),
         }
     }
 

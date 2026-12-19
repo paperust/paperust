@@ -1,5 +1,5 @@
-//! The screens that are alone on the stack: an error message, and the message of long work,
-//! which the shell draws with its progress as the work goes on.
+//! The messages: an error message and the message of long work, which are alone on the stack,
+//! the shell drawing the latter with its progress as the work goes on, and a notice over a screen.
 
 use paperust_gfx::{Canvas, View};
 use paperust_platform::{Button, InputEvent};
@@ -65,6 +65,36 @@ impl Screen for Working {
 
     /// The message stays as the shell drew it, with its progress.
     fn draw(&mut self, _: &mut Canvas, _: &mut Ctx) -> Result<Drawn, AppError> {
+        Ok(Drawn::Frame)
+    }
+}
+
+/// A notice over the screen that asked for what it cannot have now: a second network service
+/// while one runs. Up, Down, Power, a tap or Back returns to that screen.
+#[derive(Debug)]
+pub(crate) struct Notice {
+    pub(crate) title: Text,
+    pub(crate) hint: Text,
+}
+
+impl Screen for Notice {
+    fn kind(&self) -> Kind {
+        Kind::Notice
+    }
+
+    fn event(&mut self, event: Event, _: &View, _: &mut Ctx) -> Transition {
+        match event {
+            Event::Button(InputEvent::Press(Button::Up | Button::Down)) | Event::Back | Event::Tap { .. } => {
+                Transition::Pop
+            }
+            _ if event.is_short(Button::Power) => Transition::Pop,
+            _ => Transition::Stay,
+        }
+    }
+
+    fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+        let language = ctx.shown_settings().language();
+        draw_message(canvas, self.title.get(language), self.hint.get(language));
         Ok(Drawn::Frame)
     }
 }

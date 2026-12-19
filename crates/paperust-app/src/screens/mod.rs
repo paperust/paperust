@@ -111,6 +111,8 @@ pub(crate) enum Kind {
     Working,
     /// An error message.
     Message,
+    /// A notice over the screen that asked for something it cannot have now.
+    Notice,
     ImportQuestion,
 }
 
@@ -240,6 +242,11 @@ impl Nav {
     /// Drops every screen but the one at the bottom.
     pub(crate) fn pop_to_root(&mut self) {
         self.above.clear();
+    }
+
+    /// True if a screen of this kind is anywhere on the stack.
+    pub(crate) fn holds(&self, kind: Kind) -> bool {
+        std::iter::once(&self.bottom).chain(&self.above).any(|screen| screen.kind() == kind)
     }
 }
 

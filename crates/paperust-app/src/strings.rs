@@ -289,6 +289,9 @@ texts! {
     OpeningBook => "Opening the book", "Открытие книги";
     FindingThePlace => "Finding the place where reading stopped", "Поиск места, где остановилось чтение";
     LayingOutAgain => "Laying out the book again", "Книга раскладывается заново";
+    BackToYourPage => "Wi-Fi is off: back to your page", "Wi-Fi выключен: возврат к странице";
+    OneNetworkService => "One network service at a time", "Одна сетевая служба за раз";
+    LeaveTheRunningService => "Leave the one running first", "Сначала закройте запущенную";
     // The clock shown asleep on external power, and its settings.
     ClockFormat => "Clock", "Часы";
     Hours24 => "24-hour", "24 часа";
@@ -625,7 +628,8 @@ mod tests {
                 // The table itself, and the stored names of the settings' values; the tests of
                 // the files on a card in memory and those of the shell, modules of tests only.
                 let name = path.file_name().unwrap().to_string_lossy().into_owned();
-                let shell_tests = path.ends_with("shell/tests.rs");
+                let shell_tests =
+                    path.ends_with("shell/tests.rs") || path.parent().is_some_and(|dir| dir.ends_with("shell/tests"));
                 if name == "strings.rs" || name == "storage_tests.rs" || shell_tests {
                     continue;
                 }

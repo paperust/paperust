@@ -4017,3 +4017,5 @@ fn the_printer_serves_on_the_hotspot() {
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+mod radio;
