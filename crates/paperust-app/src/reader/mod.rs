@@ -148,12 +148,15 @@ impl Reader {
         let same_layout = files.same_layout();
         let saved = files.position();
 
-        // Pages laid out before are used if they belong to this file and these settings.
+        // Pages laid out before are used if they belong to this file and these settings. A file
+        // without pages is closed before it is made again: FAT refuses to open a file for writing
+        // while it is open (`CONFIG_FATFS_FS_LOCK`).
         let cached = files
             .cache_state()
-            .and_then(|complete| Some((PageStore::open(&files.pages_path(), files.pages_key()).ok()?, complete)));
+            .and_then(|complete| Some((PageStore::open(&files.pages_path(), files.pages_key()).ok()?, complete)))
+            .filter(|(store, _)| !store.is_empty());
         let (store, complete, sections) = match cached {
-            Some((store, noted)) if !store.is_empty() => {
+            Some((store, noted)) => {
                 // Laid out to the end as the last commit of the page file says, made with the
                 // last pages; `cache.txt` follows it, and can lag after a power loss.
                 let complete = store.is_finished();
@@ -162,7 +165,7 @@ impl Reader {
                 }
                 (store, complete, files.sections())
             }
-            _ => {
+            None => {
                 // Pictures converted for another file or other settings must not be reused.
                 let _ = std::fs::remove_dir_all(files.dir().join(crate::book::IMAGES_DIR));
                 let store = PageStore::create(&files.pages_path(), files.pages_key()).map_err(cache_error)?;
