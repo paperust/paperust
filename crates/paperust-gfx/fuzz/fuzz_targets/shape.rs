@@ -38,7 +38,7 @@ fuzz_target!(|data: &[u8]| {
     let mut scratch = vec![0; text.len()];
     let (mut strong, mut before) = (paragraph.strong, paragraph.before);
     for (index, word) in text.split(|byte| *byte == b' ').filter(|word| !word.is_empty()).take(64).enumerate() {
-        let context = bidi::Context { strong, before, after: paragraph.after };
+        let context = bidi::Context { start: index == 0, strong, before, after: paragraph.after };
         let summary = bidi::summarize(word, strong, &mut scratch).expect("room");
         (strong, before) = summary.after(&context);
         let mut word_levels = vec![0; word.len()];

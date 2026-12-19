@@ -230,7 +230,7 @@ const DIGESTS: &[(&str, u64)] = &[
     ("random 11", 0x4f31bfd9fca4511a),
     ("random 12", 0x7cc4d4a06670dc65),
     ("random 13", 0x292c93ad28c804f2),
-    ("random 14", 0xe05cee853774dfac),
+    ("random 14", 0xe3be88d93cac2e64),
     ("random 15", 0x77adf38fa8f95887),
     ("random 16", 0x47ace37131459a85),
     ("random 17", 0xb09a2717b56a848c),
