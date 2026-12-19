@@ -56,8 +56,9 @@ use paperust_epd::probe::{self, BitBang};
 use paperust_epd::x3_controller::Controller;
 use paperust_gfx::Renderer;
 use paperust_hal::storage::StdStorage;
+use paperust_platform::power::BatterySource;
+use paperust_platform::xteink_c3;
 use paperust_platform::{Board, Framebuffer};
-use paperust_platform::{xteink_c3, xteink_c3_power};
 #[cfg(not(feature = "remote"))]
 use paperust_runtime::Runtime;
 use probe_io::{GpioProbeIo, ProbePins};
@@ -167,15 +168,15 @@ fn main() -> Result<(), sys::EspError> {
 
     // The battery and the signs of power: on X3 the I2C bus of the gauge and the clock (GPIO20
     // and GPIO0), on X4 USB on GPIO20 and the battery on the ADC of GPIO0.
-    let (mut sensors, wall_clock, battery_pin) = match board {
-        Board::X3 => match board::i2c_bus(i2c0, sda, scl) {
+    let (mut sensors, wall_clock, battery_pin) = match board.power().battery {
+        BatterySource::Bq27220 { design_capacity_mah } => match board::i2c_bus(i2c0, sda, scl) {
             Ok(driver) => {
                 let i2c = Arc::new(Mutex::new(driver));
                 let clock: C3Clock = wall_clock::WallClock::new(Ds3231::new(i2c::SharedI2c::new(
                     i2c.clone(),
                     wall_clock::RTC_TIMEOUT_MS,
                 )));
-                (supply::Sensors::configured_gauge(i2c, boot), Some(clock), None)
+                (supply::Sensors::configured_gauge(i2c, boot, design_capacity_mah), Some(clock), None)
             }
             Err(error) => {
                 log::error!("i2c: no bus for the gauge and the clock: {error}");
@@ -192,7 +193,7 @@ fn main() -> Result<(), sys::EspError> {
     };
     let (_, signs) = sensors.read(boot.elapsed().as_millis() as u32);
     // External power now, for the levels GPIO13 keeps through a sleep.
-    let external_now = xteink_c3_power::external_power(board, signs);
+    let external_now = board.power().external_power(signs);
     log::info!("power signs at start: {signs:?}");
 
     // USB plugged into a switched-off device starts the chip: back to sleep, the X4 latch on.

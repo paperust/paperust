@@ -1,5 +1,6 @@
 //! Battery and external power of X3 and X4 (`Battery` and `Usb` of the C++ firmware for the
-//! C3 profiles); the logic is in [`paperust_platform::xteink_c3_power`], the gauge's driver in
+//! C3 profiles); the logic is in [`paperust_platform::battery`], [`paperust_platform::battery_estimate`]
+//! and the boards' [`paperust_platform::power::PowerPolicy`], the gauge's driver in
 //! [`paperust_drivers::bq27220`].
 //!
 //! X4: the battery voltage on the ADC of GPIO0, read by the input thread, which owns ADC1
@@ -17,10 +18,9 @@ use esp_idf_svc::hal::i2c::I2cDriver;
 use esp_idf_svc::sys;
 use paperust_drivers::bq27220::{self, Bq27220};
 use paperust_platform::Board;
-use paperust_platform::battery::Status;
-use paperust_platform::xteink_c3_power::{
-    self, AdcBattery, GaugeMonitor, PowerSigns, RetainedEstimate, X3_DESIGN_CAPACITY_MAH,
-};
+use paperust_platform::battery::{GaugeMonitor, Status};
+use paperust_platform::battery_estimate::{AdcBattery, RetainedEstimate};
+use paperust_platform::power::PowerSigns;
 
 use crate::i2c::SharedI2c;
 
@@ -131,9 +131,10 @@ impl Sensors {
         Self::Gauge(GaugeMonitor::new(Bq27220::new(gauge_bus(i2c), GaugeTimer { boot })))
     }
 
-    /// The gauge with the load of the X3 design capacity, 650 mAh (`allowConfiguration`).
-    pub fn configured_gauge(i2c: Arc<Mutex<I2cDriver<'static>>>, boot: Instant) -> Self {
-        let gauge = Bq27220::with_design_capacity(gauge_bus(i2c), GaugeTimer { boot }, X3_DESIGN_CAPACITY_MAH);
+    /// The gauge with the load of the design capacity of the board's cell, 650 mAh on X3
+    /// (`allowConfiguration`).
+    pub fn configured_gauge(i2c: Arc<Mutex<I2cDriver<'static>>>, boot: Instant, design_capacity_mah: u16) -> Self {
+        let gauge = Bq27220::with_design_capacity(gauge_bus(i2c), GaugeTimer { boot }, design_capacity_mah);
         Self::Gauge(GaugeMonitor::new(gauge))
     }
 
@@ -187,7 +188,7 @@ impl ExternalPower {
 
     /// Whether external power is on, given the signs now.
     pub fn connected(&mut self, signs: PowerSigns) -> bool {
-        if xteink_c3_power::external_power(self.board, signs) {
+        if self.board.power().external_power(signs) {
             self.seen = Some(Instant::now());
         }
         self.seen.is_some_and(|seen| seen.elapsed() < POWER_GONE_AFTER)

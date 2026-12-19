@@ -20,7 +20,7 @@ use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{AnyPanel, FrameRef, Panel};
 use paperust_gfx::Renderer;
 use paperust_hal::RefreshMode;
-use paperust_platform::{Board, Framebuffer, xteink_c3_power};
+use paperust_platform::{Board, Framebuffer};
 
 use crate::i2c::SharedI2c;
 use crate::probe_io::GpioProbeIo;
@@ -87,7 +87,7 @@ fn draw_and_sleep(
     let mut sensors = supply::Sensors::gauge(i2c.clone(), boot);
     let (battery, signs) = sensors.read(boot.elapsed().as_millis() as u32);
     // External power keeps the clock awake (`usbConnected` of C++): the reader starts and shows it.
-    if xteink_c3_power::external_power(Board::X3, signs) {
+    if Board::X3.power().external_power(signs) {
         log::info!("clock wake: external power ({signs:?})");
         return Ok(());
     }

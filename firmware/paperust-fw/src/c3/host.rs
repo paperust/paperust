@@ -15,7 +15,7 @@ use paperust_gfx::Orientation;
 use paperust_hal::{Clock, RefreshMode};
 use paperust_platform::battery::Status;
 use paperust_platform::firmware::ImageRules;
-use paperust_platform::xteink_c3_power::{self, PowerSigns};
+use paperust_platform::power::PowerSigns;
 use paperust_platform::{Board, InputEvent};
 use paperust_runtime::{Host, Power, Screen};
 
@@ -175,7 +175,7 @@ impl<Card> Host for XteinkC3<Card> {
         self.sensors.service_design_capacity(now_ms);
         self.read = self.sensors.read(now_ms);
         let (battery, signs) = self.read;
-        self.external_now = xteink_c3_power::external_power(self.board, signs);
+        self.external_now = self.board.power().external_power(signs);
         let utc_seconds = self.wall_clock.as_mut().and_then(|clock| clock.now());
         if self.last_report.elapsed() >= REPORT_EVERY {
             self.last_report = Instant::now();

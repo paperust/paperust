@@ -1,12 +1,15 @@
-//! The battery of the boards: the shown [`Status`], and the CW2017 gauge of Xteink X4 Pro read
-//! as the board shows it.
+//! The battery of the boards: the shown [`Status`], and the fuel gauges read as the boards show
+//! them: the CW2017 of Xteink X4 Pro and the BQ27220 of Xteink X3. The X4, without a gauge,
+//! estimates its battery from the ADC ([`crate::battery_estimate`]).
 //!
-//! The gauge's driver, which sets it up and restarts it, is [`paperust_drivers::cw2017`]; this
-//! module holds the battery profile of X4 Pro and polls the driver as `Cw2017Backend.cpp` of
-//! the C++ firmware does.
+//! The gauges' drivers, which set them up, restart them and load the design capacity, are
+//! [`paperust_drivers::cw2017`] and [`paperust_drivers::bq27220`]; this module holds the battery
+//! profile of X4 Pro and polls the drivers as `Cw2017Backend.cpp` and the BQ27220 branch of
+//! `BatteryMonitor.cpp` of the C++ firmware do.
 
 use embedded_hal::delay::DelayNs;
 use embedded_hal::i2c::I2c;
+use paperust_drivers::bq27220::{Bq27220, Clock};
 use paperust_drivers::cw2017::{Cw2017, Profile};
 
 /// Battery profile of X4 Pro, as `kCw2017BatteryProfile`.
@@ -73,6 +76,85 @@ impl<I2C: I2c, D: DelayNs> Cw2017Monitor<I2C, D> {
         let percentage = self.percentage.get(now_ms, || gauge.state_of_charge(now_ms).map(u16::from));
         let millivolts = self.millivolts.get(now_ms, || gauge.voltage(now_ms));
         Status { percentage, millivolts }
+    }
+}
+
+/// How long a BQ27220 value stands before the gauge is read again (`kBqPollIntervalMs`).
+pub const BQ27220_POLL_MS: u32 = 1000;
+/// The plausible BQ27220 voltage, in millivolts; readings outside are bus noise.
+const BQ27220_MILLIVOLTS: std::ops::RangeInclusive<u16> = 2500..=5000;
+/// Pause before the second try of a BQ27220 current that never read (`isCharging`).
+const BQ27220_RETRY_MS: u32 = 2;
+
+/// What the X3 gauge gives: the battery and whether it charges, `None` until known.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct GaugeReading {
+    pub status: Status,
+    pub charging: Option<bool>,
+}
+
+/// One BQ27220 value: the last good one and when it was polled.
+#[derive(Debug, Clone, Copy, Default)]
+struct PolledUntilGood<T> {
+    value: Option<T>,
+    at: u32,
+}
+
+impl<T: Copy> PolledUntilGood<T> {
+    /// The value at `now_ms`: the last good one within [`BQ27220_POLL_MS`] of its poll, else a
+    /// new reading, else the last good one. Nothing good yet: read every time.
+    fn get(&mut self, now_ms: u32, read: impl FnOnce() -> Option<T>) -> Option<T> {
+        if self.value.is_some() && now_ms.wrapping_sub(self.at) < BQ27220_POLL_MS {
+            return self.value;
+        }
+        self.at = now_ms;
+        if let Some(value) = read() {
+            self.value = Some(value);
+        }
+        self.value
+    }
+}
+
+/// The BQ27220 of X3, read as `BatteryMonitor` reads it: charge, voltage and current each
+/// polled at most every [`BQ27220_POLL_MS`], a failed or implausible reading replaced by the
+/// last good one. Unlike C++, which shows 100 % and 4100 mV until the first good reading, the
+/// values stay `None` until then, which the shell shows as unknown.
+pub struct GaugeMonitor<I2C, T> {
+    gauge: Bq27220<I2C, T>,
+    percentage: PolledUntilGood<u16>,
+    millivolts: PolledUntilGood<u16>,
+    current: PolledUntilGood<i16>,
+}
+
+impl<I2C: I2c, T: DelayNs + Clock> GaugeMonitor<I2C, T> {
+    pub fn new(gauge: Bq27220<I2C, T>) -> Self {
+        Self {
+            gauge,
+            percentage: PolledUntilGood::default(),
+            millivolts: PolledUntilGood::default(),
+            current: PolledUntilGood::default(),
+        }
+    }
+
+    /// The driver, for the design-capacity load.
+    pub fn gauge_mut(&mut self) -> &mut Bq27220<I2C, T> {
+        &mut self.gauge
+    }
+
+    /// The gauge at `now_ms`. Charging means a positive current; a current that never read is
+    /// tried twice, 2 ms apart (`isCharging`).
+    pub fn read(&mut self, now_ms: u32) -> GaugeReading {
+        let gauge = &mut self.gauge;
+        let percentage = self.percentage.get(now_ms, || gauge.state_of_charge().ok().filter(|percent| *percent <= 100));
+        let millivolts =
+            self.millivolts.get(now_ms, || gauge.voltage().ok().filter(|mv| BQ27220_MILLIVOLTS.contains(mv)));
+        let current = self.current.get(now_ms, || {
+            gauge.current().ok().or_else(|| {
+                gauge.timer_mut().delay_ms(BQ27220_RETRY_MS);
+                gauge.current().ok()
+            })
+        });
+        GaugeReading { status: Status { percentage, millivolts }, charging: current.map(|milliamps| milliamps > 0) }
     }
 }
 
@@ -177,5 +259,100 @@ mod tests {
         bus(&mut gauge).present = true;
         assert_eq!(gauge.read_status(1099), Status::default(), "unknown until the next poll");
         assert_eq!(gauge.read_status(1100), Status { percentage: Some(75), millivolts: Some(4096) });
+    }
+
+    /// The BQ27220 of X3, read through its driver on a fake bus.
+    mod bq27220 {
+        use embedded_hal::i2c::{ErrorKind, ErrorType, Operation};
+
+        use super::super::*;
+        use crate::xteink_c3::{
+            BQ27220_ADDRESS, BQ27220_CURRENT_REGISTER, BQ27220_SOC_REGISTER, BQ27220_VOLTAGE_REGISTER,
+        };
+
+        /// The gauge's registers, each readable or failing; every read counted.
+        #[derive(Default)]
+        struct FakeGauge {
+            soc: Option<u16>,
+            millivolts: Option<u16>,
+            current: Option<u16>,
+            reads: usize,
+        }
+
+        impl ErrorType for FakeGauge {
+            type Error = ErrorKind;
+        }
+
+        impl I2c for FakeGauge {
+            fn transaction(&mut self, address: u8, operations: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
+                assert_eq!(address, BQ27220_ADDRESS);
+                let [Operation::Write([register]), Operation::Read(word)] = operations else {
+                    return Err(ErrorKind::Other);
+                };
+                self.reads += 1;
+                let value = match *register {
+                    BQ27220_SOC_REGISTER => self.soc,
+                    BQ27220_VOLTAGE_REGISTER => self.millivolts,
+                    BQ27220_CURRENT_REGISTER => self.current,
+                    _ => None,
+                };
+                word.copy_from_slice(&value.ok_or(ErrorKind::Other)?.to_le_bytes());
+                Ok(())
+            }
+        }
+
+        /// The waits, added up.
+        #[derive(Default)]
+        struct Waits(u32);
+
+        impl DelayNs for Waits {
+            fn delay_ns(&mut self, nanoseconds: u32) {
+                self.0 += nanoseconds / 1_000_000;
+            }
+        }
+
+        impl Clock for Waits {
+            fn now_ms(&mut self) -> u32 {
+                self.0
+            }
+        }
+
+        #[test]
+        fn bq27220_as_in_cpp() {
+            let mut gauge = GaugeMonitor::new(Bq27220::new(FakeGauge::default(), Waits::default()));
+            assert_eq!(gauge.read(0), GaugeReading::default(), "nothing before the first good reading");
+            assert_eq!(gauge.gauge_mut().i2c_mut().reads, 4, "the current is tried twice");
+            assert_eq!(gauge.gauge_mut().timer_mut().0, 2);
+            assert_eq!(gauge.read(1).status, Status::default(), "no reading: read again at once");
+
+            *gauge.gauge_mut().i2c_mut() =
+                FakeGauge { soc: Some(80), millivolts: Some(3900), current: Some(150), ..FakeGauge::default() };
+            fn bus(gauge: &mut GaugeMonitor<FakeGauge, Waits>) -> &mut FakeGauge {
+                gauge.gauge_mut().i2c_mut()
+            }
+
+            let reading = gauge.read(10);
+            assert_eq!(reading.status, Status { percentage: Some(80), millivolts: Some(3900) });
+            assert_eq!(reading.charging, Some(true));
+            bus(&mut gauge).soc = Some(79);
+            assert_eq!(gauge.read(1009).status.percentage, Some(80), "polled at most once a second");
+            assert_eq!(gauge.read(1010).status.percentage, Some(79));
+
+            // Implausible or failed readings keep the last good value.
+            bus(&mut gauge).soc = Some(101);
+            bus(&mut gauge).millivolts = Some(5001);
+            bus(&mut gauge).current = None;
+            let reading = gauge.read(2100);
+            assert_eq!(reading.status, Status { percentage: Some(79), millivolts: Some(3900) });
+            assert_eq!(reading.charging, Some(true));
+            bus(&mut gauge).millivolts = Some(2499);
+            assert_eq!(gauge.read(3200).status.millivolts, Some(3900));
+
+            // A negative current: discharging; zero: a charger that stopped.
+            bus(&mut gauge).current = Some((-120i16) as u16);
+            assert_eq!(gauge.read(4300).charging, Some(false));
+            bus(&mut gauge).current = Some(0);
+            assert_eq!(gauge.read(5400).charging, Some(false));
+        }
     }
 }

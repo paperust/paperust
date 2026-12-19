@@ -34,7 +34,7 @@ mod sha256;
 use std::fmt;
 use std::io::{self, Read};
 
-use crate::Board;
+use crate::{Board, Chip};
 use sha256::Sha256;
 
 /// Size of the application slots `app0` and `app1` in `partitions.csv`.
@@ -69,9 +69,9 @@ const APP_NAME_PREFIX: &[u8] = b"paperust";
 
 /// Chip ID an image for `board` must carry.
 pub const fn esp_chip_id(board: Board) -> u16 {
-    match board {
-        Board::X4Pro => CHIP_ID_ESP32_S3,
-        Board::X4 | Board::X3 => CHIP_ID_ESP32_C3,
+    match board.chip() {
+        Chip::Esp32S3 => CHIP_ID_ESP32_S3,
+        Chip::Esp32C3 => CHIP_ID_ESP32_C3,
     }
 }
 

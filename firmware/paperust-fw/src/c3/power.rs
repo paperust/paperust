@@ -12,7 +12,6 @@ use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys;
 use paperust_platform::Board;
-use paperust_platform::xteink_c3_power;
 
 pub const POWER_BUTTON: i32 = 3;
 /// X4 battery latch, X3 SD card power.
@@ -116,7 +115,7 @@ pub fn wake_press_confirmed(boot: Instant, pressed: impl Fn() -> bool) -> bool {
 /// The caller must have put the panel to sleep and unmounted the SD card. Restarts the chip if
 /// sleep cannot be entered.
 pub fn deep_sleep(board: Board, external_power: bool) -> ! {
-    sleep(board, xteink_c3_power::gpio13_high_in_sleep(board, external_power, false), false)
+    sleep(board, board.power().rail_high_in_sleep(external_power, false), false)
 }
 
 /// Enters deep sleep until the power button is pressed or `delay` passed (`enterClockDeepSleep`
@@ -130,7 +129,7 @@ pub fn deep_sleep_with_timer(board: Board, delay: Duration) -> ! {
         // Only Power wakes: the card loses its power as at any other sleep.
         deep_sleep(board, false);
     }
-    sleep(board, xteink_c3_power::gpio13_high_in_sleep(board, false, true), true)
+    sleep(board, board.power().rail_high_in_sleep(false, true), true)
 }
 
 /// `gpio13_high`: the X4 latch or the X3 card power stays on; `clock`: a timer wake follows, for
