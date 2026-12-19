@@ -822,6 +822,27 @@ both images.
      so the card keeps their pages, covers and pictures.
 4. Layout: leftover pixels, widows and orphans, keep-with-next, headings by size steps (B5); CSS
    cascade and properties (B6).
+   Done in part 2026-12-19 ([DOC_IR.md](DOC_IR.md), "Typesetting rules (B5)"): layout version 3
+   (`LAYOUT_VERSION` bumped once; old caches are laid out again) with five rules, each a switch
+   of `Typesetting` so that a test can lay a book out with one rule alone and with none (the
+   pages of version 2, whose digests stay as they were): a `hyphen_after` flag instead of the
+   soft hyphen in a split word, the leftover pixels of a justified line spread over its gaps,
+   the first-line indent as space before the first word, widow and orphan control, and headings
+   kept with the block after them, in the shared `Paginator`, with chapters and anchors going
+   along with their lines. Over every book of the corpus in two layouts, the text is the same for
+   every rule; the spread moves words by less than a pixel per gap; widows, orphans and headings
+   move only page breaks (plain text 2548 pages for 2499, Markdown 13773 for 13697, FB2 10222
+   for 10123, HTML and EPUB 40713 for 39970); the places saved in version 2 open on their word.
+   The digests were re-blessed once per rule, the page snapshots once (widows and orphans). The
+   golden trace against `da61a90` differs in 665 of 949 cases, with the same status lines: 643
+   in page images only, 22 also in the number of frames, where the progress and refresh
+   frames follow the changed page counts (sample: page 3 of the reference FB2 no longer starts
+   with a widow). Allocations per page turn are the same (13), the peak heap from 1.0 KiB below
+   to 2.0 KiB above `main`, the C3 image 3.7 KiB larger. What is left of B5, with the plans in
+   DOC_IR.md: headings by size steps (the font key `{family, size_step, style}`; the built-in
+   faces have four sizes, a card font falls back to its one size), which needs a line height per
+   line in the `Paginator`, the step in the page record and in the renderer; and Knuth-Plass over
+   the 512-word window on the S3.
 5. ZIP index opened once (B9); `Limits` (B11).
 6. `.epdfont` v2 with a glyph cache (B8), and then the `Shaper` and bidi (B7).
 

@@ -663,7 +663,9 @@ and the cache key of the settings are unchanged.
 
 The goal is identical page breaks for every format, so that existing page caches and snapshots
 stay valid. A page cache keys on `RenderConfig::cache_key` of the app (with `LAYOUT_VERSION`) and on
-`PARSER_VERSION` of paperust-formats; neither changes while pages stay identical.
+`PARSER_VERSION` of paperust-formats; neither changes while pages stay identical. The
+typesetting rules of B5 change the pages on purpose and bumped `LAYOUT_VERSION` to 3 ("Typesetting
+rules (B5)", below).
 
 Page cache v2 (format 4) kept the pages too and changed only the file: a header with the key and
 two commit slots, records with spans and an arena, the index in the part ends ("Page cache v2",
@@ -836,6 +838,90 @@ so are the sections reported after each batch; the digests of the tests now incl
 - **Progress** (`ContentParser::progress`, the bar of the work screen) is not part of the cache.
   Plain text keeps it exactly; later formats may report it at another granularity.
 
+## Typesetting rules (B5)
+
+Layout version 3 (`LAYOUT_VERSION` of paperust-layout, bumped once for all of them) changes the
+pages on purpose, unlike the steps above. Each rule is a switch of `Typesetting` in
+`LayoutSettings`, so that a test can lay a book out with one rule alone: `Typesetting::CURRENT`
+(every rule on) is what the reader uses, `Typesetting::VERSION_2` (every rule off) gives the
+pages of version 2 exactly. `RenderConfig::cache_key` of the app hashes the switches only when
+they are not `CURRENT`, so the key of the reader's settings is one value per layout version.
+
+| Rule | What changes on the page |
+| --- | --- |
+| `hyphen_flag` | A word split at a line end has a `hyphen_after` flag; the shown hyphen is added when the line is emitted. Version 2 marked the piece with a soft hyphen in its text, so a word of the content that ended with a soft hyphen was joined to the next word after an interrupted layout. Only such content changes (random inputs of the corpus). |
+| `spread_leftover` | A justified line ends at the right edge: the pixels that do not divide evenly among its gaps are spread over them, a pixel each, instead of dropped. Words move by less than a pixel per gap; no line or page break changes. |
+| `indent_box` | The first-line indent is space before the first word (on the right of a right-to-left line), as wide as the em and en spaces of the regular face (`TextMeasure::indent_width`), instead of those spaces in the word's text. Left-to-right lines look the same, except where a paragraph starts in another face whose em differs (one generated Markdown file); a font without U+2002/U+2003 no longer draws `?`, and the page text has no spaces the book does not have. |
+| `widows_orphans` | A page does not end with the first line of a block alone, nor start with its last line alone: a line or two go to the next page, which then ends a line or two short. Blocks of one or two lines, a page of only the block, and pictures do not move. |
+| `keep_with_next` | A heading (`Role::Heading`) does not end a page: when the first line of the block after it goes to the next page (it does not fit, or the orphan rule takes it), the heading lines right before it go too, four lines at most (more are text in a heading block, such as a heading left open by broken markup), unless the page would be empty. A heading followed by a picture is not kept. |
+
+The Paginator keeps, for the page being filled, where the lines of the current piece of a block
+start and which lines are headings (`Tail`); when a line does not fit, `Sheet::cut` says which
+lines go along, and `Batch::add_line` moves them to the fresh page with their chapter marks and
+anchors (`Moved`), so the table of contents and the links keep the page their lines are on.
+`ParsedText` hands each line out with a `LineInfo`: whether it is the first and the last of its
+block across the 512-word windows.
+
+What each rule changes, measured by `crates/paperust-app/tests/typesetting.rs` over every book
+of the corpus of paperust-formats in two layouts (pages changed of the pages of version 2, and
+the pages after):
+
+| Rule | Plain text (2499) | Markdown (13697) | FB2 (10123) | HTML and EPUB (39970) |
+| --- | --- | --- | --- | --- |
+| `hyphen_flag` | 336 | 392 (13696) | 0 | 0 |
+| `spread_leftover` | 1897 | 1786 | 2762 | 5713 |
+| `indent_box` | 1238 | 1233 | 4241 | 18116 |
+| `widows_orphans` | 1945 (2548) | 7979 (13737) | 1172 (10138) | 5868 (40043) |
+| `keep_with_next` | 0 | 515 (13773) | 849 (10222) | 8497 (40713) |
+
+The test checks for every rule alone and for all of them together that the words of all pages,
+concatenated without hyphens and the indent, are those of version 2 (no word lost or repeated);
+that `spread_leftover` moves only words of justified lines, by less than a pixel per word;
+that `indent_box` changes nothing without an indent and reports any line break it moves; that
+`widows_orphans` and `keep_with_next` keep every line as it was and in its order, with at most
+a quarter more pages (half with headings: a generated book of 1100 chapters of one line, three
+lines to a page in the small layout, takes 1197 pages for 831); and that the start of every
+page of version 2 (a saved place, D5) finds, as `PageStore::page_holding` does, a page of
+version 3 that holds its first word or starts at the same position. The digest tests run twice:
+with `VERSION_2` against the tables of version 2, unchanged, and with `CURRENT` against tables
+re-blessed once per rule. An ignored test (`draw_pages_before_and_after`) draws pages a rule
+changes before and after into `out/b5`.
+
+The cost: no allocation more per page turn (13 on `main` and now, on the X4 Pro and the X3,
+generated EPUB and TXT novels); the peak heap of `just heap` from 1.0 KiB below to 2.0 KiB
+above `main` (`da61a90`), the most in the cold layouts of FB2 (+2.0) and plain text (+1.3) on
+the X3, where the peak falls at another moment of the layout (the XML buffer, the vector of the
+page being filled, the lines being extracted); the state the rules keep is a few words in the
+page being filled, with no allocation of its own. The C3 image is 3.7 KiB larger (4,707,488
+bytes against 4,703,744): the cut and carry of lines with their chapters and anchors, the
+`LineInfo` of the line breaking, the spread of the leftover pixels and the indent width.
+
+Not done yet:
+
+- **Headings by size steps** (font key `{family, size_step, style}`). The built-in faces come in
+  four sizes, so a heading can be drawn one or two sizes up; a card font has one size and falls
+  back to it, keeping the key. The plan: `TextLine` gets a `size_step` (0 for body text, left
+  out of its digest form so that version-2 digests stay); `TextMeasure` measures a word at a
+  step (`FontMeasure` over the families of the sizes up, or the same family when there is
+  none); the Paginator gives `Role::Heading(1)` two steps and `Heading(2)` one, and advances
+  each line by the line height of its step, so `Sheet::y` and the fit checks use the line's own
+  height; the page record stores the step per line (a page format bump of `pages.bin`); the
+  renderer draws a line with the font of its step; `RenderConfig::cache_key` takes the sizes
+  available. It needs a rule switch like the others and a heap check on the C3, where a second
+  built-in size is in flash and costs no RAM but its glyph lookups.
+- **Knuth-Plass line breaking** on the S3 only (`Profile::Full`): the total-fit breaks over the
+  512-word window that `ParsedText` already lays out, with the greedy breaks kept on the C3.
+  The plan: a `LineBreaking { Greedy, TotalFit }` in `LayoutSettings`, chosen by the profile and
+  part of the cache key; for `TotalFit`, the box-glue-penalty items of the window (word widths
+  measured once, glue of the space width stretchable by half and shrinkable by a third, a
+  penalty with the hyphen width at every hyphenation point), the active-node algorithm with a
+  cap on the active list (a few dozen nodes, about 32 bytes each, so a few KiB per window on
+  the S3), fitness classes and the demerits of TeX, and a fall-back to the greedy breaks for
+  a window where no feasible breaks exist (a word wider than the line); the last line of a
+  window that is not the last of the block stays open as now, so windows join the same way.
+  Its test compares the total badness with the greedy breaks over the corpus and checks that
+  the words are those of the greedy layout.
+
 ## Tests
 
 - **paperust-doc**: the type rules (order of positions, saturation) and a lending source behind
@@ -872,6 +958,12 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   any batches, with long blocks and pictures), the starts never go back, a word never goes
   before the word before it (nor after a CJK word split in characters, nor a picture), and the
   page found by its start in another layout holds the word.
+- **Typesetting** (B5; `parsed_text.rs`, `measure.rs` and `tests/paginator.rs` of
+  paperust-layout): justified lines that
+  end at the margin, the indent before the first word (on the right of a right-to-left line),
+  widows and orphans carried to the next page in any batches with every page at its first
+  word, headings carried with the block after them (several in a row, four lines at most, not
+  when the page would be empty), and chapters and anchors that go with their lines.
 - **Paginator, HTML rules** (`paperust-layout/tests/paginator.rs`): insets and `SpaceBelow`, the
   restyle of an empty block, anchors bound per part with `part_start` and `parts_done`, and the
   pages of long blocks the same in any batches.
@@ -881,7 +973,8 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   formats stopped laying out pages; they open the books through `book::open`, as the reader does,
   and include the corpus of formats.
 - **Snapshots**: `crates/paperust-app/testdata/pages/*.txt` (formerly
-  `testdata/golden/pages` of paperust-formats) unchanged, every format included (`tests/txt.rs`,
+  `testdata/golden/pages` of paperust-formats), unchanged until layout version 3, whose widow
+  and orphan control moved their page breaks (B5), every format included (`tests/txt.rs`,
   `tests/markdown.rs`, `tests/fb2.rs`, `tests/html.rs`, `tests/epub.rs` of paperust-app).
 - **The app**: the page-cache tests of paperust-app unchanged; the stable cache key of
   `RenderConfig` the same as when it was in layout. With D5: the page records with their starts

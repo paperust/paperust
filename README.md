@@ -62,7 +62,9 @@ page.
   UTF-8, Windows-1251, KOI8-R or Windows-1252; a zip with exactly one book inside opens as the
   book. Images in EPUB and FB2 (BMP, baseline and progressive JPEG, PNG), dithered to the panel.
 - **Layout and text:** justified or left-aligned text, line spacing, first-line indent, page
-  margins, four font sizes, four orientations, a light or dark theme; hyphenation for en, fr,
+  margins, four font sizes, four orientations, a light or dark theme; justified lines end
+  exactly at the margin; no widows or orphans, and a heading stays with the text after it;
+  hyphenation for en, fr,
   de, ru, es, it and uk; 15 built-in faces and `.epdfont` families from the card (`/.config/paperust/fonts/<family>/`,
   uploaded from the web file manager's Fonts tab); Thai clusters and Arabic shaping;
   optional grayscale text smoothing. Pages are cached on the card and laid out in the background;
