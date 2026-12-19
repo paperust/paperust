@@ -44,6 +44,8 @@ pub(crate) struct Ctx {
     /// The reader font family from the card by name: in the renderer, or `None` if it did not
     /// load, so that it is not read again until the settings screen lists the fonts.
     pub(crate) card_font: Option<(String, Option<ReaderFont>)>,
+    /// The counts of the glyph cache of the last family from the card that was let go.
+    pub(crate) last_glyph_cache: Option<paperust_fonts::CacheStats>,
     /// Families on the card, listed when the settings screen opens.
     pub(crate) fonts_available: Vec<String>,
     /// Folders at the top of the card, listed when the settings screen opens.
@@ -112,6 +114,7 @@ impl Ctx {
             session: Session::default(),
             now_ms: 0,
             card_font: None,
+            last_glyph_cache: None,
             fonts_available: Vec::new(),
             folders_available: Vec::new(),
             sd_root,
@@ -233,6 +236,17 @@ impl Ctx {
     pub(crate) fn forget_card_font(&mut self, renderer: &mut Renderer) {
         if let Some((_, font)) = &mut self.card_font {
             *font = None;
+            renderer.remove_font(CARD_READER_FONT);
+        }
+    }
+
+    /// Lets the family from the card go while no book is open: its files close, so the web
+    /// server may replace them and the screens without a book hold no font files and no cache.
+    /// The next book loads it again. A family that failed stays remembered as failed.
+    pub(crate) fn release_card_font(&mut self, renderer: &mut Renderer) {
+        if let Some((_, Some(font))) = &self.card_font {
+            self.last_glyph_cache = font.cache.as_ref().map(paperust_fonts::GlyphCache::stats);
+            self.card_font = None;
             renderer.remove_font(CARD_READER_FONT);
         }
     }

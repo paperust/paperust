@@ -1224,13 +1224,17 @@ fn the_library_starts_at_the_books_folder() {
 #[test]
 fn a_font_from_the_card_is_read_in_place_and_a_lost_one_gives_way_to_the_builtin_font() {
     let root = card("cardfont-lost");
-    let paragraph = "Лорем ипсум долор сит амет, жёщ консектетур адиписцинг элит. Lorem ipsum dolor amet.\n\n";
+    // Cyrillic and Latin in a regular and a bold face, about 200 glyphs a page.
+    let paragraph = "Лорем ипсум долор сит амет, **жёщ консектетур адиписцинг элит, сед до эюсмод** темпор \
+                     инцididунт ут лаборе. ЭЙ ЩЮЖ Ъ Ы ЦФ. Lorem **ipsum dolor sit amet, QUIZ JAWBOX** vex.\n\n";
     let book = format!("{}Ωμέγα ΑΒΓΔ 0123456789 «№»\n\n", paragraph.repeat(150));
-    std::fs::write(root.join("book.txt"), book).unwrap();
+    std::fs::write(root.join("book.md"), book).unwrap();
     let family = root.join(crate::DATA_DIR).join("fonts/Card");
     std::fs::create_dir_all(&family).unwrap();
     let v1 = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/fonts/reader_small_v1.epdfont"));
     std::fs::write(family.join("regular.epdfont"), v1).unwrap();
+    let bold = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/fonts/kerned/reader_small_bold.epdfont"));
+    std::fs::write(family.join("bold.epdfont"), bold).unwrap();
     std::fs::write(root.join(crate::DATA_DIR).join("settings.txt"), "reader_font_small=Card\n").unwrap();
 
     let mut renderer = renderer();
@@ -1253,6 +1257,23 @@ fn a_font_from_the_card_is_read_in_place_and_a_lost_one_gives_way_to_the_builtin
     let stats = shell.glyph_cache_stats().unwrap();
     println!("C3 glyph cache over a laid-out book and 8 page turns: {stats:?}; bitmap misses per turn {misses:?}");
     assert!(misses[2..].iter().all(|(_, bitmaps)| *bitmaps == 0), "{misses:?}");
+
+    // Closed for the library: the family leaves memory and its files are closed, so the web
+    // server may replace them; its counts stay for the log. Opened again, it is read again.
+    press(&mut shell, &mut renderer, POWER);
+    while shell.menu_selection() != Some(MENU_LIBRARY) {
+        press(&mut shell, &mut renderer, DOWN);
+    }
+    press(&mut shell, &mut renderer, POWER);
+    assert_eq!(shell.reading_position(), None);
+    assert!(shell.ctx.card_font.is_none(), "no font files held without a book");
+    assert_eq!(shell.glyph_cache_stats(), Some(stats), "the counts stay for the log");
+    std::fs::write(family.join("regular.epdfont"), v1).unwrap();
+    let source = paperust_formats::BookSource::file(root.join("book.md"));
+    let shown = shell.open_book(&mut renderer, source, Return::Library);
+    settle(&mut shell, &mut renderer, shown);
+    while shell.idle() {}
+    assert!(matches!(&shell.ctx.card_font, Some((name, Some(_))) if name == "Card"), "read again");
 
     // The card goes away: the file reads no more. The last page has glyphs not drawn yet.
     std::fs::write(family.join("regular.epdfont"), b"").unwrap();

@@ -180,6 +180,7 @@ impl Shell {
             Step::FirmwareNotice => self.draw_firmware_notice(renderer),
             Step::FirmwareFileKept => self.draw_firmware_file_kept(renderer),
         };
+        self.release_card_font(renderer);
         let mut effects = Vec::new();
         if let Some(request) = self.take_net_request() {
             effects.push(Effect::Radio(request));
@@ -390,8 +391,23 @@ impl Shell {
         self.apply(renderer, transition)
     }
 
-    /// Carries out what the screen on top asked for.
+    /// Carries out what the screen on top asked for; a screen without a book holds no font
+    /// files ([`Shell::release_card_font`]).
     fn apply(&mut self, renderer: &mut Renderer, transition: Transition) -> Action {
+        let action = self.carry_out(renderer, transition);
+        self.release_card_font(renderer);
+        action
+    }
+
+    /// No book, open or being opened: the family from the card closes its files before any
+    /// other screen, the web server's among them, runs.
+    fn release_card_font(&mut self, renderer: &mut Renderer) {
+        if self.ctx.book.is_none() && self.work.is_none() {
+            self.ctx.release_card_font(renderer);
+        }
+    }
+
+    fn carry_out(&mut self, renderer: &mut Renderer, transition: Transition) -> Action {
         match transition {
             Transition::Stay => Action::None,
             Transition::Redraw(mode) => self.redraw(renderer, mode),
@@ -602,13 +618,17 @@ impl Shell {
         self.book_on_screen().is_some_and(|reader| reader.is_complete())
     }
 
-    /// Page shown by the reader and the number of pages laid out so far; `None` in the browser.
-    /// The counts of the glyph cache of the family from the card in use, if one is loaded.
+    /// The counts of the glyph cache of the family from the card in use, or of the last one let
+    /// go when no book is open.
     pub fn glyph_cache_stats(&self) -> Option<paperust_fonts::CacheStats> {
-        let (_, font) = self.ctx.card_font.as_ref()?;
-        font.as_ref()?.cache.as_ref().map(paperust_fonts::GlyphCache::stats)
+        match &self.ctx.card_font {
+            Some((_, Some(font))) => font.cache.as_ref().map(paperust_fonts::GlyphCache::stats),
+            Some((_, None)) => None,
+            None => self.ctx.last_glyph_cache,
+        }
     }
 
+    /// Page shown by the reader and the number of pages laid out so far; `None` in the browser.
     pub fn reading_position(&self) -> Option<(usize, usize)> {
         self.book_on_screen().map(|reader| (reader.page_index(), reader.pages_known()))
     }
