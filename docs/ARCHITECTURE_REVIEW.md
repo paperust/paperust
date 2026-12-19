@@ -1008,30 +1008,34 @@ both images.
    `const`, which fails its build the day a second S3 board is described, the point where it
    needs the choice at start the C3 image has. The firmware takes its numbered pins from the
    descriptors (the C3 image the pins X3 and X4 share, which a test checks), and the sleep of
-   both images follows the policy; const assertions tie the S3 sleep sequence to it. The pins
-   given to drivers as typed peripherals stay in each `main`, documented as the descriptor's.
+   both images follows the policy, as does the X4 Pro's full battery counted as external power
+   (`FullBattery`); const assertions tie the S3 sleep sequence to it. The pins given to drivers
+   as typed peripherals stay in each `main`, where const assertions tie them to the
+   descriptors; the pins driven by number are `Gpio`s, which only the descriptors make.
    `esp_sys_ext`: the firmware had 76 `unsafe` sites in 20 files (`heap.rs` 11, `c3/power.rs`
-   10, `probe_io.rs` 7, `power.rs` 7, `update.rs` 6...); it has 61, all in `esp_sys_ext` (GPIO,
+   10, `probe_io.rs` 7, `power.rs` 7, `update.rs` 6...); it has 62, all in `esp_sys_ext` (GPIO,
    deep sleep, system queries, heap statistics, partitions, LEDC, the C3 panel's shared SPI bus,
-   RTC memory, the image descriptor and tag, the S3 allocator), behind safe functions that mirror
+   RTC memory, the image descriptor and tag, the S3 allocator, the ADC calibration check),
+   behind safe functions that mirror
    the ESP-IDF calls with their invariants; both crate roots `deny(unsafe_code)` and allow it for
    that module only. The SPI window of the C3 panel now owns the device whose handle it uses, and
-   the board probe lends the I2C peripherals to a closure; the three operations whose safety
-   rests on the caller (that lend, GPIO0 and the modem taken again on the C3) carry a
-   `Precondition`. `xteink_c3_power` is gone: the BQ27220 driver was already in paperust-drivers
+   the board probe gets an I2C driver built and dropped inside `esp_sys_ext`, the C3 battery
+   channel is built once after a check of the ADC calibration, and the modem goes to one radio
+   driver at a time behind an atomic flag cleared when that radio drops: no safe function rests
+   on a condition its caller must keep. `xteink_c3_power` is gone: the BQ27220 driver was already in paperust-drivers
    (which gained tests of the register reads at their edges and of refused reads), the X3 gauge
    as the board reads it (`GaugeMonitor`) joined the CW2017 one in `battery`, the ADC curve and
    the estimate kept across sleep went to `battery_estimate`, and the power policy into the
    descriptors. No behaviour changed: the golden trace against `2c4f059` has 973 cases, 0 differ;
    `just remote-smoke` passes; `verify_image` accepts every image and each holds one descriptor
-   and one board tag. Image sizes against `2c4f059`: X4 Pro 4,818,608 B (0), its remote image
-   4,897,536 B (+320), C3 4,844,528 B (+112), its remote image 4,924,080 B (−16). Left for a
+   and one board tag. Image sizes against `2c4f059`: X4 Pro 4,818,592 B (−16), its remote image
+   4,897,584 B (+368), C3 4,844,800 B (+384), its remote image 4,924,320 B (+224). Left for a
    device, as the GPIO sequences are meant to be the same but were not run: on each board a cold
    start, a power-button wake and a short touch that sleeps again, a deep sleep on battery and on
    USB (X4: the latch off on battery, kept with USB; X3: the card power), the clock's timer wake
    (X3, X4 Pro), the board choice of the C3 image with an empty NVS (the I2C probe), the X3 gauge
-   and the X4 ADC battery, a file sent while reading on the C3 (the panel and the card on the
-   shared SPI bus), the C3 radio started and stopped twice (the modem taken again), the front
+   and the X4 ADC battery (calibrated, and the warning on a chip without calibration), a file sent while reading on the C3 (the panel and the card on the
+   shared SPI bus), the C3 radio started and stopped twice (the modem lent again), the front
    light fades and the touch screen of the X4 Pro, and an update from the card.
 
 ### Stage 5. Network and images (M, can run in parallel with stages 3 and 4)

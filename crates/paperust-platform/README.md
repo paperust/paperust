@@ -6,9 +6,8 @@ The hardware-independent layer of [Paperust](https://github.com/paperust/paperus
 for Xteink e-paper readers: the boards described as data, the types the application needs from a
 board, and the hardware logic that can run without ESP-IDF (what the boards make of their chips,
 button and touch recognition, board selection, firmware image checks), so that it is tested on a
-PC. The ESP-IDF
-firmware and the PC simulator feed it pin levels, chip readings and the time; paperust-gfx,
-paperust-ui and paperust-app use its types. The drivers of the GT911, BQ27220, CW2017, BM8563 and
+PC. The ESP-IDF firmware and the PC simulator feed it pin levels, chip readings and the time;
+paperust-gfx, paperust-ui and paperust-app use its types. The drivers of the GT911, BQ27220, CW2017, BM8563 and
 DS3231 are in [paperust-drivers](https://github.com/paperust/paperust-drivers); the hardware
 traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](../paperust-hal).
 
@@ -20,7 +19,9 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
   (`x4pro`, or `xteink_c3` for the one image of the X3 and X4), the panel size, touch, the front
   light, the real-time clock (`Rtc`), the memory profile, the `Pins` the firmware drives by
   number (the panel probe, the power button, the power rail, the card, the I2C bus, touch, the
-  front light, the pulls switched off for sleep) and the `power::PowerPolicy`. `Board`'s methods
+  front light, the pulls switched off for sleep) as `Gpio`s, which only the descriptors make, so
+  the firmware's calls by pin number reach only pins a board names, and the
+  `power::PowerPolicy`. `Board`'s methods
   (`panel_size`, `has_touch`, `profile`, `pins`, `power`...) read it. One firmware image serves
   each chip family: `Chip::boards` lists its boards, and `Chip::only_board`, evaluated in a
   `const`, gives the board of a chip that has one (the S3 image's X4 Pro) and fails the build of
@@ -31,9 +32,11 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
   of external power (`ExternalSign`), and what the power rail holds through deep sleep
   (`SleepRail`) and whether the panel reset is held. `PowerPolicy::external_power` combines the
   `PowerSigns` (`UsbPolicy` of the C++ firmware: on the X3 the gauge charging, on the X4 the
-  detect pin, on both a computer on the USB port), and `rail_high_in_sleep` gives the level of
-  GPIO13 (the X4 battery latch stays on with external power and for a timer wake; the X3 card
-  power only for a timer wake).
+  detect pin, on the X4 Pro the charge status pin, on all a computer on the USB port);
+  `external_power_or_full` adds the X4 Pro's full battery (`FullBattery`: from 99 % to show the
+  clock, down to 95 % to keep it), as no pin tells a charger that stopped from none; and
+  `rail_high_in_sleep` gives the level of GPIO13 (the X4 battery latch stays on with external
+  power and for a timer wake; the X3 card power only for a timer wake).
 - `Profile` (`Lite`, `Full`): the memory profile a board gives (D8 of
   `docs/ARCHITECTURE_REVIEW.md`), `Lite` on the ESP32-C3 boards (X3, X4: about 380 KB of heap, no
   PSRAM), `Full` on the X4 Pro and the PC; the firmware and the simulator take it from

@@ -123,7 +123,7 @@ paperust/
     paperust-boards/     board profiles, pins, power policy
   bins/
     paperust-sim/        PC simulator
-    paperust-fw/         ESP-IDF firmware (features: x4pro, xteink-c3, …)
+    paperust-fw/         ESP-IDF firmware (one image per chip family, features: esp32s3, esp32c3)
   tools/
     oracle/             comparison with the C++ references (reader-test, screens)
 ```
