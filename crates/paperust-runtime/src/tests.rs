@@ -57,6 +57,11 @@ struct Scripted {
     /// At each [`Host::radio_demand`]: whether the radio was wanted, and whether a book was in
     /// memory.
     demands: Vec<(bool, bool)>,
+    /// A radio driver is up, as on the ESP32-C3, from a demand for the radio.
+    driver: bool,
+    /// Demands without the radio and without a service that the driver outlives: a receiver
+    /// thread that does not end.
+    stuck: usize,
 }
 
 impl Scripted {
@@ -73,6 +78,8 @@ impl Scripted {
             awake: false,
             calls: Vec::new(),
             demands: Vec::new(),
+            driver: false,
+            stuck: 0,
         }
     }
 
@@ -141,6 +148,16 @@ impl Host for Scripted {
     fn radio_demand(&mut self, wanted: bool, app: &Shell) {
         self.calls.push(Call::Demand(wanted));
         self.demands.push((wanted, app.reading_position().is_some()));
+        match (wanted, app.service()) {
+            (true, _) => self.driver = true,
+            (false, Some(_)) => {}
+            (false, None) if self.stuck > 0 => self.stuck -= 1,
+            (false, None) => self.driver = false,
+        }
+    }
+
+    fn radio_released(&self) -> bool {
+        !self.driver
     }
 
     fn radio(&mut self, request: NetRequest, _: &mut Shell) -> Option<NetEvent> {
@@ -577,27 +594,34 @@ fn an_update_asked_for_outside_an_input_event_waits_for_the_next_one() {
     assert!(runtime.core.update.is_none());
 }
 
+/// On Lite with a saved network, from the second page of the book to "Sync time" in its
+/// settings; returns the place of the book.
+fn to_sync_time_on_lite(runtime: &mut Runtime<Scripted>, card: &Card) -> Option<(usize, usize)> {
+    let mut store = paperust_app::wifi::WifiStore::new(Rc::new(StdStorage), &card.0.join(paperust_app::DATA_DIR));
+    assert!(store.add(b"Home", b"secret"));
+    runtime.app_mut().set_profile(paperust_platform::Profile::Lite);
+    open_book(runtime);
+    pass(runtime, &press(Button::Down));
+    let page = runtime.app().reading_position();
+    // The menu, its settings, "Sync time" (the 19th row after the first), then "Recent".
+    pass(runtime, &press(Button::Power));
+    for _ in 0..2 {
+        pass(runtime, &press(Button::Down));
+    }
+    pass(runtime, &press(Button::Power));
+    for _ in 0..18 {
+        pass(runtime, &press(Button::Down));
+    }
+    pass(runtime, &press(Button::Power));
+    assert!(runtime.app().in_book_menu(), "the network screen is over the book");
+    page
+}
+
 #[test]
 fn on_lite_the_book_is_out_of_memory_before_the_radio_starts_and_back_after_it_stops() {
     let card = Card::new("exclusive", "");
-    let mut store = paperust_app::wifi::WifiStore::new(Rc::new(StdStorage), &card.0.join(paperust_app::DATA_DIR));
-    assert!(store.add(b"Home", b"secret"));
     let mut runtime = card.runtime(Scripted::new(), false);
-    runtime.app_mut().set_profile(paperust_platform::Profile::Lite);
-    open_book(&mut runtime);
-    pass(&mut runtime, &press(Button::Down));
-    let page = runtime.app().reading_position();
-    // The menu, its settings, "Sync time" (the 19th row after the first), then "Recent".
-    pass(&mut runtime, &press(Button::Power));
-    for _ in 0..2 {
-        pass(&mut runtime, &press(Button::Down));
-    }
-    pass(&mut runtime, &press(Button::Power));
-    for _ in 0..18 {
-        pass(&mut runtime, &press(Button::Down));
-    }
-    pass(&mut runtime, &press(Button::Power));
-    assert!(runtime.app().in_book_menu(), "the network screen is over the book");
+    let page = to_sync_time_on_lite(&mut runtime, &card);
     runtime.host_mut().demands.clear();
     let calls = pass(&mut runtime, &press(Button::Power));
     assert!(calls.contains(&Call::Radio(NetRequest::Connect { ssid: b"Home".to_vec(), password: b"secret".to_vec() })));
@@ -618,6 +642,39 @@ fn on_lite_the_book_is_out_of_memory_before_the_radio_starts_and_back_after_it_s
     assert_eq!(*shows[0].1, Call::Show { mode: RefreshMode::Fast, gray: None });
     assert_eq!(*shows[1].1, Call::Show { mode: RefreshMode::Half, gray: None });
     assert!(runtime.host().demands.iter().all(|&(wanted, book)| !wanted && !book), "{:?}", runtime.host().demands);
+    assert!(runtime.app().in_book_menu());
+    assert_eq!(runtime.app().reading_position(), page);
+}
+
+#[test]
+fn the_book_closed_for_the_radio_waits_for_the_driver_to_go_and_input_with_it() {
+    let card = Card::new("stuck", "");
+    let mut runtime = card.runtime(Scripted::new(), false);
+    let page = to_sync_time_on_lite(&mut runtime, &card);
+    pass(&mut runtime, &press(Button::Power));
+    assert_eq!(runtime.app().service(), Some(paperust_app::Service::Time));
+
+    // A receiver thread outlives the radio for two passes of it: the message of the book shows,
+    // the book itself does not open.
+    runtime.host_mut().stuck = 4;
+    let calls = pass(&mut runtime, &press(Button::Back));
+    assert_eq!(runtime.host().shows(), [Call::Show { mode: RefreshMode::Fast, gray: None }], "{calls:?}");
+    assert!(runtime.app().resume_pending());
+    assert_eq!(runtime.app().reading_position(), None);
+
+    // Input waits while the driver lives.
+    let calls = pass(&mut runtime, &press(Button::Down));
+    assert!(runtime.host().shows().is_empty(), "{calls:?}");
+    assert!(calls.contains(&Call::Rest), "{calls:?}");
+    assert!(!runtime.host().events.is_empty(), "the press waits");
+    assert!(runtime.app().resume_pending());
+
+    // The driver gone, the book opens on its page under its settings, then the press moves
+    // their selection.
+    let calls = pass(&mut runtime, &[]);
+    assert!(calls.contains(&Call::Show { mode: RefreshMode::Half, gray: None }), "{calls:?}");
+    assert!(runtime.host().events.is_empty());
+    assert!(!runtime.app().resume_pending());
     assert!(runtime.app().in_book_menu());
     assert_eq!(runtime.app().reading_position(), page);
 }

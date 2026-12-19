@@ -562,6 +562,13 @@ impl Shell {
         self.nav.top().service()
     }
 
+    /// The book closed for the radio waits to open again (`Work::Resume`): the platform
+    /// settles that work only once its radio driver is gone and its memory back, and reads no
+    /// input before.
+    pub fn resume_pending(&self) -> bool {
+        matches!(self.work, Some(Work::Resume { .. }))
+    }
+
     /// The books folder as a path from the card's root (`/books`; `/` for the card itself):
     /// Calibre's books go there.
     pub fn books_folder(&self) -> String {

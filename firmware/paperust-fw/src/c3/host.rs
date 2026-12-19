@@ -23,8 +23,18 @@ use crate::{C3Clock, SD_ROOT, buttons, clock_wake, log_heap, net, panel, power, 
 
 /// How often the heap is logged: the measurements of RAM on the device.
 const REPORT_EVERY: Duration = Duration::from_secs(30);
-/// Before the card is unmounted for sleep, a receiver thread gets this long to end.
+/// Before the card is unmounted for sleep, or the radio driver dropped for the book closed for
+/// the radio, a receiver thread gets this long to end.
 const WORKERS_WAIT: Duration = Duration::from_secs(5);
+
+/// Waits up to [`WORKERS_WAIT`] for the receiver threads to end; whether they did.
+fn wait_for_workers() -> bool {
+    let waited = Instant::now();
+    while paperust_net::workers_running() > 0 && waited.elapsed() < WORKERS_WAIT {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    paperust_net::workers_running() == 0
+}
 
 /// The board. `Card` is the mounted SD card, unmounted before the sleep.
 pub struct XteinkC3<Card> {
@@ -127,11 +137,7 @@ impl<Card> Host for XteinkC3<Card> {
         let slept = self.panel.deep_sleep(&mut self.bus);
         self.window.close();
         log::info!("panel deep sleep: {slept:?}, bus fault={}", self.bus.faulted());
-        let waited = Instant::now();
-        while paperust_net::workers_running() > 0 && waited.elapsed() < WORKERS_WAIT {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        if paperust_net::workers_running() > 0 {
+        if !wait_for_workers() {
             log::warn!("net: a receiver still runs at sleep");
         }
         drop(self.card.take());
@@ -200,12 +206,23 @@ impl<Card> Host for XteinkC3<Card> {
                 }
                 log_heap("with the radio");
             }
-            Some(on) if !wanted && app.service().is_none() && on.is_off() => {
-                self.radio = None;
-                log_heap("without the radio");
+            Some(on) if !wanted && app.service().is_none() && on.is_stopped() => {
+                // The book closed for the radio opens only without the driver (the runtime asks
+                // `radio_released`): a receiver thread still ending gets a while first.
+                if app.resume_pending() && !on.is_off() && !wait_for_workers() {
+                    log::warn!("net: a receiver still runs; the book waits for it");
+                }
+                if on.is_off() {
+                    self.radio = None;
+                    log_heap("without the radio");
+                }
             }
             _ => {}
         }
+    }
+
+    fn radio_released(&self) -> bool {
+        self.radio.is_none()
     }
 
     fn radio(&mut self, request: NetRequest, app: &mut Shell) -> Option<NetEvent> {

@@ -89,6 +89,14 @@ pub trait Host: Clock + Screen {
         let _ = (wanted, app);
     }
 
+    /// The radio driver is gone and its memory back. A host that drops its driver only once
+    /// every receiver thread has ended (the ESP32-C3) may still hold it after the pass that
+    /// turned the radio off: the book closed for the radio ([`Shell::resume_pending`]) then
+    /// opens on a later pass. Hosts that keep the driver, or have none, answer `true`.
+    fn radio_released(&self) -> bool {
+        true
+    }
+
     /// Carries out a request of the application; the answer if there already is one. Without a
     /// radio a request fails at once: [`NetEvent::Failed`], or an empty scan.
     fn radio(&mut self, request: NetRequest, app: &mut Shell) -> Option<NetEvent>;
@@ -304,6 +312,15 @@ impl<H: Host> Runtime<H> {
     pub fn pass(&mut self) {
         self.host.pass();
         self.drive_radio();
+        if self.core.app.resume_pending() {
+            // The book closed for the radio, its message on the screen, opens once the driver
+            // is gone; input waits until then.
+            self.settle();
+            if self.core.app.resume_pending() {
+                self.host.rest();
+                return;
+            }
+        }
         self.clock();
         let mut handled = false;
         while let Some(event) = self.host.next_event() {
@@ -397,6 +414,11 @@ impl<H: Host> Runtime<H> {
 
     /// Long work that the screen just announced, showing its progress as it goes.
     fn settle(&mut self) {
+        // The book closed for the radio opens in the memory of the radio driver: not before the
+        // host has dropped it (see `pass`).
+        if self.core.app.resume_pending() && !self.host.radio_released() {
+            return;
+        }
         loop {
             match self.core.step(Step::Settle) {
                 Action::None => break,

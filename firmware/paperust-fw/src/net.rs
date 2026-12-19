@@ -415,7 +415,13 @@ impl Radio {
     /// image drops its driver; X4 Pro keeps it.
     #[cfg(feature = "xteink-c3")]
     pub fn is_off(&self) -> bool {
-        matches!(self.link, Link::Off) && self.server.is_none() && paperust_net::workers_running() == 0
+        self.is_stopped() && paperust_net::workers_running() == 0
+    }
+
+    /// True when the link is down and the web server gone; a receiver thread may still end.
+    #[cfg(feature = "xteink-c3")]
+    pub fn is_stopped(&self) -> bool {
+        matches!(self.link, Link::Off) && self.server.is_none()
     }
 
     fn station_ip(&self) -> Option<Ipv4Addr> {
