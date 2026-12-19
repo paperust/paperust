@@ -851,8 +851,8 @@ they are not `CURRENT`, so the key of the reader's settings is one value per lay
 | --- | --- |
 | `hyphen_flag` | A word split at a line end has a `hyphen_after` flag; the shown hyphen is added when the line is emitted. Version 2 marked the piece with a soft hyphen in its text, so a word of the content that ended with a soft hyphen was joined to the next word after an interrupted layout. Only such content changes (random inputs of the corpus). |
 | `spread_leftover` | A justified line ends at the right edge: the pixels that do not divide evenly among its gaps are spread over them, a pixel each, instead of dropped. Words move by less than a pixel per gap; no line or page break changes. |
-| `indent_box` | The first-line indent is space before the first word (on the right of a right-to-left line), as wide as the em and en spaces of the regular face (`TextMeasure::indent_width`), instead of those spaces in the word's text. Left-to-right lines look the same, except where a paragraph starts in another face whose em differs (one generated Markdown file); a font without U+2002/U+2003 no longer draws `?`, and the page text has no spaces the book does not have. |
-| `widows_orphans` | A page does not end with the first line of a block alone, nor start with its last line alone: a line or two go to the next page, which then ends a line or two short. Blocks of one or two lines, a page of only the block, and pictures do not move. |
+| `indent_box` | The first-line indent is space before the first word (on the right of a right-to-left line), as wide as the em and en spaces of the regular face (`TextMeasure::indent_width`), instead of those spaces in the word's text. A word wider than the line that starts a paragraph is split so that its first piece fits after the indent (version 2 split it against the whole line, and the indent pushed the piece past the edge). Otherwise left-to-right lines look the same, except where a paragraph starts in another face whose em differs (one generated Markdown file); the page text has no spaces the book does not have. |
+| `widows_orphans` | A page does not end with the first line of a block alone, nor start with its last line alone: a line or two go to the next page, which then ends a line or two short. A block of one line does not move; one of two lines goes whole. A page of only the block, and pictures, do not move. |
 | `keep_with_next` | A heading (`Role::Heading`) does not end a page: when the first line of the block after it goes to the next page (it does not fit, or the orphan rule takes it), the heading lines right before it go too, four lines at most (more are text in a heading block, such as a heading left open by broken markup), unless the page would be empty. A heading followed by a picture is not kept. |
 
 The Paginator keeps, for the page being filled, where the lines of the current piece of a block
@@ -870,7 +870,7 @@ the pages after):
 | --- | --- | --- | --- | --- |
 | `hyphen_flag` | 336 | 392 (13696) | 0 | 0 |
 | `spread_leftover` | 1897 | 1786 | 2762 | 5713 |
-| `indent_box` | 1238 | 1233 | 4241 | 18116 |
+| `indent_box` | 1271 (2501) | 1709 (13700) | 4525 (10127) | 18916 (39977) |
 | `widows_orphans` | 1945 (2548) | 7979 (13737) | 1172 (10138) | 5868 (40043) |
 | `keep_with_next` | 0 | 515 (13773) | 849 (10222) | 8497 (40713) |
 
@@ -882,7 +882,9 @@ that `indent_box` changes nothing without an indent and reports any line break i
 a quarter more pages (half with headings: a generated book of 1100 chapters of one line, three
 lines to a page in the small layout, takes 1197 pages for 831); and that the start of every
 page of version 2 (a saved place, D5) finds, as `PageStore::page_holding` does, a page of
-version 3 that holds its first word or starts at the same position. The digest tests run twice:
+version 3 that has its first word as a word of its own, or starts at the same position (a
+piece of the same split word), or, for a word that is split elsewhere now or that version 2
+joined across a soft hyphen, has it in its text. The digest tests run twice:
 with `VERSION_2` against the tables of version 2, unchanged, and with `CURRENT` against tables
 re-blessed once per rule. An ignored test (`draw_pages_before_and_after`) draws pages a rule
 changes before and after into `out/b5`.
@@ -895,6 +897,20 @@ page being filled, the lines being extracted); the state the rules keep is a few
 page being filled, with no allocation of its own. The C3 image is 3.7 KiB larger (4,707,488
 bytes against 4,703,744): the cut and carry of lines with their chapters and anchors, the
 `LineInfo` of the line breaking, the spread of the leftover pixels and the indent width.
+
+Known limits, left as they are:
+
+- A saved place opens on the page that holds its word, but not always near its top: a page
+  that moves lines to the next starts a line or more earlier than in version 2, and the shift
+  adds up over a run of such pages until a page break falls where it fell before. Over the
+  corpus 64,536 saved places of version 2 open on their word, 64,134 of them in the first
+  7 lines, the lowest on line 20.
+- A heading followed by a picture is not kept with it: a picture ends what the page knows of
+  the lines before it.
+- In a layout of very few lines to a page, keeping headings with the next block can add many
+  pages (the book of 1100 one-line chapters above: 1197 pages for 831).
+- The indent is the em of the regular face, so a paragraph that starts in italic or bold is
+  indented by a pixel or so more or less than in version 2.
 
 Not done yet:
 
