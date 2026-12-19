@@ -61,6 +61,8 @@ page.
 - **Books:** EPUB 2/3 with CSS, FB2 (also `.fb2.zip` and `.fbz`), HTML, Markdown and plain text in
   UTF-8, Windows-1251, KOI8-R or Windows-1252; a zip with exactly one book inside opens as the
   book. Images in EPUB and FB2 (BMP, baseline and progressive JPEG, PNG), dithered to the panel.
+  The book's CSS gives alignment, bold and italic, margins, first-line indents, page breaks,
+  kept spaces and line breaks, and what is shown as a block, inline or not at all.
 - **Layout and text:** justified or left-aligned text, line spacing, first-line indent, page
   margins, four font sizes, four orientations, a light or dark theme; justified lines end
   exactly at the margin; page breaks avoid widows and orphans and keep a heading with the text

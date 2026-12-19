@@ -89,6 +89,9 @@ Rules:
   line, lays the lines out between `left` and `right`, and puts `bottom` below the last line,
   before the paragraph spacing. **`SpaceBelow`** updates `bottom` as elements that end inside the
   open block add theirs (the largest bottom margin and the sum of the bottom paddings).
+  `Block::indent` is the block's own first-line indent in pixels (CSS `text-indent`; `None` is
+  the reader's setting), and `Block::break_before` starts a page before the block unless the
+  page is empty, without ending a part (CSS page breaks, B6).
 - **`Role`** (`Paragraph`, `Heading(level)`, `ListItem`, `Quote`, `Preformatted`) says what a
   block is, so that the paginator, not each parser, decides spacing, size steps (B5) and
   keep-with-next. **`Align::Default`** is the reader's paragraph setting; CSS and Markdown give
@@ -604,12 +607,12 @@ pages of the formats it affects and bumps the version (see below).
 
 | | Plain text (done) | Markdown (done) | FB2 (done) | HTML/EPUB (done) |
 | --- | --- | --- | --- | --- |
-| Blocks | a paragraph per blank line | headers, list items, quotes, paragraphs; a header, quote line, code fence or rule closes its block, and the words of the lines after it are dropped until a blank line or the next block opens | `<p>`, `<v>`, titles, epigraphs, subtitles; an empty block stays open and takes the words that come, in its style | `p`, `div`, `li`, `blockquote`, `pre`, `br` and the others the old filler knew, `display: none` hides; a `BlockStart` before any word restyles the open block instead of closing it (`with_html_blocks`) |
+| Blocks | a paragraph per blank line | headers, list items, quotes, paragraphs; a header, quote line, code fence or rule closes its block, and the words of the lines after it are dropped until a blank line or the next block opens | `<p>`, `<v>`, titles, epigraphs, subtitles; an empty block stays open and takes the words that come, in its style | `p`, `div`, `li`, `blockquote`, `pre`, `br` and the others the old filler knew, or what CSS `display` makes a block or keeps inline (B6); `display: none` hides; a `BlockStart` before any word restyles the open block instead of closing it (`with_html_blocks`) |
 | Alignment | the setting (`Align::Default`) | headers centred, list items and quotes left | titles centred | CSS `text-align` |
 | Inline style | regular | bold, italic, inline code italic | `<strong>`, `<emphasis>` | CSS and `<b>`, `<i>` |
 | More than 512 words | the block is laid out and the paragraph goes on in a fresh block, which indents again (option `Cut`) | at the end of a line of the file (`SoftBreak`), complete lines only, the last line waits (option `LongBlocks::KeepLastLine`) | complete lines only, checked as the words come, with a mark that moves on after each layout (option `LongBlocks::MovingMark`) | as FB2, but the mark is checked at a `SoftBreak` only, which the source emits after a word that white space ends and at the end of each text, where the old filler checked (option `LongBlocks::MarkAtSoftBreak`) |
 | Spacing | after a block with words; none after a 512-word piece that ends exactly at a blank line | after every block | after every block; `<empty-line/>`, the end of a title and the edges of poems, cites and epigraphs add a line (`EmptyLine`) | after every block with words; the insets above and below (`Insets`, `SpaceBelow`); `<br>` is a `LineBreak` |
-| Page breaks | none | none | every `<section>` but the first of the body (`PageBreak`, which starts a page unless the page is still empty) | every spine item (`PageBreak` between documents; each is a part whose last page is emitted even when empty); CSS `page-break-*` later |
+| Page breaks | none | none | every `<section>` but the first of the body (`PageBreak`, which starts a page unless the page is still empty) | every spine item (`PageBreak` between documents; each is a part whose last page is emitted even when empty); CSS `break-before`, `break-after` and `page-break-*` (`Block::break_before`, B6) |
 | Pictures | none | `[Image]` marker | `Image` through the sink, placed by the paginator; `[Image: alt]` (`Marker`) when missing | `Image` through the sink, placed by the paginator, which lays out the open block to its end first and goes on with it after the picture; `[Image]`, `[Image: alt]` and `[Table omitted]` (`Marker`) |
 | Chapters | none | headers with words (`Chapter`), page of their first line | sections (`ChapterStart`), named by their first title (`TitleStart`, `TitleEnd`) | EPUB: the table of contents, an entry with a fragment on the page of its anchor (`TocChapters` of the app); a whole `.html` file: headings (`Chapter`, `TitleStart`, `TitleEnd`) |
 | Anchors | none | none | none | the ids the table of contents points at (`Anchor`), bound to the page of the next line or picture, or to the last page of their document, keyed on `(spine, id)` |
@@ -665,7 +668,9 @@ The goal is identical page breaks for every format, so that existing page caches
 stay valid. A page cache keys on `RenderConfig::cache_key` of the app (with `LAYOUT_VERSION`) and on
 `PARSER_VERSION` of paperust-formats; neither changes while pages stay identical. The
 typesetting rules of B5 change the pages on purpose and bumped `LAYOUT_VERSION` to 3 ("Typesetting
-rules (B5)", below).
+rules (B5)", below); the style sheets of B6 change the pages of the EPUB and HTML books that use
+them and bumped `PARSER_VERSION` to 2 ("Style sheets (B6)", below). Neither changes a position:
+the caches are laid out again, once, and the saved places open on the page that holds their word.
 
 Page cache v2 (format 4) kept the pages too and changed only the file: a header with the key and
 two commit slots, records with spans and an arena, the index in the part ends ("Page cache v2",
@@ -937,6 +942,69 @@ Not done yet:
   window that is not the last of the block stays open as now, so windows join the same way.
   Its test compares the total badness with the greedy breaks over the corpus and checks that
   the words are those of the greedy layout.
+
+## Style sheets (B6)
+
+Parser version 2 (`PARSER_VERSION` of paperust-formats) reads the style sheets of a book as
+books write them. Like the typesetting rules, each part is a switch, of `CssRules`, set on the
+source by `BookEvents::set_css_rules` and carried in `RenderConfig::css` of the app, which the
+cache key hashes only when it is not `CURRENT`: `CssRules::CURRENT` is the reader's,
+`CssRules::VERSION_1` gives the events, and so the pages, of version 1 exactly.
+
+| Part | What it reads |
+| --- | --- |
+| `cascade` | Selectors compiled to the hashes of a tag (or `*`), up to two classes and an id, with one ancestor compound before them through a descendant (`div.poem p`) or child (`ol > li`) combinator, matched against the stack of open elements; ordered by specificity and then by order, the `style` attribute after them and `!important` last; tags in any case. Version 1 knew `tag`, `.class` and `tag.class` as written, in the order of the element's classes. |
+| `text_indent` | `text-indent`, inherited, as `Block::indent` in pixels: the first-line indent of the block instead of the reader's setting, as CSS `text-align` replaces the alignment setting. At most two line heights; a hanging (negative) indent is none; the line after a `<br>` or a kept line break has none. The paginator puts it in the indent box of B5 (with `indent_box` off, in the em spaces of the setting's level). |
+| `page_breaks` | `break-before`, `break-after` (`page`, `left`, `right`, `recto`, `verso`, `always`) and `page-break-before`/`-after` (`always`, `left`, `right`) as `Block::break_before`; after a block, on the block that follows. The paginator ends the page before such a block unless the page is empty, and never ends a part there, so a document still ends with a page of its own and the parts of page cache v2 stay. |
+| `white_space` | `white-space`, inherited: `pre`, `pre-wrap` and `break-spaces` keep spaces (U+00A0) and line breaks as `<pre>` does, in a block of the element's own role and alignment; `pre-line` keeps line breaks; `nowrap` joins the words of a line with U+00A0, which the line breaking does not break at. `<pre>` with `white-space: normal` stays preformatted. |
+| `display` | `block` (and `list-item`, `table`, `flex` and the other block boxes) makes an inline element a block; `inline` (and `inline-block`) keeps a block element in the line of the block around it: an inline heading is bold text, no heading or chapter, an inline list item has no marker. `br` and `pre` stay themselves. `none` hid already in version 1. |
+
+What is left out, on purpose: attribute selectors, pseudo-classes and pseudo-elements, the
+sibling combinators, a third compound and escapes drop the selector, so a rule never applies to
+more than it says; `@` rules are skipped. **`font-size` and `line-height`** are not read yet:
+they need the size steps of headings (B5, "Not done yet"), and carrying them before would only
+grow the events. The plan: the source maps `font-size` to one of seven steps (`xx-small` to
+`xx-large`, and `em`, `%` and `smaller`/`larger` relative to the parent, `px`/`pt` against the
+reader's em) carried in `Block` and in `InlineStyle`, and `line-height` to a factor in tenths
+carried in `Block`; the paginator gives a heading its steps by role unless CSS gave one, and
+both enter the font key and the line advance together, behind a switch of `CssRules` and a
+`PARSER_VERSION` bump of their own.
+
+Memory: all style sheets of a book compile into at most 512 selectors (`MAX_SELECTORS`, 28 bytes
+each, 16 more for one with an ancestor compound) and 2048 declarations (`MAX_DECLARATIONS`,
+8 bytes each), 38 KiB at most whatever the style sheets hold (hostile ones included); a style
+sheet of 286 selectors takes 12.3 KiB. Styling an element allocates nothing: the
+`class`, `id` and `style` attributes are borrowed from the markup, the matches sorted in an
+array of 64 on the stack, and the open elements (tag, id and four classes, 24 bytes each) kept
+only when some selector has an ancestor, in a vector that grows to the depth of the document
+once. Over a generated CSS-heavy EPUB (20 documents of 200 paragraphs, a style sheet of 286
+selectors, 8040 blocks, every element with two or three classes), parsing allocates 5,542 times
+(123,164 on `main`: two `format!` per class of each element), 3.26 MB in all (3.74), with a peak
+of 85.8 KiB live (85.8 on `main` built alike; the peak is the XML buffer and the zip window, as
+before, and falls on the first document). The peak heap of `just heap` is from 2.2 KiB below to
+3.1 KiB above `main` (`ff3ee0b`), the most in the cold EPUB novel on the X4 (+3.1), whose book
+has no style sheet: the peak falls at another moment of the layout (the lines being extracted,
+the page being filled, the read buffer), as it does for FB2 (+1.6 on the X3), which reads no
+CSS. The C3 image is 7.0 KiB larger (4,714,976 bytes against 4,707,840); of the code, the new
+properties in the source and the declaration parser take 7.2 KiB more, the compiled selectors
+1.5, the page break and the indent of the paginator (inlined into the reader) 0.5, and the hash
+map of version 1 with its SipHash, gone, 5.0 less; the selectors and matches are sorted by an insertion sort,
+as the sort of the standard library cost 7.7 KiB more for its two instances.
+
+What the parts change, measured by `crates/paperust-app/tests/css.rs` over every HTML and EPUB
+book of the corpus of paperust-formats in two layouts, against `VERSION_1`: the test books
+(reference, images, the hostile ones) keep every page, as their style sheets use only what
+version 1 read. `text_indent` changes the generated books that give an indent (`insets`, `many`,
+the random books: 3,951 of their 6,922 pages in the two layouts) and `css.epub`, a generated
+book that uses every selector and property above (105 pages in the two layouts, of which
+`cascade` changes 2, `text_indent` 14, `page_breaks` 59, `white_space` 21, `display` 23 and all
+together 105); `cascade`, `page_breaks`, `white_space` and `display` change only `css.epub`. The test checks for every part alone and all together that the text of every book
+(its words concatenated, without hyphens and no-break spaces) is that of version 1, except the
+list markers of inline list items in `css.epub`; that every start of a page of version 1 (a
+saved place, D5) finds, as `PageStore::page_holding` does, a page that holds its word; and
+which books each part changes. The event digests of paperust-formats and the page digests of
+the app run with `VERSION_1` against the tables of version 1, unchanged, and with `CURRENT`
+against tables that differ for exactly the books above.
 
 ## Tests
 

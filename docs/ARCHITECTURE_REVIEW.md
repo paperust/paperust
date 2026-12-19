@@ -843,6 +843,23 @@ both images.
    faces have four sizes, a card font falls back to its one size), which needs a line height per
    line in the `Paginator`, the step in the page record and in the renderer; and Knuth-Plass over
    the 512-word window on the S3.
+   B6 done 2026-12-19 ([DOC_IR.md](DOC_IR.md), "Style sheets (B6)"): parser version 2
+   (`PARSER_VERSION` bumped; old caches are laid out again, positions unchanged). The style
+   sheets compile once per book into selectors of hashes (tag or `*`, up to two classes, an id),
+   with specificity and order, one ancestor compound through a descendant or child combinator
+   over the stack of open elements, `!important`; other selectors are dropped. New properties:
+   `text-indent` (`Block::indent`, in the indent box of B5), `break-before`, `break-after` and
+   `page-break-*` (`Block::break_before`, a page break that never ends a part), `white-space`
+   (`pre`, `pre-wrap`, `pre-line`, `nowrap`) and `display: block` and `inline`. Each is a switch
+   of `CssRules`; `VERSION_1` gives the events and pages of `main` exactly (event and page
+   digests unchanged). Over the corpus the test books keep every page, and the golden trace
+   against `ff3ee0b` is unchanged in all 949 cases; the generated books with a CSS indent and a
+   new book that uses every part change, the text of every book stays (but the markers of inline
+   list items), and every saved place opens on its word. Styling an element allocates nothing
+   (5,542 allocations against 123,164 for a CSS-heavy EPUB), a book's sheets take at most 38 KiB,
+   the peak heap per frame is from 2.2 KiB below to 3.1 KiB above `main` (the peak falls at
+   another moment of the layout, FB2 too, which reads no CSS), and the C3 image is 7.0 KiB
+   larger. Left of B6: `font-size` and `line-height`, as size steps with the headings of B5.
 5. ZIP index opened once (B9); `Limits` (B11).
 6. `.epdfont` v2 with a glyph cache (B8), and then the `Shaper` and bidi (B7).
 
