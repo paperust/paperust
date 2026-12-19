@@ -599,7 +599,7 @@ impl RecentBooks {
     }
 
     /// The list to show: books no longer on the card are dropped, from the file too. Each
-    /// archive is opened once, for all its books, and closed before the next one opens.
+    /// archive is opened once, for all its books, and dropped before the next one opens.
     pub fn present(&self) -> Vec<RecentBook> {
         let books = self.load();
         let mut found = vec![false; books.len()];
