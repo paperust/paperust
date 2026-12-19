@@ -141,3 +141,63 @@ fn hostile_books_end_in_an_error_or_a_book() {
         );
     }
 }
+
+/// A font from the card at the limits the reader takes (a line height of 1 or 1024 pixels, taller
+/// than the page; advances of 0 or 255 pixels, wider than half the line) still lays a book out
+/// to its end.
+#[test]
+fn fonts_at_their_limits_lay_books_out() {
+    use paperust_fonts::{EpdFont, FontBuilder, FontFamily, GlyphData};
+    let work = std::env::temp_dir().join(format!("paperust-hostile-fonts-{}", std::process::id()));
+    std::fs::create_dir_all(&work).unwrap();
+    for (line_height, advance) in [(1024, 255), (1, 0), (1, 255), (1024, 0)] {
+        let glyphs: Vec<u32> = (0x20..0x7f).chain([0x410, 0xfffd]).collect();
+        let builder = FontBuilder {
+            two_bit: false,
+            line_height,
+            ascender: (line_height * 3 / 4) as i16,
+            descender: -((line_height / 4) as i16),
+            glyphs: glyphs
+                .iter()
+                .map(|_| GlyphData {
+                    width: 4,
+                    height: 4,
+                    advance_x: advance,
+                    advance: u16::from(advance) * 16,
+                    left: 0,
+                    top: 4,
+                    kern_left: 0,
+                    kern_right: 0,
+                    bitmap: vec![0xff; 2],
+                })
+                .collect(),
+            char_map: glyphs.iter().enumerate().map(|(id, cp)| (*cp, id as u32)).collect(),
+            kerning: None,
+            names: Vec::new(),
+        };
+        let bytes = std::sync::Arc::new(builder.to_bytes().unwrap());
+        let family = FontFamily::new(EpdFont::from_shared(bytes).unwrap());
+        let measure = FontMeasure::new(&family);
+        for book in ["reference.txt", "reference.md", "reference.fb2", "reference.epub"] {
+            let source = BookSource::file(common::testdata().join("books").join(book));
+            let mut parser = paperust_app::book::open(&source, config(), &work).unwrap();
+            let (mut pages, mut empty, mut batches) = (0, 0, 0);
+            while parser.has_more_content() {
+                let mut add = |page: paperust_layout::Page| {
+                    pages += 1;
+                    empty += usize::from(page.elements.is_empty());
+                };
+                assert!(parser.parse_pages(&measure, &mut add, 5, &mut || false), "{book}");
+                batches += 1;
+                assert!(batches < 100_000, "{book} at {line_height} px, advance {advance}: no progress");
+            }
+            // A line taller than the page still goes on a page of its own; a page may stay empty
+            // where a gap between blocks does not fit, but text goes on.
+            assert!(
+                pages > 0 && pages <= MAX_PAGES && empty * 10 < pages,
+                "{book} at {line_height} px, advance {advance}: {pages} pages, {empty} empty"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&work);
+}
