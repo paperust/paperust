@@ -233,10 +233,32 @@ fn one_network_service_runs_at_a_time() {
     assert_eq!(shell.take_net_request(), None, "the radio is left as it is");
     let notice = shell.top_as::<crate::screens::message::Notice>().expect("a notice");
     assert_eq!((notice.title, notice.hint), (Text::OneNetworkService, Text::LeaveTheRunningService));
+    // While the notice shows, the platform still serves the screen under it, with its access
+    // code, and keeps the device awake for it.
+    assert!(serving(&shell), "under the notice");
+    let code = shell.web_access_code().map(str::to_owned);
+    assert!(code.is_some());
+    assert_eq!(shell.idle_sleep(&mut renderer, 24 * 3_600_000), Action::None, "kept awake");
+    assert!(shell.top() == Kind::Notice);
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
     assert!(shell.top() == Kind::Transfer);
     assert_eq!(shell.take_net_request(), None);
     assert!(serving(&shell));
+    assert_eq!(shell.web_access_code().map(str::to_owned), code);
+
+    // The news of the radio reaches the screen under the notice, which shows it once the
+    // notice goes.
+    let second = Transfer::new(Rc::clone(&shell.ctx.storage), &shell.ctx.sd_root, &shell.ctx.data_root, Service::Time);
+    shell.apply(&mut renderer, Transition::Push(Box::new(second), RefreshMode::Half));
+    assert!(shell.top() == Kind::Notice);
+    shell.net_event(&mut renderer, NetEvent::Lost);
+    assert!(shell.top() == Kind::Notice);
+    assert!(!serving(&shell), "the screen heard that the link went down");
+    // Sleep over the notice turns the radio off and leaves the network screen.
+    let slept = hold(&mut shell, &mut renderer, POWER);
+    assert_eq!(slept, Action::Sleep);
+    assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
+    assert!(!shell.nav.holds(Kind::Transfer) && !shell.nav.holds(Kind::Notice));
     std::fs::remove_dir_all(&root).unwrap();
 }
 

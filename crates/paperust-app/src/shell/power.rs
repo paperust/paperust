@@ -89,7 +89,7 @@ impl Shell {
         {
             *light_off = true;
         }
-        let busy = std::mem::take(&mut self.activity.worked) || self.work.is_some() || self.nav.top().keeps_awake();
+        let busy = std::mem::take(&mut self.activity.worked) || self.work.is_some() || self.nav.active().keeps_awake();
         if busy {
             self.activity.active_ms = now_ms;
             return Action::None;
@@ -107,12 +107,15 @@ impl Shell {
     pub(super) fn fall_asleep(&mut self, renderer: &mut Renderer) -> Action {
         // The radio is still up in this step: it goes off only after it, so its memory (the
         // Wi-Fi driver and lwIP on the C3) is not back while the sleep screen is drawn.
-        let transfer = self.nav.top().kind() == Kind::Transfer;
+        let transfer = self.nav.active().kind() == Kind::Transfer;
         let radio_up = transfer || self.ctx.net_request.is_some();
         // The radio goes off before the device sleeps; it wakes where the network screen was
         // opened, on its row.
         if transfer {
             self.ctx.net_request = Some(NetRequest::Stop);
+            while self.nav.top().kind() == Kind::Notice {
+                self.nav.pop();
+            }
             self.nav.pop();
             self.nav.top_mut().resume(&mut self.ctx);
         }

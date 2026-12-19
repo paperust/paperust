@@ -148,7 +148,7 @@ impl Shell {
     /// The access code the web server requires while the file transfer screen serves; made
     /// anew for every visit of the screen, when its link comes up.
     pub fn web_access_code(&self) -> Option<&str> {
-        self.nav.top().web_access_code()
+        self.nav.active().web_access_code()
     }
 
     /// The orientation of the frame the shell drew last, which the platform shows it in.
@@ -560,10 +560,23 @@ impl Shell {
         if self.ctx.library_stale && self.nav.top().kind() == Kind::Library {
             self.ctx.library_changed();
         }
-        if self.nav.top().kind() != Kind::Transfer {
+        if self.nav.active().kind() != Kind::Transfer {
             return Action::None;
         }
-        self.event(renderer, Event::Net(event))
+        if self.nav.top().kind() != Kind::Notice {
+            return self.event(renderer, Event::Net(event));
+        }
+        // Under a notice the network screen still hears its news; it shows once the notice is
+        // gone, unless the screen asks for more than to be drawn again.
+        let view = renderer.view(self.shown);
+        let transition = self.nav.active_mut().event(Event::Net(event), &view, &mut self.ctx);
+        match transition {
+            Transition::Stay | Transition::Redraw(_) => self.apply(renderer, Transition::Stay),
+            transition => {
+                self.nav.pop();
+                self.apply(renderer, transition)
+            }
+        }
     }
 
     /// The service the platform should run, if any: the HTTP server while the web server
@@ -573,7 +586,7 @@ impl Shell {
     /// [`NetEvent::LocalSend`] and stops it when this is no longer its service; a session that
     /// ended is not started again until this has been something else.
     pub fn service(&self) -> Option<Service> {
-        self.nav.top().service()
+        self.nav.active().service()
     }
 
     /// The book closed for the radio waits to open again (`Work::Resume`): the platform

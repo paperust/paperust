@@ -234,6 +234,19 @@ impl Nav {
         self.above.push(screen);
     }
 
+    /// The screen whose service and radio the platform runs: the one on top, or the one
+    /// under the notices over it ([`Kind::Notice`]).
+    pub(crate) fn active(&self) -> &dyn Screen {
+        let above = self.above.iter().rev().find(|screen| screen.kind() != Kind::Notice);
+        above.unwrap_or(&self.bottom).as_ref()
+    }
+
+    /// [`Nav::active`], to change.
+    pub(crate) fn active_mut(&mut self) -> &mut dyn Screen {
+        let above = self.above.iter_mut().rev().find(|screen| screen.kind() != Kind::Notice);
+        above.unwrap_or(&mut self.bottom).as_mut()
+    }
+
     /// Drops the screen on top; the one at the bottom stays.
     pub(crate) fn pop(&mut self) {
         self.above.pop();
