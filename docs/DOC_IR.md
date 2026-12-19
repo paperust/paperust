@@ -1032,13 +1032,19 @@ Now an archive is opened once per book and keeps an index of 8 bytes an entry:
   (one piece for an archive without a comment) and reads the central directory once, in pieces
   of 2 KiB. Each record leaves a slot: the 32-bit FNV-1a hash of its name (as decoded: UTF-8, or
   Latin-1 when the bytes are not UTF-8) and the offset of its record in the directory. Nothing
-  else stays; the directory is never in memory whole, and no file stays open.
-- **A lookup** (`find`) hashes the name, reads the record of each slot with that hash (one read
-  of 256 bytes; more only for a collision or a longer name) and compares the names, so a
-  collision costs a read, never a wrong entry. The record gives the sizes, the checksum and
-  where the data is, as `ZipEntry` did; the first entry of a name wins, as before. `lookups`
-  shares one opening of the file and one record buffer among many names (the package's spine);
-  `entry` is `find` with an error for a missing name.
+  else stays; the directory is never in memory whole, and no file stays open. A name longer
+  than 1 KiB refuses the archive, so the buffer of the directory never grows past its 2 KiB
+  piece.
+- **A lookup** (`find`) hashes the name and reads the records of the slots with that hash: one,
+  but for a collision, in one read of 256 bytes (more for a long name). A record whose stored
+  name is longer than the name looked up is passed over without reading its name. The names
+  are compared, so a collision costs a read, never a wrong entry; but a lookup reads at most
+  four records with one hash, and a fifth makes the directory damaged: names collide by chance
+  one pair in millions, and an archive made to collide would otherwise make every lookup read
+  them all. The record gives the sizes, the checksum and where the data is, as `ZipEntry` did;
+  the first entry of a name wins, as before. `lookups` shares one opening of the file and one
+  record buffer among many names (the package's spine); `entry` is `find` with an error for a
+  missing name.
 - **Listing** (`entries`) reads the directory again in order, in pieces of 2 KiB; the browser,
   `single_book` and the corpus tests use it.
 - Each lookup and each `read` opens the file. An open file costs FatFs a sector cache of 512
@@ -1050,9 +1056,15 @@ Who keeps an archive:
 
 - **The EPUB source** (`HtmlSource`) opens it to read the package (`EpubBook::open` takes the
   archive) and keeps it for every document and picture until the book ends. Before each use it
-  checks `is_current` (a `stat`) and opens it again if the file changed, as it does after a
-  lookup that failed as a card fails: a book replaced while it is read is read from its new
-  directory, as when the archive was opened for every document.
+  checks `is_current` (a `stat`) and opens it again if the file changed: a book replaced while
+  it is read is read from its new directory, as when the archive was opened for every document.
+  A lookup that fails after a good opening, as damage too, drops the archive and is a failure
+  that may pass (the document or picture is tried again with the archive opened again); only
+  an entry whose data is damaged loses its document or picture. Reading the package polls the
+  abort between the documents of the spine, lets the lookups' file go before the style sheets
+  are read (at most two files open), and treats a style sheet or table of contents that is
+  missing or damaged as absent but a card error as an error, so no pages without the book's
+  style sheets are cached after a card failed.
 - **FB2 and HTML in an archive** (`.fb2.zip`, `.fbz`, `.html.zip`) open it when they open the
   book: the text once per layout, the index of the binaries once, the entry of a picture again
   only when the reading goes back. Their directory is one record, as a rule.
@@ -1062,7 +1074,9 @@ Who keeps an archive:
   with the book, as the review proposed, would have no second owner. The archive is owned where
   it is used.
 - **The browser and the recent list** open an archive, look up or list, and drop it. The recent
-  list opens each archive once for all its books.
+  list opens each archive once for all its books. A book in an archive that cannot tell (damaged,
+  beyond the board's limits, a failing card) stays on the list, and the list is not written
+  then; only an archive that is gone, or that lacks the entry, drops its books.
 
 The limits are the caller's: `ZipLimits { max_entries, max_directory_bytes }`, 10,000 entries and
 4 MiB by default. `ZipArchive::open_with` takes them, and so do `paperust_formats::open` (for the

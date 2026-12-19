@@ -3,6 +3,11 @@
 # crates count, the simulator's own code (frames as PGM, its copy of the shown frame and of the
 # gray planes, its second renderer) and the test harness and fake peers of the network tests do
 # not. Allocations with no such frame (thread start, runtime) count.
+#
+# Massif records the exact peak of the whole process; the app's peak reported here is the
+# largest app share among the snapshots (1000 of them), so it is sampled. Compare runs of the
+# same tool only, `main` measured again beside a change, and do not cite an out/heap/heap.txt
+# left by an older run.
 import re, sys
 
 def category(what):

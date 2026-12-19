@@ -280,7 +280,9 @@ nix develop -c just remote-smoke            # tools/remote/example_test.py again
 - **Heap.** `nix develop -c just heap` measures the peak heap of the simulator on the X3 and X4
   profiles (books of every format, an EPUB of 2000 files among them) and of the network sessions
   under valgrind massif, at the exact peak among 1000 snapshots; the simulator's own copies of
-  the shown frame do not count. The table goes to `out/heap/heap.txt`.
+  the shown frame do not count. The table goes to `out/heap/heap.txt`. The app's peak is the
+  largest app share among the snapshots, so it is sampled, not exact: compare `main` and a
+  change measured with the same tool, and do not cite an `out/heap/heap.txt` of an older run.
 - **Golden trace.** `tools/golden` runs 949 scripts in the simulator and records every frame,
   for a build of `main` and for the checkout, and lists the screens that differ
   ([tools/golden/README.md](tools/golden/README.md)).
