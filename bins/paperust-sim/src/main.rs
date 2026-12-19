@@ -60,8 +60,9 @@ const USAGE: &str =
   --ntp SERVER     an NTP server a time sync asks for real (repeatable); without one it fails
   --window         interactive window (needs the `window` feature): arrows = Up/Down, P = Power, Esc = quit;
                    in a book hold an arrow to jump a chapter; the mouse is the finger on the touch screen
-  --web PORT       after the script, serve the card over HTTP on 127.0.0.1:PORT until stopped;
-                   it asks for the access code it prints, as the reader does
+  --web PORT       after the script, serve the card over HTTP on 127.0.0.1:PORT until stopped,
+                   the reader kept as the script left it (its memory with the server's, as on
+                   the device); it asks for the access code it prints, as the reader does
   --web-code CODE  the access code of --web instead of a random one (for scripts)
   --remote PORT    run the remote image instead of a script: the remote API and its page on
                    http://127.0.0.1:PORT/ (0: any free port), on real time, until stopped
@@ -139,7 +140,8 @@ fn parse_args() -> Result<Args, String> {
     Ok(parsed)
 }
 
-fn run_headless(args: &Args) -> Result<(), String> {
+/// Runs the script; returns the device as it left it.
+fn run_headless(args: &Args) -> Result<Device, String> {
     let mut device = Device::new(args.board, &args.sd);
     device.set_ntp_servers(args.ntp.clone());
     if let Some(utc) = args.plugged {
@@ -207,7 +209,7 @@ fn run_headless(args: &Args) -> Result<(), String> {
             };
         save(&mut device, changed)?;
     }
-    Ok(())
+    Ok(device)
 }
 
 fn main() -> ExitCode {
@@ -242,7 +244,8 @@ fn main() -> ExitCode {
             Err("this build has no window support; rebuild with `--features window`".to_string())
         }
     } else {
-        run_headless(&args).and_then(|()| match args.web {
+        // The device stays while the card is served: the heap of `just heap` holds both.
+        run_headless(&args).and_then(|_device| match args.web {
             Some(port) => web::run(&args.sd, port, args.web_code.as_deref()),
             None => Ok(()),
         })

@@ -66,18 +66,26 @@ def split(snapshot):
     return totals, sites
 
 def report(path, top):
-    best = None
+    best = last = None
     for s in parse(path):
         if not s["nodes"]: continue
         totals, sites = split(s)
         value = totals["app"] + totals["other"]
+        last = (value, totals, sites)
         if best is None or value > best[0]:
-            best = (value, totals, sites)
+            best = last
     name = path.rsplit("/", 1)[-1]
     value, totals, sites = best
     print(f"{name:22} app {value / 1024:7.1f} KiB (other {totals['other'] / 1024:.1f}; at that moment sim {totals['sim'] / 1024:.1f}, test {totals['test'] / 1024:.1f})")
     for key, size in sorted(sites.items(), key=lambda kv: -kv[1])[:top]:
         print(f"      {size / 1024:7.1f} KiB {key}")
+    # A simulator that serves its card is killed while it serves, so its last snapshot is the
+    # heap held while the radio is on: the reader as the script left it, and the idle server.
+    if name == "web" or name.endswith("-radio"):
+        value, totals, sites = last
+        print(f"{'':22} at the end {value / 1024:7.1f} KiB")
+        for key, size in sorted(sites.items(), key=lambda kv: -kv[1])[:top]:
+            print(f"      {size / 1024:7.1f} KiB {key}")
 
 top = 0
 args = sys.argv[1:]

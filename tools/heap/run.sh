@@ -3,7 +3,9 @@
 # a novel opened cold and warm as EPUB, as an EPUB of 2000 files, as plain text, as Markdown and
 # as FB2, pictures in EPUB and FB2, the reference FB2, the novel in a font family from the card,
 # the custom sleep image), its web server
-# with a novel uploaded and downloaded, the Calibre, LocalSend and IPP sessions of `paperust-net`
+# with a novel uploaded and downloaded, alone and with the novel read and its time synced from the
+# book's settings (the radio on, the reader kept as that left it: on X3 and X4 the book is
+# closed), the Calibre, LocalSend and IPP sessions of `paperust-net`
 # against the fake peers of their tests, and an upload session of `paperust-web`. Runs in the
 # image of `tools/heap/Dockerfile` (`just heap`); the repository is at /work, the sibling
 # repositories at /paperust-* with their `[patch]` at /.cargo/config.toml, results go to /out.
@@ -77,13 +79,27 @@ for test in "calibre_net a_book_is_received_and_another_deleted" \
   binary=$(find /target/release -type f -perm -u+x -name "$1-*" -printf '%T@ %p\n' | grep -v '\.d$' | sort -rn | head -1 | cut -d' ' -f2)
   $M --massif-out-file="$OUT/test-$1" "$binary" --exact "$2" --test-threads 1 >/dev/null 2>&1
 done
+serve_sim() { # name board script: after the script the simulator serves the card, which gets the
+  # novel uploaded, listed and downloaded
+  $M --massif-out-file="$OUT/$1" $SIM --board "$2" --sd /tmp/card --out /tmp/frames --script "$3" --web 8080 --web-code HEAPTEST >/dev/null 2>&1 &
+  server=$!
+  for _ in $(seq 60); do curl -s -o /dev/null -H "X-Paperust-Code: HEAPTEST" http://127.0.0.1:8080/api/status && break; sleep 1; done
+  curl -s -H "Expect:" -H "X-Paperust-Code: HEAPTEST" -o /dev/null -F "file=@/tmp/novel.epub;filename=upload.epub" "http://127.0.0.1:8080/upload?path=%2F"
+  curl -s -o /dev/null -H "X-Paperust-Code: HEAPTEST" "http://127.0.0.1:8080/api/files?path=%2F"
+  curl -s -o /dev/null -H "X-Paperust-Code: HEAPTEST" "http://127.0.0.1:8080/download?path=%2Fnovel.epub"
+  sleep 2
+  kill -TERM $server; wait $server || true
+}
 fresh /tmp/novel.epub
-$M --massif-out-file="$OUT/web" $SIM --board x3 --sd /tmp/card --out /tmp/frames --script "" --web 8080 --web-code HEAPTEST >/dev/null 2>&1 &
-server=$!
-for _ in $(seq 60); do curl -s -o /dev/null -H "X-Paperust-Code: HEAPTEST" http://127.0.0.1:8080/api/status && break; sleep 1; done
-curl -s -H "Expect:" -H "X-Paperust-Code: HEAPTEST" -o /dev/null -F "file=@/tmp/novel.epub;filename=upload.epub" "http://127.0.0.1:8080/upload?path=%2F"
-curl -s -o /dev/null -H "X-Paperust-Code: HEAPTEST" "http://127.0.0.1:8080/api/files?path=%2F"
-curl -s -o /dev/null -H "X-Paperust-Code: HEAPTEST" "http://127.0.0.1:8080/download?path=%2Fnovel.epub"
-sleep 2
-kill -TERM $server; wait $server || true
+serve_sim web x3 ""
+# Three pages of the novel turned, the book menu (on the first chapter), its settings, "Sync
+# time" (18 rows below the first), "Join Network", the open network: the radio is on. The novel is
+# laid out to its end first, or (cold) only its first pages are, the rest left for idle time.
+sync_time="down,down,down,power,up,up,up,up,power$(printf ',down%.0s' $(seq 18)),power,power,down,power"
+for board in x3 x4; do
+  fresh /tmp/novel.epub
+  serve_sim "$board-book-radio" $board "power,power,idle,$sync_time"
+  fresh /tmp/novel.epub
+  serve_sim "$board-book-cold-radio" $board "power,power,$sync_time"
+done
 python3 /work/tools/heap/analyze.py --top=5 "$OUT"/* | tee /out/heap.txt
