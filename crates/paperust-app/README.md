@@ -155,13 +155,16 @@ of the paperust repository drive the same `Shell`.
   printer screens and time sync. `Effect::Radio` and `Step::Net` exchange requests and events
   with the platform's radio, and `Shell::service` tells which service of paperust-net the
   platform should run. One network service runs at a time: a network screen pushed while another
-  is on the stack shows a notice instead. On a board whose `Limits::book_with_radio` is false
+  is on the stack shows a notice instead, and the screen under it keeps its service and its
+  news. On a board whose `Limits::book_with_radio` is false
   (`Profile::Lite`, the X3 and the X4) the open book closes in the step that first asks for the
   radio (its place saved, the reader, its pages and pictures and the glyph cache of a family
   from the card freed, so they are gone before the platform starts the radio) and opens again
   on its place, as long work under the screens that were over it ("Sync time" in its settings),
-  when the network screen is left and the radio is off; a sleep meanwhile keeps the place and
-  the wake opens the book again. A book gone in the meantime shows its error, which returns to
+  when the network screen is left and the radio is off: the platform settles that work once
+  its driver is gone (`Shell::resume_pending`, `Host::radio_released` of paperust-runtime). A
+  sleep meanwhile keeps the place, draws only a cover made before, and the wake opens the book
+  again. A book gone in the meantime shows its error, which returns to
   the library. On `Profile::Full` the book stays open.
 - **Firmware update**: the update screen for `/firmware.bin` (`Effect::Update`,
   `Step::FirmwareProgress`, `Step::FirmwareFinished`) and the notices of the update at start

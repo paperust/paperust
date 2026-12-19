@@ -948,22 +948,30 @@ both images.
    cache. The runtime starts the radio driver of the C3 only after that step. The screens over
    the book stay on the stack. When the last network screen leaves it, the shell shows "Opening
    the book / Wi-Fi is off: back to your page" and opens the book again as long work
-   (`Work::Resume`) under those screens, on its place, with their row kept; the runtime has turned
-   the radio off and dropped its driver in the pass of that step before it settles the work, so
-   the book and the radio are never in memory together (a test of the runtime checks the order
-   on a scripted host). With page cache v2 the book reopens from its cached pages and no page is
+   (`Work::Resume`) under those screens, on its place, with their row kept. The runtime settles
+   that work only once the radio is off and the host reports its driver gone
+   (`Host::radio_released`): the C3 drops the driver when no receiver thread runs, waiting up to
+   5 s for one, and while a thread still runs the runtime retries on later passes and reads no
+   input. So the book and the radio driver are never in memory together, except in the remote
+   image, whose held link keeps the driver up for the browser that drives it (tests of the
+   runtime check the order on a scripted host, also with a receiver that outlives the radio).
+   With page cache v2 the book reopens from its cached pages and no page is
    laid out again; a layout left unfinished goes on in idle time after the return, and none is
    done while the radio is on. Sleep with the radio on saves the place and shows the book's
-   cover; the wake opens it again under the screens (the C3 wakes from deep sleep as a new start,
+   cover if one was made before (no picture of the book is decoded with the radio up); the wake opens it again under the screens (the C3 wakes from deep sleep as a new start,
    on the page itself). A book deleted through the web server or a card changed meanwhile ends
    at its error message, which returns to the library; the place and the recent entry stay, and
-   settings being edited over the book are kept as when they are left without one. Today only
+   settings being edited over the book are kept as when they are left without one; a family
+   from the card that stops reading while the book opens again or draws its page gives way to
+   the built-in font, the settings left first in the same way. Today only
    "Sync time" in the settings of an open book turns the radio on with a book open: the file
    transfer, Calibre, LocalSend and the printer start from the applications on the home screen,
    where no book is open on any board (a test runs each of them). One network service at a
    time: the shell runs the service of the screen on top, and a network screen pushed while
    another is on the stack shows "One network service at a time / Leave the one running first"
-   over it instead (no screen can do that today; the shell keeps the rule for new ones).
+   over it instead (no screen can do that today; the shell keeps the rule for new ones); the
+   screen under the notice keeps its service, its access code and the news of the radio, and
+   sleep over the notice turns the radio off and leaves both.
    Measured with `just heap` and its new scenarios (the novel's time synced from the book's
    settings, then the simulator's web server sent the novel, the reader kept as the script left
    it; the heap at the end is what is held while the radio is on): with the novel laid out only
@@ -979,8 +987,10 @@ both images.
    new cases (the sync from a book on each board, in every setting, left with Back, by sleep and
    a wake on battery and on external power, and by a restart): against `5c89553`, 973 cases, 14
    differ, those of the X4 and the X3 left with Back, sleep or the clock, each by one frame
-   inserted, the message of the book opening again, and none other; the X4 Pro and the
-   restarts are the same. The C3 image grows by 3,424 B (4,843,360 B), its remote image by 3,504 B (4,923,424 B). Left for a device: the `heap` lines with the book closed
+   inserted (the check prints `frames 42 -> 43 (+1)`, 43 -> 44 for sleep), the message of the
+   book opening again, and none other; the X4 Pro and the restarts are the same. The C3 image
+   grows by 4,480 B (4,844,416 B), its remote image by 4,176 B (4,924,096 B). Left for a device:
+   the `heap` lines with the book closed
    before `before the radio`, and the return with `heap without the radio` before `with a book
    open`.
 4. Boards as data, one bin per chip family (P6); `esp_sys_ext` (P7); split `xteink_c3_power`

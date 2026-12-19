@@ -37,7 +37,9 @@ radio rules are written once, here, and tested on the PC.
 - The radio: every request of the application, then at most `MAX_NET_EVENTS` (8) pieces of news
   a pass (`Host::radio`, `Host::radio_news`), then the web server (`Host::serve`).
   `Host::radio_demand` before and after lets a host start its radio driver only when it is
-  needed (the ESP32-C3).
+  needed (the ESP32-C3). The book the application closed for the radio
+  (`Shell::resume_pending`) opens again only once `Host::radio_released` reports the driver
+  gone; until then `Runtime::pass` retries each pass and reads no input.
 - `Runtime::into_parts` gives the host, the application and the renderer back: the remote image
   takes them apart after the update at start, to bring its link up or to run display mode.
 - The simulator, which a script drives instead of time, calls the parts of a pass itself:

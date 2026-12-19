@@ -64,6 +64,7 @@ Every `Host` method of `crates/paperust-runtime/src/lib.rs`:
 | `next_event` | the inner host's event first (the physical buttons keep working), then the next injected one; a consumed injected event is recorded for the idle state |
 | `rest` | polls the server, marks "idle reached" if the queue is empty, then `inner.rest()` (one button sample on the device) |
 | `radio_demand` | forwarded with `wanted = true`, so the C3 never drops its driver (`c3/host.rs:158`) |
+| `radio_released` | not forwarded: true, so the book closed for the radio does not wait for the driver kept |
 | `radio` | the link policy (2.3), then forwarded for what remains |
 | `serve` | `inner.serve(app)` (the file manager on port 80 when the app serves), then the remote server |
 | `sleep` | emulated: records "asleep", keeps the radio, does not call `inner.sleep` (it never returns on the device); a wake is `restart`, which on the device is the same new start a deep-sleep wake is. A real sleep only when the battery reads 3 % or less without external power |
