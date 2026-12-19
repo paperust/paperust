@@ -201,8 +201,14 @@ impl Ctx {
         }
         if !name.is_empty() {
             if self.card_font.is_none() {
-                let font = fonts::load(&*self.storage, &self.data_root, &name).ok().map(|loaded| {
-                    let font = ReaderFont { id: CARD_READER_FONT, key: loaded.key, family: loaded.family };
+                let budget = self.limits.glyph_cache;
+                let font = fonts::load(&*self.storage, &self.data_root, &name, budget).ok().map(|loaded| {
+                    let font = ReaderFont {
+                        id: CARD_READER_FONT,
+                        key: loaded.key,
+                        family: loaded.family,
+                        cache: Some(loaded.cache),
+                    };
                     renderer.insert_font(CARD_READER_FONT, font.family.clone());
                     font
                 });
@@ -218,7 +224,17 @@ impl Ctx {
             .find(|(builtin, _)| *builtin == id)
             .map(|(_, family)| family.clone())
             .unwrap_or_else(|| paperust_builtin_fonts::families()[0].1.clone());
-        ReaderFont { id, key: String::new(), family }
+        ReaderFont { id, key: String::new(), family, cache: None }
+    }
+
+    /// Gives up the family from the card whose file stopped reading: it leaves the renderer and
+    /// memory, and the built-in font is used until the settings screen lists the fonts again,
+    /// as for a family that did not load.
+    pub(crate) fn forget_card_font(&mut self, renderer: &mut Renderer) {
+        if let Some((_, font)) = &mut self.card_font {
+            *font = None;
+            renderer.remove_font(CARD_READER_FONT);
+        }
     }
 
     /// Starts opening a book; the rest is [`Reader::open_step`].

@@ -350,22 +350,25 @@ impl Reader {
         if self.complete {
             return Ok(false);
         }
+        self.check_font()?;
         if self.parser.is_none() {
             let parser = self.open_parser()?;
             self.parser = Some(Box::new(parser));
         }
         let Some(parser) = self.parser.as_mut() else { return Ok(false) };
-        let measure = FontMeasure::new(&self.family);
+        let measure = FontMeasure::with_spacing(&self.family, self.config.typesetting.spacing());
 
         let before = (self.store.len(), self.skip_pages);
         let mut failure = None;
-        let (store, skip_pages) = (&mut self.store, &mut self.skip_pages);
+        let (store, skip_pages, family) = (&mut self.store, &mut self.skip_pages, &self.family);
         let parsed = parser.parse_pages(
             &measure,
             &mut |page| {
                 if *skip_pages > 0 {
                     // Already stored by an earlier session.
                     *skip_pages -= 1;
+                } else if family.read_failed() {
+                    // Measured without the glyphs the font file no longer gives: not stored.
                 } else if failure.is_none()
                     && let Err(error) = store.append(&page)
                 {
@@ -382,6 +385,9 @@ impl Reader {
         // sleep at any moment, and a file that is only open loses what was appended.
         if self.store.len() != before.0 {
             self.store.sync().map_err(cache_error)?;
+        }
+        if self.family.read_failed() {
+            return Err(AppError::FontLost);
         }
         if !parsed {
             return Err(AppError::Unreadable);
@@ -716,6 +722,12 @@ impl Reader {
         }
     }
 
+    /// An error once a read of the font's file failed (a family from the card read in place,
+    /// the card removed): pages measured or drawn since may lack glyphs.
+    fn check_font(&self) -> Result<(), AppError> {
+        if self.family.read_failed() { Err(AppError::FontLost) } else { Ok(()) }
+    }
+
     /// The reader font in the canvas, as the layout keeps its identifier.
     fn font_id(&self) -> FontId {
         FontId::new(self.config.font_id)
@@ -732,18 +744,20 @@ impl Reader {
         self.load(self.current, &mut buf)?;
         canvas.clear_screen(background);
         self.pictures = None;
+        let spacing = self.config.typesetting.spacing();
         for element in buf.view().elements() {
             match element {
                 Element::Line { words, x, y } => {
                     for word in words {
                         let word_x = self.margin_side + i32::from(x) + i32::from(word.x);
-                        canvas.draw_text(
+                        canvas.draw_text_spaced(
                             self.font_id(),
                             word_x,
                             MARGIN_TOP + i32::from(y),
                             word.text,
                             true,
                             word.style,
+                            spacing,
                         );
                     }
                 }
@@ -786,7 +800,7 @@ impl Reader {
         let status =
             Status { page: self.current + 1, pages: self.store.len(), growing: !self.complete, battery: self.battery };
         self.status.draw(canvas, &PAGE_THEME, self.margin_side, status_y, status);
-        Ok(())
+        self.check_font()
     }
 }
 

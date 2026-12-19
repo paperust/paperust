@@ -26,6 +26,10 @@ pub enum AppError {
     /// A font from the card does not load; the built-in font is used instead, so this is never
     /// shown.
     Font(PathBuf, FontFault),
+    /// The file of the family from the card the book is laid out and drawn with stopped reading
+    /// (the card was removed): the book opens again with the built-in font, so this is shown
+    /// only when that fails too.
+    FontLost,
     /// A screen of the open book without one; never shown.
     NoBook,
 }
@@ -75,6 +79,7 @@ impl AppError {
             AppError::Io(WorkFile::Bookmarks, error) => format!("bookmarks: {error}"),
             AppError::Font(path, FontFault::Name) => format!("not a font name: {}", path.display()),
             AppError::Font(path, fault) => format!("{}: {fault}", path.display()),
+            AppError::FontLost => "the font cannot be read".to_string(),
             AppError::NoBook => String::new(),
         }
     }

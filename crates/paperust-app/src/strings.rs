@@ -580,6 +580,7 @@ mod tests {
             "cannot open the archive: {error}",
             "the reader font is missing",
             "pagination made no progress",
+            "the font cannot be read",
             "[Page ",
             // Where LocalSend files and printouts go, and the printer's uri.
             "/received",

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Peak heap of the reader under valgrind massif: the simulator on the X3 and X4 profiles (home,
 # a novel opened cold and warm as EPUB, as an EPUB of 2000 files, as plain text, as Markdown and
-# as FB2, pictures in EPUB and FB2, the reference FB2, the custom sleep image), its web server
+# as FB2, pictures in EPUB and FB2, the reference FB2, the novel in a font family from the card,
+# the custom sleep image), its web server
 # with a novel uploaded and downloaded, the Calibre, LocalSend and IPP sessions of `paperust-net`
 # against the fake peers of their tests, and an upload session of `paperust-web`. Runs in the
 # image of `tools/heap/Dockerfile` (`just heap`); the repository is at /work, the sibling
@@ -51,6 +52,13 @@ for board in x3 x4; do
   run_sim "$board-images-fb2" $board "power,power,idle,down,down,down,down"
   fresh /paperust-formats/testdata/books/reference.fb2
   run_sim "$board-fb2" $board "power,power,idle,down,down"
+  # A family from the card of .epdfont version 1 (a regular and a bold face), as users have.
+  fresh /tmp/novel.epub
+  mkdir -p /tmp/card/.config/paperust/fonts/Card
+  cp /work/crates/paperust-app/testdata/fonts/reader_small_v1.epdfont /tmp/card/.config/paperust/fonts/Card/regular.epdfont
+  cp /work/crates/paperust-app/testdata/fonts/reader_small_v1.epdfont /tmp/card/.config/paperust/fonts/Card/bold.epdfont
+  printf 'reader_font_small=Card\n' > /tmp/card/.config/paperust/settings.txt
+  run_sim "$board-card-font" $board "power,power,idle,down,down,down"
   # The custom sleep image converted at the first sleep, from pictures of the largest size.
   for picture in baseline.jpg progressive.jpg rgba.png; do
     fresh

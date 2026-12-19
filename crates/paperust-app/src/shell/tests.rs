@@ -1218,6 +1218,56 @@ fn the_library_starts_at_the_books_folder() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// A family from the card of `.epdfont` version 1 is read in place on the C3, through a glyph
+/// cache that keeps the glyphs of the pages being read; when its file stops reading (the card
+/// removed), the book opens again with the built-in font, without a message.
+#[test]
+fn a_font_from_the_card_is_read_in_place_and_a_lost_one_gives_way_to_the_builtin_font() {
+    let root = card("cardfont-lost");
+    let paragraph = "Лорем ипсум долор сит амет, жёщ консектетур адиписцинг элит. Lorem ipsum dolor amet.\n\n";
+    let book = format!("{}Ωμέγα ΑΒΓΔ 0123456789 «№»\n\n", paragraph.repeat(150));
+    std::fs::write(root.join("book.txt"), book).unwrap();
+    let family = root.join(crate::DATA_DIR).join("fonts/Card");
+    std::fs::create_dir_all(&family).unwrap();
+    let v1 = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/fonts/reader_small_v1.epdfont"));
+    std::fs::write(family.join("regular.epdfont"), v1).unwrap();
+    std::fs::write(root.join(crate::DATA_DIR).join("settings.txt"), "reader_font_small=Card\n").unwrap();
+
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    shell.set_profile(Profile::Lite);
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    while shell.idle() {}
+    assert!(matches!(&shell.ctx.card_font, Some((name, Some(_))) if name == "Card"));
+    let pages = shell.reading_position().unwrap().1;
+    // Page turns read the glyphs of the page from the cache: after the first pages, few reads.
+    let mut misses = Vec::new();
+    for _ in 0..8 {
+        let before = shell.glyph_cache_stats().unwrap();
+        press(&mut shell, &mut renderer, DOWN);
+        let after = shell.glyph_cache_stats().unwrap();
+        misses.push((after.glyph_misses - before.glyph_misses, after.bitmap_misses - before.bitmap_misses));
+        assert_eq!(after.glyph_misses, before.glyph_misses, "laid out: every glyph measured once");
+    }
+    let stats = shell.glyph_cache_stats().unwrap();
+    println!("C3 glyph cache over a laid-out book and 8 page turns: {stats:?}; bitmap misses per turn {misses:?}");
+    assert!(misses[2..].iter().all(|(_, bitmaps)| *bitmaps == 0), "{misses:?}");
+
+    // The card goes away: the file reads no more. The last page has glyphs not drawn yet.
+    std::fs::write(family.join("regular.epdfont"), b"").unwrap();
+    for _ in 0..pages {
+        press(&mut shell, &mut renderer, DOWN);
+    }
+    assert!(matches!(&shell.ctx.card_font, Some((name, None)) if name == "Card"), "given up");
+    assert!(shell.glyph_cache_stats().is_none());
+    assert_eq!(shell.top(), Kind::Reader, "no message");
+    while shell.idle() {}
+    let builtin_pages = shell.reading_position().unwrap().1;
+    assert!(builtin_pages > 0);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn a_font_family_from_the_card_lays_the_book_out() {
     let root = card("cardfont");

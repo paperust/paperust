@@ -142,6 +142,9 @@ impl Shell {
         opening: Opening,
         error: AppError,
     ) -> Action {
+        if matches!(error, AppError::FontLost) {
+            return self.reopen_with_builtin_font(renderer, reader.source().clone());
+        }
         match opening {
             Opening::Book { back } => {
                 let source = reader.source().clone();

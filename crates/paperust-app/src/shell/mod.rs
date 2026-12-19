@@ -221,6 +221,7 @@ impl Shell {
                             self.ctx.book = Some(Box::new(reader));
                             self.show_alone(Box::new(Reading));
                         }
+                        Err(AppError::FontLost) => return self.reopen_with_builtin_font(renderer, source),
                         Err(_) => self.ctx.last_book.clear(),
                     },
                     // A book that no longer opens is forgotten; home shows instead.
@@ -306,11 +307,29 @@ impl Shell {
     /// Shows an error message in place of every screen, which returns to `back`; the open book
     /// closes.
     fn show_error(&mut self, renderer: &mut Renderer, error: AppError, back: Return) -> Action {
+        if matches!(error, AppError::FontLost) {
+            self.ctx.forget_card_font(renderer);
+            if let Some(reader) = self.ctx.book.take() {
+                reader.save_position();
+                return self.reopen_with_builtin_font(renderer, reader.source().clone());
+            }
+        }
         // The reading session ends without the place of a book the error closed.
         self.ctx.book = None;
         self.ctx.end_session();
         self.show_alone(Box::new(Message { error, back }));
         self.redraw(renderer, RefreshMode::Half)
+    }
+
+    /// Opens the book again with the built-in font, after the file of the family from the card
+    /// stopped reading ([`AppError::FontLost`]): laid out again as after a change of the font.
+    pub(super) fn reopen_with_builtin_font(
+        &mut self,
+        renderer: &mut Renderer,
+        source: paperust_formats::BookSource,
+    ) -> Action {
+        self.ctx.forget_card_font(renderer);
+        self.show_work(renderer, Work::Reopen(source))
     }
 
     /// Shows the home screen, its book read again.
@@ -584,6 +603,12 @@ impl Shell {
     }
 
     /// Page shown by the reader and the number of pages laid out so far; `None` in the browser.
+    /// The counts of the glyph cache of the family from the card in use, if one is loaded.
+    pub fn glyph_cache_stats(&self) -> Option<paperust_fonts::CacheStats> {
+        let (_, font) = self.ctx.card_font.as_ref()?;
+        font.as_ref()?.cache.as_ref().map(paperust_fonts::GlyphCache::stats)
+    }
+
     pub fn reading_position(&self) -> Option<(usize, usize)> {
         self.book_on_screen().map(|reader| (reader.page_index(), reader.pages_known()))
     }

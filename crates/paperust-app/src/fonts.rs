@@ -1,13 +1,16 @@
 //! Reader fonts from the card, as `FontManager` of the C++ firmware loads them: a family is a
 //! folder of `fonts` in [`crate::DATA_DIR`] with `regular.epdfont` and an optional
-//! `bold.epdfont`. A font is read into memory whole; a file that is not a font is an error, and
-//! the built-in font is used instead.
+//! `bold.epdfont`, of `.epdfont` version 1 or 2. A font is read in place, its glyphs as they are
+//! needed, through one glyph cache per family of the board's budget (`Limits::glyph_cache`), its
+//! files kept open; a file that is not a font is an error, and the built-in font is used
+//! instead. A storage that is not the platform's file system (the tests') has its fonts read
+//! whole, as all were before.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use paperust_fonts::{EpdFont, FontFamily};
+use paperust_fonts::{EpdFont, FontFamily, GlyphCache};
 use paperust_gfx::FontId;
 use paperust_hal::storage::Storage;
 
@@ -19,7 +22,8 @@ pub const FONTS_DIR: &str = "fonts";
 pub const MAX_FAMILIES: usize = 64;
 /// Longest family name, as the theme fields of the C++ firmware hold.
 pub const MAX_NAME_BYTES: usize = 31;
-/// Largest font file read.
+/// Largest font file read whole (by a storage that is not the platform's file system); a font
+/// read in place may be of any size.
 pub const MAX_FONT_BYTES: u64 = 4 * 1024 * 1024;
 /// The regular face of a family, which it needs, and the optional bold one.
 pub const REGULAR: &str = "regular.epdfont";
@@ -77,6 +81,19 @@ fn read_font(storage: &dyn Storage, path: &Path) -> Result<EpdFont<'static>, App
     EpdFont::from_shared(Arc::new(bytes)).map_err(|error| failed(FontFault::Format(error)))
 }
 
+/// Opens a font file to be read in place through `cache`, or reads it whole where the storage
+/// has no files of the platform.
+fn open_font(storage: &dyn Storage, path: &Path, cache: &GlyphCache) -> Result<EpdFont<'static>, AppError> {
+    let failed = |fault| AppError::Font(path.to_path_buf(), fault);
+    match storage.open_std(path) {
+        Some(file) => {
+            let file = file.map_err(|error| failed(FontFault::Io(error)))?;
+            EpdFont::open(file, cache).map_err(|error| failed(FontFault::Format(error)))
+        }
+        None => read_font(storage, path),
+    }
+}
+
 /// The reader font a book is laid out and drawn with.
 #[derive(Clone)]
 pub struct ReaderFont {
@@ -86,21 +103,27 @@ pub struct ReaderFont {
     /// built-in font.
     pub key: String,
     pub family: FontFamily<'static>,
+    /// The glyph cache of a family from the card.
+    pub cache: Option<GlyphCache>,
 }
 
 /// A family loaded from the card, with what identifies its files for the page cache.
 pub struct Loaded {
     pub family: FontFamily<'static>,
     pub key: String,
+    /// The glyph cache of its faces read in place (unused by faces read whole).
+    pub cache: GlyphCache,
 }
 
-/// Loads a family. Without a usable `regular.epdfont` it is an error; a bold face that does
-/// not load is left out, and bold text falls back to the regular face.
-pub fn load(storage: &dyn Storage, data_root: &Path, name: &str) -> Result<Loaded, AppError> {
+/// Loads a family, its faces sharing a glyph cache of `cache_budget` bytes. Without a usable
+/// `regular.epdfont` it is an error; a bold face that does not load is left out, and bold text
+/// falls back to the regular face.
+pub fn load(storage: &dyn Storage, data_root: &Path, name: &str, cache_budget: usize) -> Result<Loaded, AppError> {
     let dir = family_dir(data_root, name).ok_or_else(|| AppError::Font(name.into(), FontFault::Name))?;
-    let regular = read_font(storage, &dir.join(REGULAR))?;
+    let cache = GlyphCache::new(cache_budget);
+    let regular = open_font(storage, &dir.join(REGULAR), &cache)?;
     let mut family = FontFamily::new(regular);
-    family.bold = read_font(storage, &dir.join(BOLD)).ok();
+    family.bold = open_font(storage, &dir.join(BOLD), &cache).ok();
     let stamp = |file: &str| {
         storage.metadata(&dir.join(file)).map_or_else(
             |_| "-".to_string(),
@@ -111,13 +134,16 @@ pub fn load(storage: &dyn Storage, data_root: &Path, name: &str) -> Result<Loade
         )
     };
     let key = format!("{name}:{}:{}:{}", stamp(REGULAR), stamp(BOLD), u8::from(family.bold.is_some()));
-    Ok(Loaded { family, key })
+    Ok(Loaded { family, key, cache })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use paperust_hal::storage::StdStorage;
+    use paperust_hal::storage::{MemoryStorage, StdStorage};
+
+    /// The glyph cache of the C3.
+    const BUDGET: usize = 16 * 1024;
 
     fn builtin_bytes() -> &'static [u8] {
         include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../paperust-builtin-fonts/assets/reader_small.epdfont"))
@@ -142,18 +168,50 @@ mod tests {
         std::fs::write(fonts.join("alpha/regular.epdfont"), builtin_bytes()).unwrap();
         assert_eq!(list(&StdStorage, &root), ["alpha", "Bad", "Broken bold", "Serif"], "in the order of the alphabet");
 
-        let serif = load(&StdStorage, &root, "Serif").unwrap();
+        let serif = load(&StdStorage, &root, "Serif", BUDGET).unwrap();
         assert!(serif.family.bold.is_some());
         assert!(serif.family.regular.glyph(u32::from('Ж')).is_some());
         assert!(serif.key.starts_with("Serif:"));
-        assert!(load(&StdStorage, &root, "Broken bold").unwrap().family.bold.is_none());
-        assert!(load(&StdStorage, &root, "Bad").is_err(), "a broken regular face is an error, not a panic");
-        assert!(load(&StdStorage, &root, "NoRegular").is_err());
-        assert!(load(&StdStorage, &root, "../Serif").is_err());
-        assert!(load(&StdStorage, &root, "Missing").is_err());
+        assert!(load(&StdStorage, &root, "Broken bold", BUDGET).unwrap().family.bold.is_none());
+        assert!(load(&StdStorage, &root, "Bad", BUDGET).is_err(), "a broken regular face is an error, not a panic");
+        assert!(load(&StdStorage, &root, "NoRegular", BUDGET).is_err());
+        assert!(load(&StdStorage, &root, "../Serif", BUDGET).is_err());
+        assert!(load(&StdStorage, &root, "Missing", BUDGET).is_err());
+        // Read in place: only the glyphs used, through the family's cache.
+        assert_eq!(serif.family.regular.version(), 2);
+        let width = serif.family.regular.text_width("Жук".as_bytes());
+        assert!(width > 0 && serif.cache.stats().reads > 0);
+        assert!(serif.cache.memory() < 20 * 1024, "{}", serif.cache.memory());
+        // A storage of no files of the platform reads the font whole.
+        let memory = MemoryStorage::new();
+        let dir = Path::new("/sd").join(FONTS_DIR).join("Serif");
+        memory.create_dir_all(&dir).unwrap();
+        memory.write_durable(&dir.join(REGULAR), builtin_bytes()).unwrap();
+        let whole = load(&memory, Path::new("/sd"), "Serif", BUDGET).unwrap();
+        assert_eq!(whole.family.regular.text_width("Жук".as_bytes()), width);
+        assert_eq!(whole.cache.stats().reads, 0);
         // A file that changed changes the key, and with it the cached pages.
         std::fs::write(fonts.join("Serif/bold.epdfont"), &builtin_bytes()[..100]).unwrap();
-        assert_ne!(load(&StdStorage, &root, "Serif").unwrap().key, serif.key);
+        assert_ne!(load(&StdStorage, &root, "Serif", BUDGET).unwrap().key, serif.key);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A family of `.epdfont` version 1, as users have on their cards: read in place, with the
+    /// same glyphs and widths as the version 2 the built-in face became.
+    #[test]
+    fn version_1_families_are_read_in_place() {
+        let root = std::env::temp_dir().join(format!("paperust-fonts-v1-{}", std::process::id()));
+        let dir = root.join(FONTS_DIR).join("Old");
+        std::fs::create_dir_all(&dir).unwrap();
+        let v1 = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/fonts/reader_small_v1.epdfont"));
+        std::fs::write(dir.join(REGULAR), v1).unwrap();
+        let old = load(&StdStorage, &root, "Old", BUDGET).unwrap();
+        let new = EpdFont::parse(builtin_bytes()).unwrap();
+        assert_eq!(old.family.regular.version(), 1);
+        for text in ["Lorem ipsum", "Съешь же ещё", "x\u{301}"] {
+            assert_eq!(old.family.regular.render_width(text.as_bytes()), new.render_width(text.as_bytes()), "{text}");
+        }
+        assert!(old.cache.stats().read_bytes < 8 * 1024, "{:?}", old.cache.stats());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

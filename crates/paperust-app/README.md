@@ -226,9 +226,16 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
   (64), a file of at most 16 KiB; `MAX_SCANNED` (16) networks after a scan.
 - Calibre password: `MAX_PASSWORD_BYTES` (64), a file of at most 1 KiB.
 - Reader fonts: a family is a folder `/.config/paperust/fonts/<family>/` with `regular.epdfont`
-  and an optional `bold.epdfont` (the web file manager uploads them there); at most 64 families
-  (`MAX_FONT_FAMILIES`), names of `MAX_FONT_NAME_BYTES` (31), font files of at most
-  `MAX_FONT_BYTES` (4 MiB); a file that is not a font falls back to the built-in font. The list
+  and an optional `bold.epdfont`, of `.epdfont` version 1 or 2 (the web file manager uploads
+  them there); at most 64 families (`MAX_FONT_FAMILIES`), names of `MAX_FONT_NAME_BYTES` (31).
+  A family is read in place, its glyphs as the pages need them, through one glyph cache of the
+  board's `Limits::glyph_cache` (16 KiB on the C3, 32 KiB on the X4 Pro), its files kept open
+  (a storage of no platform files, the tests', reads font files of at most `MAX_FONT_BYTES`,
+  4 MiB, whole); a file that is not a font falls back to the built-in font. When the file of the
+  family in use stops reading (the card removed), the book opens again with the built-in font,
+  as after a change of the font, and the family is tried again when the settings screen
+  opens; `Shell::glyph_cache_stats` gives the counts of the cache, which the C3 logs when a book
+  opens and closes. The list
   is read each time the settings screen opens, so a new family shows up there without a
   restart; new files of the family in use are loaded at the next start or when the family is
   chosen again. The crate exports these constants so that the simulator's tests check the web

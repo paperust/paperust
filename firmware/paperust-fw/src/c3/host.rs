@@ -200,6 +200,20 @@ impl<Card> Host for XteinkC3<Card> {
         if book_open != self.book_open {
             self.book_open = book_open;
             log_heap(if book_open { "with a book open" } else { "with the book closed" });
+            // The glyph cache of a font from the card (B8): how often a glyph came from it.
+            if let Some(stats) = app.glyph_cache_stats() {
+                log::info!(
+                    "glyph cache: glyphs {} hits {} misses, bitmaps {} hits {} misses, kerning {} hits {} misses, {} reads ({} B)",
+                    stats.glyph_hits,
+                    stats.glyph_misses,
+                    stats.bitmap_hits,
+                    stats.bitmap_misses,
+                    stats.kerning_hits,
+                    stats.kerning_misses,
+                    stats.reads,
+                    stats.read_bytes
+                );
+            }
         }
     }
 
