@@ -154,7 +154,7 @@ impl Shell {
         let screen = self.ctx.settings.sleep_screen();
         let drawn = (screen == SleepScreen::CustomImage && self.draw_sleep_image(&mut canvas, !radio_up))
             || (screen != SleepScreen::Text
-                && sleeping_book.is_some_and(|book| self.draw_sleep_cover(&mut canvas, &book)));
+                && sleeping_book.is_some_and(|book| self.draw_sleep_cover(&mut canvas, &book, !radio_up)));
         if !drawn {
             let language = self.ctx.settings.language();
             draw_message(&mut canvas, Text::Sleeping.get(language), Text::HoldPowerToWake.get(language));
@@ -164,16 +164,23 @@ impl Shell {
     }
 
     /// The sleep screen of `SleepCover`: the cover of the book on the whole screen, made from
-    /// the book if it has none yet (`generateCoverBmp`). False, drawing nothing, without one.
-    fn draw_sleep_cover(&self, canvas: &mut Canvas, book: &paperust_formats::BookSource) -> bool {
-        let (width, height) = (canvas.screen_width(), canvas.screen_height());
-        let zip = crate::book::zip_limits(&self.ctx.limits);
-        let request = crate::book::cover::CoverRequest { max_width: width, max_height: height, zip };
+    /// the book if it has none yet (`generateCoverBmp`), but only with the radio off
+    /// (`radio_off`): decoding a picture of the book needs memory the radio still holds. False,
+    /// drawing nothing, without one.
+    fn draw_sleep_cover(&self, canvas: &mut Canvas, book: &paperust_formats::BookSource, radio_off: bool) -> bool {
         let dir = book_dir(&self.ctx.data_root, book);
-        let crate::book::cover::CoverOutcome::Ready(path) =
-            crate::book::cover::book_cover(book, &dir, request, &mut || false)
-        else {
-            return false;
+        let path = if radio_off {
+            let (width, height) = (canvas.screen_width(), canvas.screen_height());
+            let zip = crate::book::zip_limits(&self.ctx.limits);
+            let request = crate::book::cover::CoverRequest { max_width: width, max_height: height, zip };
+            match crate::book::cover::book_cover(book, &dir, request, &mut || false) {
+                crate::book::cover::CoverOutcome::Ready(path) => path,
+                _ => return false,
+            }
+        } else {
+            // The radio's memory is not back yet: a cover made before, but no book read for one.
+            let Some(path) = crate::book::cover::cached_cover(&dir) else { return false };
+            path
         };
         draw_sleep_picture(&*self.ctx.storage, canvas, &path)
     }

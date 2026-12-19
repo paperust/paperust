@@ -81,6 +81,12 @@ fn cover_is_valid(path: &Path, max_width: i32, max_height: i32) -> bool {
 /// As in C++, an EPUB book searches again on every request until it has a cover, while the
 /// other formats leave `.cover.failed` after a search that found nothing usable and do not
 /// search again while it is there.
+/// The cover made before for the book of `work_dir`, without reading the book.
+pub fn cached_cover(work_dir: &Path) -> Option<PathBuf> {
+    let cover = work_dir.join(COVER_FILE);
+    cover_is_valid(&cover, 0, 0).then_some(cover)
+}
+
 pub fn book_cover(
     source: &BookSource,
     work_dir: &Path,

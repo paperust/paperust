@@ -405,3 +405,39 @@ fn a_failed_return_from_the_radio_leaves_the_settings_over_the_book() {
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
+
+/// Sleep while the radio is still up draws a cover made before, but does not read the book for
+/// one: the memory of the radio is not back while the sleep screen is drawn.
+#[test]
+fn sleep_with_the_radio_on_draws_only_a_cover_made_before() {
+    let root = card("radio-cover");
+    let images = std::path::Path::new(env!("PAPERUST_IMAGE_DIR")).join("testdata/images");
+    std::fs::copy(images.join("jpeg_progressive.jpg"), root.join("book.jpg")).unwrap();
+    saved_networks(&root, &[("Home", "secret")]);
+    let source = paperust_formats::BookSource::file(root.join("book.txt"));
+    let mut renderer = renderer();
+    let mut frames = Vec::new();
+    for cached in [false, true] {
+        let mut shell = shell_on(&root, Profile::Lite, &mut renderer);
+        let shown = shell.open_book(&mut renderer, source.clone(), Return::Library);
+        settle(&mut shell, &mut renderer, shown);
+        assert!(shell.top() == Kind::Reader);
+        let cover = book_dir(&root).join(crate::book::cover::COVER_FILE);
+        if cached {
+            let slept = shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock());
+            assert_eq!(slept, Action::Sleep, "a sleep with the radio off makes the cover");
+            assert!(cover.is_file());
+            let woke = shell.start(&mut renderer, clock());
+            settle(&mut shell, &mut renderer, woke);
+            assert!(shell.top() == Kind::Reader);
+        } else {
+            assert!(!cover.exists(), "no cover made yet");
+        }
+        sync_time_from_the_book(&mut shell, &mut renderer);
+        assert_eq!(hold(&mut shell, &mut renderer, POWER), Action::Sleep);
+        assert_eq!(cover.is_file(), cached, "cached={cached}: the book was not read for a cover");
+        frames.push(renderer.framebuffer().clone());
+    }
+    assert!(frames[0] != frames[1], "the text, then the cover");
+    std::fs::remove_dir_all(&root).unwrap();
+}
