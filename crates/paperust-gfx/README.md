@@ -37,7 +37,11 @@ and page on a canvas; the firmware and the simulator create the renderer for the
   families are `Fonts`, borrowed by a canvas apart from the framebuffer, so drawing text clones
   nothing; measuring needs no orientation (`Renderer::fonts`, or a view or canvas): `draw_text`, `draw_centered_text`, `text_width`, `line_height`, `ascender`,
   `space_width`; black or white ink, combining marks, Thai clusters and shaped Arabic through
-  paperust-text. Text is bytes: invalid UTF-8 is decoded leniently, and a NUL byte is a
+  paperust-text. `draw_text_spaced` and `text_width_spaced` take a `Spacing` of paperust-fonts:
+  the glyphs of a word at the pixel nearest their pen position in sixteenths of a pixel, with
+  the font's kerning, as `EpdFont::place` puts them and the layout measures them (Arabic, Thai
+  and `Spacing::WHOLE` are drawn as by `draw_text`). Glyph bitmaps come through
+  `EpdFont::with_bitmap`, so a font read from the card in place draws from its glyph cache. Text is bytes: invalid UTF-8 is decoded leniently, and a NUL byte is a
   character like any other (drawn as `?` when the font lacks it). Only the UI helpers
   `truncated_text`, `wrap_text_with_hyphenation` and `break_word_with_hyphenation` cut their
   input at a NUL.
@@ -144,8 +148,9 @@ libraries through the renderer:
 
 - `bmp`: a BMP from the card: `BmpReader` headers, every row in both formats, `convert_bmp` at
   two sizes, `draw_bitmap` and `draw_bitmap_streamed`.
-- `epdfont`: a font file from the card: `EpdFont` parsing, glyph lookups, measuring, and
-  `draw_text` in several scripts, with combining marks.
+- `epdfont`: a font file from the card, `.epdfont` version 1 or 2: `EpdFont` parsing in memory
+  and in place through a glyph cache of 4 KiB, glyph lookups, kerning, measuring, and
+  `draw_text` and `draw_text_spaced` in several scripts, with combining marks.
 
 `just fuzz [SECONDS] [TARGET...]` runs every target (default) or the named ones for `SECONDS`
 (default 300) in parallel, on the stable `rustc` of the dev shell through `RUSTC_BOOTSTRAP=1` and

@@ -14,9 +14,14 @@ firmware and the simulator draw with them; the renderer's tests measure with the
   `families()`, each with its identifier, a `FontId` of paperust-gfx: `READER_XSMALL`,
   `READER_SMALL`, `READER_MEDIUM`, `READER_LARGE`, `UI`, `SMALL`. The numbers are those of the
   C++ firmware, which page caches keep (`FontId::get`).
-- Reader text is Roboto with 2 bits per pixel in four sizes, each with bold and italic (bold
-  stands in for bold-italic); UI text is Ubuntu regular and bold with 1 bit per pixel; small UI
-  text is Noto Sans.
+- Reader text is Roboto with 2 bits per pixel in four sizes (25, 29, 33 and 38 px), each with
+  bold and italic (bold stands in for bold-italic); UI text is Ubuntu regular and bold with 1 bit
+  per pixel; small UI text is Noto Sans.
+- The faces are `.epdfont` version 2, read in place from flash: no copy in RAM. The reader faces
+  carry, besides the whole-pixel advances of the files they were converted from, advances in
+  sixteenths of a pixel and the kerning classes of Roboto 3.016 (81 to 91 left and 101 to 105
+  right classes, from its GPOS `kern` feature), which the reader uses when its typesetting asks
+  for them; the UI faces have whole advances and no kerning.
 
 ## Limits and security
 
@@ -45,16 +50,21 @@ nix develop -c just check              # cargo fmt --check, clippy -D warnings, 
 cargo test -p paperust-builtin-fonts   # this crate only
 ```
 
-The tests parse every face, check that each style has Latin and Cyrillic glyphs and that only the
-reader fonts have 2 bits per pixel.
+The tests parse every face, check that each style has Latin and Cyrillic glyphs, that only the
+reader fonts have 2 bits per pixel, that every face is version 2 and that the reader faces kern
+`AV`.
 
 ## Test data
 
 The faces in `assets/*.epdfont` were exported once from the built-in fonts of
 [PapyriX](https://github.com/bigbag/papyrix-reader) (the export program is in the history of
 [paperust-fonts](https://github.com/paperust/paperust-fonts)) and are now the project's own
-files, with no generator in the tree (architecture review, D2). They are data, not goldens:
-replacing a face changes the layout of every book and the snapshots of the renderer and the UI.
+files (architecture review, D2). In December 2026 they were converted to version 2 by the
+converter of paperust-fonts (`tools/epdfont`), with the same bitmaps and whole advances: the
+reader faces with the outlines of Roboto 3.016 (`--outline Roboto-Regular.ttf`, `Roboto-Bold.ttf`,
+`Roboto-Italic.ttf`, the size found by the converter), the UI faces without outlines. They are
+data, not goldens: replacing a face changes the layout of every book and the snapshots of the
+renderer and the UI.
 
 ## Paperust dependencies
 

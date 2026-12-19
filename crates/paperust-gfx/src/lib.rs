@@ -12,7 +12,7 @@
 
 use std::io::{Read, Seek};
 
-use paperust_fonts::{FontFamily, Glyph, Style};
+use paperust_fonts::{FontFamily, Glyph, Spacing, Style};
 use paperust_image::BmpReader;
 use paperust_platform::{Color, Framebuffer};
 use paperust_text::{Codepoints, Scripts, arabic, is_combining_mark, thai};
@@ -241,6 +241,12 @@ impl<'f> Fonts<'f> {
     /// shaped, as it is drawn.
     pub fn text_width(&self, font_id: FontId, text: impl AsRef<[u8]>, style: Style) -> i32 {
         self.family(font_id).map_or(0, |family| family.font(style).render_width(text.as_ref()))
+    }
+
+    /// Width of a text with its glyphs spaced by `spacing`, as
+    /// [`Canvas::draw_text_spaced`] draws it; 0 for an unknown font.
+    pub fn text_width_spaced(&self, font_id: FontId, text: impl AsRef<[u8]>, style: Style, spacing: Spacing) -> i32 {
+        self.family(font_id).map_or(0, |family| family.font(style).render_width_spaced(text.as_ref(), spacing))
     }
 
     /// The longest prefix of `text` that fits `max_width` with `...` after it, or the whole
@@ -905,6 +911,38 @@ impl<'a, 'f> Canvas<'a, 'f> {
         }
     }
 
+    /// Draws a line of text as [`Canvas::draw_text`] does, with its glyphs spaced by `spacing`
+    /// as [`Fonts::text_width_spaced`] measures them ([`paperust_fonts::EpdFont::place`]).
+    /// Arabic and Thai text, and [`Spacing::WHOLE`], are drawn as by `draw_text`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_text_spaced(
+        &mut self,
+        font_id: FontId,
+        x: i32,
+        y: i32,
+        text: impl AsRef<[u8]>,
+        black: bool,
+        style: Style,
+        spacing: Spacing,
+    ) {
+        let text = text.as_ref();
+        let scripts = Scripts::detect(text);
+        if spacing == Spacing::WHOLE || scripts.arabic || scripts.thai {
+            return self.draw_text(font_id, x, y, text, black, style);
+        }
+        let Some(family) = self.view.fonts.family(font_id) else { return };
+        let baseline = y + i32::from(family.regular.ascender());
+        let font = family.font(style);
+        let two_bit = font.is_two_bit();
+        font.place(text, spacing, true, &mut |placed, bitmap| {
+            if let Some(bitmap) = bitmap {
+                // A mark one pixel higher, as `draw_text` draws it.
+                let baseline = if placed.mark { baseline - 1 } else { baseline };
+                self.blit_glyph(&placed.glyph, bitmap, two_bit, x + placed.x, baseline, black);
+            }
+        });
+    }
+
     /// Draws a Thai cluster from `x` and returns the cursor after it (`renderThaiCluster`).
     /// Marks are drawn from the end of the glyph before them; the higher marks are lifted in
     /// proportion to the font, the rest stay on the baseline.
@@ -928,7 +966,10 @@ impl<'a, 'f> Canvas<'a, 'f> {
             let glyph_x = if positioned.zero_advance { base_x } else { x } + i32::from(positioned.x_offset);
             // Truncated toward zero, as the C++ cast.
             let y_offset = if positioned.y_offset < -2 { (f32::from(positioned.y_offset) * y_scale) as i32 } else { 0 };
-            self.blit_glyph(&glyph, font.bitmap(&glyph), font.is_two_bit(), glyph_x, baseline + y_offset, black);
+            let two_bit = font.is_two_bit();
+            font.with_bitmap(&glyph, |bitmap| {
+                self.blit_glyph(&glyph, bitmap, two_bit, glyph_x, baseline + y_offset, black);
+            });
             if !positioned.zero_advance {
                 x += i32::from(glyph.advance_x);
                 base_x = x;
@@ -965,7 +1006,8 @@ impl<'a, 'f> Canvas<'a, 'f> {
             }
         };
 
-        self.blit_glyph(&glyph, font.bitmap(&glyph), font.is_two_bit(), x, baseline, black);
+        let two_bit = font.is_two_bit();
+        font.with_bitmap(&glyph, |bitmap| self.blit_glyph(&glyph, bitmap, two_bit, x, baseline, black));
         if is_combining_mark(cp) { x } else { x + i32::from(glyph.advance_x) }
     }
 

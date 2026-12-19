@@ -16,8 +16,15 @@ impl Profile {
     /// The limits of this profile.
     pub const fn limits(self) -> Limits {
         match self {
-            Profile::Lite => Limits { sleep_image_block: Some(SLEEP_IMAGE_BLOCK), remote_parked: 2, zip_entries: 4096 },
-            Profile::Full => Limits { sleep_image_block: None, remote_parked: 4, zip_entries: 10_000 },
+            Profile::Lite => Limits {
+                sleep_image_block: Some(SLEEP_IMAGE_BLOCK),
+                remote_parked: 2,
+                zip_entries: 4096,
+                glyph_cache: 16 * 1024,
+            },
+            Profile::Full => {
+                Limits { sleep_image_block: None, remote_parked: 4, zip_entries: 10_000, glyph_cache: 32 * 1024 }
+            }
         }
     }
 }
@@ -41,6 +48,10 @@ pub struct Limits {
     /// 4096 (32 KiB) on [`Profile::Lite`]; on [`Profile::Full`] the 10,000 of paperust-formats
     /// (80 KB).
     pub zip_entries: usize,
+    /// The budget in bytes of the glyph cache of a font family read from the card in place
+    /// (`GlyphCache` of paperust-fonts): 16 KiB on [`Profile::Lite`], 32 KiB on
+    /// [`Profile::Full`]. Before, such a family was read into memory whole, about 220 KB a face.
+    pub glyph_cache: usize,
 }
 
 #[cfg(test)]
@@ -51,6 +62,8 @@ mod tests {
     /// The values each board had before they were gathered here: the custom sleep image waited
     /// for a block of 112 KiB on the C3 only, and the remote API let 2 requests wait on the C3,
     /// 4 on the X4 Pro. Zip archives had at most 10,000 entries everywhere; the C3 takes 4096.
+    /// A family from the card was read whole; it is read in place through a glyph cache of
+    /// 16 KiB on the C3 and 32 KiB on the X4 Pro.
     #[test]
     fn the_limits_of_each_board_are_the_values_it_had() {
         for board in Board::ALL {
@@ -58,13 +71,21 @@ mod tests {
             match board {
                 Board::X4Pro => {
                     assert_eq!(board.profile(), Profile::Full);
-                    assert_eq!(limits, Limits { sleep_image_block: None, remote_parked: 4, zip_entries: 10_000 });
+                    assert_eq!(
+                        limits,
+                        Limits { sleep_image_block: None, remote_parked: 4, zip_entries: 10_000, glyph_cache: 32_768 }
+                    );
                 }
                 Board::X4 | Board::X3 => {
                     assert_eq!(board.profile(), Profile::Lite);
                     assert_eq!(
                         limits,
-                        Limits { sleep_image_block: Some(114_688), remote_parked: 2, zip_entries: 4096 }
+                        Limits {
+                            sleep_image_block: Some(114_688),
+                            remote_parked: 2,
+                            zip_entries: 4096,
+                            glyph_cache: 16_384
+                        }
                     );
                 }
             }

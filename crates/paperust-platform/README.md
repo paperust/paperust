@@ -24,8 +24,10 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
   profile sets `Limits`, the values of the product that differ between the boards:
   `sleep_image_block`, the free block the conversion of the custom sleep image waits for (112 KiB
   on `Lite`, none on `Full`), and `remote_parked`, the requests of the remote API that may wait
-  at once (2 on `Lite`, 4 on `Full`). The libraries of their own repositories keep their own
-  limits or take them as parameters.
+  at once (2 on `Lite`, 4 on `Full`), `zip_entries`, the entries of a zip archive that opens
+  (4096 on `Lite`, 10,000 on `Full`), and `glyph_cache`, the budget of the glyph cache of a font
+  family read from the card in place (16 KiB on `Lite`, 32 KiB on `Full`). The libraries of their
+  own repositories keep their own limits or take them as parameters.
 - `Framebuffer`: one bit per pixel in the panel's native layout, most significant bit first, rows
   padded to whole bytes, a cleared bit black; `set`, `get`, `clear`, `invert` and `to_pgm`.
   A bring-up test card (`testcard::draw`).

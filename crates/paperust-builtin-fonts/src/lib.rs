@@ -98,6 +98,27 @@ mod tests {
         }
     }
 
+    /// The faces are `.epdfont` version 2; the reader faces have advances in sixteenths of a
+    /// pixel and the kerning of Roboto, and whole advances of version 1 for the whole spacing.
+    #[test]
+    fn faces_are_version_2_and_reader_faces_have_fine_metrics() {
+        for (id, family) in families() {
+            let reader = !matches!(*id, UI | SMALL);
+            for style in [Style::Regular, Style::Bold, Style::Italic] {
+                let font = family.font(style);
+                assert_eq!(font.version(), 2, "font {id} {style:?}");
+                assert_eq!(font.has_kerning(), reader, "font {id} {style:?}");
+                let (a, v) = (font.glyph(u32::from('A')).unwrap(), font.glyph(u32::from('V')).unwrap());
+                if reader {
+                    assert!(font.kerning(&a, &v) < 0, "font {id} {style:?}: AV is kerned");
+                    assert_eq!(font.name(paperust_fonts::names::FAMILY).as_deref(), Some("Roboto"));
+                } else {
+                    assert_eq!(a.advance, u16::from(a.advance_x) * 16, "font {id}: whole advances");
+                }
+            }
+        }
+    }
+
     #[test]
     fn reader_fonts_are_antialiased_and_ui_fonts_are_not() {
         for (id, family) in families() {
