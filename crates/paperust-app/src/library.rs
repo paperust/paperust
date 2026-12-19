@@ -504,9 +504,15 @@ impl RecentBooks {
         self.zip
     }
 
-    /// Whether `archive`, if it opened, has the entry `entry`.
-    fn archive_has(archive: Option<&ZipArchive>, entry: &str) -> bool {
-        archive.is_some_and(|archive| matches!(archive.find(entry), Ok(Some(_))))
+    /// Whether `archive`, as it opened, holds `entry`: `false` when the archive is gone or lacks
+    /// the entry, `None` when it cannot tell (an archive that is damaged, beyond the board's
+    /// limits or on a failing card), so that the book is not dropped for good.
+    fn archive_holds(archive: &io::Result<ZipArchive>, entry: &str) -> Option<bool> {
+        match archive {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Some(false),
+            Err(_) => None,
+            Ok(archive) => archive.find(entry).ok().map(|found| found.is_some()),
+        }
     }
 
     /// The stored list as it is, without checking the card. Damaged lines are skipped.
@@ -594,15 +600,20 @@ impl RecentBooks {
     pub fn first_present(&self) -> Option<RecentBook> {
         self.load().into_iter().find(|book| match &book.source.entry {
             None => self.storage.is_file(&book.source.path),
-            Some(entry) => Self::archive_has(ZipArchive::open_with(&book.source.path, self.zip).ok().as_ref(), entry),
+            Some(entry) => {
+                Self::archive_holds(&ZipArchive::open_with(&book.source.path, self.zip), entry) != Some(false)
+            }
         })
     }
 
     /// The list to show: books no longer on the card are dropped, from the file too. Each
-    /// archive is opened once, for all its books, and dropped before the next one opens.
+    /// archive is opened once, for all its books, and dropped before the next one opens. A book
+    /// in an archive that cannot tell whether it holds the book stays, and the file is left as
+    /// it is.
     pub fn present(&self) -> Vec<RecentBook> {
         let books = self.load();
         let mut found = vec![false; books.len()];
+        let mut uncertain = false;
         for (index, book) in books.iter().enumerate() {
             let path = &book.source.path;
             let in_archive = |other: &RecentBook| other.source.entry.is_some() && other.source.path == *path;
@@ -611,20 +622,22 @@ impl RecentBooks {
                 // The books of an archive seen before are known.
                 Some(_) if books[..index].iter().any(in_archive) => {}
                 Some(_) => {
-                    let archive = ZipArchive::open_with(path, self.zip).ok();
+                    let archive = ZipArchive::open_with(path, self.zip);
                     for (later, other) in books.iter().enumerate().skip(index).filter(|(_, other)| in_archive(other)) {
-                        found[later] = other
+                        let held = other
                             .source
                             .entry
                             .as_deref()
-                            .is_some_and(|entry| Self::archive_has(archive.as_ref(), entry));
+                            .map_or(Some(false), |entry| Self::archive_holds(&archive, entry));
+                        uncertain |= held.is_none();
+                        found[later] = held.unwrap_or(true);
                     }
                 }
             }
         }
         let present: Vec<RecentBook> =
             books.iter().zip(&found).filter(|(_, found)| **found).map(|(book, _)| book.clone()).collect();
-        if present.len() != books.len() {
+        if present.len() != books.len() && !uncertain {
             let _ = self.save(&present);
         }
         present
@@ -995,6 +1008,38 @@ mod tests {
         }
         let present: Vec<String> = store.present().into_iter().map(|book| book.title).collect();
         assert_eq!(present, ["first.txt", "Here"]);
+        // An archive that cannot tell, damaged or beyond the board's limits, keeps its books,
+        // and the file is not written while one cannot.
+        std::fs::write(root.join("broken.zip"), "not a zip").unwrap();
+        for (archive, entry) in [("broken.zip", "a.txt"), ("two.zip", "first.txt")] {
+            store
+                .record(RecentBook {
+                    source: BookSource::zip_entry(root.join(archive), entry),
+                    title: format!("{archive}/{entry}"),
+                    page: 1,
+                    total: 0,
+                })
+                .unwrap();
+        }
+        store
+            .record(RecentBook {
+                source: BookSource::file(root.join("gone.txt")),
+                title: "Gone".into(),
+                page: 1,
+                total: 0,
+            })
+            .unwrap();
+        let mut store = store;
+        store.set_zip_limits(paperust_formats::ZipLimits { max_entries: 1, ..paperust_formats::ZipLimits::DEFAULT });
+        let present: Vec<String> = store.present().into_iter().map(|book| book.title).collect();
+        assert_eq!(present, ["two.zip/first.txt", "broken.zip/a.txt", "Here"]);
+        assert_eq!(store.load().len(), 4, "the book that is gone waits for an archive that can tell");
+        assert_eq!(store.first_present().map(|book| book.title).as_deref(), Some("two.zip/first.txt"));
+        store.set_zip_limits(paperust_formats::ZipLimits::DEFAULT);
+        std::fs::remove_file(root.join("broken.zip")).unwrap();
+        let present: Vec<String> = store.present().into_iter().map(|book| book.title).collect();
+        assert_eq!(present, ["two.zip/first.txt", "Here"]);
+        assert_eq!(store.load().len(), 2);
         // Paths that leave the card are not read, and not written.
         std::fs::write(
             data.join("recent.txt"),
