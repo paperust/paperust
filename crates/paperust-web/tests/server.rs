@@ -440,7 +440,8 @@ fn fonts_go_where_the_reader_reads_them() {
     let too_large = font(&vec![0; usize::try_from(MAX_FONT_BYTES).unwrap() - 5]);
     for (target, name, data, error) in [
         ("/api/fonts?family=New", "a.epdfont", b"not a font".to_vec(), "Not an .epdfont font"),
-        ("/api/fonts?family=New", "a.epdfont", b"EPDF\x02\x00".to_vec(), "Not an .epdfont font"),
+        ("/api/fonts?family=New", "a.epdfont", b"EPDF\x03\x00".to_vec(), "Not an .epdfont font"),
+        ("/api/fonts?family=New", "a.epdfont", b"EPDF\x02\x01".to_vec(), "Not an .epdfont font"),
         ("/api/fonts?family=New", "a.epdfont", b"EPD".to_vec(), "Not an .epdfont font"),
         ("/api/fonts?family=New", "a.epdfont", Vec::new(), "Not an .epdfont font"),
         ("/api/fonts?family=New", "a.epdfont", too_large, "Font is larger than 4 MB"),
@@ -492,6 +493,13 @@ fn fonts_go_where_the_reader_reads_them() {
     assert!(refused(script.status()), "{:?}", script.status());
     assert!(refused(post(&mut server, "/delete?path=/.config/paperust/fonts/Serif/regular.epdfont").status()));
     assert_eq!(std::fs::read(fonts.join("Serif/regular.epdfont")).unwrap(), newer);
+    // A font of version 2 is taken as well.
+    let mut version_2 = b"EPDF\x02\x00".to_vec();
+    version_2.extend_from_slice(b"face of version 2");
+    let upload =
+        request(&mut server, &multipart("/api/fonts?family=Serif&face=regular", &[], Some(("a.epdfont", &version_2))));
+    assert_eq!(upload.status(), Some(200));
+    assert_eq!(std::fs::read(fonts.join("Serif/regular.epdfont")).unwrap(), version_2);
 
     // Deleting: a face, a family, but not a folder with files of its own.
     std::fs::write(fonts.join("Serif/bold.epdfont"), &bold).unwrap();

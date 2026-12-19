@@ -38,8 +38,19 @@ pub const MAX_FONT_NAME_BYTES: usize = 31;
 pub const MAX_FONT_BYTES: u64 = 4 * 1024 * 1024;
 /// Families listed, as many as the reader offers.
 pub const MAX_FONT_FAMILIES: usize = 64;
-/// The start of every font file the reader loads: the magic `EPDF` and version 1.
-const FONT_HEADER: [u8; 6] = *b"EPDF\x01\x00";
+/// The length of the start of a font file that an upload checks: the magic `EPDF` and the
+/// version, a little-endian u16.
+const FONT_HEADER: usize = 6;
+
+/// Whether byte `index` of the start of a font file is one the reader loads: the magic `EPDF`
+/// and version 1 or 2.
+fn font_header_byte(index: usize, byte: u8) -> bool {
+    match index {
+        0..4 => byte == b"EPDF"[index],
+        4 => matches!(byte, 1 | 2),
+        _ => byte == 0,
+    }
+}
 
 /// The custom sleep image, in the reader's data folder ([`DATA_DIR`]): the picture as uploaded,
 /// a JPEG, PNG or BMP file recognised by its first bytes ([`picture_format`]). The reader
@@ -153,7 +164,7 @@ struct Upload {
     temporary: Option<PathBuf>,
     backup: PathBuf,
     file: Option<File>,
-    /// A font: checked for [`FONT_HEADER`] and [`MAX_FONT_BYTES`] as it arrives.
+    /// A font: checked for its header ([`font_header_byte`]) and [`MAX_FONT_BYTES`] as it arrives.
     font: bool,
     /// A sleep image: checked for a picture's start and [`MAX_SLEEP_IMAGE_BYTES`] as it
     /// arrives; `head` keeps its first [`IMAGE_HEAD_BYTES`].
@@ -214,10 +225,9 @@ impl Upload {
             return;
         }
         if self.font {
-            let seen = usize::try_from(self.size).unwrap_or(usize::MAX).min(FONT_HEADER.len());
-            let header = &FONT_HEADER[seen..];
-            let checked = header.len().min(data.len());
-            if data[..checked] != header[..checked] {
+            let seen = usize::try_from(self.size).unwrap_or(usize::MAX).min(FONT_HEADER);
+            let checked = (FONT_HEADER - seen).min(data.len());
+            if !data[..checked].iter().enumerate().all(|(index, byte)| font_header_byte(seen + index, *byte)) {
                 self.error = "Not an .epdfont font".into();
                 self.abort();
                 return;
@@ -255,7 +265,7 @@ impl Upload {
         if !self.error.is_empty() {
             return;
         }
-        if self.font && self.size < FONT_HEADER.len() as u64 {
+        if self.font && self.size < FONT_HEADER as u64 {
             self.error = "Not an .epdfont font".into();
             self.abort();
             return;

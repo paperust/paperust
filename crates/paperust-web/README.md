@@ -70,7 +70,7 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
 - Fonts: a new family needs a browser name (`paperust_net::names`, stored in NFC) of at most
   `MAX_FONT_NAME_BYTES` (31) bytes, without leading or trailing spaces or a trailing dot, and
   not a hidden name; it is refused when `MAX_FONT_FAMILIES` (64) families exist, and its regular
-  face comes first, so that every family made here is listed. A font file has the `.epdfont` extension, starts with the magic `EPDF` and version 1, and is
+  face comes first, so that every family made here is listed. A font file has the `.epdfont` extension, starts with the magic `EPDF` and version 1 or 2, and is
   at most `MAX_FONT_BYTES` (4 MiB): the limits of the reader. The rest of the file is checked
   when the reader loads it (a broken font falls back to the built-in one). A family folder made
   for a refused upload is removed; a family folder that holds other files is not deleted.
