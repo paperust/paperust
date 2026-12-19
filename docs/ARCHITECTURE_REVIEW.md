@@ -889,18 +889,20 @@ both images.
    names, bitmaps) that later writers extend without a new version; version 1 is still read.
    A font is read from memory or from a file in place through a `GlyphCache` that the faces of
    a family share (LRU glyph slots, a ring of bitmaps, kerning cells), of
-   `Limits::glyph_cache`: 16 KiB on the C3, 32 KiB on the X4 Pro. The converter
-   (`tools/epdfont` of paperust-fonts) writes version 2; the built-in faces are version 2 with
-   the same bitmaps and whole advances, the reader faces with Roboto's fractional advances and
-   kerning. The novel in a family from the card peaks at 169.6 KiB on the X3 instead of 432.0
-   (no whole read; the cache takes 16.3 KiB, with 99.8 % glyph and 99.2 % bitmap hits over a
-   book, and page turns read nothing); every other case of `just heap` is that of `main`. A
-   family whose file stops reading gives way to the built-in font, the book opened again at
-   its place. Fractional advances and kerning are switches of `Typesetting`, off: with them on
-   the text and the saved places of version 3 stay and a third of the pages of the corpus
-   change; they are to be turned on with B7, in one new layout version. Pages, the golden
-   trace (949 cases against `69298d6`, 0 differ) and the heap are unchanged with them off; the
-   C3 image is 231 KB larger (217 KB of font data).
+   `Limits::glyph_cache`: 16 KiB on the C3 (227 glyph slots), 32 KiB on the X4 Pro, held only
+   while a book is open. The converter (`tools/epdfont` of paperust-fonts) writes version 2;
+   the built-in faces are version 2 with the same bitmaps and whole advances, the reader faces
+   with Roboto's fractional advances but no kerning yet, converted from pinned inputs (`just
+   fonts`, `just fonts-check`), their licenses in NOTICE. The novel in a family from the card
+   peaks at 169.6 KiB on the X3 instead of 432.0 (no whole read; the cache takes 16.3 KiB, with
+   99.8 % glyph and 98.1 % bitmap hits over a book of Cyrillic and Latin in two faces, and page
+   turns read nothing); every other case of `just heap` is that of `main`. A family whose file
+   stops reading gives way to the built-in font, the book opened again at its place. Fractional
+   advances and kerning are switches of `Typesetting`, off: with them on the text and the saved
+   places of version 3 stay and a third of the pages of the corpus change; they are to be
+   turned on with B7, in one new layout version, with kerned faces. Pages, the golden trace
+   (949 cases against `69298d6`, 0 differ) and the heap are unchanged with them off; the C3
+   image is 68.6 KB larger (54.7 KB of font data).
 
 ### Stage 4. Power and panels (M)
 
