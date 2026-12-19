@@ -9,6 +9,13 @@ def category(what):
     label = re.sub(r"^0x[0-9A-F]+: ", "", what).lstrip("<")
     if re.match(r"(alloc|core|std|hashbrown)::", label) or label.startswith(("malloc", "realloc", "calloc", "operator new", "(heap allocation")):
         return None
+    # A frame buffer is the app's or the simulator's by who makes it: the board's (made with the
+    # board's parts, as the firmware's board makes it) counts, the simulator's copies of the
+    # shown frame do not.
+    if label.startswith("paperust_platform::framebuffer::Framebuffer>::new"):
+        return None
+    if label.startswith("paperust_sim::device::parts"):
+        return "app"
     # The simulator's own code, and what only it asks of the reader's crates: frames as PGM.
     if label.startswith("paperust_sim::") or label.startswith(("paperust_gfx::Renderer>::to_pgm", "paperust_gfx::Canvas>::to_pgm")):
         return "sim"
