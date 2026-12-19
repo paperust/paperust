@@ -39,6 +39,8 @@ fn configs() -> [RenderConfig; 2] {
         viewport_width: 464,
         viewport_height: 765,
         typesetting: Typesetting::VERSION_2,
+        // The pages of layout version 2 were those of parser version 1.
+        css: paperust_formats::CssRules::VERSION_1,
     };
     let small = RenderConfig {
         indent_level: 2,

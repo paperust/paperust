@@ -34,6 +34,7 @@ fn base_config() -> RenderConfig {
         viewport_width: 464,
         viewport_height: 765,
         typesetting: Typesetting::default(),
+        css: paperust_formats::CssRules::default(),
     }
 }
 

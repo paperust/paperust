@@ -138,6 +138,7 @@ impl Reader {
             viewport_width: (screen_width - 2 * settings.side_margin()) as u16,
             viewport_height: (screen_height - MARGIN_TOP - MARGIN_BOTTOM) as u16,
             typesetting: Typesetting::default(),
+            css: paperust_formats::CssRules::default(),
         };
         let files = BookFiles::new(storage, data_root, source, &config, &font.key);
         // Before the pages are made again, which marks them as of these settings.

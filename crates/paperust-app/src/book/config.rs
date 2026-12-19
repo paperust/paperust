@@ -1,5 +1,6 @@
 //! The reader's settings a book is laid out for, and the key of its page cache.
 
+use paperust_formats::CssRules;
 use paperust_layout::{BlockStyle, LAYOUT_VERSION, LayoutSettings, Typesetting};
 
 /// Everything that determines the pages of a book: the font, the settings of the paginator and
@@ -24,6 +25,9 @@ pub struct RenderConfig {
     /// The typesetting rules of the paginator: all of them in the reader, some turned off in
     /// the tests that show what each one changes.
     pub typesetting: Typesetting,
+    /// What the HTML and EPUB parser reads of the style sheets: everything in the reader, some
+    /// of it turned off in the tests that show what each part changes.
+    pub css: CssRules,
 }
 
 impl RenderConfig {
@@ -57,6 +61,7 @@ impl RenderConfig {
             viewport_width,
             viewport_height,
             typesetting,
+            css,
         } = self;
         let alignment = match paragraph_alignment {
             BlockStyle::Justified => 0u8,
@@ -75,6 +80,11 @@ impl RenderConfig {
         // The reader's rules are those of LAYOUT_VERSION; others only in tests.
         if *typesetting != Typesetting::CURRENT {
             hash.write(&typesetting.bits().to_le_bytes());
+        }
+        // Those of PARSER_VERSION, which the page files key on, likewise.
+        if *css != CssRules::CURRENT {
+            hash.write(&[0xc5]);
+            hash.write(&css.bits().to_le_bytes());
         }
         hash.0
     }
@@ -113,6 +123,7 @@ mod tests {
             viewport_width: 464,
             viewport_height: 760,
             typesetting: Typesetting::default(),
+            css: CssRules::default(),
         }
     }
 
@@ -120,7 +131,7 @@ mod tests {
     fn every_setting_changes_the_cache_key() {
         let base = config().cache_key();
         assert_eq!(config().cache_key(), base, "the key is deterministic");
-        let changes: [fn(&mut RenderConfig); 10] = [
+        let changes: [fn(&mut RenderConfig); 11] = [
             |c| c.font_id = 7,
             |c| c.line_compression = 1.1,
             |c| c.indent_level = 3,
@@ -131,6 +142,7 @@ mod tests {
             |c| c.viewport_width = 465,
             |c| c.viewport_height = 761,
             |c| c.typesetting = Typesetting::VERSION_2,
+            |c| c.css = CssRules::VERSION_1,
         ];
         let mut keys = vec![base];
         for change in changes {
@@ -140,7 +152,7 @@ mod tests {
         }
         keys.sort_unstable();
         keys.dedup();
-        assert_eq!(keys.len(), 11, "every change gives a key of its own");
+        assert_eq!(keys.len(), 12, "every change gives a key of its own");
     }
 
     /// The key is part of files on the card: it must not change between builds or platforms

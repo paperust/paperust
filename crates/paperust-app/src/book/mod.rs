@@ -76,6 +76,7 @@ pub fn open_at(source: &BookSource, config: RenderConfig, work_dir: &Path, resum
         Box::new(PageImages::new(dir, (config.viewport_width, config.viewport_height))) as Box<dyn ImageSink>
     });
     let OpenBook { mut events, rules } = paperust_formats::open(source, work_dir, sink)?;
+    events.set_css_rules(config.css);
     if let Some(resume) = &resume {
         events.seek_part(resume.part)?;
     }

@@ -24,7 +24,7 @@ use common::{READER_SMALL, reader_family};
 use corpus::Book;
 use paperust_app::book::RenderConfig;
 use paperust_doc::SourcePos;
-use paperust_formats::BookSource;
+use paperust_formats::{BookSource, CssRules};
 use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Typesetting};
 
 fn base_config() -> RenderConfig {
@@ -39,6 +39,7 @@ fn base_config() -> RenderConfig {
         viewport_width: 464,
         viewport_height: 765,
         typesetting: Typesetting::default(),
+        css: paperust_formats::CssRules::default(),
     }
 }
 
@@ -142,11 +143,11 @@ fn fnv(text: &str) -> u64 {
 
 /// Lays out one book in every layout and batch size; returns the pages, the pictures and a
 /// digest of all batches.
-fn digest(book: &Book, work: &Path, typesetting: Typesetting) -> (usize, usize, u64) {
+fn digest(book: &Book, work: &Path, typesetting: Typesetting, css: CssRules) -> (usize, usize, u64) {
     let (mut pages, mut pictures) = (0, 0);
     let mut all = String::new();
     for config in configs() {
-        let config = RenderConfig { typesetting, ..config };
+        let config = RenderConfig { typesetting, css, ..config };
         let mut first: Option<Vec<String>> = None;
         for schedule in SCHEDULES {
             let batches = new_run(book, &config, schedule, work);
@@ -164,17 +165,18 @@ fn digest(book: &Book, work: &Path, typesetting: Typesetting) -> (usize, usize, 
     (pages, pictures, fnv(&all))
 }
 
-/// Lays out every book of the corpus by `typesetting` and compares the digests with `expected`.
-fn check_digests(typesetting: Typesetting, expected: &[(&str, u64)]) {
-    let dir = scratch().join(typesetting.bits().to_string());
+/// Lays out every book of the corpus by `typesetting`, read by `css`, and compares the digests
+/// with `expected`.
+fn check_digests(typesetting: Typesetting, css: CssRules, expected: &[(&str, u64)]) {
+    let dir = scratch().join(format!("{}-{}", typesetting.bits(), css.bits()));
     std::fs::create_dir_all(&dir).unwrap();
     let work = dir.join("work");
     let all = corpus::html(&common::testdata(), &dir);
-    assert!(all.len() >= 10 + 67 * 2 + 9 + 4, "only {} books found", all.len());
+    assert!(all.len() >= 10 + 67 * 2 + 10 + 4, "only {} books found", all.len());
     let (mut pages, mut pictures) = (0, 0);
     let mut digests = String::new();
     for book in &all {
-        let (count, shown, digest) = digest(book, &work, typesetting);
+        let (count, shown, digest) = digest(book, &work, typesetting, css);
         (pages, pictures) = (pages + count, pictures + shown);
         writeln!(digests, "    ({:?}, 0x{digest:016x}),", book.name).unwrap();
     }
@@ -188,21 +190,202 @@ fn check_digests(typesetting: Typesetting, expected: &[(&str, u64)]) {
     assert!(digests == expected, "the digests differ; now:\n{digests}");
 }
 
-/// With the typesetting rules of layout version 3 off, the pages are those of version 2.
+/// With the typesetting rules of layout version 3 and the CSS of parser version 2 off, the pages
+/// are those of layout version 2.
 #[test]
 fn html_and_epub_pages_of_version_2_keep_their_digests() {
-    check_digests(Typesetting::VERSION_2, VERSION_2_DIGESTS);
+    check_digests(Typesetting::VERSION_2, CssRules::VERSION_1, VERSION_2_DIGESTS);
 }
 
-/// The pages of the reader, with every typesetting rule on.
+/// With the CSS of parser version 2 off, the pages are those of parser version 1 and layout
+/// version 3.
+#[test]
+fn html_and_epub_pages_of_parser_version_1_keep_their_digests() {
+    check_digests(Typesetting::CURRENT, CssRules::VERSION_1, PARSER_VERSION_1_DIGESTS);
+}
+
+/// The pages of the reader, with every typesetting rule and all of CSS on.
 #[test]
 fn html_and_epub_pages_keep_their_digests() {
-    check_digests(Typesetting::CURRENT, DIGESTS);
+    check_digests(Typesetting::CURRENT, CssRules::CURRENT, DIGESTS);
 }
 
-/// Digests of the batches of every book, in every layout and batch size, with every typesetting
-/// rule on.
+/// Digests of the batches of every book, in every layout and batch size, as the reader lays
+/// them out. They differ from [`PARSER_VERSION_1_DIGESTS`] for the books whose style sheets
+/// use what parser version 2 reads (`tests/css.rs` shows which and why).
 const DIGESTS: &[(&str, u64)] = &[
+    ("images.epub", 0xf7dff924e015a2d1),
+    ("reference.epub", 0xda9ef4d527db8d88),
+    ("reference.html", 0x01779fd9cf4f26d0),
+    ("hostile/bomb.epub", 0xf924ddbdc57bd751),
+    ("hostile/empty.epub", 0xe0aa18034179ba8d),
+    ("hostile/garbage.epub", 0xe0aa18034179ba8d),
+    ("hostile/garbage.html", 0xf768577109622f8f),
+    ("hostile/huge-css.epub", 0x91a17e5c36984077),
+    ("hostile/long-words.html.zip:long-words.html", 0x974b8ed157a3de77),
+    ("hostile/many-rules.epub", 0x9aad3d13ccfd98db),
+    ("hostile/nested-toc.epub", 0x7313b5bf49a2a6f9),
+    ("hostile/nested.epub", 0x5f9000b902a1cc61),
+    ("hostile/nested.html.zip:nested.html", 0x1ee4835fa552b641),
+    ("hostile/no-package.epub", 0xe0aa18034179ba8d),
+    ("hostile/spine-loop.epub", 0xcb3be1a9f287f55b),
+    ("hostile/spine-self.epub", 0xaca2525b09d7ccdf),
+    ("hostile/truncated-directory.epub", 0xe0aa18034179ba8d),
+    ("hostile/truncated.epub", 0xe0aa18034179ba8d),
+    ("hostile/utf16.html", 0x95e20354a99e1f49),
+    ("empty.html", 0x7e411090c4a30fc5),
+    ("text outside paragraphs.html", 0xdf1ca0c93a2c089e),
+    ("every element.html", 0xb5e559172366b924),
+    ("insets.html", 0x8d003715063abd74),
+    ("alignment.html", 0x161a4ea97740188d),
+    ("paragraph 511.html", 0x8f4ef34f6bdcdadc),
+    ("paragraph 512.html", 0xee0207d54662c1b2),
+    ("paragraph 513.html", 0x13524904af1e3670),
+    ("paragraph 5000.html", 0x3190095f7bad8b80),
+    ("styled long paragraph.html", 0x4c4cfdd7cf02631d),
+    ("words cut by markup.html", 0xacb0f9ab776b2801),
+    ("text without spaces.html", 0xec95aa3d87e394e1),
+    ("styles without spaces.html", 0x840ca4e95d381290),
+    ("long words.html", 0x39cfec980b0c6685),
+    ("long pre.html", 0xba764909260358e8),
+    ("long list.html", 0xd40e7e176dffa554),
+    ("empty blocks.html", 0xd8300503d9d9e3b7),
+    ("nested paragraphs.html", 0xf8bf1ba407cf421f),
+    ("headings.html", 0x59aa0b7a62c3aaf0),
+    ("many headings.html", 0x2da9ba0d4fe16170),
+    ("references.html", 0x15f0633ca26daa8c),
+    ("cdata.html", 0xca47de51585b5d43),
+    ("hidden.html", 0xaacefe251b4f0411),
+    ("pictures.html", 0x72b5bdc347644bc9),
+    ("pictures in a long paragraph.html", 0xaaf488014bc5960d),
+    ("deep nesting.html", 0xd2cce5bb379b052d),
+    ("unclosed.html", 0x655e986cb15041e7),
+    ("rtl.html", 0xc0dede50b079b026),
+    ("rtl after 512.html", 0xd243d8af39e5feff),
+    ("nfd.html", 0x717ffe042558353a),
+    ("crlf.html", 0x494b54f9fae64b6d),
+    ("bom.html", 0x9136228f0c003639),
+    ("truncated.html", 0x980df6ab3ecce98d),
+    ("broken markup.html", 0xf094b4107963b5c0),
+    ("bad attribute.html", 0xdb6ca40ff125ebb8),
+    ("html5.html", 0x8999d622ebe78e5d),
+    ("footnotes.html", 0xef2fb72ff97dc520),
+    ("random 0.html", 0x3ab0f5fa8f41515b),
+    ("random 1.html", 0x5109f705d587d2a3),
+    ("random 2.html", 0x9f129ae2f0015d12),
+    ("random 3.html", 0x48fc715d6c3d869a),
+    ("random 4.html", 0x92753dad0e9bbedc),
+    ("random 5.html", 0xb461ad2c964d5bf7),
+    ("random 6.html", 0x91d230f51a2789c8),
+    ("random 7.html", 0x9e888ca43713a504),
+    ("random 8.html", 0xbf85da4a4926643c),
+    ("random 9.html", 0x0f70bd5aa10dbdac),
+    ("random 10.html", 0xfa566fefccdbe5eb),
+    ("random 11.html", 0xe6e07bb47314495e),
+    ("random 12.html", 0x95d2c564d1f4a16e),
+    ("random 13.html", 0x6b49644b17e8503c),
+    ("random 14.html", 0xe38bc27b579f0440),
+    ("random 15.html", 0x7033882421f2cbc5),
+    ("random 16.html", 0x9eef6ff2edcab77c),
+    ("random 17.html", 0xbfe4300456eddd25),
+    ("random 18.html", 0x9e3a6e16e1c625fc),
+    ("random 19.html", 0xb63ff2d82b4722eb),
+    ("random 20.html", 0xf54fe150f91840e5),
+    ("random 21.html", 0x360f94cad7483de1),
+    ("random 22.html", 0x6bb7bd753cf5595b),
+    ("random 23.html", 0x86fc6377a8e860c7),
+    ("random 24.html", 0x53856f9405bab1ff),
+    ("random 25.html", 0xb0811acaeb10f219),
+    ("random 26.html", 0x7a8da93c37251d4f),
+    ("random 27.html", 0x9269cf0f40f4ead3),
+    ("random 28.html", 0x97381b4c1abafe3f),
+    ("random 29.html", 0xb88dee8f03de0138),
+    ("empty.epub", 0x750bc0ebbfc0ec71),
+    ("text outside paragraphs.epub", 0xdf9c3267b6a7dff1),
+    ("every element.epub", 0x26563c7d0c9e13c2),
+    ("insets.epub", 0x8c3e615381158386),
+    ("alignment.epub", 0x68d42498442e4c8f),
+    ("paragraph 511.epub", 0x54de708663cf2b31),
+    ("paragraph 512.epub", 0xa829f25d8914ecc8),
+    ("paragraph 513.epub", 0xf17d536df168b155),
+    ("paragraph 5000.epub", 0x8c8bf4dea24a8848),
+    ("styled long paragraph.epub", 0x0fde71c6b659afe7),
+    ("words cut by markup.epub", 0x9a722f618783b9a1),
+    ("text without spaces.epub", 0x1d4a16f41e2104e7),
+    ("styles without spaces.epub", 0x5dbd558025fa6889),
+    ("long words.epub", 0xea325e19e9665203),
+    ("long pre.epub", 0xe54a4541db2c0681),
+    ("long list.epub", 0xbd66d638c1e9cd96),
+    ("empty blocks.epub", 0x4d2499ca9e584f10),
+    ("nested paragraphs.epub", 0x1b8eb171db165027),
+    ("headings.epub", 0xfd4b8c4f4327654a),
+    ("many headings.epub", 0xb2cc17d0b8a145e6),
+    ("references.epub", 0x569a8247a15aa71a),
+    ("cdata.epub", 0x4ad96e21f6923a9b),
+    ("hidden.epub", 0xc9358a113c98f295),
+    ("pictures.epub", 0xc442026dbc80db57),
+    ("pictures in a long paragraph.epub", 0x40c74237fbac0af1),
+    ("deep nesting.epub", 0xd91376d899ade0b5),
+    ("unclosed.epub", 0x9f22051560abfd17),
+    ("rtl.epub", 0xb94a7e0d777783ed),
+    ("rtl after 512.epub", 0x2d9d455ce4ec5adf),
+    ("nfd.epub", 0x3bd0acc232a41235),
+    ("crlf.epub", 0x357af2adbfe0a522),
+    ("bom.epub", 0x2f4ee371dd32bc5b),
+    ("truncated.epub", 0xf386b62c007cbd6d),
+    ("broken markup.epub", 0xfd33d75765495189),
+    ("bad attribute.epub", 0x2db1ab8529025ac3),
+    ("html5.epub", 0xffb643a9ec8c2547),
+    ("footnotes.epub", 0x3b960852737e5ddf),
+    ("random 0.epub", 0x2ceb0689a99747df),
+    ("random 1.epub", 0x9f51ad55ebb5fc64),
+    ("random 2.epub", 0x966804559494fddb),
+    ("random 3.epub", 0x210edd0154f1d856),
+    ("random 4.epub", 0x132af2aaf5ba7840),
+    ("random 5.epub", 0xe3f427c045568519),
+    ("random 6.epub", 0x3a63ac2440ce6395),
+    ("random 7.epub", 0x80a112e3ed2fe038),
+    ("random 8.epub", 0x393a0a279db7ea1d),
+    ("random 9.epub", 0x137118bf5c3e4b75),
+    ("random 10.epub", 0x57e75eee665ef307),
+    ("random 11.epub", 0x16135283b37b705b),
+    ("random 12.epub", 0x7ea59b86ac70fe3b),
+    ("random 13.epub", 0xb5d80275d61a29df),
+    ("random 14.epub", 0x866934303253c1cf),
+    ("random 15.epub", 0x130f4e9bcbb1e569),
+    ("random 16.epub", 0x07969c9e213f4fae),
+    ("random 17.epub", 0x2f9955dff28792d9),
+    ("random 18.epub", 0xb82621fdf378ec98),
+    ("random 19.epub", 0xf851dccc8e350823),
+    ("random 20.epub", 0xf91043c08de70b26),
+    ("random 21.epub", 0x7710a7acfc246f15),
+    ("random 22.epub", 0x77d8c7d9cda3720f),
+    ("random 23.epub", 0xadc1a8c9f77fd7f4),
+    ("random 24.epub", 0xf6589d2362485277),
+    ("random 25.epub", 0x189355a4587431eb),
+    ("random 26.epub", 0x8e0bc78e38ccae97),
+    ("random 27.epub", 0x91fcd1cb9762f509),
+    ("random 28.epub", 0x2cbcf4570022f58e),
+    ("random 29.epub", 0x49f80799da10c692),
+    ("many.epub", 0x68e4fb8ed674ad33),
+    ("many without toc.epub", 0xc9ab0fe84bc66a04),
+    ("too much css.epub", 0xca0868c0ef854b6c),
+    ("random book 0.epub", 0x0cca98900ed3c225),
+    ("random book 1.epub", 0xaefdfa5fe95e4db0),
+    ("random book 2.epub", 0x199ca8ae54d4bd68),
+    ("random book 3.epub", 0xacbfda31e625031a),
+    ("random book 4.epub", 0xd1bc38285e68684f),
+    ("random book 5.epub", 0xf7f9cded99b0cb92),
+    ("css.epub", 0x17a81d474026fde3),
+    ("generated.html.zip:every-element.html", 0xb5e559172366b924),
+    ("generated.html.zip:pictures.html", 0x72b5bdc347644bc9),
+    ("generated.html.zip:paragraph-5000.html", 0x3190095f7bad8b80),
+    ("generated.html.zip:truncated.html", 0x980df6ab3ecce98d),
+];
+
+/// Digests of the batches of every book, in every layout and batch size, with every typesetting
+/// rule on and the CSS of parser version 1.
+const PARSER_VERSION_1_DIGESTS: &[(&str, u64)] = &[
     ("images.epub", 0xf7dff924e015a2d1),
     ("reference.epub", 0xda9ef4d527db8d88),
     ("reference.html", 0x01779fd9cf4f26d0),
@@ -365,6 +548,7 @@ const DIGESTS: &[(&str, u64)] = &[
     ("random book 3.epub", 0x40b477d8c3bba5c6),
     ("random book 4.epub", 0xa733de24e3837803),
     ("random book 5.epub", 0xdeea5bd1fa2e103e),
+    ("css.epub", 0x8170c04cc4cf2caa),
     ("generated.html.zip:every-element.html", 0xb5e559172366b924),
     ("generated.html.zip:pictures.html", 0x72b5bdc347644bc9),
     ("generated.html.zip:paragraph-5000.html", 0x3190095f7bad8b80),
@@ -535,6 +719,7 @@ const VERSION_2_DIGESTS: &[(&str, u64)] = &[
     ("random book 3.epub", 0x3baf05d2229717c2),
     ("random book 4.epub", 0xc25ec36b8fccff7a),
     ("random book 5.epub", 0x75bc07faed1b3b2e),
+    ("css.epub", 0xafcff7ade88ee395),
     ("generated.html.zip:every-element.html", 0xcacdf5b257c9fa69),
     ("generated.html.zip:pictures.html", 0xfd55bd640ba2ab3d),
     ("generated.html.zip:paragraph-5000.html", 0x64efa931273dcb2c),

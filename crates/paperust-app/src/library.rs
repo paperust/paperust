@@ -630,6 +630,7 @@ mod tests {
             viewport_width: width,
             viewport_height: 765,
             typesetting: Typesetting::default(),
+            css: paperust_formats::CssRules::default(),
         }
     }
 
