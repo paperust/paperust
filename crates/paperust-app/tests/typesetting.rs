@@ -61,6 +61,7 @@ fn rules() -> Vec<(&'static str, Typesetting)> {
         ("spread_leftover", alone(|rules| rules.spread_leftover = true)),
         ("indent_box", alone(|rules| rules.indent_box = true)),
         ("widows_orphans", alone(|rules| rules.widows_orphans = true)),
+        ("keep_with_next", alone(|rules| rules.keep_with_next = true)),
     ]
 }
 
@@ -292,10 +293,11 @@ fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(u
                     eprintln!("{name}: {rule} moved a line break, first at {first:?}");
                 }
             }
-            // Lines go to the next page, a line or two at a time: the same lines in the same
-            // order, each as it was; at most two lines leave a page, so a page of ten lines or
-            // more makes at most a quarter more pages.
-            "widows_orphans" => {
+            // Lines go to the next page, a line or two, or the headings before a block: the same
+            // lines in the same order, each as it was, and at most a quarter more pages, or half
+            // with headings ("many headings" of 1100 chapters of one line each, three lines to
+            // a page in the small layout: every other page ended with a heading).
+            "widows_orphans" | "keep_with_next" => {
                 let (after, before) = (lines_in_order(pages), lines_in_order(&layouts.none));
                 if layouts.broken {
                     let common = after.len().min(before.len());
@@ -304,8 +306,9 @@ fn check_book(book: &Book, config: &RenderConfig, work: &Path) -> (usize, Vec<(u
                     assert_eq!(words, none, "{name}: {rule} changed the words");
                     assert_eq!(after, before, "{name}: {rule} changed the lines");
                     assert!(pages.len() >= layouts.none.len(), "{name}: {rule} took pages away");
+                    let most = if *rule == "keep_with_next" { 2 } else { 4 };
                     assert!(
-                        pages.len() - layouts.none.len() <= 1 + layouts.none.len() / 4,
+                        pages.len() - layouts.none.len() <= 1 + layouts.none.len() / most,
                         "{name}: {rule} made {} pages of {}",
                         pages.len(),
                         layouts.none.len()
