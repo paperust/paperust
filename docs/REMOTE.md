@@ -104,7 +104,7 @@ the mirror then is mono too. The dark theme is already in the bytes (the runtime
 
 Storage of the capture, per board:
 - X4 Pro: three plane buffers allocated once at start; blocks of 16 KB and more go to PSRAM
-  (`firmware/paperust-fw/src/heap.rs`), so internal RAM is not touched.
+  (`firmware/paperust-fw/src/esp_sys_ext/alloc.rs`), so internal RAM is not touched.
 - C3: one `Vec` of PackBits RLE, the `Bw` plane first and the gray planes if they fit, capped at
   one plane's room (51.0 KiB on the X3); a gray part that does not fit is dropped and flagged.
   As built, the copy of the gray planes stops as soon as the running total would pass the cap

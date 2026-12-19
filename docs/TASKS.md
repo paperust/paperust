@@ -69,7 +69,7 @@ These rules are part of every task. Breaking any of them is a reason to stop and
   the book's content is limited by a constant with a comment (samples: `MAX_SECTIONS`,
   `MAX_SECTION_TITLE_BYTES`, `EventLimit` in `fb2/mod.rs`, the 64 MiB limit in zip decompression). A file on
   the card is treated as hostile: no `unwrap` on file data, no unchecked indexes.
-- No `unsafe` in the library crates. In `firmware/`, only calls into `esp_idf_svc::sys` with a `SAFETY` comment.
+- No `unsafe` in the library crates. In `firmware/`, only in `esp_sys_ext` (safe wrappers of the calls into `esp_idf_svc::sys`, each with a `SAFETY` comment); the crate roots deny `unsafe_code` elsewhere.
 - New dependencies come only from table 4.4 in `PLAN.md`. For any other, ask.
 - Comments are in English and explain "why", not "what". Documentation in `docs/` is in English, like everything else in the repository.
 - Tests are written together with the code: unit tests in the same file, golden comparison in `tests/`.
@@ -851,6 +851,12 @@ Exclusive reading and network modes (2026-12-19, architecture review D8, stage 4
 check on the device): on the C3 the open book is closed while the radio is on and opens again on its
 place after it, and one network service runs at a time. On the device, the log should show the heap
 with the book closed before `before the radio`, and `without the radio` before `with a book open`.
+
+Boards as data, `esp_sys_ext` and the split of `xteink_c3_power` (2026-12-19, architecture
+review P6, P7, P9, stage 4 step 4, without a check on the device): the image's features name the
+chip family (`esp32c3`), the pins and the power policy of the X3 and the X4 are descriptors in
+paperust-platform, and every `unsafe` is in `esp_sys_ext`. The GPIO sequences are meant to be the
+same; the device checks are listed in the review, stage 4 step 4.
 
 ---
 

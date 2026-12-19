@@ -3,9 +3,10 @@
 Board facts and hardware logic shared by the simulator and the firmware: boards, input, touch, battery, clock time, front light and the firmware image check.
 
 The hardware-independent layer of [Paperust](https://github.com/paperust/paperust), the firmware
-for Xteink e-paper readers: the types the application needs from a board, and the hardware
-logic that can run without ESP-IDF (what the boards make of their chips, button and touch
-recognition, board selection, firmware image checks), so that it is tested on a PC. The ESP-IDF
+for Xteink e-paper readers: the boards described as data, the types the application needs from a
+board, and the hardware logic that can run without ESP-IDF (what the boards make of their chips,
+button and touch recognition, board selection, firmware image checks), so that it is tested on a
+PC. The ESP-IDF
 firmware and the PC simulator feed it pin levels, chip readings and the time; paperust-gfx,
 paperust-ui and paperust-app use its types. The drivers of the GT911, BQ27220, CW2017, BM8563 and
 DS3231 are in [paperust-drivers](https://github.com/paperust/paperust-drivers); the hardware
@@ -13,9 +14,26 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
 
 ## Features
 
-- `Board` (`X4Pro`, `X4`, `X3`): panel size, touch and front light, the memory profile, the name
-  on the command line, and the firmware tag (`x4pro`, or `xteink_c3` for the one image of the X3
-  and X4).
+- Boards as data (architecture review P6): `Board` (`X4Pro`, `X4`, `X3`) names a board, and
+  `Board::descriptor` gives its `Descriptor`, which holds everything that differs between the
+  boards: the name on the command line, the `Chip` (`Esp32S3`, `Esp32C3`), the firmware tag
+  (`x4pro`, or `xteink_c3` for the one image of the X3 and X4), the panel size, touch, the front
+  light, the real-time clock (`Rtc`), the memory profile, the `Pins` the firmware drives by
+  number (the panel probe, the power button, the power rail, the card, the I2C bus, touch, the
+  front light, the pulls switched off for sleep) and the `power::PowerPolicy`. `Board`'s methods
+  (`panel_size`, `has_touch`, `profile`, `pins`, `power`...) read it. One firmware image serves
+  each chip family: `Chip::boards` lists its boards, and `Chip::only_board`, evaluated in a
+  `const`, gives the board of a chip that has one (the S3 image's X4 Pro) and fails the build of
+  that image once a second board names the chip. Tests check that the X3 and the X4 share the
+  pins their image drives before it knows the board, and freeze the values of before.
+- Power policy (`power`): where the battery reading comes from (`BatterySource`: the CW2017, the
+  BQ27220 with the design capacity of the cell, 650 mAh on the X3, or the ADC), the board's sign
+  of external power (`ExternalSign`), and what the power rail holds through deep sleep
+  (`SleepRail`) and whether the panel reset is held. `PowerPolicy::external_power` combines the
+  `PowerSigns` (`UsbPolicy` of the C++ firmware: on the X3 the gauge charging, on the X4 the
+  detect pin, on both a computer on the USB port), and `rail_high_in_sleep` gives the level of
+  GPIO13 (the X4 battery latch stays on with external power and for a timer wake; the X3 card
+  power only for a timer wake).
 - `Profile` (`Lite`, `Full`): the memory profile a board gives (D8 of
   `docs/ARCHITECTURE_REVIEW.md`), `Lite` on the ESP32-C3 boards (X3, X4: about 380 KB of heap, no
   PSRAM), `Full` on the X4 Pro and the PC; the firmware and the simulator take it from
@@ -45,14 +63,13 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
     restarts it when it stops), read as the board shows it: charge and voltage each polled at
     most once a second (`CW2017_POLL_MS`), a poll without a value replaced by the last good one.
     `battery::X4PRO_PROFILE` is the battery profile of the X4 Pro.
-  - `xteink_c3_power::GaugeMonitor`: the BQ27220 gauge of the X3 (the driver of
-    paperust-drivers, which also loads the design capacity, `X3_DESIGN_CAPACITY_MAH` = 650), read
-    as the board shows it: each value polled at most once a second (`BQ27220_POLL_MS`), a failed
-    or implausible one replaced by the last good one, charging from a positive current.
-  - `xteink_c3_power::AdcBattery`: the X4 battery voltage on the ADC, smoothed by a
-    `RetainedEstimate` kept across deep sleep.
-  - `external_power` and `gpio13_high_in_sleep`: the power signs and the sleep pin level of the C3
-    boards.
+  - `battery::GaugeMonitor`: the BQ27220 gauge of the X3 (the driver of paperust-drivers, which
+    also loads the design capacity of the X3's descriptor), read as the board shows it: each value
+    polled at most once a second (`BQ27220_POLL_MS`), a failed or implausible one replaced by the
+    last good one, charging from a positive current.
+  - `battery_estimate::AdcBattery`: the X4 battery voltage on the ADC (`adc_battery_millivolts`
+    undoes the halving divider, `adc_percentage` is the curve of the cell), read at most every
+    `ADC_POLL_MS` and smoothed by a `RetainedEstimate` kept across deep sleep.
 - Clock time: `rtc::DateTime` with Unix-time conversions (re-exported from the real-time clock
   drivers of paperust-drivers) and `EARLIEST_VALID_UTC`.
 - Front light (X4 Pro): `frontlight::duties` maps brightness and warmth (percent) to the duties of

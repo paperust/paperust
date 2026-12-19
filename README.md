@@ -17,7 +17,8 @@ Documentation, guides and the roadmap: https://paperust-site.paperust.workers.de
 Goals:
 
 - **Memory-safe.** No `unsafe` in the library crates (`unsafe_code = "forbid"`); in the firmware
-  only calls into ESP-IDF, each with a `SAFETY` comment.
+  only in one module, `esp_sys_ext`, behind safe functions, each with its invariant (the crate
+  roots deny `unsafe_code` everywhere else).
 - **Safe on hostile input.** Books, images, fonts and network peers are treated as hostile. Every
   buffer that depends on input has a fixed limit; parsers are fuzzed and run against a corpus of
   broken books.
@@ -168,7 +169,7 @@ crates/paperust-runtime        the loop of the reader over the Host trait, for b
 crates/paperust-ui             UI elements and widgets (the list, the dialog, the status line), the theme, the keyboard, the home and clock views, QR codes
 crates/paperust-gfx            the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
 crates/paperust-hal            hardware traits: Clock, Storage (the card), and RefreshMode of paperust-epd
-crates/paperust-platform       boards and their memory profile, input, touch, battery, clock time, front light, firmware image check
+crates/paperust-platform       boards as data (pins, panel, power policy, memory profile), input, touch, battery, clock time, front light, firmware image check
 crates/paperust-builtin-fonts  the fonts built into the firmware
 crates/paperust-web            the web file manager: the routes of the web server and its page (fuzz/: fuzz target)
 crates/paperust-remote         the remote image: the board wrapped for a browser or a test, the mirror of the frames
@@ -239,6 +240,12 @@ image installs the other like any update. `just fw` fails if a normal image cont
 the remote API (`paperust-remote-api`), and `just fw-remote` if the remote image does not. To
 check a built image as the updater of a board does:
 `cargo run -p paperust-platform --example verify_image -- x4pro out/fw/paperust-x4pro-remote.bin`.
+
+One image serves each chip family: the Cargo feature `esp32s3` builds the X4 Pro image,
+`esp32c3` the image of the X3 and the X4, which tells them apart at start. The boards themselves
+are data, descriptors in paperust-platform (pins, panel, capabilities, power policy, memory
+profile); the S3 image takes its one board from them when it is built. Every `unsafe` of the
+firmware is in its module `esp_sys_ext`.
 
 The firmware is a separate Cargo workspace (`firmware/paperust-fw`) on Rust `std` over ESP-IDF
 (`esp-idf-svc`), built in the `espressif/idf-rust` Docker image with the library checkouts mounted

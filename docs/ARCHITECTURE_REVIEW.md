@@ -41,7 +41,7 @@ The weak points are the structural ones the port inherited:
 | What | Where |
 | --- | --- |
 | Limits on hostile input (`MAX_DEPTH`, `EventLimit`, unpacked-size caps, path guards) | formats, net, image |
-| `unsafe_code = "forbid"` in libraries; FFI only in the firmware, with SAFETY comments | all |
+| `unsafe_code = "forbid"` in libraries; FFI only in the firmware, with SAFETY comments (since stage 4 in one module, `esp_sys_ext`) | all |
 | Row-streaming image decoders with bounded memory | image |
 | Sans-IO cores: LocalSend, the Calibre session, the IPP service, the mDNS `Responder`; `NetRequest`/`NetEvent` in the app | net, app |
 | Cooperative stop of the network workers (`worker.rs`) | net |
@@ -995,6 +995,44 @@ both images.
    open`.
 4. Boards as data, one bin per chip family (P6); `esp_sys_ext` (P7); split `xteink_c3_power`
    (P9).
+   Done 2026-12-19. Boards as data: `paperust_platform::board::Descriptor`, one per board, holds
+   the name, the `Chip` (`Esp32S3`, `Esp32C3`), the firmware tag, the panel size, touch, the
+   front light, the real-time clock, the memory profile (and with it the `Limits`), the `Pins`
+   the firmware drives by number (panel probe, power button, power rail, card, I2C, touch, front
+   light, the pulls switched off for sleep) and the `power::PowerPolicy` (battery source with the
+   X3's design capacity, sign of external power, what the power rail holds in sleep, the panel
+   reset held in sleep). `Board`'s methods read it, so the app, the simulator and the remote
+   crate did not change. The Cargo features name the chip family (`esp32s3`, `esp32c3`; `just fw
+   x4pro` and `just fw xteink-c3` keep their names). The X4 Pro is the only S3 board and none is
+   planned, so the S3 image detects nothing at start: it takes `Chip::Esp32S3.only_board()` in a
+   `const`, which fails its build the day a second S3 board is described, the point where it
+   needs the choice at start the C3 image has. The firmware takes its numbered pins from the
+   descriptors (the C3 image the pins X3 and X4 share, which a test checks), and the sleep of
+   both images follows the policy; const assertions tie the S3 sleep sequence to it. The pins
+   given to drivers as typed peripherals stay in each `main`, documented as the descriptor's.
+   `esp_sys_ext`: the firmware had 76 `unsafe` sites in 20 files (`heap.rs` 11, `c3/power.rs`
+   10, `probe_io.rs` 7, `power.rs` 7, `update.rs` 6...); it has 61, all in `esp_sys_ext` (GPIO,
+   deep sleep, system queries, heap statistics, partitions, LEDC, the C3 panel's shared SPI bus,
+   RTC memory, the image descriptor and tag, the S3 allocator), behind safe functions that mirror
+   the ESP-IDF calls with their invariants; both crate roots `deny(unsafe_code)` and allow it for
+   that module only. The SPI window of the C3 panel now owns the device whose handle it uses, and
+   the board probe lends the I2C peripherals to a closure; the three operations whose safety
+   rests on the caller (that lend, GPIO0 and the modem taken again on the C3) carry a
+   `Precondition`. `xteink_c3_power` is gone: the BQ27220 driver was already in paperust-drivers
+   (which gained tests of the register reads at their edges and of refused reads), the X3 gauge
+   as the board reads it (`GaugeMonitor`) joined the CW2017 one in `battery`, the ADC curve and
+   the estimate kept across sleep went to `battery_estimate`, and the power policy into the
+   descriptors. No behaviour changed: the golden trace against `2c4f059` has 973 cases, 0 differ;
+   `just remote-smoke` passes; `verify_image` accepts every image and each holds one descriptor
+   and one board tag. Image sizes against `2c4f059`: X4 Pro 4,818,608 B (0), its remote image
+   4,897,536 B (+320), C3 4,844,528 B (+112), its remote image 4,924,080 B (−16). Left for a
+   device, as the GPIO sequences are meant to be the same but were not run: on each board a cold
+   start, a power-button wake and a short touch that sleeps again, a deep sleep on battery and on
+   USB (X4: the latch off on battery, kept with USB; X3: the card power), the clock's timer wake
+   (X3, X4 Pro), the board choice of the C3 image with an empty NVS (the I2C probe), the X3 gauge
+   and the X4 ADC battery, a file sent while reading on the C3 (the panel and the card on the
+   shared SPI bus), the C3 radio started and stopped twice (the modem taken again), the front
+   light fades and the touch screen of the X4 Pro, and an update from the card.
 
 ### Stage 5. Network and images (M, can run in parallel with stages 3 and 4)
 
