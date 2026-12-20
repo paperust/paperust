@@ -1363,6 +1363,37 @@ both images.
    4,932,112 B (+5,824), its remote image 5,011,168 B (+4,848): the second inflater is gone,
    but the pipeline, the two new ditherers, the tone and linear tables and the per-source
    instances of the pipeline cost more.
+   Follow-up after review. Every public decoder entry point (`JpegRows::new`, `BmpRows::new`,
+   `ProgressiveDecoder::new`, `progressive::decode`) now takes the budget and checks it before
+   it allocates; `decode_jpeg_rows` is gone, PNG creates its inflater after the IHDR check, a
+   padded width over 65535 is refused (the stride would alias), the large buffers are reserved
+   with `try_reserve_exact` (`OutOfMemory`, the 10 KiB of tables excepted: no fallible `Box` on
+   stable without `unsafe`), and a row asked for past the height is `InvalidData`; tests feed
+   hostile headers (65535 wide, `u32::MAX`) to each entry point and the fuzz targets convert
+   within the `Lite` and `Full` budgets. Floyd-Steinberg gives the last share the remainder.
+   Floyd-Steinberg, ordered dithering, gamma and linear light sit behind `extra-dither`
+   (default on in paperust-image, off in the firmware and paperust-net), and the `convert_*`
+   functions share one `Pipeline<&mut dyn RowSource>`. Reads: the progressive decoder skips
+   the seek when the next window follows the last, and the reader converts through a 512-byte
+   `BufReader`: a 2 MB progressive cover of 2560 x 3840 was read 70.1 MB (33.5 times over)
+   behind 8 KiB, is read 13.9 MB behind 8 KiB with the seek skipped and 4.4 MB (2.1 times)
+   behind 512 bytes; baseline JPEG and PNG are read once. No file-size cap on `Lite`: the
+   reads stay near twice the file, the results are cached, and the home-screen thumbnail now
+   yields to input (`Host::input_waiting`); the sleep cover does not, the board is going to
+   sleep. Failure markers of page pictures hold `toolarge <bytes> <w>x<h>` or `failed`; a
+   larger budget or a marker without a cause (older firmware) tries again, an out-of-memory
+   heap leaves none; covers leave no marker when memory was the cause and old cover markers are
+   retried once; `RenderConfig::cache_key` hashes `PICTURE_RULES` 1 for books with pictures, so
+   their pages are laid out once more; the sleep record holds the budget. Checks: the
+   differential harness again 15,420 conversions, 0 differ; the golden trace against `71dd04f`
+   973 cases, 0 differ (the trace compares pages, not cache keys, and its books' pictures
+   convert on both sides); fuzzing 120 s per target found nothing; `just heap`: every picture
+   and sleep-image scenario 7 to 8.6 KiB lower (X3 EPUB with pictures 186.2 KiB, FB2 141.6,
+   sleep images 109.6, 169.2 and 127.3), from the smaller read buffer. Image sizes against
+   main: X4 Pro 4,907,536 B (+3,248), its remote image 4,984,608 B (+2,864), C3 4,930,400 B
+   (+4,112), its remote image 5,008,912 B (+2,592); the feature gate and the one pipeline
+   instance took about 6 KiB off, the markers, the retry rules and the input check put about
+   3 to 5 KiB back.
 
 ## 6. Growth areas (after the stages that make them possible)
 
