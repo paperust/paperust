@@ -364,9 +364,9 @@ Severity: H high, M medium, L low.
 | N2 | M | REWRITE | Four HTTP or framing stacks and three transport traits: `http.rs`, `localsend/http.rs` and `net.rs`, `ipp/http.rs` and `transport.rs`, and Calibre's `Wire`. They differ in limits, keep-alive and chunked encoding | One `http_core`: the head parser (`httparse` or the LocalSend `HeaderParser`), one body decoder (`ChunkDecoder`), and one buffered `Conn` with a deadline budget (`Budgeted` moves from the firmware) |
 | N3 | M | IMPROVE | The web server runs on the main loop, one connection at a time, for up to 30 s plus the data budget (`fw/src/net.rs:517-526`). The UI freezes | A worker thread on the same pattern as `worker.rs`. Later, one network thread for all the sans-IO services |
 | N4 | M | IMPROVE | Uploads are processed byte by byte: `Instant::now()` per byte, and a `Vec` per partial match of the boundary (`http.rs:264, 609-650`) | `memchr::memmem` over the buffer, and whole slices to `UploadSink` |
-| N5 | M | IMPROVE | Only HTTP is fuzzed. IPP attributes, raster RLE, mDNS (compression pointers), chunked and the JSON scanners are not | One fuzz target each, run in CI with a short time budget |
+| N5 | M | IMPROVE | Only HTTP is fuzzed. IPP attributes, raster RLE, mDNS (compression pointers), chunked and the JSON scanners are not | One fuzz target each, run in CI with a short time budget. Done (stage 5, step 3): a target for every network parser, the firmware image check and the remote API; `just fuzz-all` |
 | N6 | L/M | IMPROVE | mDNS is one service per socket with no probing. The web server is not advertised | One responder on port 5353 with a registry of services: `paperust.local`, `_http._tcp`, IPP |
-| N7 | L | IMPROVE | IPP has its own BMP writer and scaler; there are two JSON scanners and their own SHA-1 and SHA-256 in different crates | Reuse image (`RowEncoder`, `RowScaler`) and one crypto module (or `sha1_smol`, `sha2`) |
+| N7 | L | IMPROVE | IPP has its own BMP writer and scaler; there are two JSON scanners and their own SHA-1 and SHA-256 in different crates | Reuse image (`RowEncoder`, `RowScaler`) and one crypto module (or `sha1_smol`, `sha2`). Done (stage 5, step 3): one `json` module, the BMP header from image; the scaler and the hashes stay, measured |
 
 ### 4.5 Platform, panels, firmware
 
@@ -1243,7 +1243,64 @@ both images.
    update from the card with a signed image and the refusal of an unsigned one, a web upload
    refused with its message, and the return to PapyriX from the card with an unsigned tagged
    release after holding Power 3 s (and the refusal of an untagged one).
-3. Fuzzing every network parser (N5).
+3. Fuzzing every network parser (N5), and reuse in place of duplicates (N7).
+   Done 2026-12-20. Every parser of bytes from the network has a fuzz target. paperust-net,
+   besides `head`, `chunked`, `http` (which reaches the multipart forms) and `mdns`: `ipp` (the
+   printer end to end over `HttpConnection`: attributes, then URF or PWG raster through the
+   scaler; every row lands in the letterbox, every page ends, every IPP response parses again),
+   `ipp_attributes` (the request parser; requests the response writer encodes parse back to
+   their fields), `raster` (the decoder; every page begins and ends once, no row past the
+   height; a gray page the target encodes as URF decodes to its rows), `localsend_json` (a cap
+   keeps a prefix of the entries; the entries written back as JSON read the same),
+   `localsend_query`, `calibre` (a session over an in-memory card: replies well formed, every
+   file closed and inside the books folder, a book told arrived whole), `calibre_json` (the key
+   search, deletions, error texts, metadata, the discovery answer), `sntp` and `names`. This
+   repository: `firmware` in `crates/paperust-platform/fuzz` (`verify_image`, `write_update` and
+   `check_image` on arbitrary bytes and on images the target lays out and signs with a key of
+   its own: the verdict read whole and in pieces agrees, the slot gets exactly the bytes checked
+   and is activated only on success, a signed image passes, a byte changed after signing is
+   refused by the strict rules), and `remote_rle` and `remote_script` in
+   `crates/paperust-remote/fuzz` (the PackBits decoder of an uploaded frame fed in pieces and
+   stopped at a frame's size, with round trips; the step limit of the input script). Most
+   targets read their input in pieces of a size its first byte picks. Seeds come from the test
+   vectors through a `fuzz/seeds.py` per fuzz directory (written to `fuzz/seeds/`, not
+   committed). `just fuzz-all SECONDS` runs every target of a repository (paperust,
+   paperust-net, paperust-formats, paperust-image), the recipe the CI is to run with a short
+   budget once Actions run.
+   Runs of 120 s each, every target of the four repositories: no finding in the code. paperust-net
+   on the final code: `http` 10.8 million inputs, `head` 11.7 M, `chunked` 9.8 M, `mdns` 2.1 M,
+   `ipp` 6.1 M, `ipp_attributes` 7.4 M, `raster` 2.9 M, `localsend_json` 14.7 M,
+   `localsend_query` 5.8 M, `calibre` 3.2 M, `calibre_json` 5.3 M, `sntp` 20.0 M, `names` 16.3 M;
+   this repository: `firmware` 49,793 (two SHA-256 and an Ed25519 signature and check per image
+   of 64 KiB), `remote_rle` 5.5 M, `remote_script` 5.6 M, `http` 8.8 M, and the targets of before
+   (`bmp`, `epdfont`, `shape`, the books) as many as their inputs allow (662 to 383,466);
+   paperust-formats ran its 11 and paperust-image its 2 (`epub` 339 to `opf` 256,107). The one failure was the first `firmware`
+   harness: it expected the rules of the update from the card to refuse a signed image whose
+   descriptor magic the changed byte had broken, which they take, by design, as an unsigned
+   foreign image with this board's tag.
+   N7. The two JSON scanners moved into paperust-net's `json`: `json::Scanner`, the validating
+   scanner of LocalSend, now public, and `json::lenient`, the key search of the Calibre C
+   client; both decode `\u` escapes and surrogate pairs through the same helpers. They stay two
+   because their contracts differ: the Calibre search finds a key anywhere and never fails, as
+   the C client did, while LocalSend refuses a body that is not JSON; one over the other would
+   change what the services accept. A differential target held the old scanners verbatim and
+   compared them with the new ones, 6.6 million inputs in 120 s without a difference, then went.
+   The printer writes its BMP header with `paperust_image::write_header` (rows top-down instead
+   of bottom-up, the same pixels; paperust-net depends on paperust-image now), and
+   `write_header` builds the bytes in a non-generic function so that every writer shares them.
+   The printer's scaler stays: `RowScaler` only shrinks, without the letterbox or the upscaling
+   of a small page, and `RowEncoder` dithers gray with Atkinson where the printer dithers with
+   Floyd-Steinberg before its rows are 1-bit. The hashes stay in-house: `sha1_smol` for Calibre's
+   SHA-1 and `sha2` for the platform's SHA-256 made the C3 image 5,712 B larger; they are one
+   implementation each of two algorithms, in the two crates that use them.
+   Image sizes against main (`59db33e` with the libraries' main, built in the same container):
+   X4 Pro 4,904,512 B (+80), its remote image 4,982,048 B (+272), C3 4,926,304 B (+288), its
+   remote image 5,006,256 B (+144). On the C3 the JSON move alone is -352 B; the BMP header
+   through paperust-image +640 B, of which about 100 B are the header's own code and the rest a
+   different inlining in paperust-net. The golden trace against `59db33e` has 973 cases, 0
+   differ; `just remote-smoke` passes; `just heap` against main: every scenario the same (web 109.7 KiB, X3 with the book and the
+   radio 153.5 and 172.2 cold, IPP 35.1, the upload session 13.4, LocalSend 4.8, Calibre 8.7,
+   mDNS 6.3).
 4. image: `RowSource`, `Pipeline`, `miniz_oxide` in place of its own inflate (I1, I2); dithering
    and tone options (I3); `MemoryBudget` (I4).
 

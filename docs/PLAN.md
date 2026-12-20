@@ -175,7 +175,7 @@ Fallback for pure C libraries (expat, picojpeg, `md_parser.c`, the Calibre core)
 - **UI:** the PGM scenes of `tools/screens` are the reference. The same scenes in Rust are compared pixel by pixel.
 - **Stores and the converter:** read-write tests of the own formats; for `paperust-migrate` — a run on a snapshot of a real SD card and a comparison of the migrated settings, progress and bookmarks with the originals.
 - **Unit tests:** ported together with the module (262 files are a ready list of requirements).
-- **Parsers:** fuzzing (`cargo fuzz`) for zip, EPUB, FB2, CSS, images, IPP and HTTP parsing.
+- **Parsers:** fuzzing (`cargo fuzz`) for zip, EPUB, FB2, CSS, images, every network parser (HTTP, IPP, raster, mDNS, LocalSend, Calibre, SNTP) and the firmware image check.
 - **Device:** a smoke scenario over the USB log and the web API (`/api/status`), a manual checklist for the panel and power.
 
 ### 4.6 Running on the device without risk
@@ -230,8 +230,8 @@ Owner's decisions (2026-12-14 and 2026-12-15): every library is a repository of 
 | `paperust-doc` | — | none: the events are tested where they are made (formats) and laid out (layout); since 2026-12-18 |
 | `paperust-layout` | doc, text, fonts, hyphen | `tests/paginator.rs` on scripted events; until 2026-12-18 it read the books and `golden/pages` of `paperust-formats` |
 | `paperust-formats` | doc, text, fonts, hyphen, layout, image | `testdata/books` (with `hostile/`), `golden/pages`, five copied images, `tools/gen_books.py`, `tools/gen_html_entities.py`, `just oracle` (`golden`, reader-test with the image converters); fuzzing of the parsers |
-| `paperust-net` | text; image in tests | no C++ references (the tests are a port of the C++ tests); fuzzing `http` |
-| `paperust-platform` | — | `just oracle` (`bq27220`) |
+| `paperust-net` | text, image | no C++ references (the tests are a port of the C++ tests); fuzzing of every network parser (`just fuzz-all`) |
+| `paperust-platform` | — | `just oracle` (`bq27220`); fuzzing `firmware` |
 | `paperust-gfx` | text, fonts, image, platform | `golden/gfx`, `just oracle` (`gfx`); reads the image goldens of `paperust-image`; fuzzing `bmp`, `epdfont` |
 | `paperust-ui` | fonts, gfx, image, platform | `golden/ui`, `just oracle` (`ui`) |
 | `paperust-app` | fonts, formats, gfx, image, layout, platform, ui | `testdata/papyrix` (frozen PapyriX settings files); reads books and images of the siblings |
