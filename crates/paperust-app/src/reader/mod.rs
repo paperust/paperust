@@ -512,11 +512,11 @@ impl Reader {
         let mut buf = PageBuf::default();
         self.load(self.current, &mut buf)?;
         let view = buf.view();
-        let mut notes: Vec<(u16, NoteId)> = view.notes().collect();
+        // In the order of the words, as the layout found them.
+        let notes: Vec<(u16, NoteId)> = view.notes().collect();
         if notes.is_empty() {
             return Ok(Vec::new());
         }
-        notes.sort_by_key(|(word, _)| *word);
         let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
         let measure = fonts.measure(self.config.typesetting.shaper());
         let height = measure.line_height();

@@ -1130,7 +1130,7 @@ impl<'a> PageView<'a> {
     }
 
     /// The references to notes of the page: the index of each word among the words of the page,
-    /// and its note.
+    /// and its note, in the order of the words (as the layout gives them).
     pub fn notes(&self) -> impl Iterator<Item = (u16, NoteId)> + use<'a> {
         let notes = self.bytes.get(self.notes_at + 2..).unwrap_or_default();
         notes.as_chunks::<NOTE_LEN>().0.iter().map(|note| {
