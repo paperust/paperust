@@ -6,8 +6,8 @@ of 2026-12-17: a separate image, installed and left like any update; the normal 
 of its code and opens none of its ports; the first version has a display mode and a remote (test)
 mode. Steps 1 to 10 of the plan (section 9) are built: the crate, the routes of both modes, the
 page, the simulator's `--remote` and the firmware images (`just fw-remote`; the C3 image has
-display mode only). Not yet: the C3 measurement (step 0), the heap scenario and the fuzz target,
-and any check on a device. Where the build departs from the design, the text below says how it
+display mode only), and the fuzz targets of the uploaded frame and the input script (stage 5).
+Not yet: the C3 measurement (step 0), the heap scenario, and any check on a device. Where the build departs from the design, the text below says how it
 was built.
 
 ## 1. Summary
@@ -397,7 +397,8 @@ device; long presses are a held click or Shift.
   built, the routes are tested over real sockets on 127.0.0.1 (`src/api_tests.rs`,
   `src/display_tests.rs`), since the server owns its listener: the code gate, rebinding, parking
   and timeouts, 409, 413 and 429, the page and its ETag; RLE and PNG round trips (the PNG
-  inflated back by miniz_oxide, not pngle). The fuzz target is not written yet.
+  inflated back by miniz_oxide, not pngle). The fuzz targets `remote_rle` and `remote_script`
+  (`crates/paperust-remote/fuzz`) came with stage 5 of the architecture review.
 - **Runtime:** `keeps_awake` stops the auto-sleep.
 - **Sim integration test** (`bins/paperust-sim/tests/remote.rs`): starts the sim with
   `--remote 0 --remote-code TEST`, injects `down` and `down,confirm` (a restart between), waits
@@ -428,8 +429,8 @@ device; long presses are a held click or Shift.
 ## 9. Plan
 
 Each step a reviewable commit or PR; `just check` green after each. Steps 1 to 8 are done
-(paperust-net and this repository, branch `remote-firmware`), without the heap scenario and the
-fuzz target of step 8.
+(paperust-net and this repository, branch `remote-firmware`), without the heap scenario of step 8;
+its fuzz targets came with stage 5 of the architecture review.
 
 0. Measure the C3 heap with the radio up (D8, stage 1, step 6). Sets the C3 decision of section 6.
 1. paperust-net: public `read_request`, the reason phrases, `Budgeted` moved; tests there.

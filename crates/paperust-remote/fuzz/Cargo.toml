@@ -1,0 +1,34 @@
+[package]
+name = "paperust-remote-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+paperust-remote = { path = ".." }
+
+# Its own workspace: the fuzz build needs instrumentation flags the crate must not get.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "remote_rle"
+path = "fuzz_targets/remote_rle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "remote_script"
+path = "fuzz_targets/remote_script.rs"
+test = false
+doc = false
+bench = false

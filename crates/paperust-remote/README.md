@@ -113,6 +113,13 @@ new code and the switch to remote mode, an image with display mode only, and a n
 is read back with its CRCs checked and its zlib stream inflated by
 `miniz_oxide`.
 
+`fuzz/` is a separate cargo-fuzz workspace with two targets, run by `just fuzz` at the repository
+root: `remote_rle`, arbitrary bytes as the PackBits code of an uploaded frame, fed whole and in
+pieces (the same bytes), stopped by the size of a frame, and encoded and decoded back; and
+`remote_script`, arbitrary bytes as the input script of `POST /api/input`, within a step limit and
+without one. The routes themselves parse their requests with the HTTP core of paperust-net,
+fuzzed there.
+
 ## Paperust dependencies
 
 In this repository: [paperust-app](../paperust-app), [paperust-runtime](../paperust-runtime),

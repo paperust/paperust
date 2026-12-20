@@ -51,19 +51,23 @@ siblings:
     cp tools/siblings/config.toml "$target"
     echo "$target"
 
-fuzz_targets := "bmp epdfont shape http book_txt book_markdown book_fb2 book_html book_epub book_fb2_images book_epub_images book_pages"
+fuzz_targets := "bmp epdfont shape http firmware remote_rle remote_script book_txt book_markdown book_fb2 book_html book_epub book_fb2_images book_epub_images book_pages"
 
 # cargo-fuzz wants nightly; RUSTC_BOOTSTRAP lets the stable rustc of the dev shell take its flags.
 # Without a sanitizer: the crates have no unsafe code, the fuzzer looks for panics, hangs and
 # memory growth (rss_limit_mb; libFuzzer checks single allocations only under a sanitizer).
 # Targets: bmp and epdfont (bitmaps and fonts from the card, through the renderer) and shape
 # (hostile text through bidi, line breaking and the shaper) in crates/paperust-gfx/fuzz, http
-# (the web file manager) in crates/paperust-web/fuzz, and book_txt, book_markdown, book_fb2,
-# book_html and book_epub (a book file opened by `book::open` and laid out by the paginator to its
-# end), book_fb2_images and book_epub_images (the same with the pictures
-# converted) and book_pages (the page cache read from damaged files) in crates/paperust-app/fuzz.
-# Findings land in
-# <crate>/fuzz/artifacts/<target>, logs in <crate>/fuzz/logs.
+# (the web file manager) in crates/paperust-web/fuzz, firmware (the check of an update image and
+# its signature, as an upload or the card brings it) in crates/paperust-platform/fuzz,
+# remote_rle and remote_script (a frame uploaded in display mode, the input script of the
+# remote API) in crates/paperust-remote/fuzz, and book_txt, book_markdown, book_fb2, book_html
+# and book_epub (a book file opened by `book::open` and laid out by the paginator to its end),
+# book_fb2_images and book_epub_images (the same with the pictures converted) and book_pages
+# (the page cache read from damaged files) in crates/paperust-app/fuzz. The network parsers of
+# the libraries are fuzzed in paperust-net. A fuzz directory with a seeds.py has it write
+# seeds/<target>, read after corpus/<target>.
+# Findings land in <crate>/fuzz/artifacts/<target>, logs in <crate>/fuzz/logs.
 # Fuzz every target for SECONDS in parallel, or only the named ones (`just fuzz 60 bmp`).
 fuzz seconds="300" *targets=fuzz_targets:
     #!/usr/bin/env sh
@@ -72,6 +76,8 @@ fuzz seconds="300" *targets=fuzz_targets:
     for target in {{targets}}; do
       case $target in
         http) dir=crates/paperust-web/fuzz; seeds="" ;;
+        firmware) dir=crates/paperust-platform/fuzz; seeds="seeds/$target" ;;
+        remote_*) dir=crates/paperust-remote/fuzz; seeds="seeds/$target" ;;
         # The test books of paperust-formats, the hostile ones among them, seed the book targets.
         book_*) dir=crates/paperust-app/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books {{siblings}}/paperust-formats/testdata/books/hostile" ;;
         # The plain test books, in several scripts, seed the shaper.
@@ -81,6 +87,7 @@ fuzz seconds="300" *targets=fuzz_targets:
         *) dir=crates/paperust-gfx/fuzz; seeds="{{siblings}}/paperust-image/testdata/images $root/crates/paperust-builtin-fonts/assets $root/crates/paperust-app/testdata/fonts" ;;
       esac
       mkdir -p $dir/logs $dir/corpus/$target
+      if [ -f $dir/seeds.py ]; then python3 $dir/seeds.py; mkdir -p $dir/seeds/$target; fi
       # New inputs go to corpus/<target>.
       (cd $dir && RUSTC_BOOTSTRAP=1 cargo fuzz run -s none $target corpus/$target $seeds -- \
         -max_total_time={{seconds}} -rss_limit_mb=256 -timeout=10 > logs/$target.log 2>&1) &
@@ -92,6 +99,9 @@ fuzz seconds="300" *targets=fuzz_targets:
       printf '%-16s %s\n' $target "$(grep -E '^Done|^SUMMARY|panicked' $log | head -1)"
     done
     exit $status
+
+# Every fuzz target for SECONDS, as the CI runs them with a short budget (`just fuzz-all 60`).
+fuzz-all seconds="120": (fuzz seconds fuzz_targets)
 
 # Run the simulator headless: applies a script of button events and writes frames to out/sim.
 sim board="x4pro" *args="":

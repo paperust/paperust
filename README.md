@@ -178,10 +178,10 @@ crates/paperust-runtime        the loop of the reader over the Host trait, for b
 crates/paperust-ui             UI elements and widgets (the list, the dialog, the status line), the theme, the keyboard, the home and clock views, QR codes
 crates/paperust-gfx            the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
 crates/paperust-hal            hardware traits: Clock, Storage (the card), and RefreshMode of paperust-epd
-crates/paperust-platform       boards as data (pins, panel, power policy, memory profile), input, touch, battery, clock time, front light, firmware image check
+crates/paperust-platform       boards as data (pins, panel, power policy, memory profile), input, touch, battery, clock time, front light, firmware image check (fuzz/: fuzz target)
 crates/paperust-builtin-fonts  the fonts built into the firmware
 crates/paperust-web            the web file manager: the routes of the web server and its page (fuzz/: fuzz target)
-crates/paperust-remote         the remote image: the board wrapped for a browser or a test, the mirror of the frames
+crates/paperust-remote         the remote image: the board wrapped for a browser or a test, the mirror of the frames (fuzz/: fuzz targets)
 firmware/paperust-fw           ESP-IDF firmware: the boards under the runtime (separate Cargo workspace, built in Docker)
 bins/paperust-sim              PC simulator: a simulated board under the runtime
 bins/paperust-sign             signs firmware images and makes signing keys (`just sign`, `just keygen`)
@@ -300,12 +300,16 @@ nix develop -c just remote-smoke            # tools/remote/example_test.py again
 - **Snapshots.** The goldens of every repository are committed snapshots that the tests compare
   with; there is no C++ oracle any more (architecture review, D2). The first ones were made from
   the PapyriX sources; a change that alters the output updates them on purpose.
-- **Fuzzing.** The parsers, the paginator, the renderer and the web file manager are fuzzed with
-  `just fuzz`: here the books of every format opened and laid out to their end as the reader
-  does, FB2 and EPUB also with their pictures, and the page cache read from damaged files
-  (`crates/paperust-app/fuzz`), the renderer (`crates/paperust-gfx/fuzz`) and the web file
-  manager (`crates/paperust-web/fuzz`); the events of the parsers and the HTTP core in their
-  repositories (paperust-formats, paperust-image, paperust-net).
+- **Fuzzing.** The parsers, the paginator, the renderer, the web file manager and every parser
+  of bytes from the network are fuzzed with `just fuzz` (`just fuzz-all SECONDS` runs every
+  target, as the CI is to with a short budget): here the books of every format opened and laid
+  out to their end as the reader does, FB2 and EPUB also with their pictures, and the page cache
+  read from damaged files (`crates/paperust-app/fuzz`), the renderer (`crates/paperust-gfx/fuzz`),
+  the web file manager (`crates/paperust-web/fuzz`), the check of an update image and its
+  signature (`crates/paperust-platform/fuzz`), and a frame uploaded in display mode and the input
+  script of the remote API (`crates/paperust-remote/fuzz`); the events of the parsers, the HTTP
+  core and the network services in their repositories (paperust-formats, paperust-image,
+  paperust-net).
 - **Heap.** `nix develop -c just heap` measures the peak heap of the simulator on the X3 and X4
   profiles (books of every format, an EPUB of 2000 files among them, a book with the radio on)
   and of the network sessions

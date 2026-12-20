@@ -1,0 +1,31 @@
+[package]
+name = "paperust-platform-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+# Signs the images the target builds with a key of its own.
+ed25519-compact = { version = "2.6", default-features = false }
+libfuzzer-sys = "0.4"
+paperust-platform = { path = ".." }
+# The appended SHA-256 of the images the target builds, from another implementation.
+sha2 = "0.10"
+
+# Its own workspace: the fuzz build needs instrumentation flags the crate must not get.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "firmware"
+path = "fuzz_targets/firmware.rs"
+test = false
+doc = false
+bench = false

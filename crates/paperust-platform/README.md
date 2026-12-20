@@ -180,6 +180,16 @@ nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of th
 cargo test -p paperust-platform   # this crate only
 ```
 
+`fuzz/` is a separate cargo-fuzz workspace with one target, `firmware`: arbitrary bytes as an
+update image, or as the parts of one it lays out (header, segments, a Paperust descriptor, the
+board tag, the checksum and SHA-256 sealed again, a signature by a key of its own). The check
+must give the same verdict for the image read whole and in pieces, the update must write exactly
+the bytes checked and activate the slot only on success, an image the target signed must pass
+the signature check, and one byte changed after signing must be refused (except by the rules of
+the update from the card, which take an image whose descriptor the change broke as an unsigned
+foreign one). `just fuzz 120 firmware` at the repository root runs it; `fuzz/seeds.py` writes its
+seeds.
+
 The crate depends on paperust-drivers, a sibling repository (see
 [Library repositories](https://paperust-site.paperust.workers.dev/developers/building/#library-repositories)).
 The tests read none of the `PAPERUST_*_DIR` test-data directories.
