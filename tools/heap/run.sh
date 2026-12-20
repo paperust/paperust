@@ -5,7 +5,7 @@
 # the custom sleep image), its web server
 # with a novel uploaded and downloaded, alone and with the novel read and its time synced from the
 # book's settings (the radio on, the reader kept as that left it: on X3 and X4 the book is
-# closed), the Calibre, LocalSend and IPP sessions of `paperust-net`
+# closed), the Calibre, LocalSend and IPP sessions and the mDNS advertiser of `paperust-net`
 # against the fake peers of their tests, and an upload session of `paperust-web`. Runs in the
 # image of `tools/heap/Dockerfile` (`just heap`); the repository is at /work, the sibling
 # repositories at /paperust-* with their `[patch]` at /.cargo/config.toml, results go to /out.
@@ -73,6 +73,7 @@ done
 for test in "calibre_net a_book_is_received_and_another_deleted" \
             "localsend_net the_device_announces_itself_and_answers_senders" \
             "ipp_net jobs_are_printed_to_printouts" \
+            "mdns the_advertiser_answers_on_a_socket_and_says_goodbye" \
             "server uploads_replace_files_safely"; do
   set -- $test
   # The newest build: the target volume persists and may hold binaries of older layouts.

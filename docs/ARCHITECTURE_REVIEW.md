@@ -253,6 +253,10 @@ Target:
 - images signed with Ed25519 (`ed25519-compact`);
 - a `Rng` trait over `esp_fill_random` and `getrandom`.
 
+Status: the hotspot passphrase, the access code and the confirmation were done in stage 0; the
+signatures and `Rng` in stage 5, step 2 (2026-12-20), with the signature kept in the
+descriptor rather than appended, so that the PapyriX updater still installs Paperust.
+
 ### D7. Crash-safe storage behind a trait — IMPROVE
 
 `library::write_atomically` (`app/src/library.rs:25`) and `Settings::save` write the temporary
@@ -1125,6 +1129,101 @@ both images.
    close and reopen a book, a relayout after a settings change, the sleep frame, an update
    from the card); and the stack line after an upload.
 2. One mDNS responder with `paperust.local` (N6); `Rng`; signed images (D6, the rest).
+   Done 2026-12-20. Of D6, stage 0 had already done the WPA2 hotspot with a random passphrase
+   (on the screen as text and QR code), the access code shown on the screen and required for
+   every web request, and the confirmation on the device before an update is written; this step
+   did the rest.
+   - mDNS (N6): paperust-net has one sans-IO `mdns::Responder` (RFC 6762/6763) and a packet
+     codec, `mdns::wire`: names in uncompressed wire form, compression pointers followed only
+     backwards, at most 16 jumps and 255 bytes, 16 questions and 48 records per packet; a new
+     fuzz target `mdns` (60 s, 2.4 M runs, no finding). The responder owns the host name
+     (`paperust.local`, A and NSEC) and up to four services, one per type (SRV, TXT, NSEC, the
+     PTRs of the type, its subtypes and `_services._dns-sd._udp`): three probes 250 ms apart
+     after a random 0-250 ms (QU, with the proposed records in the authority section), the
+     simultaneous-probe tiebreak of 8.2 (a loss waits 1 s and probes again), a conflict
+     renames to `paperust-2.local` or `Paperust (2)._ipp._tcp`, also after the announcement (9:
+     probe again, then rename), at most 15 conflicts in 10 s before a 5 s pause; two
+     announcements 1 s apart; goodbyes (TTL 0) for a removed service and for everything on
+     stop; known-answer suppression (7.1, TTL at least half); shared records delayed 20-120 ms,
+     unique ones and QU questions answered at once; legacy unicast queries (source port not
+     5353) answered with the id and question echoed, TTL at most 10, no cache-flush bit, at most
+     512 bytes; negative answers by NSEC (AAAA, which the reader has not); only senders on the
+     link's subnet. `mdns::Advertiser` is the socket glue (multicast join, at most 8 reads per
+     poll, goodbye on drop). The old one-service-per-socket printer advertiser is gone; IPP
+     gives its `Service` (`ipp::net::advertisement`, the TXT as before). LocalSend has its own
+     multicast discovery (224.0.0.167:53317) and stays out of mDNS. The firmware runs one
+     responder per link on the main loop (`net::Radio::advertise`, every pass): `paperust.local`
+     always, `_http._tcp` while the web server runs, `_ipp._tcp` while the printer runs, the
+     remote image's held service (its own host name, as before); the web server answers the
+     host it owns (`Host` and `Origin` checks follow a rename). The simulator runs it with
+     `--web PORT --mdns PORT` on a loopback port (unicast `dig` works). Tests (`tests/mdns.rs`,
+     14): probe and announce timing, nothing answered while probing, host and instance renames,
+     the tiebreak both ways and the own probe looped back, a conflict after the announcement,
+     goodbyes, browse, subtype, `_services`, QU, AAAA by NSEC, known answers, legacy queries,
+     odd and foreign packets, the packet limit, the Advertiser over loopback, and queries
+     modelled on macOS (A and AAAA with an OPT owner option, compressed), Windows (QM and
+     legacy), Android and an Avahi probe. They are written from the RFCs and the documented
+     behaviour of those resolvers, not from captures of real devices, which this step had none
+     of.
+   - `Rng` (paperust-hal): `trait Rng { fn fill(&mut self, out: &mut [u8]) }`, any
+     `FnMut(&mut [u8])` is one; `SystemRng` (getrandom) on the PC, `HardwareRng`
+     (`esp_fill_random`, in `esp_sys_ext`) on the device. The access code, the hotspot password,
+     the remote image's code, the mDNS probe delays (the firmware hands the responder
+     `esp_fill_random`) and the signing keys come from it. paperust-net, which does not depend
+     on paperust-hal, draws its own values (the SNTP nonce, the LocalSend fingerprint, the
+     Calibre and printer uuids, backup names) from `getrandom` (`paperust_net::fill_random`),
+     whose ESP-IDF backend is the same `esp_fill_random`. `RandomState` is gone. The ESP32 generator is truly random only with the RF
+     on or `bootloader_random_enable`, which the bootloader turns off before the application.
+     The secrets are drawn after Wi-Fi started (the hotspot password after `wifi.start`, the
+     access code once a link is up), so with the RF on; the firmware does not enable the
+     bootloader source again, as it takes the SAR ADC the X4 reads its battery with. The
+     multipart boundary is the browser's; the server makes none.
+   - Signed images: Ed25519 (`ed25519-compact` 2.6, verification only, `opt_size`). The block
+     (magic `PRSG`, a key id of 4 bytes, the signature) is not appended but kept in the 72
+     reserved bytes at the end of `esp_app_desc_t`: the PapyriX updater refuses a file whose
+     size differs from the image's layout, so an appended block would break the first install
+     from PapyriX and decision 6. The message is a domain string and the SHA-256 of the image
+     up to its checksum byte with the signature as zeros; `sign_image` writes the checksum and
+     the appended SHA-256 again (esptool reads a signed image as valid). `verify_image` checks
+     it last, on every path: the settings screen, `/force_update.bin`, the remote image, and a
+     web upload, which the device now checks when it is complete (`Host::check_firmware` of
+     paperust-web) and deletes if refused, keeping an earlier `/firmware.bin`. A Paperust image
+     must be signed by a trusted key; an image with a block must match it; an unsigned image
+     without a Paperust descriptor (PapyriX) passes only on the settings screen
+     (`ImageRules::allowing_unsigned_foreign`), after the user's confirmation, so the card goes
+     back to PapyriX as before (checked with the 1.33.0 X4 Pro image: unsigned, it passes there
+     and is refused by the strict rules; signed, it passes everywhere). New results on the
+     screen: `Firmware is not signed`, `Firmware signature is not valid`. Keys: `RELEASE_KEYS`
+     (empty until the owner makes one with `just keygen` outside the repository), and the
+     development key, trusted with the feature `dev-key` (local `just fw`, the simulator, the
+     tests), whose private half is committed as `crates/paperust-platform/keys/dev-signing-key.pem`.
+     `just fw` signs with it; `PAPERUST_RELEASE=1 PAPERUST_SIGNING_KEY=<path> just fw` builds
+     without it and signs with the release key, and does not compile while `RELEASE_KEYS` is
+     empty. `bins/paperust-sign` (sign, keygen, public, check) and `docs/RELEASE.md`. The
+     verification buffer moved to the heap (4 KiB), and the check of a web upload runs on a
+     thread of its own at the web thread's priority (12 KiB of stack, heap only during the
+     check, its unused stack logged): the simulator's debug build overflowed the server
+     thread's 16 KiB in the Ed25519 verification.
+     Tests: sign and verify (good, changed after signing, truncated, unknown key, a trusted id
+     over another key's signature, unsigned, unsigned foreign allowed and refused, a block
+     without its magic, any read split, the writer aborting an unsigned image), the simulator's
+     every update path with the development key, the web upload refused and kept.
+   Image sizes against `cfc7f9e` (the sizes of 5.1): X4 Pro 4,896,672 B (+60,112), its remote
+   image 4,974,672 B (+58,928), C3 4,918,368 B (+55,520), its remote image 4,998,592 B
+   (+56,320); on the C3 about 24 KB is the responder and `Rng`, 31.5 KB the signature check,
+   the upload check and its thread (Ed25519 with SHA-512 about 17 KB; without `opt_size` its
+   verification inlined into one function of 620 KB on the C3). `just heap` against `cfc7f9e`: every
+   scenario the same (web 109.7 KiB, X3 with the book and the radio 153.5 and 172.2 cold, IPP
+   35.1, the upload session 13.4); new, the mDNS advertiser with the host and one service
+   peaks at 5.6 KiB (`tools/heap/run.sh` runs its socket test).
+   The golden trace against `cfc7f9e` has 973 cases, 0 differ (no script reaches an update with
+   an image); `just remote-smoke` passes; `verify_image` accepts the four signed images for
+   their boards with the development key and refuses them with the release keys alone.
+   Left for a device: `paperust.local` resolved from macOS, Windows and Android (station mode,
+   web server screen), `paperust-2.local` with two readers on one network, the printer found
+   by macOS and iOS, the goodbye seen when the screen is left (`dns-sd -B _http._tcp`), an
+   update from the card with a signed image and the refusal of an unsigned one, a web upload
+   refused with its message, and the return to PapyriX from the card with an unsigned release.
 3. Fuzzing every network parser (N5).
 4. image: `RowSource`, `Pipeline`, `miniz_oxide` in place of its own inflate (I1, I2); dithering
    and tone options (I3); `MemoryBudget` (I4).
