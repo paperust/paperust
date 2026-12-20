@@ -16,27 +16,50 @@ const MAX_PAGES: usize = 1_000;
 /// Batches one input may take; a parser that never finishes is a bug.
 const MAX_BATCHES: usize = 20_000;
 
-/// The small reader face of the firmware, with bold and italic (bold stands in for bold-italic).
-fn family() -> &'static FontFamily<'static> {
-    static FAMILY: OnceLock<FontFamily<'static>> = OnceLock::new();
-    FAMILY.get_or_init(|| {
+/// The four sizes of the reader face of the firmware (extra small, small, medium, large), each
+/// with bold and italic (bold stands in for bold-italic), as the reader measures with them: the
+/// small one is the body text, the others the sizes of headings, of style sheets and of small
+/// capitals.
+fn sizes() -> &'static [FontFamily<'static>; 4] {
+    static SIZES: OnceLock<[FontFamily<'static>; 4]> = OnceLock::new();
+    fn family(regular: &'static [u8], bold: &'static [u8], italic: &'static [u8]) -> FontFamily<'static> {
         let face = |bytes: &'static [u8]| EpdFont::parse(bytes).expect("built-in font");
-        let bold = face(include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../paperust-builtin-fonts/assets/reader_small_bold.epdfont"
-        )));
+        let bold = face(bold);
         FontFamily {
-            regular: face(include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../paperust-builtin-fonts/assets/reader_small.epdfont"
-            ))),
-            italic: Some(face(include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../paperust-builtin-fonts/assets/reader_small_italic.epdfont"
-            )))),
+            regular: face(regular),
+            italic: Some(face(italic)),
             bold_italic: Some(bold.clone()),
             bold: Some(bold),
         }
+    }
+    macro_rules! face {
+        ($name:literal) => {
+            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../paperust-builtin-fonts/assets/", $name))
+        };
+    }
+    SIZES.get_or_init(|| {
+        [
+            family(
+                face!("reader_xsmall.epdfont"),
+                face!("reader_xsmall_bold.epdfont"),
+                face!("reader_xsmall_italic.epdfont"),
+            ),
+            family(
+                face!("reader_small.epdfont"),
+                face!("reader_small_bold.epdfont"),
+                face!("reader_small_italic.epdfont"),
+            ),
+            family(
+                face!("reader_medium.epdfont"),
+                face!("reader_medium_bold.epdfont"),
+                face!("reader_medium_italic.epdfont"),
+            ),
+            family(
+                face!("reader_large.epdfont"),
+                face!("reader_large_bold.epdfont"),
+                face!("reader_large_italic.epdfont"),
+            ),
+        ]
     })
 }
 
@@ -78,7 +101,9 @@ pub fn read_book(name: &str, data: &[u8], show_images: bool) {
     let Ok(mut parser) = paperust_app::book::open(&BookSource::file(&path), config(show_images), &work) else {
         return;
     };
-    let measure = FontMeasure::new(family());
+    let families: Vec<&FontFamily> = sizes().iter().collect();
+    let shaper = Typesetting::default().shaper();
+    let measure = FontMeasure::with_sizes(&families, 1, shaper).expect("four sizes");
     let (mut pages, mut batches) = (0usize, 0usize);
     while parser.has_more_content() {
         if !parser.parse_pages(&measure, &mut |_| pages += 1, 5, &mut || false) {
