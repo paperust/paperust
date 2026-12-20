@@ -448,7 +448,7 @@ From them:
 Built 2026-12-18 (stage 3, step 3, slices a and b). The page cache of the app is one
 append-only file, `pages.bin`, of parts: the pages of one file of the source
 (`SourcePos::spine`), so one part for a plain book and one per EPUB document (spine item).
-Format 4 (`page_store::FORMAT_VERSION`):
+Format 5 (`page_store::FORMAT_VERSION`; format 5 came with the sizes of G6):
 
 - a 1024-byte header: the key (magic `PRPG`, format, book format, `LAYOUT_VERSION`,
   `PARSER_VERSION`, a 64-bit key of the layout settings and the font from
@@ -460,7 +460,8 @@ Format 4 (`page_store::FORMAT_VERSION`):
 - records, each a kind and a 24-bit length, an FNV-1a hash, then the rest:
   - a page: the start (six bytes), the counts of elements and words, the elements (a line: x,
     y, block style, its count of words; a picture: x, y, size, the length of its path), each
-    word as a 4-byte span (x, font style and length), and one arena of the word texts and the
+    word as a 4-byte span (x in 11 bits with the size step in 4 and the right-to-left flag,
+    font style and length), and one arena of the word texts and the
     paths. A page is read with one allocation into a `PageBuf` and drawn from its bytes
     (`PageView`), where format 2 allocated every word; a page longer than 32 KiB (a dozen times
     the longest page of the test books) is damage;
@@ -925,17 +926,8 @@ Known limits, left as they are:
 
 Not done yet:
 
-- **Headings by size steps** (font key `{family, size_step, style}`). The built-in faces come in
-  four sizes, so a heading can be drawn one or two sizes up; a card font has one size and falls
-  back to it, keeping the key. The plan: `TextLine` gets a `size_step` (0 for body text, left
-  out of its digest form so that version-2 digests stay); `TextMeasure` measures a word at a
-  step (`FontMeasure` over the families of the sizes up, or the same family when there is
-  none); the Paginator gives `Role::Heading(1)` two steps and `Heading(2)` one, and advances
-  each line by the line height of its step, so `Sheet::y` and the fit checks use the line's own
-  height; the page record stores the step per line (a page format bump of `pages.bin`); the
-  renderer draws a line with the font of its step; `RenderConfig::cache_key` takes the sizes
-  available. It needs a rule switch like the others and a heap check on the C3, where a second
-  built-in size is in flash and costs no RAM but its glyph lookups.
+- **Headings by size steps**: done in layout version 5, with the sizes of CSS (G6, "Typographic
+  scale: layout version 5" below).
 - **Knuth-Plass line breaking** on the S3 only (`Profile::Full`): the total-fit breaks over the
   512-word window that `ParsedText` already lays out, with the greedy breaks kept on the C3.
   The plan: a `LineBreaking { Greedy, TotalFit }` in `LayoutSettings`, chosen by the profile and
@@ -970,14 +962,8 @@ switches stay.
 
 What is left out, on purpose: attribute selectors, pseudo-classes and pseudo-elements, the
 sibling combinators, a third compound and escapes drop the selector, so a rule never applies to
-more than it says; `@` rules are skipped. **`font-size` and `line-height`** are not read yet:
-they need the size steps of headings (B5, "Not done yet"), and carrying them before would only
-grow the events. The plan: the source maps `font-size` to one of seven steps (`xx-small` to
-`xx-large`, and `em`, `%` and `smaller`/`larger` relative to the parent, `px`/`pt` against the
-reader's em) carried in `Block` and in `InlineStyle`, and `line-height` to a factor in tenths
-carried in `Block`; the paginator gives a heading its steps by role unless CSS gave one, and
-both enter the font key and the line advance together, behind a switch of `CssRules` and a
-`PARSER_VERSION` bump of their own.
+more than it says; `@` rules are skipped. **`font-size`, `line-height` and small capitals** came
+with parser version 3 (G6, "Typographic scale: layout version 5" below).
 
 Memory: all style sheets of a book compile into at most 512 selectors (`MAX_SELECTORS`, 28 bytes
 each, 16 more for one with an ancestor compound) and 2048 declarations (`MAX_DECLARATIONS`,
@@ -1447,6 +1433,97 @@ of 949 cases (the default card 315, the EPUB card 180, the FB2 card 156, the car
 frames follow the changed page counts, and one where a scripted walk lands on another screen
 (a frame the same case showed earlier) as a book has another number of pages. The screens draw
 with the shaping of version 3, and the UI and gfx goldens are unchanged.
+
+## Typographic scale: layout version 5 (G6)
+
+Built 2026-12-20. Headings, the font sizes of style sheets and small capitals are drawn at the
+sizes the font has, never by scaling a bitmap.
+
+**Sizes in the events** (paperust-doc, additive): `Block::size` (the size of a block's text in
+percent of the body text; `None`, the size of its role), `Block::line_height` (in percent of
+the font size, as CSS gives it; `None`, the font's own), `InlineStyle::size` (a run's size in
+percent of its block's, 100 by default) and `InlineStyle::small_caps`. Their debug forms leave
+out the defaults, so the digests of events and pages that do not use them stay.
+
+**Size steps** (paperust-layout). A size is a step from the body text: 0 for the body text, -1
+the next size down, +1 the next up. `TextMeasure::size_step(from, percent)` finds the size of
+the font whose line height is nearest `percent` of the body text's (integer arithmetic, a tie
+keeps `from`), and `TextMeasure::at_step` measures at it. `FontMeasure::with_sizes` holds up to
+`MAX_SIZES` (8) faces around the body text; a measure of one face (a family from the card, or
+a test) has one size, so every step is that size and nothing changes. The reader measures with
+the four sizes of the built-in reader face, extra small, small, medium and large (lines of 25,
+29, 33 and 38 px, about 15 % apart), the body text being the size of the setting.
+
+| What | Size | With the built-in face |
+| --- | --- | --- |
+| `Heading(1)`: `h1`, an FB2 `title` of a body, a Markdown `#` | 132 % (`HEADING_SIZES`) | two sizes up |
+| `Heading(2)`: `h2`, an FB2 section title, `##` | 115 % | one size up |
+| `Heading(3)` to `(6)` | 100 % | the body size, bold |
+| CSS keywords | `xx-small` 60 %, `x-small` 75 %, `small` 89 %, `medium` 100 %, `large` 120 %, `x-large` 150 %, `xx-large` 200 %, `xxx-large` 300 % of the body text | nearest size |
+| CSS `em`, `%`, `smaller` (0.83), `larger` (1.2) | of the parent's size | nearest size |
+| CSS `rem`, `px`, `pt` | of the body text, 16 px and 12 pt being 100 % (CSS's medium) | nearest size |
+| `small`, `sub`, `sup`; `big` | 0.83 em; 1.2 em, unless the style sheet gives a size | nearest size |
+| any size | within 50 % and 300 % of the body text | at most the largest, at least the smallest |
+| small capitals | lower-case letters as capitals at 80 % (`SMALL_CAPS_PERCENT`) | one size down |
+
+A heading takes the size of its level unless the style sheet gives it one of its own (an
+inherited size does not count, so `body { font-size: 1.2em }` leaves headings to their levels).
+A word whose letters change size (small capitals, or markup inside a word) is laid out as runs,
+each a `LineWord` with its size; combining marks stay with their letter. A line is as tall as
+the line height of its largest size, times the line spacing setting and the block's line height
+(`line_height_scale`: CSS `normal` is taken as 1.2, and a line is never closer than the font's
+nor more than twice as far apart); paragraph spacing, gaps and pictures keep the body text's.
+The space between words and the indent are those of the block's size. The renderer draws each
+word with the face of its size, the words of a line on the baseline of its largest ascender.
+
+**Switches**: `Typesetting::heading_sizes` (layout), and `CssRules::font_size`, `line_height`
+and `small_caps` (parser version 3), all on in `CURRENT`. `Typesetting::VERSION_4` and
+`CssRules::VERSION_2` give the pages of layout version 4 and parser version 2 byte for byte,
+with the four sizes measured: their digest tables stay in the tests of paperust-app, beside
+those of version 5. `LAYOUT_VERSION` went from 4 to 5 and `PARSER_VERSION` from 2 to 3, so
+cached pages are laid out again. The page records of `pages.bin` keep the step of each word in
+the x of its span (format 5).
+
+**What changed** (`tests/scale.rs` of paperust-app: every book of the corpus in two layouts,
+each part alone against version 4 and all together; the text of every book is that of version
+4, in capitals with small capitals, and every place saved in version 4 opens on a page that
+holds its word):
+
+| Part | Books changed | Pages changed | Why |
+| --- | --- | --- | --- |
+| `heading_sizes` | 0 of 55 plain text, 35 of 70 Markdown, 58 of 94 FB2, 88 of 167 HTML and EPUB | 0, 1,526 of 14,493, 6,554 of 10,245, 10,723 of 40,942 | exactly the books with a heading of level 1 or 2 (checked by book: a page changes if and only if it holds a word of a heading size); FB2 changes most, as every book starts with a title two sizes up and every page after it moves |
+| `font_size` | 7 HTML and EPUB | 59 | `sup` of the generated footnotes (alone and in the four books made of them) and the generated book of every CSS property |
+| `line_height` | 1 | 13 | the generated book of every property only: no test book gives a line height |
+| `small_caps` | 1 | 2 | likewise |
+| all | 35 Markdown, 58 FB2, 90 HTML and EPUB | 1,526, 6,554, 10,756 | the union |
+
+Examples (`cargo test --release -p paperust-app --test scale -- --ignored draw` draws pages of
+both versions side by side into `out/g6/`): the title of `reference.fb2` two sizes up; the
+headings of `headings.html` (48 pages become 54, as the larger headings take more lines and are
+kept with their text); in `css.epub`, `small`, `sup` and `13px` a size down, `big` and `large`
+one size up, `15pt` and `1.4rem` two, `line-height: 1.6` spreading the lines of a `div`, and a
+paragraph of small capitals.
+
+**Cost**: the built-in faces of every size were in flash already, so the sizes cost no RAM;
+a family from the card has one size, and its glyph cache sees no other face (on the C3, a
+Markdown book with two headings to every paragraph laid out and read for 8 page turns: glyph
+hits 99.8 %, bitmap hits 97.2 % against 98.1 % without headings, no bitmap read on a page turn
+after the first). The peak heap of `just heap` is that of `main` (`e6e9c1b`) within 3.1 KiB
+below and 1.1 KiB above (the Markdown novel cold on the X3, whose chapters start with
+headers). Allocations per page turn over `Shell::handle` (counting allocator, generated EPUB,
+FB2 and Markdown novels and `reference.fb2`, profiles Full and Lite) are those of `main`: 11,
+once 12, of 1.4 to 2.7 KB. The word of the layout stays 32 bytes (the size step in four bits
+of its flags). The C3 image is 11,744 bytes larger (4,942,144), the X4 Pro image 11,936
+(4,919,472). The golden trace against `e6e9c1b`: 0 of 973 cases differ with the scale wired but
+off, 466 with it on (default card 209, EPUB card 139, FB2 card 104, card of many books 14), 438
+in page images only, 28 also in the number of frames, where the page counts move the progress
+and the chapter jumps. The book fuzz targets measure with the four sizes and ran 60 s each
+without a finding.
+
+Not done: **drop caps** (an initial two or three lines tall needs lines of two widths beside it,
+a float the paginator does not have, and a rule for a page that ends inside the drop; more than
+a day to do robustly), sizes between those of the font (no scaling of bitmaps, by design), and
+the sizes of a family from the card, which has one.
 
 ## Tests
 

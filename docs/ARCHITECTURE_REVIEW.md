@@ -864,7 +864,8 @@ both images.
    (5,542 allocations against 123,164 for a CSS-heavy EPUB), a book's sheets take at most 38 KiB,
    the peak heap per frame is from 0.7 KiB below to 1.6 KiB above `main` (the peak falls at
    another moment of the layout: FB2, which reads no CSS, moves most), and the C3 image is 7.8 KiB
-   larger. Left of B6: `font-size` and `line-height`, as size steps with the headings of B5.
+   larger. Left of B6: `font-size` and `line-height`, as size steps with the headings of B5
+   (done with G6 on 2026-12-20, section 6).
 5. ZIP index opened once (B9); `Limits` (B11).
    Done 2026-12-19 ([DOC_IR.md](DOC_IR.md), "Zip archives: one index per book (B9)" and "Limits
    (B11)"). An archive is opened once per book into an index of 8 bytes an entry (the FNV-1a
@@ -933,8 +934,8 @@ both images.
    review then made an explicit `dir="ltr"` hold (`Direction::Auto`), drew harakat and Hebrew
    points as marks and letters without presentation forms unjoined, joined Persian and Urdu
    letters, kept glued gaps and fullwidth numbers in place, and resolved X9, W1 and L1 fully.
-   With B7, stage 3 is done. Left: headings by size steps and Knuth-Plass (B5), `font-size` and
-   `line-height` (B6), checkpoints inside a file (B3), explicit bidi embeddings and bracket
+   With B7, stage 3 is done. Left: Knuth-Plass (B5; the headings by size steps of B5 and
+   `font-size` and `line-height` of B6 came with G6, section 6), checkpoints inside a file (B3), explicit bidi embeddings and bracket
    pairs, Thai word breaking, and layout's dependency on fonts and hyphen (D4).
 
 ### Stage 4. Power and panels (M)
@@ -1404,7 +1405,7 @@ both images.
 | G3 | Internal links and a map of link rectangles per page | D4, D5 |
 | G4 | Search in the book and highlights | D5 |
 | G5 | Simple tables in place of `[Table omitted]` (`html/source.rs` of paperust-formats) | D4 |
-| G6 | Typographic scale: heading sizes, drop caps, small caps | B5, B6, B8 |
+| G6 | Typographic scale: heading sizes, drop caps, small caps (done 2026-12-20 but drop caps, with the `font-size` and `line-height` of B6; see below) | B5, B6, B8 |
 | G7 | Kerning (done with B7) and better justification (Knuth-Plass on the S3) | B5, B8 |
 | G8 | Correct RTL and mixed text (bidi), kinsoku for CJK (done with B7, minimal: no explicit embeddings or bracket pairs) | B7 |
 | G9 | Hyphenation patterns from the card (pl, cs, nl, pt…) | — |
@@ -1416,6 +1417,24 @@ both images.
 | G15 | A heap high-water mark per screen on the C3 | D3 |
 | G16 | New boards as a descriptor plus a panel driver | P3, P6 |
 | G17 | A `no_std` build (esp-hal) for the C3, once the app depends only on HAL traits | P3, D7 |
+
+G6 was done on 2026-12-20 ([DOC_IR.md](DOC_IR.md), "Typographic scale: layout version 5
+(G6)"), but drop caps. The events got sizes in percent (`Block::size`, `Block::line_height`,
+`InlineStyle::size`, `InlineStyle::small_caps`, additive in paperust-doc); the layout lays a
+size out as a step of the font (`TextMeasure::size_step`, `FontMeasure::with_sizes`: the four
+sizes of the built-in reader face; a card font has one), headings of levels 1 and 2 two and
+one steps up (`Typesetting::heading_sizes`), CSS `font-size`, `line-height` and
+`font-variant: small-caps` read by parser version 3 (`CssRules::font_size`, `line_height`,
+`small_caps`); each word keeps its step in the page store (format 5) and is drawn with the face
+of its size on the line's baseline. `LAYOUT_VERSION` 5 and `PARSER_VERSION` 3; the digests of
+version 4 stay as the proof that the old pages are kept with the switches off (the golden
+trace: 0 differ before the turn-on). Every book keeps its text and its saved places; the
+heading sizes change exactly the books with a heading of level 1 or 2 (35 of 70 Markdown, 58 of
+94 FB2, 88 of 167 HTML and EPUB books of the corpus), the CSS sizes the seven with `sup` or a
+style sheet of sizes. Allocations per page turn and the peak heap are those of `main` (within
+3.1 KiB below and 1.1 KiB above); the C3 image is 11.7 KB larger, the X4 Pro image 11.9 KB.
+Drop caps were left out: they need lines of two widths beside a float the paginator does not
+have.
 
 ## 7. Owner's decisions and open questions
 
