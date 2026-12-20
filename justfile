@@ -73,6 +73,8 @@ fuzz seconds="300" *targets=fuzz_targets:
     #!/usr/bin/env sh
     set -e
     root="$(pwd)"
+    # Seeds first, each directory's once, so no fuzzer reads them while they are written.
+    for script in crates/paperust-*/fuzz/seeds.py; do python3 $script; done
     for target in {{targets}}; do
       case $target in
         http) dir=crates/paperust-web/fuzz; seeds="" ;;
@@ -87,7 +89,7 @@ fuzz seconds="300" *targets=fuzz_targets:
         *) dir=crates/paperust-gfx/fuzz; seeds="{{siblings}}/paperust-image/testdata/images $root/crates/paperust-builtin-fonts/assets $root/crates/paperust-app/testdata/fonts" ;;
       esac
       mkdir -p $dir/logs $dir/corpus/$target
-      if [ -f $dir/seeds.py ]; then python3 $dir/seeds.py; mkdir -p $dir/seeds/$target; fi
+      if [ -f $dir/seeds.py ]; then mkdir -p $dir/seeds/$target; fi
       # New inputs go to corpus/<target>.
       (cd $dir && RUSTC_BOOTSTRAP=1 cargo fuzz run -s none $target corpus/$target $seeds -- \
         -max_total_time={{seconds}} -rss_limit_mb=256 -timeout=10 > logs/$target.log 2>&1) &
