@@ -22,6 +22,8 @@ impl Profile {
                 zip_entries: 4096,
                 glyph_cache: 16 * 1024,
                 book_with_radio: false,
+                image_memory: 120 * 1024,
+                image_max_size: (2048, 3072),
             },
             Profile::Full => Limits {
                 sleep_image_block: None,
@@ -29,6 +31,8 @@ impl Profile {
                 zip_entries: 10_000,
                 glyph_cache: 32 * 1024,
                 book_with_radio: true,
+                image_memory: 1024 * 1024,
+                image_max_size: (8192, 8192),
             },
         }
     }
@@ -62,6 +66,14 @@ pub struct Limits {
     /// radio is off (exclusive reading and network modes, D8), as the Wi-Fi driver and lwIP
     /// take what a book being read holds. True on [`Profile::Full`].
     pub book_with_radio: bool,
+    /// The working memory of one picture conversion (the `MemoryBudget` of paperust-image):
+    /// 120 KiB on [`Profile::Lite`], what the converters took before for the largest picture
+    /// they accepted (a progressive JPEG 2048 pixels wide), so that nothing past it is tried on
+    /// a fragmented heap; 1 MiB of PSRAM on [`Profile::Full`].
+    pub image_memory: usize,
+    /// The largest picture converted, in pixels: 2048 x 3072 on [`Profile::Lite`], as before;
+    /// 8192 x 8192 on [`Profile::Full`], where the time a conversion takes is the limit.
+    pub image_max_size: (u32, u32),
 }
 
 #[cfg(test)]
@@ -74,7 +86,9 @@ mod tests {
     /// 4 on the X4 Pro. Zip archives had at most 10,000 entries everywhere; the C3 takes 4096.
     /// A family from the card was read whole; it is read in place through a glyph cache of
     /// 16 KiB on the C3 and 32 KiB on the X4 Pro. The C3 closes the open book while the radio is
-    /// on; the X4 Pro keeps it.
+    /// on; the X4 Pro keeps it. Pictures were converted within 2048 x 3072 everywhere (and
+    /// progressive JPEG files within 512 KiB); the C3 keeps the size with the memory it took, the
+    /// X4 Pro takes 8192 x 8192 within 1 MiB.
     #[test]
     fn the_limits_of_each_board_are_the_values_it_had() {
         for board in Board::ALL {
@@ -89,7 +103,9 @@ mod tests {
                             remote_parked: 4,
                             zip_entries: 10_000,
                             glyph_cache: 32_768,
-                            book_with_radio: true
+                            book_with_radio: true,
+                            image_memory: 1_048_576,
+                            image_max_size: (8192, 8192)
                         }
                     );
                 }
@@ -102,7 +118,9 @@ mod tests {
                             remote_parked: 2,
                             zip_entries: 4096,
                             glyph_cache: 16_384,
-                            book_with_radio: false
+                            book_with_radio: false,
+                            image_memory: 122_880,
+                            image_max_size: (2048, 3072)
                         }
                     );
                 }

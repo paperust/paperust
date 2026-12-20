@@ -271,7 +271,8 @@ impl Shell {
         if self.thumbnail_tried.as_ref() != Some(&source) {
             let (max_width, max_height) = self.screen;
             let zip = crate::book::zip_limits(&self.ctx.limits);
-            let request = crate::book::cover::CoverRequest { max_width, max_height, zip };
+            let images = crate::book::image_budget(&self.ctx.limits);
+            let request = crate::book::cover::CoverRequest { max_width, max_height, zip, images };
             let dir = book_dir(&self.ctx.data_root, &source);
             let _ = crate::book::cover::book_thumbnail(&source, &dir, request, &mut || false);
             self.thumbnail_tried = Some(source);

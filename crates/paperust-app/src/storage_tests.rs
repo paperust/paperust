@@ -307,7 +307,14 @@ fn the_sleep_frame_and_its_record() {
         storage
     };
     let frame = |storage: &Rc<MemoryStorage>, may_convert| {
-        crate::sleep_image::frame(&**storage, &data_root(), 480, 800, may_convert)
+        crate::sleep_image::frame(
+            &**storage,
+            &data_root(),
+            480,
+            800,
+            paperust_image::MemoryBudget::DEFAULT,
+            may_convert,
+        )
     };
     let operations = {
         let storage = prepared();
@@ -338,7 +345,10 @@ fn the_sleep_frame_and_its_record() {
     // Another screen (the card in another board) makes the frame again, in place of the old one.
     let storage = prepared();
     assert!(frame(&storage, true).is_some());
-    assert!(crate::sleep_image::frame(&*storage, &data_root(), 100, 100, true).is_some());
+    assert!(
+        crate::sleep_image::frame(&*storage, &data_root(), 100, 100, paperust_image::MemoryBudget::DEFAULT, true)
+            .is_some()
+    );
     let record = storage.read_durable_to_string(&folder.join(crate::SLEEP_STAMP_FILE)).unwrap();
     assert!(record.ends_with(" 100x100\nok\n"), "{record}");
 }

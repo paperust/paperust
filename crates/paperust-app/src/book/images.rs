@@ -13,7 +13,7 @@ use std::io::{self, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use paperust_doc::{Image, ImageHandle, ImageSink, Picture, PictureBytes};
-use paperust_image::{BmpReader, ConvertConfig, ConvertError, convert_image, detect_format};
+use paperust_image::{BmpReader, ConvertConfig, ConvertError, MemoryBudget, convert_image, detect_format};
 
 /// After this many failed conversions in a row, further images of the document are not tried:
 /// a book whose images all fail should not spend seconds on each.
@@ -52,6 +52,8 @@ enum Outcome {
 struct ImageCache {
     dir: PathBuf,
     consecutive_failures: u8,
+    /// What a conversion may take ([`crate::book::image_budget`]).
+    budget: MemoryBudget,
 }
 
 /// Writes the bytes of a picture into the file it is given, polling the request to stop.
@@ -70,8 +72,8 @@ pub fn bmp_path(dir: &Path, hash: u64) -> PathBuf {
 }
 
 impl ImageCache {
-    pub fn new(dir: PathBuf) -> Self {
-        Self { dir, consecutive_failures: 0 }
+    pub fn new(dir: PathBuf, budget: MemoryBudget) -> Self {
+        Self { dir, consecutive_failures: 0, budget }
     }
 
     /// Starts a new part of the book (a section of an FB2 book): earlier failures no longer stop
@@ -185,11 +187,8 @@ impl ImageCache {
         }
         let part = self.dir.join(format!("{hash:016x}.bmp.part"));
         let config = ConvertConfig {
-            max_width: i32::from(max_width),
-            max_height: i32::from(max_height),
-            one_bit: false,
-            // The X4 Pro has the memory for progressive JPEG.
-            progressive_jpeg: true,
+            budget: self.budget,
+            ..ConvertConfig::new(i32::from(max_width), i32::from(max_height), false)
         };
         let converted = (|| -> Result<(), ConvertError> {
             let input = BufReader::new(File::open(&temp)?);
@@ -205,6 +204,8 @@ impl ImageCache {
             // The input is a complete copy on the card: running out of it means a cut-off image.
             Err(ConvertError::Io(error)) if error.kind() == io::ErrorKind::UnexpectedEof => Err(Failure::Permanent),
             Err(ConvertError::Io(_) | ConvertError::Aborted) => Err(Failure::Transient),
+            // A damaged picture, or one over the board's budget (`TooLarge`): the placeholder,
+            // for good.
             Err(_) => Err(Failure::Permanent),
         };
         if result.is_err() {
@@ -223,8 +224,9 @@ pub struct PageImages {
 }
 
 impl PageImages {
-    pub fn new(dir: PathBuf, size: (u16, u16)) -> Self {
-        Self { cache: ImageCache::new(dir), size }
+    /// Pictures converted to fit `size` within `budget`.
+    pub fn new(dir: PathBuf, size: (u16, u16), budget: MemoryBudget) -> Self {
+        Self { cache: ImageCache::new(dir, budget), size }
     }
 }
 
@@ -313,7 +315,7 @@ mod tests {
     fn pictures_of_unknown_type_or_too_large_fail_for_good() {
         let dir = std::env::temp_dir().join(format!("paperust-page-images-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let mut sink = PageImages::new(dir.clone(), (100, 100));
+        let mut sink = PageImages::new(dir.clone(), (100, 100), MemoryBudget::DEFAULT);
         let failed = |key: &[u8]| dir.join(format!("{:016x}.failed", fnv1a64(key))).exists();
         // A GIF is not converted.
         let mut gif = Bytes { head: b"GIF89a", size: 10, written: 0 };

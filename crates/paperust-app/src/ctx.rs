@@ -258,8 +258,8 @@ impl Ctx {
         renderer: &mut Renderer,
     ) -> Result<Reader, crate::error::AppError> {
         let font = self.reader_font(renderer);
-        let zip = crate::book::zip_limits(&self.limits);
-        Reader::begin(Rc::clone(&self.storage), source, &self.data_root, renderer, &self.settings, &font, zip)
+        let limits = crate::book::BookLimits::of(&self.limits);
+        Reader::begin(Rc::clone(&self.storage), source, &self.data_root, renderer, &self.settings, &font, limits)
     }
 
     /// Puts the book first in the recent list, with the page it is on.

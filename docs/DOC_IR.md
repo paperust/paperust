@@ -1176,11 +1176,14 @@ crate; the firmware adds its pins, timeouts and the two chips' memory settings.
 | Counts of the interface | `MAX_RECENT` 20, `MAX_BOOKMARKS` 50, `MAX_FAMILIES` 64, `MAX_NETWORKS` 8, `MAX_PRINTOUTS` 64, `MAX_DIRTY` 8 (gfx), `MAX_NET_EVENTS` 8 (runtime), `MAX_QUEUED` 64 (remote) | The same screens on every board. |
 | The firmware of one chip | `PSRAM_FROM_BYTES` 16 KiB and `INTERNAL_RESERVE_BYTES` 64 KiB (the S3's allocator), `CHUNK` 4092 and `DMA_BYTES` 4096 bytes (the C3's SPI) | Only one board has them. |
 
+The image limits of paperust-image (2048 × 3072, a progressive JPEG up to 512 KiB, a PNG
+scanline up to 64 KiB) became one `MemoryBudget` per board in stage 5, step 4 (I4):
+`Limits::image_memory` and `Limits::image_max_size`, 120 KiB and 2048 × 3072 on the C3 (what the
+converters took there before, so its pages stay), 1 MiB and 8192 × 8192 on the X4 Pro, where a
+book with larger pictures may now show them instead of the placeholder.
+
 Limits that would move to `Limits` when a measurement asks for it, each with the stage that
-brings it: the image limits of paperust-image (2048 × 3072, a progressive JPEG up to 512 KiB, a
-PNG scanline up to 64 KiB; the D8 table plans smaller ones on the C3, which would change the
-pages of books with large pictures there, so they wait for the device's numbers and I4's
-`MemoryBudget`); `MAX_PACKAGE_FILE_BYTES` 4 MiB (an EPUB package read whole, which a stream
+brings it: `MAX_PACKAGE_FILE_BYTES` 4 MiB (an EPUB package read whole, which a stream
 would replace, see B9); the threads' stacks of paperust-net (12 to 24 KiB) and the layout
 window (`BATCH_PAGES`, `LOOKAHEAD_PAGES`; stage 3 and G10), with the C3's radio measurement.
 

@@ -172,7 +172,8 @@ impl Shell {
         let path = if radio_off {
             let (width, height) = (canvas.screen_width(), canvas.screen_height());
             let zip = crate::book::zip_limits(&self.ctx.limits);
-            let request = crate::book::cover::CoverRequest { max_width: width, max_height: height, zip };
+            let images = crate::book::image_budget(&self.ctx.limits);
+            let request = crate::book::cover::CoverRequest { max_width: width, max_height: height, zip, images };
             match crate::book::cover::book_cover(book, &dir, request, &mut || false) {
                 crate::book::cover::CoverOutcome::Ready(path) => path,
                 _ => return false,
@@ -196,6 +197,7 @@ impl Shell {
             &self.ctx.data_root,
             width,
             height,
+            crate::book::image_budget(&self.ctx.limits),
             radio_off && self.sleep_image_memory(),
         )
         .is_some_and(|path| draw_sleep_picture(&*self.ctx.storage, canvas, &path))

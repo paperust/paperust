@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 #[cfg(test)]
 use paperust_hal::storage::ReadFile;
 use paperust_hal::storage::{Storage, WriteFile};
-use paperust_image::{BmpReader, ConvertConfig, convert_image, is_packed_cover};
+use paperust_image::{BmpReader, ConvertConfig, MemoryBudget, convert_image, is_packed_cover};
 
 /// The folder of the picture and its frame, in the reader's folder on the card.
 pub const SLEEP_DIR: &str = "sleep";
@@ -35,9 +35,16 @@ pub const STAMP_FILE: &str = "frame.src";
 /// without a picture, when it cannot be converted, or when there is no frame of the picture yet
 /// and `may_convert` is false (the caller lacks the memory now: a later sleep makes it).
 ///
-/// The conversion is the one of the covers: memory depends on the width of the picture only
-/// (at most 2048 pixels, one row or band of rows at a time), never on its height or file size.
-pub fn frame(storage: &dyn Storage, data_root: &Path, width: i32, height: i32, may_convert: bool) -> Option<PathBuf> {
+/// The conversion is the one of the covers, within `budget`: memory depends on the width of the
+/// picture only (one row or band of rows at a time), never on its height or file size.
+pub fn frame(
+    storage: &dyn Storage,
+    data_root: &Path,
+    width: i32,
+    height: i32,
+    budget: MemoryBudget,
+    may_convert: bool,
+) -> Option<PathBuf> {
     let folder = data_root.join(SLEEP_DIR);
     let image = folder.join(IMAGE_FILE);
     let frame = folder.join(FRAME_FILE);
@@ -52,7 +59,7 @@ pub fn frame(storage: &dyn Storage, data_root: &Path, width: i32, height: i32, m
     }
     // A conversion cut short by a power loss leaves no record, so it is made again.
     let _ = storage.remove_durable(&stamp_path);
-    let converted = convert(storage, &image, &frame, width, height);
+    let converted = convert(storage, &image, &frame, (width, height), budget);
     let outcome = if converted { MADE } else { FAILED };
     // Without a record the next sleep converts again: a card that cannot take it is not worse.
     let _ = storage.write_durable(&stamp_path, record(&stamp, outcome).as_bytes());
@@ -86,10 +93,16 @@ fn fits(storage: &dyn Storage, path: &Path, width: i32, height: i32) -> bool {
 
 /// Converts the picture into the frame, through a temporary file; a failed conversion leaves no
 /// frame.
-fn convert(storage: &dyn Storage, image: &Path, frame: &Path, width: i32, height: i32) -> bool {
+fn convert(
+    storage: &dyn Storage,
+    image: &Path,
+    frame: &Path,
+    (width, height): (i32, i32),
+    budget: MemoryBudget,
+) -> bool {
     let part = frame.with_extension("part");
     // Black and white with dithering, as the covers: the sleep screen is a black-and-white frame.
-    let config = ConvertConfig { max_width: width, max_height: height, one_bit: true, progressive_jpeg: true };
+    let config = ConvertConfig { budget, ..ConvertConfig::new(width, height, true) };
     let converted = (|| -> Result<(), paperust_image::ConvertError> {
         let (input, output) = streams(storage, image, &part)?;
         let (input, mut output) = (BufReader::new(input), BufWriter::new(output));
@@ -179,7 +192,8 @@ mod tests {
         for name in ["jpeg420.jpg", "jpeg_progressive.jpg", "png_fixed.png", "photo24.bmp", "palette8.bmp"] {
             fs::copy(images().join(name), root.join(SLEEP_DIR).join(IMAGE_FILE)).unwrap();
             let _ = fs::remove_file(root.join(SLEEP_DIR).join(STAMP_FILE));
-            let frame = frame(&StdStorage, &root, 100, 100, true).unwrap_or_else(|| panic!("{name}"));
+            let frame =
+                frame(&StdStorage, &root, 100, 100, MemoryBudget::DEFAULT, true).unwrap_or_else(|| panic!("{name}"));
             let (width, height) = size(&frame);
             assert!(width <= 100 && height <= 100 && (width == 100 || height == 100), "{name}: {width}x{height}");
             assert!(!root.join(SLEEP_DIR).join("frame.part").exists());
@@ -192,25 +206,33 @@ mod tests {
         let root = data_root("again");
         let image = root.join(SLEEP_DIR).join(IMAGE_FILE);
         fs::copy(images().join("jpeg444.jpg"), &image).unwrap();
-        let made = frame(&StdStorage, &root, 480, 800, true).unwrap();
+        let made = frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, true).unwrap();
         assert_eq!(size(&made), (200, 150), "a small picture is not enlarged");
         let first = written(&made);
         let record = fs::read_to_string(root.join(SLEEP_DIR).join(STAMP_FILE)).unwrap();
         assert!(record.ends_with(" 480x800\nok\n"), "{record}");
         // The same picture and screen: kept, also when it may not be converted now.
-        assert_eq!(frame(&StdStorage, &root, 480, 800, false), Some(made.clone()));
+        assert_eq!(frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, false), Some(made.clone()));
         assert_eq!(written(&made), first);
         // Another screen (a card moved to another board): made again, even if it would fit.
-        assert_eq!(frame(&StdStorage, &root, 528, 792, false), None, "not converted without leave");
-        assert_eq!(size(&frame(&StdStorage, &root, 528, 792, true).unwrap()), (200, 150));
-        assert_eq!(size(&frame(&StdStorage, &root, 100, 100, true).unwrap()), (100, 75));
+        assert_eq!(
+            frame(&StdStorage, &root, 528, 792, MemoryBudget::DEFAULT, false),
+            None,
+            "not converted without leave"
+        );
+        assert_eq!(size(&frame(&StdStorage, &root, 528, 792, MemoryBudget::DEFAULT, true).unwrap()), (200, 150));
+        assert_eq!(size(&frame(&StdStorage, &root, 100, 100, MemoryBudget::DEFAULT, true).unwrap()), (100, 75));
         // A new picture under the old frame, whatever the times say: made again.
         fs::copy(images().join("png_fixed.png"), &image).unwrap();
-        assert_eq!(frame(&StdStorage, &root, 100, 100, false), None, "the old frame is not shown for a new picture");
-        assert_eq!(size(&frame(&StdStorage, &root, 100, 100, true).unwrap()), (100, 66));
+        assert_eq!(
+            frame(&StdStorage, &root, 100, 100, MemoryBudget::DEFAULT, false),
+            None,
+            "the old frame is not shown for a new picture"
+        );
+        assert_eq!(size(&frame(&StdStorage, &root, 100, 100, MemoryBudget::DEFAULT, true).unwrap()), (100, 66));
         // A frame without its record (a power loss after the conversion): made again.
         fs::remove_file(root.join(SLEEP_DIR).join(STAMP_FILE)).unwrap();
-        assert!(frame(&StdStorage, &root, 100, 100, true).is_some());
+        assert!(frame(&StdStorage, &root, 100, 100, MemoryBudget::DEFAULT, true).is_some());
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -219,37 +241,37 @@ mod tests {
         let root = data_root("failed");
         let image = root.join(SLEEP_DIR).join(IMAGE_FILE);
         fs::copy(images().join("png_interlaced.png"), &image).unwrap();
-        assert_eq!(frame(&StdStorage, &root, 480, 800, true), None);
+        assert_eq!(frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, true), None);
         let record = root.join(SLEEP_DIR).join(STAMP_FILE);
         assert!(fs::read_to_string(&record).unwrap().ends_with("\nfailed\n"));
         let marked = written(&record);
         std::thread::sleep(std::time::Duration::from_millis(20));
-        assert_eq!(frame(&StdStorage, &root, 480, 800, true), None);
+        assert_eq!(frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, true), None);
         assert_eq!(written(&record), marked, "skipped while the stamp matches");
         // A good picture in its place is converted.
         fs::copy(images().join("jpeg444.jpg"), &image).unwrap();
-        assert!(frame(&StdStorage, &root, 480, 800, true).is_some());
+        assert!(frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, true).is_some());
         fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
     fn no_picture_or_a_bad_one_gives_no_frame() {
         let root = data_root("bad");
-        assert_eq!(frame(&StdStorage, &root, 480, 800, true), None, "no picture");
+        assert_eq!(frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, true), None, "no picture");
         let image = root.join(SLEEP_DIR).join(IMAGE_FILE);
         for name in ["png_crc.png", "png_interlaced.png", "jpeg_too_wide.jpg"] {
             fs::copy(images().join(name), &image).unwrap();
             let _ = fs::remove_file(root.join(SLEEP_DIR).join(STAMP_FILE));
-            assert_eq!(frame(&StdStorage, &root, 480, 800, true), None, "{name}");
+            assert_eq!(frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, true), None, "{name}");
             assert!(!root.join(SLEEP_DIR).join(FRAME_FILE).exists(), "{name}");
         }
         fs::write(&image, b"GIF89a not a picture the reader reads").unwrap();
-        assert_eq!(frame(&StdStorage, &root, 480, 800, true), None);
+        assert_eq!(frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, true), None);
         // A picture removed after its frame was made: no frame either.
         fs::copy(images().join("jpeg444.jpg"), &image).unwrap();
-        assert!(frame(&StdStorage, &root, 480, 800, true).is_some());
+        assert!(frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, true).is_some());
         fs::remove_file(&image).unwrap();
-        assert_eq!(frame(&StdStorage, &root, 480, 800, true), None);
+        assert_eq!(frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, true), None);
         fs::remove_dir_all(&root).unwrap();
     }
 }

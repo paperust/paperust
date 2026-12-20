@@ -10,9 +10,10 @@ use std::path::{Path, PathBuf};
 
 use paperust_app::book::cover::{CoverOutcome, CoverRequest, book_cover, book_thumbnail};
 use paperust_formats::{BookSource, ZipArchive, ZipLimits};
-use paperust_image::{BmpReader, ConvertConfig, convert_image, is_packed_cover};
+use paperust_image::{BmpReader, ConvertConfig, MemoryBudget, convert_image, is_packed_cover};
 
-const SCREEN: CoverRequest = CoverRequest { max_width: 480, max_height: 800, zip: ZipLimits::DEFAULT };
+const SCREEN: CoverRequest =
+    CoverRequest { max_width: 480, max_height: 800, zip: ZipLimits::DEFAULT, images: MemoryBudget::DEFAULT };
 
 fn testdata(path: &str) -> PathBuf {
     PathBuf::from(concat!(env!("PAPERUST_FORMATS_DIR"), "/testdata")).join(path)
@@ -64,7 +65,7 @@ fn epub(dir: &Path, name: &str, opf_extra: &str, files: &[(&str, &[u8])]) -> Pat
 
 /// The cover the converter makes of these image bytes.
 fn converted(data: &[u8]) -> Vec<u8> {
-    let config = ConvertConfig { max_width: 480, max_height: 800, one_bit: true, progressive_jpeg: true };
+    let config = ConvertConfig::new(480, 800, true);
     let mut out = Vec::new();
     convert_image(Cursor::new(data.to_vec()), &mut out, &config, &mut || false).unwrap();
     out

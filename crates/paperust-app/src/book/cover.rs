@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use paperust_formats::cover::{CoverStep, find_cover};
 use paperust_formats::{BookSource, Format, ZipLimits};
 use paperust_image::{
-    BmpReader, ConvertConfig, ConvertError, THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH, convert_image, is_packed_cover,
-    reduce_packed_cover, thumbnail_size,
+    BmpReader, ConvertConfig, ConvertError, MemoryBudget, THUMBNAIL_MAX_HEIGHT, THUMBNAIL_MAX_WIDTH, convert_image,
+    is_packed_cover, reduce_packed_cover, thumbnail_size,
 };
 
 pub const COVER_FILE: &str = "cover.bmp";
@@ -42,18 +42,16 @@ pub struct CoverRequest {
     pub max_height: i32,
     /// The limits of the book's archive, if it is in one or is one.
     pub zip: ZipLimits,
+    /// What the conversion of the picture may take ([`crate::book::image_budget`]).
+    pub images: MemoryBudget,
 }
 
 /// Converts the image at `input` into the cover of `work_dir`.
 fn convert(work_dir: &Path, request: CoverRequest, input: &Path, should_abort: &mut dyn FnMut() -> bool) -> CoverStep {
     let cover = work_dir.join(COVER_FILE);
     let part = work_dir.join(format!("{COVER_FILE}.part"));
-    let config = ConvertConfig {
-        max_width: request.max_width,
-        max_height: request.max_height,
-        one_bit: true,
-        progressive_jpeg: true,
-    };
+    let config =
+        ConvertConfig { budget: request.images, ..ConvertConfig::new(request.max_width, request.max_height, true) };
     let converted = (|| -> Result<(), ConvertError> {
         let input = BufReader::new(File::open(input)?);
         let mut output = BufWriter::new(File::create(&part)?);

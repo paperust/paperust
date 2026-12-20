@@ -14,8 +14,7 @@ mod corpus {
 use std::path::Path;
 
 use common::{READER_SMALL, reader_family};
-use paperust_app::book::{Book, DoneParts, RenderConfig, Resume, open_at};
-use paperust_formats::ZipLimits;
+use paperust_app::book::{Book, BookLimits, DoneParts, RenderConfig, Resume, open_at};
 use paperust_layout::{BlockStyle, ContentParser, FontMeasure, Page, Section, Typesetting};
 
 fn configs() -> Vec<RenderConfig> {
@@ -68,7 +67,7 @@ fn an_epub_book_resumes_at_any_of_its_documents() {
         for config in configs() {
             let _ = std::fs::remove_dir_all(&work);
             std::fs::create_dir_all(&work).unwrap();
-            let Ok(mut whole) = open_at(&book.source(), config.clone(), &work, None, ZipLimits::DEFAULT) else {
+            let Ok(mut whole) = open_at(&book.source(), config.clone(), &work, None, BookLimits::DEFAULT) else {
                 continue;
             };
             let (pages, sections, read) = lay_out(&mut whole);
@@ -97,7 +96,7 @@ fn an_epub_book_resumes_at_any_of_its_documents() {
                 }
                 let resume = Resume { part, first_page: first as u32, done };
                 let mut resumed =
-                    open_at(&book.source(), config.clone(), &work, Some(resume), ZipLimits::DEFAULT).unwrap();
+                    open_at(&book.source(), config.clone(), &work, Some(resume), BookLimits::DEFAULT).unwrap();
                 let (rest, resumed_sections, read) = lay_out(&mut resumed);
                 assert!(read, "{} from document {part}", book.name);
                 let context = format!("{} from document {part} (page {first})", book.name);
@@ -119,6 +118,6 @@ fn a_book_of_one_file_does_not_resume_past_it() {
     let resume = Resume { part: 1, first_page: 3, done: DoneParts::default() };
     let source = paperust_formats::BookSource::file(&path);
     let error =
-        open_at(&source, configs().remove(0), &std::env::temp_dir(), Some(resume), ZipLimits::DEFAULT).err().unwrap();
+        open_at(&source, configs().remove(0), &std::env::temp_dir(), Some(resume), BookLimits::DEFAULT).err().unwrap();
     assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
 }
