@@ -78,7 +78,7 @@ const SCHEDULES: [Schedule; 4] = [Schedule::Reader, Schedule::Fixed(1), Schedule
 
 /// Everything a batch tells the reader, as text.
 fn run(parser: &mut dyn ContentParser, schedule: Schedule, typesetting: Typesetting) -> String {
-    let measure = FontMeasure::with_shaper(reader_family(), typesetting.shaper());
+    let measure = common::sized_measure(typesetting.shaper());
     let mut out = String::new();
     let mut pages = 0usize;
     let mut batches = 0;
@@ -164,7 +164,9 @@ fn text_pages_keep_their_digests() {
 }
 
 /// Digests of the batches of every file, in every layout and batch size, with every typesetting
-/// rule on (layout version 4; `tests/typesetting.rs` shows what changed from version 3).
+/// rule on, measured with the four sizes of the reader font (layout version 5, whose sizes plain
+/// text has none of: the pages of version 4; `tests/typesetting.rs` shows what changed from
+/// version 3).
 const DIGESTS: &[(&str, u64)] = &[
     ("library.zip:Лорем/reference.txt", 0xcf7d17fbc1cb4065),
     ("reference.fb2.zip:readme.txt", 0x2829e376083275b9),

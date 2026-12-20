@@ -66,11 +66,14 @@ page.
   up to 2048 x 3072 pixels on the X3 and X4 and up to 8192 x 8192 on the X4 Pro, each within the
   board's memory budget for pictures; a larger one shows the placeholder.
   The book's CSS gives alignment, bold and italic, margins, first-line indents, page breaks,
-  kept spaces and line breaks, and what is shown as a block, inline or not at all.
+  kept spaces and line breaks, what is shown as a block, inline or not at all, font sizes, line
+  heights and small capitals.
 - **Layout and text:** justified or left-aligned text, line spacing, first-line indent, page
   margins, four font sizes, four orientations, a light or dark theme; justified lines end
   exactly at the margin; page breaks avoid widows and orphans and keep a heading with the text
-  after it; hyphenation for en, fr, de, ru, es, it and uk; 15 built-in faces and `.epdfont`
+  after it; headings of the first two levels (and FB2 titles and Markdown headers) are set one
+  or two sizes up, and the font sizes of CSS at the nearest size of the built-in reader face (a
+  family from the card has one size); hyphenation for en, fr, de, ru, es, it and uk; 15 built-in faces and `.epdfont`
   families from the card, version 1 or 2 (`/.config/paperust/fonts/<family>/`, uploaded from
   the web file manager's Fonts tab), read in place through a glyph cache of 16 KiB (32 KiB on
   the X4 Pro); fractional advances and kerning of the built-in reader faces; Thai clusters,

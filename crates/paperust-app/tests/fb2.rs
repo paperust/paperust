@@ -17,7 +17,6 @@ mod corpus {
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
-use common::reader_family;
 use corpus::Book;
 
 use paperust_app::book::RenderConfig;
@@ -91,7 +90,7 @@ const SCHEDULES: [Schedule; 4] = [Schedule::Reader, Schedule::Fixed(1), Schedule
 
 /// Everything a batch tells the reader, as text, with the picture folder `work` written `<work>`.
 fn run(parser: &mut dyn ContentParser, schedule: Schedule, work: &Path, typesetting: Typesetting) -> String {
-    let measure = FontMeasure::with_shaper(reader_family(), typesetting.shaper());
+    let measure = common::sized_measure(typesetting.shaper());
     let mut out = String::new();
     let mut pages = 0usize;
     let mut batches = 0;
@@ -574,6 +573,13 @@ fn fb2_pages_of_version_3_keep_their_digests() {
     check_digests(Typesetting::VERSION_3, VERSION_3_DIGESTS);
 }
 
+/// Without the heading sizes of layout version 5, the pages are those of version 4: the
+/// baseline that `tests/scale.rs` compares with.
+#[test]
+fn fb2_pages_of_version_4_keep_their_digests() {
+    check_digests(Typesetting::VERSION_4, VERSION_4_DIGESTS);
+}
+
 /// The pages of the reader, with every typesetting rule on.
 #[test]
 fn fb2_pages_keep_their_digests() {
@@ -581,8 +587,108 @@ fn fb2_pages_keep_their_digests() {
 }
 
 /// Digests of the batches of every book, in every layout and batch size, with every typesetting
-/// rule on (layout version 4; `tests/typesetting.rs` shows what changed from version 3).
+/// rule on, measured with the four sizes of the reader font (layout version 5; `tests/scale.rs`
+/// shows what changed from version 4).
 const DIGESTS: &[(&str, u64)] = &[
+    ("images.fb2", 0x1840a4e213934f3d),
+    ("images.fb2.zip:images.fb2", 0x1840a4e213934f3d),
+    ("library.zip:reference.fb2", 0x729190da927e48ca),
+    ("library.zip:__MACOSX/._reference.fb2", 0x60ab8ac5f46d8f4d),
+    ("reference.fb2", 0x729190da927e48ca),
+    ("reference.fb2.zip:reference.fb2", 0x729190da927e48ca),
+    ("scripts.fb2", 0x6706351b96cb21af),
+    ("hostile/empty.fb2", 0x3c05fada339f62ed),
+    ("hostile/garbage.fb2", 0x8ff17e287c875e7d),
+    ("hostile/laughs.fb2", 0x52a066e69892c67d),
+    ("hostile/long-names.fb2.zip:long-names.fb2", 0x4b881a106f4d00cd),
+    ("hostile/nested.fb2.zip:nested.fb2", 0x404c249f85bc7b0d),
+    ("hostile/truncated.fb2", 0xf08bb1ea679f5188),
+    ("hostile/utf16.fb2", 0x4dbd937a7036f6a5),
+    ("empty body", 0xb2637a0e6f59401d),
+    ("text outside paragraphs", 0x3a4567b869268541),
+    ("every element", 0x95169dade860cdbe),
+    ("nested sections", 0x58934c5347c51c73),
+    ("empty sections", 0xcf95c838b800d291),
+    ("titles before sections", 0x6f4e234b5d5c030a),
+    ("long titles", 0x995b15224ca9de25),
+    ("many sections", 0x6899878ac0767bff),
+    ("paragraph 511", 0xd06c34cc0659ffef),
+    ("paragraph 512", 0x110cc7745bf09c99),
+    ("paragraph 513", 0x5b7ddfbcbc05ee49),
+    ("paragraph 5000", 0x6e3cc6c95b694290),
+    ("styled long paragraph", 0x431215ef5d44e220),
+    ("words cut by markup", 0x0b4f504f2eeb99b4),
+    ("long words", 0x83ee71b7147e3dd7),
+    ("long poem", 0x22ccebbbdcdeb1c0),
+    ("empty lines", 0xe5705b2e8e5739d0),
+    ("empty blocks", 0xbbe055445f88d0a9),
+    ("nested paragraphs", 0xc380c07fe93b131c),
+    ("references", 0x05387f0178d70334),
+    ("cdata", 0x86ea80963821571b),
+    ("pictures", 0xb4e03902dce140e0),
+    ("pictures in a long paragraph", 0x3c0f8d3409a2187f),
+    ("pictures between sections", 0x74c1ea2b77be8cc0),
+    ("deep nesting", 0xc00e8a102f5a2431),
+    ("unclosed", 0xb71132abf8b6c415),
+    ("arabic", 0x9ec061e819a04359),
+    ("arabic after 512", 0x6c7a4d245dd53aba),
+    ("nfd", 0xc350e54a0c648ad5),
+    ("crlf", 0x2338faecb47ec09d),
+    ("truncated", 0xf2d6e7e3089a8d45),
+    ("broken markup", 0xcf4612d1a38bc794),
+    ("bad attribute", 0xa5fd618e8bf0f897),
+    ("no lang", 0x046ebadb4fc4cdcc),
+    ("cp1251", 0x535125ef9bafcd63),
+    ("random 0", 0x2c9ebc74a8751469),
+    ("random 1", 0x39b4c1aac30948b7),
+    ("random 2", 0xfac919326c5c2d3f),
+    ("random 3", 0x737e68586cb71d39),
+    ("random 4", 0x7a610bffd03bbe2d),
+    ("random 5", 0x99276d3d9cd7118c),
+    ("random 6", 0x3b3d0da0e3527073),
+    ("random 7", 0xe9abe8068a0ab6c8),
+    ("random 8", 0x191474899266a305),
+    ("random 9", 0xa8e926890536f42f),
+    ("random 10", 0x9a6aea33012a8aa3),
+    ("random 11", 0x619f9e7aef5693a1),
+    ("random 12", 0x62180d31e5d6ec2a),
+    ("random 13", 0x843c84dfa49a06b7),
+    ("random 14", 0x50713fc733297ee0),
+    ("random 15", 0x0250256e1ff8da98),
+    ("random 16", 0x088fe4e85649bb7c),
+    ("random 17", 0x75fb8de88b02b1e6),
+    ("random 18", 0xad6e7b14782c3d3f),
+    ("random 19", 0x4cbd123134418e77),
+    ("random 20", 0x7027a419f349f167),
+    ("random 21", 0xac3641d597106c93),
+    ("random 22", 0xe6984db212106828),
+    ("random 23", 0x84009f08f55c2ccd),
+    ("random 24", 0x07555da5f7dea798),
+    ("random 25", 0x462f88a31e7321bc),
+    ("random 26", 0x4e7d6b12eb275721),
+    ("random 27", 0x4ceffd262e14ffbb),
+    ("random 28", 0x372b34133a8ede9c),
+    ("random 29", 0xa23989475a063a50),
+    ("random 30", 0x7ba49143b4f50c45),
+    ("random 31", 0x6ab39f899680a58e),
+    ("random 32", 0x15b6a17c9977222f),
+    ("random 33", 0xd3cb8faa580f40df),
+    ("random 34", 0x929ec0a00f519958),
+    ("random 35", 0x2a1c606d16f657d9),
+    ("random 36", 0x51c73a3878c92b5d),
+    ("random 37", 0x3bd28a17a4a8213a),
+    ("random 38", 0xff4050f76cb805ae),
+    ("random 39", 0x4080ba47d7e9b7de),
+    ("generated.fb2.zip:every-element.fb2", 0x95169dade860cdbe),
+    ("generated.fb2.zip:pictures.fb2", 0xb4e03902dce140e0),
+    ("generated.fb2.zip:paragraph-5000.fb2", 0x6e3cc6c95b694290),
+    ("generated.fb2.zip:cp1251.fb2", 0x535125ef9bafcd63),
+    ("generated.fb2.zip:truncated.fb2", 0xf2d6e7e3089a8d45),
+];
+
+/// The digests of layout version 4 (`Typesetting::VERSION_4`): those of the reader before the
+/// heading sizes (`tests/typesetting.rs` shows what changed from version 3).
+const VERSION_4_DIGESTS: &[(&str, u64)] = &[
     ("images.fb2", 0xbbb4a4f952aa272a),
     ("images.fb2.zip:images.fb2", 0xbbb4a4f952aa272a),
     ("library.zip:reference.fb2", 0xbacd5b870c6d67da),

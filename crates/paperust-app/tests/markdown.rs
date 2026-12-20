@@ -85,7 +85,7 @@ const SCHEDULES: [Schedule; 4] = [Schedule::Reader, Schedule::Fixed(1), Schedule
 
 /// Everything a batch tells the reader, as text.
 fn run(parser: &mut dyn ContentParser, schedule: Schedule, typesetting: Typesetting) -> String {
-    let measure = FontMeasure::with_shaper(reader_family(), typesetting.shaper());
+    let measure = common::sized_measure(typesetting.shaper());
     let mut out = String::new();
     let mut pages = 0usize;
     let mut batches = 0;
@@ -167,6 +167,13 @@ fn markdown_pages_of_version_3_keep_their_digests() {
     check_digests(Typesetting::VERSION_3, VERSION_3_DIGESTS);
 }
 
+/// Without the heading sizes of layout version 5, the pages are those of version 4: the
+/// baseline that `tests/scale.rs` compares with.
+#[test]
+fn markdown_pages_of_version_4_keep_their_digests() {
+    check_digests(Typesetting::VERSION_4, VERSION_4_DIGESTS);
+}
+
 /// The pages of the reader, with every typesetting rule on.
 #[test]
 fn markdown_pages_keep_their_digests() {
@@ -174,8 +181,84 @@ fn markdown_pages_keep_their_digests() {
 }
 
 /// Digests of the batches of every file, in every layout and batch size, with every typesetting
-/// rule on (layout version 4; `tests/typesetting.rs` shows what changed from version 3).
+/// rule on, measured with the four sizes of the reader font (layout version 5; `tests/scale.rs`
+/// shows what changed from version 4).
 const DIGESTS: &[(&str, u64)] = &[
+    ("features.md", 0x9ed2f502c3034923),
+    ("features.md.zip:docs/features.md", 0x9ed2f502c3034923),
+    ("library.zip:Лорем/Ипсум/features.md", 0x9ed2f502c3034923),
+    ("reference.md", 0x8b451be8cb7776cb),
+    ("hostile/bom.md", 0xe7416b1559267575),
+    ("hostile/nested.md.zip:nested.md", 0x6cb4965ba2caef5e),
+    ("empty", 0xfe66925e800eea61),
+    ("blank", 0xe5e50ac2d031afa1),
+    ("one word", 0xed76c25e2063921d),
+    ("bom only", 0xc873890489fd6311),
+    ("headings", 0x141d13cbe1b4a585),
+    ("text after blocks", 0x5f449b545fe45b4b),
+    ("lists", 0x35ecfb18a3166501),
+    ("code", 0x5ef4fa16c62159cc),
+    ("glued styles", 0x90d00f6c95639654),
+    ("paragraph 511", 0x26498872918cef63),
+    ("paragraph 512", 0xc76841e1ebd17a08),
+    ("paragraph 513", 0x35b4ef040058afd8),
+    ("lines of 10", 0xfe36701234dffe70),
+    ("lines of 37", 0x17b2d891b0db3600),
+    ("lines of 600", 0xdeb7bd4c18e19630),
+    ("one line of 6000", 0x7fbab77c4d714ccd),
+    ("list item of 1500", 0x4e458c9f3518df30),
+    ("quote of 800", 0xd5fde5407e2b6578),
+    ("heading of 700", 0xd50477f8033bc534),
+    ("line over the buffer", 0xb747d6360efaaadd),
+    ("line over the buffer without spaces", 0x74b64d6084d7ee7d),
+    ("long words", 0x616d5a4b1ba138c5),
+    ("arabic", 0xd1cd9f2cdeee2292),
+    ("arabic after 512", 0x301e7ac520e69d73),
+    ("cjk", 0xc9a22c4388804de2),
+    ("crlf", 0xb02a7558374d5f64),
+    ("lone cr", 0xbb8d36a7f3763e78),
+    ("broken utf-8", 0xadc6ce0fea9fde8d),
+    ("nfd", 0xdf9804b58cafa841),
+    ("many headings", 0x4114fb76d4a654d1),
+    ("oversized words", 0xf735a2ce47d0c844),
+    ("cp1251", 0xf6087303001089af),
+    ("koi8-r", 0xa5071a8f1f7a9a9a),
+    ("windows-1252", 0xc89c8ce77953e25e),
+    ("random 0", 0xe5065b3990247f06),
+    ("random 1", 0x9f00b92aac692393),
+    ("random 2", 0x031b161f43feff2a),
+    ("random 3", 0x84a963877fa7531e),
+    ("random 4", 0x3abe4614b20f5d1f),
+    ("random 5", 0x84eba43ae8e3aacd),
+    ("random 6", 0x9e1c9eac624fc2af),
+    ("random 7", 0x92af912c2dc58be5),
+    ("random 8", 0xa8bcbdaee2fd7896),
+    ("random 9", 0x63bdd46dc879b6c6),
+    ("random 10", 0xa9d1be305c1732d3),
+    ("random 11", 0x812772abb3bb6a18),
+    ("random 12", 0x7d3dbd8a542cebfe),
+    ("random 13", 0x74f660625c7f35f0),
+    ("random 14", 0xbcc67f16936e1fbd),
+    ("random 15", 0xcc381798674f42ab),
+    ("random 16", 0x47ace37131459a85),
+    ("random 17", 0xb09a2717b56a848c),
+    ("random 18", 0x6e2fa525db9db496),
+    ("random 19", 0xce659d44c55c7c5a),
+    ("random 20", 0x10a22fb7ef9e24ab),
+    ("random 21", 0x2dbf142a45159f3c),
+    ("random 22", 0xdd8ad932706dc600),
+    ("random 23", 0xea61b6e7f15ddbff),
+    ("random 24", 0x607ca709e695efc9),
+    ("random 25", 0xfcc0a2587f0330f2),
+    ("random 26", 0x3e54b758a03a2918),
+    ("random 27", 0xce7e138abad209f1),
+    ("random 28", 0x41e85511847818a3),
+    ("random 29", 0x91cbbf5c04f37357),
+];
+
+/// The digests of layout version 4 (`Typesetting::VERSION_4`): those of the reader before the
+/// heading sizes (`tests/typesetting.rs` shows what changed from version 3).
+const VERSION_4_DIGESTS: &[(&str, u64)] = &[
     ("features.md", 0x7a9f83c065981ac7),
     ("features.md.zip:docs/features.md", 0x7a9f83c065981ac7),
     ("library.zip:Лорем/Ипсум/features.md", 0x7a9f83c065981ac7),

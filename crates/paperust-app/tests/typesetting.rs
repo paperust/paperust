@@ -42,7 +42,7 @@ fn configs() -> [RenderConfig; 2] {
         viewport_width: 464,
         viewport_height: 765,
         typesetting: Typesetting::VERSION_3,
-        css: paperust_formats::CssRules::CURRENT,
+        css: paperust_formats::CssRules::VERSION_2,
     };
     let small = RenderConfig {
         indent_level: 2,
@@ -252,7 +252,7 @@ fn layouts(book: &Book, config: &RenderConfig, work: &Path) -> Layouts {
     Layouts {
         broken: !finished,
         none,
-        all: with(Typesetting::CURRENT),
+        all: with(Typesetting::VERSION_4),
         alone: rules().into_iter().map(|(_, typesetting)| with(typesetting)).collect(),
     }
 }
@@ -459,7 +459,7 @@ fn draw_pages_of_version_3_and_4() {
             file == name || file.split('.').next() == Some(name)
         };
         let Some(book) = all.iter().find(named) else { panic!("no book {name}") };
-        let (v3, v4) = (with(&config, Typesetting::VERSION_3), with(&config, Typesetting::CURRENT));
+        let (v3, v4) = (with(&config, Typesetting::VERSION_3), with(&config, Typesetting::VERSION_4));
         let (before, after) = (pages(book, &v3, &work), pages(book, &v4, &work));
         let differing: Vec<usize> =
             (0..before.len().min(after.len())).filter(|index| before[*index] != after[*index]).take(2).collect();

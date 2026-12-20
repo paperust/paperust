@@ -173,5 +173,5 @@ mod tests {
         assert_eq!(config().cache_key(), STABLE_KEY);
     }
 
-    const STABLE_KEY: u64 = 0x1989_bf01_e38f_3ad9;
+    const STABLE_KEY: u64 = 0xb639_ba20_ba41_fd9a;
 }

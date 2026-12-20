@@ -1,6 +1,7 @@
 //! The style sheet support of parser version 2 (`CssRules` of paperust-formats), each part
 //! against the pages of parser version 1, on every HTML and EPUB book of the corpus of
-//! paperust-formats in two layouts, with every typesetting rule on:
+//! paperust-formats in two layouts, with every typesetting rule of layout version 4 on (the sizes
+//! of parser version 3 are checked against version 2 by `tests/scale.rs`):
 //!
 //! - the words: the text of a book, its words concatenated without hyphens and no-break spaces,
 //!   is that of version 1 for every part alone and for all of them together, except what
@@ -43,7 +44,7 @@ fn configs() -> [RenderConfig; 2] {
         show_images: true,
         viewport_width: 464,
         viewport_height: 765,
-        typesetting: Typesetting::CURRENT,
+        typesetting: Typesetting::VERSION_4,
         css: RULES_OFF,
     };
     let small = RenderConfig {
@@ -261,7 +262,7 @@ fn each_part_keeps_the_text_and_the_places_and_changes_only_its_books() {
     let all = books(&dir);
     assert!(all.len() >= 10 + 67 * 2 + 10 + 4, "only {} books found", all.len());
     let mut named: Vec<(&str, CssRules)> = parts();
-    named.push(("all", CssRules::CURRENT));
+    named.push(("all", CssRules::VERSION_2));
     let mut changed: Vec<(&str, Vec<String>)> = named.iter().map(|(name, _)| (*name, Vec::new())).collect();
     for book in &all {
         for config in configs() {
