@@ -1,6 +1,6 @@
 //! The menu of the open book: back to reading, to the library, to the reading settings, "Go
-//! to", the statistics, the front light on a board with one, a bookmark here, the bookmarks and
-//! the chapters of the table of contents.
+//! to", the statistics, the front light on a board with one, a bookmark here, the notes of the
+//! page if it refers to any, the bookmarks and the chapters of the table of contents.
 
 use std::fmt::Write;
 
@@ -13,6 +13,7 @@ use crate::ctx::{Ctx, note_progress};
 use crate::error::AppError;
 use crate::reader::Reader;
 use crate::screens::go_to::GoTo;
+use crate::screens::note::NotesList;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::statistics::Statistics;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
@@ -33,6 +34,8 @@ pub(crate) enum BookAction {
     Light(LightRow),
     /// Adds a bookmark on the page, or removes the one there.
     Bookmark,
+    /// The notes the page refers to (G1); a row only on a page with any.
+    Notes,
     /// To a bookmark, by its index.
     GoToBookmark(usize),
     /// To a chapter of the table of contents, by its index.
@@ -64,14 +67,23 @@ fn head(light: bool) -> &'static [BookAction] {
     if light { &HEAD_WITH_LIGHT } else { &HEAD }
 }
 
-/// The action of a row of the menu of `reader`; `None` past the last row.
-fn action_at(reader: Option<&Reader>, light: bool, row: usize) -> Option<BookAction> {
+/// The rows before the bookmarks: the head, and the notes of a page that refers to any.
+fn fixed(light: bool, notes: bool) -> usize {
+    head(light).len() + usize::from(notes)
+}
+
+/// The action of a row of the menu of `reader`; `None` past the last row. `notes`: the page
+/// refers to notes.
+fn action_at(reader: Option<&Reader>, light: bool, notes: bool, row: usize) -> Option<BookAction> {
     let head = head(light);
     if let Some(action) = head.get(row) {
         return Some(*action);
     }
+    if notes && row == head.len() {
+        return Some(BookAction::Notes);
+    }
     let reader = reader?;
-    let row = row - head.len();
+    let row = row - fixed(light, notes);
     let bookmarks = reader.bookmarks().len();
     if row < bookmarks {
         return Some(BookAction::GoToBookmark(row));
@@ -80,36 +92,41 @@ fn action_at(reader: Option<&Reader>, light: bool, row: usize) -> Option<BookAct
 }
 
 /// The row of an action in the menu of `reader`.
-fn row_of(reader: &Reader, light: bool, action: BookAction) -> usize {
+fn row_of(reader: &Reader, light: bool, notes: bool, action: BookAction) -> usize {
     let head = head(light);
     match action {
-        BookAction::GoToBookmark(index) => head.len() + index,
-        BookAction::Chapter(index) => head.len() + reader.bookmarks().len() + index,
+        BookAction::Notes => head.len(),
+        BookAction::GoToBookmark(index) => fixed(light, notes) + index,
+        BookAction::Chapter(index) => fixed(light, notes) + reader.bookmarks().len() + index,
         action => head.iter().position(|listed| *listed == action).unwrap_or(0),
     }
 }
 
 /// The rows of the menu of `reader`.
-fn rows(reader: &Reader, light: bool) -> usize {
-    head(light).len() + reader.bookmarks().len() + reader.sections().len()
+fn rows(reader: &Reader, light: bool, notes: bool) -> usize {
+    fixed(light, notes) + reader.bookmarks().len() + reader.sections().len()
 }
 
 /// The book menu, over the page of the book.
 #[derive(Debug)]
 pub(crate) struct BookMenu {
     list: ListState,
+    /// The page shown refers to notes.
+    notes: bool,
 }
 
 impl BookMenu {
     /// The menu of the open book, on the row of an action.
     pub(crate) fn on(ctx: &Ctx, action: BookAction) -> Self {
-        let row = ctx.book.as_deref().map_or(0, |reader| row_of(reader, ctx.has_front_light, action));
-        Self { list: ListState::at(row) }
+        let reader = ctx.book.as_deref();
+        let notes = reader.is_some_and(|reader| reader.page_notes().is_ok_and(|notes| !notes.is_empty()));
+        let row = reader.map_or(0, |reader| row_of(reader, ctx.has_front_light, notes, action));
+        Self { list: ListState::at(row), notes }
     }
 
     /// Acts on a row.
     fn choose(&mut self, ctx: &mut Ctx, row: usize) -> Transition {
-        match action_at(ctx.book.as_deref(), ctx.has_front_light, row) {
+        match action_at(ctx.book.as_deref(), ctx.has_front_light, self.notes, row) {
             Some(action) => self.act(ctx, action),
             None => Transition::Stay,
         }
@@ -144,6 +161,14 @@ impl BookMenu {
                 return match GoTo::open(ctx) {
                     Ok(screen) => Transition::Push(Box::new(screen), RefreshMode::Half),
                     Err(message) => Transition::Error(message),
+                };
+            }
+            BookAction::Notes => {
+                let notes = ctx.book.as_deref().map(Reader::page_notes);
+                return match notes {
+                    Some(Ok(notes)) => NotesList::open(ctx, notes),
+                    Some(Err(error)) => Transition::Error(error),
+                    None => Transition::Stay,
                 };
             }
             BookAction::Light(row) => {
@@ -191,15 +216,16 @@ impl BookMenu {
 struct MenuRows<'a> {
     reader: &'a Reader,
     ctx: &'a Ctx,
+    notes: bool,
 }
 
 impl RowSource for MenuRows<'_> {
     fn len(&self) -> usize {
-        rows(self.reader, self.ctx.has_front_light)
+        rows(self.reader, self.ctx.has_front_light, self.notes)
     }
 
     fn row(&self, index: usize, row: &mut Row) {
-        let Some(action) = action_at(Some(self.reader), self.ctx.has_front_light, index) else { return };
+        let Some(action) = action_at(Some(self.reader), self.ctx.has_front_light, self.notes, index) else { return };
         let (reader, language) = (self.reader, self.ctx.settings.language());
         let t = |text: Text| text.get(language);
         let (label, note) = (&mut row.label, &mut row.note);
@@ -220,6 +246,7 @@ impl RowSource for MenuRows<'_> {
             } else {
                 Text::AddBookmark
             })),
+            BookAction::Notes => label.write_str(t(Text::NotesOnPage)),
             BookAction::GoToBookmark(index) => match reader.bookmarks().get(index) {
                 // The page is known once the pages laid out reach the bookmark.
                 Some(bookmark) => {
@@ -265,7 +292,8 @@ impl Screen for BookMenu {
             _ => {
                 let moved = match (event.list_step(), event.list_page()) {
                     (Some(down), _) => {
-                        let rows = ctx.book.as_deref().map_or(0, |reader| rows(reader, ctx.has_front_light));
+                        let rows =
+                            ctx.book.as_deref().map_or(0, |reader| rows(reader, ctx.has_front_light, self.notes));
                         self.list.step(down, rows)
                     }
                     (_, Some(down)) => self.list.page(down),
@@ -285,7 +313,7 @@ impl Screen for BookMenu {
         } else {
             format!("{}    {}", t(Text::HintOpen), t(Text::ChaptersStillFound))
         };
-        let rows = MenuRows { reader, ctx };
+        let rows = MenuRows { reader, ctx, notes: self.notes };
         self.list.draw(canvas, &ctx.theme, &reader.source().name(), &rows, "", &footer);
         Ok(Drawn::Frame)
     }
@@ -308,11 +336,15 @@ mod tests {
     /// The rows before the bookmarks keep their places; the light shifts the bookmark row.
     #[test]
     fn the_rows_before_the_bookmarks_keep_their_places() {
-        assert_eq!(action_at(None, false, 3), Some(BookAction::GoTo));
-        assert_eq!(action_at(None, false, 5), Some(BookAction::Bookmark));
-        assert_eq!(action_at(None, true, 5), Some(BookAction::Light(LightRow::Brightness)));
-        assert_eq!(action_at(None, true, 6), Some(BookAction::Light(LightRow::Warmth)));
-        assert_eq!(action_at(None, true, 7), Some(BookAction::Bookmark));
-        assert_eq!(action_at(None, true, 8), None, "no bookmarks or chapters without a book");
+        assert_eq!(action_at(None, false, false, 3), Some(BookAction::GoTo));
+        assert_eq!(action_at(None, false, false, 5), Some(BookAction::Bookmark));
+        assert_eq!(action_at(None, true, false, 5), Some(BookAction::Light(LightRow::Brightness)));
+        assert_eq!(action_at(None, true, false, 6), Some(BookAction::Light(LightRow::Warmth)));
+        assert_eq!(action_at(None, true, false, 7), Some(BookAction::Bookmark));
+        assert_eq!(action_at(None, true, false, 8), None, "no bookmarks or chapters without a book");
+        // The notes of a page that refers to any follow the bookmark row.
+        assert_eq!(action_at(None, false, true, 6), Some(BookAction::Notes));
+        assert_eq!(action_at(None, true, true, 8), Some(BookAction::Notes));
+        assert_eq!(action_at(None, true, true, 9), None);
     }
 }

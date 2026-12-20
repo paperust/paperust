@@ -96,6 +96,10 @@ texts! {
     BookmarksFull => "Bookmarks are full", "Закладки заполнены";
     Section => "Section", "Раздел";
     ChaptersStillFound => "(chapters are still being found)", "(главы ещё ищутся)";
+    NotesOnPage => "Notes on this page", "Сноски на странице";
+    Note => "Note", "Сноска";
+    NoteHint => "Back: close", "Назад: закрыть";
+    NoteNotFound => "Note not found", "Сноска не найдена";
     // Reading settings.
     ReadingSettings => "Reading settings", "Настройки чтения";
     Back => "Back", "Назад";
@@ -657,11 +661,18 @@ mod tests {
                     let words =
                         text.split(|c: char| !c.is_alphabetic()).filter(|word| word.chars().count() >= 2).count();
                     // The stored names of the settings' values, the file formats of the Wi-Fi
-                    // networks, the Calibre password and the page cache, and the PapyriX
+                    // networks, the Calibre password, the page cache and the notes, and the PapyriX
                     // settings read by the import (no interface text).
-                    let stored_value =
-                        ["settings.rs", "wifi.rs", "calibre_password.rs", "import.rs", "secrets.rs", "page_store.rs"]
-                            .contains(&name.as_str());
+                    let stored_value = [
+                        "settings.rs",
+                        "wifi.rs",
+                        "calibre_password.rs",
+                        "import.rs",
+                        "secrets.rs",
+                        "page_store.rs",
+                        "note_index.rs",
+                    ]
+                    .contains(&name.as_str());
                     if words > 0 && !TECHNICAL.contains(&literal.as_str()) && !stored_value {
                         found.push(format!("{name}: {literal:?}"));
                     }

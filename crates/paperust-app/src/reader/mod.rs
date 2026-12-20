@@ -18,13 +18,13 @@ use std::io::BufReader;
 use std::path::Path;
 use std::rc::Rc;
 
-use paperust_doc::SourcePos;
+use paperust_doc::{NoteId, SourcePos};
 use paperust_fonts::{Dir, FontFamily, Run, Style};
 use paperust_formats::BookSource;
 use paperust_gfx::{Canvas, FontId, Orientation, Renderer};
 use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
-use paperust_layout::{ContentParser, FontMeasure, LineWord, MAX_SIZES, Section, Typesetting};
+use paperust_layout::{ContentParser, FontMeasure, LineWord, MAX_SIZES, Section, TextMeasure, Typesetting};
 use paperust_platform::Color;
 use paperust_ui::{Status, StatusBar, Theme};
 
@@ -36,7 +36,8 @@ use crate::library::{
     BookFiles, Bookmark, LegacyPosition, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, SavedBookmarks, SavedPosition,
     bookmark_label, insert_bookmark,
 };
-use crate::page_store::{Element, PageBuf, PageStore};
+use crate::note_index::{self, NoteIndex};
+use crate::page_store::{Element, PageBuf, PageStore, PageView};
 use crate::settings::Settings;
 use crate::strings::{Language, Text};
 
@@ -58,6 +59,25 @@ const IDLE_BATCH_PAGES: u32 = 2;
 const LOOKAHEAD_PAGES: usize = 3;
 /// Start of the label of a page without words.
 const PAGE_LABEL_PREFIX: &str = "[Page ";
+/// The popup of a note (G1): a sheet over the bottom of the page, two fifths of the screen
+/// high, its text below a rule and a gap, its page count in a footer.
+const SHEET_FIFTHS: i32 = 2;
+const SHEET_GAP: i32 = 12;
+const SHEET_FOOTER: i32 = 30;
+/// How far beside a reference to a note a tap still finds it, in pixels.
+const TAP_SLOP: i32 = 24;
+
+/// A reference to a note on the page shown: its note, the word that refers to it, and the box
+/// of the word on the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageNote {
+    pub note: NoteId,
+    pub label: String,
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
 
 pub struct Reader {
     source: BookSource,
@@ -80,6 +100,8 @@ pub struct Reader {
     store: PageStore,
     /// `None` once the whole book is laid out, or before the parser is needed.
     parser: Option<Box<Book>>,
+    /// The index of the notes of the book while its layout goes on.
+    note_index: Option<NoteIndex>,
     /// The whole book is in the store.
     complete: bool,
     /// Pages the parser must produce again before it reaches new ones, after a book that was
@@ -200,6 +222,7 @@ impl Reader {
             files,
             store,
             parser: None,
+            note_index: None,
             complete,
             skip_pages,
             current: 0,
@@ -391,6 +414,13 @@ impl Reader {
         if let Some(error) = failure {
             return Err(cache_error(error));
         }
+        // The notes found go to their index, a hint that may lose what fails.
+        let notes = parser.take_notes();
+        if let Some(index) = self.note_index.as_mut()
+            && index.append(&notes).and_then(|()| index.sync()).is_err()
+        {
+            self.note_index = None;
+        }
         // The pages must be on the card before anything refers to them: the device can go to
         // sleep at any moment, and a file that is only open loses what was appended.
         if self.store.len() != before.0 {
@@ -415,9 +445,11 @@ impl Reader {
         if !more {
             self.complete = true;
             self.parser = None;
+            self.note_index = None;
             self.skip_pages = 0;
             self.files.write_cache_state(true).map_err(cache_error)?;
-        } else if before == (self.store.len(), self.skip_pages) {
+        } else if before == (self.store.len(), self.skip_pages) && notes.is_empty() {
+            // A batch may end at notes without a page (an FB2 book's notes at its end).
             return Err(AppError::Layout);
         }
         self.find_bookmark_pages();
@@ -435,6 +467,7 @@ impl Reader {
             match crate::book::open_at(source, self.config.clone(), dir, Some(resume), self.limits) {
                 Ok(parser) => {
                     self.skip_pages = skip;
+                    self.open_note_index(part);
                     return Ok(parser);
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::Unsupported => {}
@@ -442,7 +475,123 @@ impl Reader {
             }
         }
         self.skip_pages = self.store.len();
-        crate::book::open_at(source, self.config.clone(), dir, None, self.limits).map_err(AppError::BookGone)
+        let parser =
+            crate::book::open_at(source, self.config.clone(), dir, None, self.limits).map_err(AppError::BookGone)?;
+        self.open_note_index(0);
+        Ok(parser)
+    }
+
+    /// Opens the index of the notes for a layout from the file `from` of the source on. An index
+    /// that cannot be written is done without: the notes are then read from their files.
+    fn open_note_index(&mut self, from: u16) {
+        self.note_index = NoteIndex::open(&note_index::path(self.files.dir()), &self.files.pages_key(), from).ok();
+    }
+
+    /// The references to notes of the page shown, in the order of the page, with the boxes of
+    /// their words on the screen.
+    pub fn page_notes(&self) -> Result<Vec<PageNote>, AppError> {
+        let mut buf = PageBuf::default();
+        self.load(self.current, &mut buf)?;
+        let view = buf.view();
+        let mut notes: Vec<(u16, NoteId)> = view.notes().collect();
+        if notes.is_empty() {
+            return Ok(Vec::new());
+        }
+        notes.sort_by_key(|(word, _)| *word);
+        let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
+        let measure = fonts.measure(self.config.typesetting.shaper());
+        let height = measure.line_height();
+        let mut found = Vec::with_capacity(notes.len());
+        let mut index = 0u16;
+        for element in view.elements() {
+            let Element::Line { words, x, y } = element else { continue };
+            for word in words {
+                if let Some((_, note)) = notes.iter().find(|(at, _)| *at == index) {
+                    let sized: &dyn TextMeasure = measure.at_step(word.size).unwrap_or(&measure);
+                    found.push(PageNote {
+                        note: *note,
+                        label: String::from_utf8_lossy(word.text).into_owned(),
+                        x: self.margin_side + i32::from(x) + i32::from(word.x),
+                        y: MARGIN_TOP + i32::from(y),
+                        width: sized.text_width(word.text, word.style).max(1),
+                        height,
+                    });
+                }
+                index += 1;
+            }
+        }
+        Ok(found)
+    }
+
+    /// The note a tap at `(x, y)` on the page refers to: the nearest reference whose word is
+    /// within [`TAP_SLOP`] of the tap.
+    pub fn note_at(&self, x: i32, y: i32) -> Option<NoteId> {
+        let distance = |from: i32, low: i32, high: i32| if from < low { low - from } else { (from - high).max(0) };
+        self.page_notes()
+            .ok()?
+            .into_iter()
+            .map(|note| {
+                let (dx, dy) = (distance(x, note.x, note.x + note.width), distance(y, note.y, note.y + note.height));
+                (dx.max(dy), note.note)
+            })
+            .filter(|(distance, _)| *distance <= TAP_SLOP)
+            .min_by_key(|(distance, _)| *distance)
+            .map(|(_, note)| note)
+    }
+
+    /// The top of the sheet of a note on the screen, its text and its height.
+    fn sheet(&self) -> (i32, i32, i32) {
+        let screen_height = i32::from(self.config.viewport_height) + MARGIN_TOP + MARGIN_BOTTOM;
+        let top = screen_height - screen_height * SHEET_FIFTHS / 5;
+        let text = top + SHEET_GAP;
+        (top, text, screen_height - SHEET_FOOTER - text)
+    }
+
+    /// The pages of `note`, laid out alone at the reader's style for its sheet, at most
+    /// [`crate::book::MAX_NOTE_PAGES`]: none if the book has no such note. Neither the place of
+    /// the reader nor the layout of the book changes.
+    pub fn note_pages(&mut self, note: NoteId) -> Result<Vec<PageBuf>, AppError> {
+        self.check_font()?;
+        let (_, _, height) = self.sheet();
+        let config = RenderConfig { viewport_height: height.max(1) as u16, ..self.config.clone() };
+        let at = match self.note_index.as_mut() {
+            Some(index) => index.find(note),
+            None => note_index::find(&note_index::path(self.files.dir()), &self.files.pages_key(), note),
+        };
+        let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
+        let measure = fonts.measure(self.config.typesetting.shaper());
+        let pages = crate::book::note_pages(&self.source, &config, self.files.dir(), self.limits, note, at, &measure)
+            .map_err(AppError::BookGone)?;
+        self.check_font()?;
+        pages.iter().map(PageBuf::from_page).collect::<Result<_, _>>().map_err(AppError::CacheCorrupt)
+    }
+
+    /// Draws the page with the sheet of a note over its bottom: the page `page` of the note's
+    /// `pages`, and how many there are.
+    pub fn draw_note(&mut self, canvas: &mut Canvas, pages: &[PageBuf], page: usize) -> Result<(), AppError> {
+        self.draw_on(canvas, Color::White, true)?;
+        let (top, text, _) = self.sheet();
+        let width = canvas.screen_width();
+        canvas.fill_rect(0, top, width, canvas.screen_height() - top, Color::White);
+        canvas.fill_rect(0, top, width, 2, Color::Black);
+        if let Some(buf) = pages.get(page) {
+            self.draw_elements(canvas, buf.view(), text, false);
+        }
+        let footer = canvas.screen_height() - SHEET_FOOTER + 6;
+        let font = paperust_builtin_fonts::UI;
+        let hint = Text::NoteHint.get(self.language);
+        canvas.draw_text(font, self.margin_side, footer, hint, true, Style::Regular);
+        if pages.len() > 1 {
+            let count = format!("{}/{}", page + 1, pages.len());
+            let x = width - self.margin_side - canvas.text_width(font, &count, Style::Regular);
+            canvas.draw_text(font, x, footer, &count, true, Style::Regular);
+        }
+        self.check_font()
+    }
+
+    /// Whether a point of the screen is on the sheet of a note.
+    pub fn on_sheet(&self, y: i32) -> bool {
+        y >= self.sheet().0
     }
 
     /// Lays out pages until the current page has pages ahead of it, or the book ends.
@@ -754,12 +903,24 @@ impl Reader {
         self.load(self.current, &mut buf)?;
         canvas.clear_screen(background);
         self.pictures = None;
+        self.draw_elements(canvas, buf.view(), MARGIN_TOP, with_pictures);
+
+        let status_y = canvas.screen_height() - MARGIN_BOTTOM + 4;
+        let status =
+            Status { page: self.current + 1, pages: self.store.len(), growing: !self.complete, battery: self.battery };
+        self.status.draw(canvas, &PAGE_THEME, self.margin_side, status_y, status);
+        self.check_font()
+    }
+
+    /// Draws the lines and pictures of a page whose top is at `origin` on the screen; the box of
+    /// its pictures is kept for the page shown.
+    fn draw_elements(&mut self, canvas: &mut Canvas, view: PageView, origin: i32, with_pictures: bool) {
         // The words are drawn with the shaper the layout measured them with, each at its size,
         // on the baseline of the largest ascender of the line, raised or lowered from it.
         let shaper = self.config.typesetting.shaper();
         let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
         let ascender = |step: i8| i32::from(fonts.font(step).1.regular.ascender());
-        for element in buf.view().elements() {
+        for element in view.elements() {
             match element {
                 Element::Line { words, x, y } => {
                     let baseline = words.clone().map(|word| ascender(word.size)).max().unwrap_or(0);
@@ -769,12 +930,12 @@ impl Reader {
                         let run = Run::new(word.text, dir);
                         let (font, _) = fonts.font(word.size);
                         let raise = LineWord::raise(word.baseline, ascender(word.size));
-                        let top = MARGIN_TOP + i32::from(y) + baseline - ascender(word.size) - raise;
+                        let top = origin + i32::from(y) + baseline - ascender(word.size) - raise;
                         canvas.draw_run(font, word_x, top, run, true, word.style, &shaper);
                     }
                 }
                 Element::Image { path, x, y, width, height } => {
-                    let (x, y) = (self.margin_side + i32::from(x), MARGIN_TOP + i32::from(y));
+                    let (x, y) = (self.margin_side + i32::from(x), origin + i32::from(y));
                     let (width, height) = (i32::from(width), i32::from(height));
                     // The bounding box of all pictures, as `Page::getImageBoundingBox` gives it.
                     self.pictures = Some(match self.pictures {
@@ -807,12 +968,6 @@ impl Reader {
                 }
             }
         }
-
-        let status_y = canvas.screen_height() - MARGIN_BOTTOM + 4;
-        let status =
-            Status { page: self.current + 1, pages: self.store.len(), growing: !self.complete, battery: self.battery };
-        self.status.draw(canvas, &PAGE_THEME, self.margin_side, status_y, status);
-        self.check_font()
     }
 }
 

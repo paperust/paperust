@@ -4137,3 +4137,77 @@ fn the_printer_serves_on_the_hotspot() {
 }
 
 mod radio;
+
+/// A card with one FB2 book whose first page refers to two notes, the second long.
+fn notes_card(name: &str) -> PathBuf {
+    let root = card(name);
+    for entry in std::fs::read_dir(&root).unwrap() {
+        std::fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    let paragraph = "<p>Лорем ипсум долор сит амет, консектетур адиписцинг элит. Lorem ipsum dolor amet.</p>";
+    let long = "<p>Долор сит амет, консектетур адиписцинг элит, сед до эиусмод темпор.</p>".repeat(40);
+    let fb2 = format!(
+        "<?xml version=\"1.0\"?><FictionBook xmlns:l=\"http://www.w3.org/1999/xlink\"><description><title-info>\
+         <lang>ru</lang></title-info></description><body><section><p>Слово<a l:href=\"#n1\" type=\"note\">1</a> и \
+         ещё<a l:href=\"#n2\" type=\"note\">2</a>.</p>{}</section></body><body name=\"notes\"><section id=\"n1\">\
+         <title><p>1</p></title><p>Первая сноска.</p></section><section id=\"n2\"><title><p>2</p></title>{long}\
+         </section></body></FictionBook>",
+        paragraph.repeat(60)
+    );
+    std::fs::write(root.join("notes.fb2"), fb2).unwrap();
+    root
+}
+
+/// Notes (G1): the book menu lists the notes of the page (a row of its own, after the bookmark
+/// row), a note opens over the page with its pages, and Back closes it on the page as it was;
+/// a tap on a reference opens its note, a tap above the sheet closes it.
+#[test]
+fn a_note_opens_over_the_page_from_the_menu_and_by_a_tap() {
+    use crate::screens::note::NotePopup;
+    let root = notes_card("notes");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    assert!(shell.top() == Kind::Reader);
+    let page = renderer.framebuffer().clone();
+    let place = shell.page_bounds();
+
+    // The menu: "Notes on this page" after the bookmark row, then the list of the two notes.
+    press(&mut shell, &mut renderer, POWER);
+    tap_row(&mut shell, &mut renderer, MENU_BOOKMARK + 1);
+    assert!(shell.top() == Kind::BookMenu);
+    assert_eq!(shell.menu_selection(), Some(1));
+    tap_row(&mut shell, &mut renderer, 2);
+    assert!(shell.top() == Kind::Note);
+    let (at, pages) = shell.top_as::<NotePopup>().unwrap().pages();
+    assert!(at == 0 && pages > 1, "the long note has pages: {pages}");
+    press(&mut shell, &mut renderer, DOWN);
+    assert_eq!(shell.top_as::<NotePopup>().unwrap().pages().0, 1);
+    press(&mut shell, &mut renderer, UP);
+    press(&mut shell, &mut renderer, UP);
+    assert_eq!(shell.top_as::<NotePopup>().unwrap().pages().0, 0, "the first page stays");
+    let back = shell.handle(&mut renderer, InputEvent::Release { button: Button::Back, long: false }, clock());
+    settle(&mut shell, &mut renderer, back);
+    assert!(shell.top() == Kind::Reader, "back on the page, not in the menu");
+    assert_eq!(shell.page_bounds(), place);
+    assert!(renderer.framebuffer() == &page);
+
+    // A tap on the first reference opens the short note; a tap above the sheet closes it.
+    let notes = shell.ctx.book.as_deref().unwrap().page_notes().unwrap();
+    assert_eq!(notes.iter().map(|note| note.label.as_str()).collect::<Vec<_>>(), ["1", "2"]);
+    let first = &notes[0];
+    tap(&mut shell, &mut renderer, first.x + first.width / 2, first.y + first.height / 2);
+    assert!(shell.top() == Kind::Note);
+    assert_eq!(shell.top_as::<NotePopup>().unwrap().pages(), (0, 1));
+    tap(&mut shell, &mut renderer, 200, 100);
+    assert!(shell.top() == Kind::Reader);
+    assert_eq!(shell.page_bounds(), place);
+    assert!(renderer.framebuffer() == &page);
+
+    // A page without references has no row of notes: the bookmarks follow the bookmark row.
+    press(&mut shell, &mut renderer, DOWN);
+    assert!(shell.ctx.book.as_deref().unwrap().page_notes().unwrap().is_empty());
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}

@@ -15,6 +15,7 @@ pub(crate) mod home;
 pub(crate) mod import_question;
 pub(crate) mod library;
 pub(crate) mod message;
+pub(crate) mod note;
 pub(crate) mod reading;
 pub(crate) mod settings;
 pub(crate) mod statistics;
@@ -109,6 +110,8 @@ pub(crate) enum Kind {
     Transfer,
     /// The message of long work, which the shell does.
     Working,
+    /// The popup of a note over the page of the book.
+    Note,
     /// An error message.
     Message,
     /// A notice over the screen that asked for something it cannot have now.

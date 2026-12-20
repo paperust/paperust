@@ -28,7 +28,10 @@
 //!     baseline ([`LineWord::baseline`]: 0 normal, 1 raised, 2 lowered) in the next two and
 //!     the length of its text in the low twelve. The arena holds the text of every word, then the path
 //!     of every picture, one after the other, so a page is read with one allocation and drawn
-//!     from the bytes as they are ([`PageView`]);
+//!     from the bytes as they are ([`PageView`]). A page with references to notes ends with
+//!     them: a u16 count, then for each the u16 index of its word among the words of the page,
+//!     the u16 spine and the u64 hash of the id of its note ([`paperust_doc::NoteId`]); a page
+//!     without ends with its arena;
 //!   - a part end (kind 1), once a part is laid out to its end ([`PageStore::finish`]): the u16
 //!     spine and the u16 count of anchors of the part, the u32 number of its first page in the
 //!     book, the u32 count of its pages, the u32 offset of the part end before it (0 for none),
@@ -57,6 +60,9 @@
 //! of a page is read alone, six bytes, to find the page that holds a position
 //! ([`PageStore::page_holding`]). The file stays open while the book is.
 //!
+//! Format 6 gave the pages their references to notes (G1), behind the arena, so that a page
+//! without one is as it was.
+//!
 //! Format 5 gave the words their size step, in bits of the place that no page reaches (a page
 //! is at most 2047 pixels wide); format 4 kept them zero, so its pages are laid out again.
 //!
@@ -70,7 +76,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use paperust_doc::{Baseline, SourcePos};
+use paperust_doc::{Baseline, NoteId, SourcePos};
 use paperust_fonts::Style;
 use paperust_layout::{BlockStyle, Page, PageElement};
 
@@ -80,7 +86,7 @@ const BLOCK_STYLES: [BlockStyle; 4] = [BlockStyle::Justified, BlockStyle::Left, 
 const FONT_STYLES: [Style; 4] = [Style::Regular, Style::Bold, Style::Italic, Style::BoldItalic];
 const MAGIC: &[u8; 4] = b"PRPG";
 /// Changes with the header, the records or the part ends.
-pub const FORMAT_VERSION: u16 = 5;
+pub const FORMAT_VERSION: u16 = 6;
 /// The key, then slot A in the first sector of the file and slot B in the second.
 const KEY_LEN: usize = 32;
 const SLOT_LEN: usize = 16;
@@ -106,6 +112,8 @@ const PAGE_HEAD_LEN: usize = START_LEN + 4;
 const LINE_LEN: usize = 8;
 const IMAGE_LEN: usize = 11;
 const WORD_LEN: usize = 4;
+/// A reference to a note: its word, the spine and the id of the note.
+const NOTE_LEN: usize = 12;
 const KIND_LINE: u8 = 0;
 const KIND_IMAGE: u8 = 1;
 /// The longest text of a word: the low bits of its second field (a word is at most
@@ -172,6 +180,11 @@ pub struct PagesKey {
 }
 
 impl PagesKey {
+    /// A hash of the key, for the files that go with the pages ([`crate::note_index`]).
+    pub fn fingerprint(&self) -> u64 {
+        crate::library::fnv1a64(&self.bytes())
+    }
+
     fn bytes(&self) -> [u8; KEY_LEN] {
         let mut key = [0; KEY_LEN];
         key[..4].copy_from_slice(MAGIC);
@@ -833,6 +846,20 @@ fn emit(page: &Page, put: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result
             put(path.as_bytes())?;
         }
     }
+    let notes = page.lines().map(|(line, ..)| line.notes.len()).sum::<usize>();
+    if notes > 0 {
+        put(&count(notes)?.to_le_bytes())?;
+        let mut first = 0usize;
+        for (line, ..) in page.lines() {
+            for note in &line.notes {
+                let word = count(first + usize::from(note.word))?;
+                put(&word.to_le_bytes())?;
+                put(&note.note.spine.to_le_bytes())?;
+                put(&note.note.id.to_le_bytes())?;
+            }
+            first += line.words.len();
+        }
+    }
     Ok(())
 }
 
@@ -915,6 +942,7 @@ pub fn read_page_files(dir: &Path, data: &[u8]) {
                     line: paperust_layout::TextLine {
                         words: vec![word("слово", 3), word("w", 40)],
                         style: BlockStyle::Center,
+                        notes: vec![paperust_layout::LineNote { word: 1, note: NoteId { spine, id: 5 } }],
                     },
                     x: 1,
                     y: 2,
@@ -978,10 +1006,12 @@ pub fn read_page_files(dir: &Path, data: &[u8]) {
 #[derive(Debug, Default)]
 pub struct PageBuf {
     bytes: Vec<u8>,
-    /// Where the words, their texts and the paths of the pictures start.
+    /// Where the words, their texts, the paths of the pictures and the references to notes
+    /// start.
     words_at: usize,
     arena_at: usize,
     paths_at: usize,
+    notes_at: usize,
 }
 
 impl PageBuf {
@@ -1017,10 +1047,19 @@ impl PageBuf {
         let arena_at = at + WORD_LEN * usize::from(words);
         let table = bytes.get(at..arena_at).ok_or_else(truncated)?;
         let text: usize = table.as_chunks::<WORD_LEN>().0.iter().map(word_length).sum();
-        if bytes.len() != arena_at + text + path_bytes {
-            return Err(invalid());
+        let notes_at = arena_at + text + path_bytes;
+        if bytes.len() != notes_at {
+            // The references to notes, each to a word of the page.
+            let count = u16_at(bytes, notes_at).ok_or_else(truncated)?;
+            if count == 0 || bytes.len() != notes_at + 2 + NOTE_LEN * usize::from(count) {
+                return Err(invalid());
+            }
+            let notes = &bytes[notes_at + 2..];
+            if notes.as_chunks::<NOTE_LEN>().0.iter().any(|note| u16::from_le_bytes([note[0], note[1]]) >= words) {
+                return Err(invalid());
+            }
         }
-        (self.words_at, self.arena_at, self.paths_at) = (at, arena_at, arena_at + text);
+        (self.words_at, self.arena_at, self.paths_at, self.notes_at) = (at, arena_at, arena_at + text, notes_at);
         // The elements end early only at a path that is not UTF-8.
         if self.view().elements().count() != usize::from(elements) {
             return Err(invalid());
@@ -1030,7 +1069,25 @@ impl PageBuf {
 
     /// The page as it is read.
     pub fn view(&self) -> PageView<'_> {
-        PageView { bytes: &self.bytes, words_at: self.words_at, arena_at: self.arena_at, paths_at: self.paths_at }
+        PageView {
+            bytes: &self.bytes,
+            words_at: self.words_at,
+            arena_at: self.arena_at,
+            paths_at: self.paths_at,
+            notes_at: self.notes_at,
+        }
+    }
+
+    /// A page of the layout as the store would read it, without the store: a page of a note.
+    pub fn from_page(page: &Page) -> io::Result<Self> {
+        let mut bytes = Vec::new();
+        emit(page, &mut |piece| {
+            bytes.extend_from_slice(piece);
+            Ok(())
+        })?;
+        let mut buf = Self { bytes, ..Self::default() };
+        buf.parse()?;
+        Ok(buf)
     }
 }
 
@@ -1046,6 +1103,7 @@ pub struct PageView<'a> {
     words_at: usize,
     arena_at: usize,
     paths_at: usize,
+    notes_at: usize,
 }
 
 impl<'a> PageView<'a> {
@@ -1066,6 +1124,16 @@ impl<'a> PageView<'a> {
             text: self.arena_at,
             path: self.paths_at,
         }
+    }
+
+    /// The references to notes of the page: the index of each word among the words of the page,
+    /// and its note.
+    pub fn notes(&self) -> impl Iterator<Item = (u16, NoteId)> + use<'a> {
+        let notes = self.bytes.get(self.notes_at + 2..).unwrap_or_default();
+        notes.as_chunks::<NOTE_LEN>().0.iter().map(|note| {
+            let [w0, w1, s0, s1, id @ ..] = *note;
+            (u16::from_le_bytes([w0, w1]), NoteId { spine: u16::from_le_bytes([s0, s1]), id: u64::from_le_bytes(id) })
+        })
     }
 
     /// The words of the lines of the page, in order.
@@ -1096,22 +1164,33 @@ impl<'a> PageView<'a> {
     /// The page as the layout made it.
     #[cfg(test)]
     pub fn to_page(self) -> Page {
-        use paperust_layout::{LineWord, TextLine};
+        use paperust_layout::{LineNote, LineWord, TextLine};
         let mut styles = self.line_styles().into_iter();
+        let notes: Vec<(u16, NoteId)> = self.notes().collect();
+        let mut first = 0u16;
         let elements = self
             .elements()
             .map(|element| match element {
                 Element::Line { x, y, words } => {
                     let style = styles.next().expect("a style per line");
-                    let words = words.map(|word| LineWord {
-                        text: word.text.to_vec(),
-                        x: word.x,
-                        style: word.style,
-                        rtl: word.rtl,
-                        size: word.size,
-                        baseline: word.baseline,
-                    });
-                    PageElement::Line { line: TextLine { words: words.collect(), style }, x, y }
+                    let words: Vec<LineWord> = words
+                        .map(|word| LineWord {
+                            text: word.text.to_vec(),
+                            x: word.x,
+                            style: word.style,
+                            rtl: word.rtl,
+                            size: word.size,
+                            baseline: word.baseline,
+                        })
+                        .collect();
+                    let end = first + words.len() as u16;
+                    let notes = notes
+                        .iter()
+                        .filter(|(word, _)| (first..end).contains(word))
+                        .map(|&(word, note)| LineNote { word: word - first, note })
+                        .collect();
+                    first = end;
+                    PageElement::Line { line: TextLine { words, style, notes }, x, y }
                 }
                 Element::Image { x, y, width, height, path } => {
                     PageElement::Image { path: path.to_string(), x, y, width, height }
@@ -1218,7 +1297,7 @@ impl<'a> Iterator for Words<'a> {
 
 #[cfg(test)]
 mod tests {
-    use paperust_layout::{LineWord, TextLine};
+    use paperust_layout::{LineNote, LineWord, TextLine};
 
     use std::fs;
     use std::path::PathBuf;
@@ -1235,8 +1314,9 @@ mod tests {
                 word("", 120, Style::BoldItalic),
             ],
             style: BlockStyle::Justified,
+            notes: vec![LineNote { word: 2, note: NoteId { spine, id: u64::from(seed) << 40 | 7 } }],
         };
-        let last = TextLine { words: Vec::new(), style: BlockStyle::Center };
+        let last = TextLine::new(Vec::new(), BlockStyle::Center);
         Page {
             start: SourcePos::new(spine, u32::from(seed) * 1000 + 70_000),
             elements: vec![
@@ -1663,6 +1743,7 @@ mod tests {
                             LineWord { size: -8, ..LineWord::new(b"d".to_vec(), 0x07FF, Style::Regular) },
                         ],
                         style: BlockStyle::Left,
+                        notes: vec![LineNote { word: 2, note: NoteId { spine: 0x0708, id: 0x1122_3344_5566_7788 } }],
                     },
                     x: 1,
                     y: 2,
@@ -1678,7 +1759,9 @@ mod tests {
             0, 1, 0, 2, 0, 1, 5, 0, //
             1, 0xff, 0xff, 5, 0, 6, 0, 7, 0, 1, 0, //
             3, 0, 2, 0x40, 2, 0x91, 1, 0xc0, 0x10, 1, 1, 0x10, 0x20, 1, 1, 0x60, 0xff, 0x47, 1, 0, //
-            b'a', b'b', b'c', b'2', b'3', b'd', b'p',
+            b'a', b'b', b'c', b'2', b'3', b'd', b'p', //
+            // A reference to a note: the third word, the note's spine and id.
+            1, 0, 2, 0, 8, 7, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11,
         ];
         assert_eq!(record[..4], (payload.len() as u32).to_le_bytes());
         assert_eq!(record[4..8], check(&payload).to_le_bytes());
@@ -1708,14 +1791,22 @@ mod tests {
         assert!(damaged(8, 2), "word count");
         assert!(damaged(PAGE_HEAD_LEN + 6, 2), "the words of a line");
         // The path of the picture: not UTF-8.
-        let path = payload.len() - "/книга/images/1.bmp".len();
+        let notes = payload.len() - 2 - NOTE_LEN;
+        let path = notes - "/книга/images/1.bmp".len();
         assert!(damaged(path + 1, 0xff));
+        // The references to notes: none counted, more than there are, a word past the words.
+        assert!(damaged(notes, 0), "no references");
+        assert!(damaged(notes, 2), "references cut short");
+        assert!(damaged(notes + 2, 3), "a reference past the words");
+        assert!(!damaged(notes + 2, 1), "a reference to the second word");
+        assert!(parse(&payload[..notes]).is_ok(), "a page without references");
         // A page too large for a record, a word too long.
         let long = Page {
             elements: vec![PageElement::Line {
                 line: TextLine {
                     words: vec![LineWord::new(vec![b'a'; MAX_WORD_BYTES + 1], 0, Style::Regular)],
                     style: BlockStyle::Left,
+                    notes: Vec::new(),
                 },
                 x: 0,
                 y: 0,

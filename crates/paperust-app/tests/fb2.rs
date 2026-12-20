@@ -587,8 +587,9 @@ fn fb2_pages_keep_their_digests() {
 }
 
 /// Digests of the batches of every book, in every layout and batch size, with every typesetting
-/// rule on, measured with the four sizes of the reader font (layout version 5; `tests/scale.rs`
-/// shows what changed from version 4).
+/// rule on, measured with the four sizes of the reader font (layout version 5, parser version 4;
+/// `tests/scale.rs` shows what changed from layout version 4, `tests/notes.rs` what the notes of
+/// parser version 4 changed).
 const DIGESTS: &[(&str, u64)] = &[
     ("images.fb2", 0x1840a4e213934f3d),
     ("images.fb2.zip:images.fb2", 0x1840a4e213934f3d),
@@ -679,6 +680,7 @@ const DIGESTS: &[(&str, u64)] = &[
     ("random 37", 0x3bd28a17a4a8213a),
     ("random 38", 0xff4050f76cb805ae),
     ("random 39", 0x4080ba47d7e9b7de),
+    ("notes", 0xbc6ceb3651ebd9b3),
     ("generated.fb2.zip:every-element.fb2", 0xe3658f6676337ffc),
     ("generated.fb2.zip:pictures.fb2", 0xb4e03902dce140e0),
     ("generated.fb2.zip:paragraph-5000.fb2", 0x6e3cc6c95b694290),
@@ -778,6 +780,7 @@ const VERSION_4_DIGESTS: &[(&str, u64)] = &[
     ("random 37", 0xc9a2830b0779a3b9),
     ("random 38", 0x12a6d5c1f713892c),
     ("random 39", 0xc049cd96e35e6ed0),
+    ("notes", 0xcb68912a02e47152),
     ("generated.fb2.zip:every-element.fb2", 0xb7930a88d1617c71),
     ("generated.fb2.zip:pictures.fb2", 0xbf399f9f5794943e),
     ("generated.fb2.zip:paragraph-5000.fb2", 0x6e3cc6c95b694290),
@@ -876,6 +879,7 @@ const VERSION_3_DIGESTS: &[(&str, u64)] = &[
     ("random 37", 0xb30fbaf174e78f9b),
     ("random 38", 0xfe964111d86481f4),
     ("random 39", 0xbc188d589ef8299f),
+    ("notes", 0x0efd4ecb01edb68a),
     ("generated.fb2.zip:every-element.fb2", 0x379894aca5c06297),
     ("generated.fb2.zip:pictures.fb2", 0xe79b3b18ec4ec350),
     ("generated.fb2.zip:paragraph-5000.fb2", 0x2ee54d71a3166ca2),

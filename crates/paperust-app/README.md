@@ -16,7 +16,7 @@ of the paperust repository drive the same `Shell`.
 
 ## Features
 
-- **Shell** (`Shell`): home, library, reader, book menu, settings, apps and network screens,
+- **Shell** (`Shell`): home, library, reader, book menu, notes, settings, apps and network screens,
   driven by buttons (`InputEvent` of paperust-platform), taps and swipes. Each screen is a
   module of `screens/` (the network and settings pages and the 2048 game have modules of their
   own) and implements one trait, `Screen`: it gets an `Event` (a button, Back, a tap, a swipe,
@@ -96,14 +96,15 @@ of the paperust repository drive the same `Shell`.
   cover that gives no thumbnail leaves `.thumb.failed`.
 - **Reader**: pages laid out a few ahead and, while idle, to the end of the book, kept in a page
   cache per book on the card, so a book reopens at once on its page. The cache (`page_store`,
-  format 4) is one append-only file, `pages.bin`, of parts: the pages of one file of the source
+  format 6) is one append-only file, `pages.bin`, of parts: the pages of one file of the source
   (one part for a plain book, one per EPUB document, a spine item). Its 1024-byte header holds the
   key (magic `PRPG`, format, book format, layout and parser versions, a key of the settings and
   the font, a fingerprint of the book file) and two commit slots, each in a 512-byte sector of
   its own (the last part end, the counts of pages and parts, a sequence number, whether the book
   is laid out to its end, a hash); then come records, each a
   kind and length and an FNV-1a hash: a page (its start, the counts, the words as 4-byte spans
-  and one arena of texts and picture paths, read with one allocation), or the end of a part (its
+  and one arena of texts and picture paths, read with one allocation, then the references to
+  notes of its words, if it has any), or the end of a part (its
   spine, first page and count, the offset of the part end before it, an index of record offsets
   and page starts, and the anchors the table of contents points at). Pages are synced per
   batch; a part end is synced, then the slot that does not hold is written with it and synced,
@@ -218,7 +219,7 @@ read through it too. The sleep picture is converted between the `File`s of `Stor
 and `create_std`, for which the covers (`book::cover`) build the converter already; a
 storage without them cannot convert it (the tests convert on a card in memory all the same).
 What stays on `std::fs`: the page cache `pages.bin` (`page_store`, a file appended to and open
-while the book is, rebuilt when lost), the pictures of a book in its `images/` folder, its cover and
+while the book is, rebuilt when lost) and the note index `notes.bin` beside it (`note_index`), the pictures of a book in its `images/` folder, its cover and
 thumbnail (`book`) and the removal of the folder, and everything paperust-formats reads and
 writes itself (the books, the archive entries it unpacks, the copies of a cover image it finds).
 
@@ -228,6 +229,15 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
   the test books; never allocated, and a buffer is reserved with `try_reserve_exact`) is an
   `io::Error`, not a panic; records are hashed in 256-byte pieces on the stack when the file is
   opened; a damaged record drops the cache of the book.
+- Notes (G1): the references of a page (`PageView::notes`) open a note in a sheet over the
+  page (`screens/note.rs`): a tap on the reference on a touch screen (`Reader::note_at`), or
+  "Notes on this page" in the book menu, a row only on a page with references (one note opens
+  at once, more are listed). `book::note_pages` lays the note out alone, from a second source
+  of the book (`EventSource::select_note`), at the reader's settings and the sheet's height, at
+  most `MAX_NOTE_PAGES` (8); the place and the layout of the book do not change. `notes.bin`
+  (`note_index`, beside `pages.bin`, on `std::fs`) keeps where each note body is, appended
+  with the pages after every batch, at most `MAX_NOTES` (16,384) records of 16 bytes searched
+  32 at a time, never held: a hint, as a note it lacks is read from the start of its file.
 - Recent books: `MAX_RECENT` (20), a file of at most 64 KiB; bookmarks: `MAX_BOOKMARKS` (50) per
   book, labels of `MAX_BOOKMARK_LABEL_BYTES` (63), a file of at most 64 KiB; a position that does
   not parse, and in a file of the older form a page number above 1 000 000, is a damaged line.

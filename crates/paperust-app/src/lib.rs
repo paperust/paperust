@@ -16,6 +16,7 @@ mod fonts;
 mod import;
 mod library;
 mod networks;
+mod note_index;
 mod page_store;
 /// The page cache read from damaged files, for the fuzz target `book_pages`.
 #[doc(hidden)]

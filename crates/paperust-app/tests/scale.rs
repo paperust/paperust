@@ -78,14 +78,16 @@ const PARTS: &[Part] = &[
         css: CssRules { glue: true, ..config.css },
         ..config.clone()
     }),
-    ("all", |config| RenderConfig { typesetting: Typesetting::CURRENT, css: CssRules::CURRENT, ..config.clone() }),
+    // Parser version 3: the notes of version 4 change the text, `tests/notes.rs` shows how.
+    ("all", |config| RenderConfig { typesetting: Typesetting::CURRENT, css: CssRules::VERSION_3, ..config.clone() }),
 ];
 
 /// The books each part of the style sheets changes the pages of, in either layout, and why.
 /// Every other book keeps its pages.
 const CHANGED: &[(&str, &[&str])] = &[
-    // `sup`, smaller by default: the generated footnotes, alone and in the books made of them;
-    // and the generated book of every property, whose style sheet gives sizes.
+    // `sup`, smaller by default: the generated footnotes, alone and in the books made of them,
+    // and the generated book of notes; and the generated book of every property, whose style
+    // sheet gives sizes.
     (
         "font_size",
         &[
@@ -96,6 +98,7 @@ const CHANGED: &[(&str, &[&str])] = &[
             "too much css.epub",
             "random book 0.epub",
             "css.epub",
+            "notes.epub",
         ],
     ),
     // Only the generated book of every property: no test book gives a line height or small

@@ -1,7 +1,8 @@
 //! The page of the open book. A short Up or Down press turns the page, holding Up or Down jumps
 //! to the previous or next chapter, a short Power press or Back opens the book menu. On a touch
-//! screen a tap on the left third turns back, on the right third forward, in the middle opens
-//! the menu; a swipe to the left turns forward, to the right back.
+//! screen a tap on a reference to a note opens the note ([`note`]), a tap elsewhere on the left
+//! third turns back, on the right third forward, in the middle opens the menu; a swipe to the
+//! left turns forward, to the right back.
 
 use paperust_gfx::{Canvas, Orientation, View};
 use paperust_hal::RefreshMode;
@@ -10,6 +11,7 @@ use paperust_platform::{Button, InputEvent};
 use crate::ctx::{Ctx, note_progress};
 use crate::error::AppError;
 use crate::screens::book_menu::{BookAction, BookMenu};
+use crate::screens::note;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
 
 /// The page of [`Ctx::book`], at the bottom of the stack while the book is open.
@@ -61,7 +63,11 @@ impl Screen for Reading {
             Event::Button(InputEvent::LongPress(Button::Up)) => Reading::turn(ctx, false, true),
             _ if event.is_short(Button::Power) => Reading::open_menu(ctx),
             Event::Back => Reading::open_menu(ctx),
-            Event::Tap { x, .. } => {
+            Event::Tap { x, y } => {
+                // A reference to a note opens it.
+                if let Some(note) = ctx.book.as_deref().and_then(|reader| reader.note_at(x, y)) {
+                    return note::open(ctx, note);
+                }
                 let third = view.screen_width() / 3;
                 if x < third {
                     Reading::turn(ctx, false, false)

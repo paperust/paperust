@@ -12,12 +12,14 @@ mod images;
 use std::io;
 use std::path::Path;
 
-use paperust_doc::ImageSink;
+use paperust_doc::{ImageSink, NoteEvents, NoteId, SourcePos};
 use paperust_formats::{BookEvents, BookSource, Chapters, EpubBook, OpenBook, ZipLimits};
 use paperust_image::MemoryBudget;
 use paperust_layout::{
     ContentParser, LongBlocks, MAX_SECTION_TITLE_BYTES, MAX_SECTIONS, Page, Paginated, Paginator, Section, TextMeasure,
 };
+// `EventSource::select_note` on the events of a book.
+use paperust_doc::EventSource as _;
 use paperust_platform::Limits;
 
 // The limits of formats on chapters and their titles fit those of the paginator, which this
@@ -126,13 +128,8 @@ pub fn open_at(
     if let Some(resume) = &resume {
         events.seek_part(resume.part)?;
     }
-    let long_blocks = match rules.long_blocks {
-        paperust_formats::LongBlocks::Cut => LongBlocks::Cut,
-        paperust_formats::LongBlocks::KeepLastLine => LongBlocks::KeepLastLine,
-        paperust_formats::LongBlocks::MovingMark => LongBlocks::MovingMark,
-        paperust_formats::LongBlocks::MarkAtSoftBreak => LongBlocks::MarkAtSoftBreak,
-    };
-    let mut book = Paginated::new(events, config.layout()).with_long_blocks(long_blocks);
+    let mut book =
+        Paginated::new(events, config.layout()).with_long_blocks(long_blocks(rules.long_blocks)).with_note_index();
     if rules.html_blocks {
         book = book.with_html_blocks();
     }
@@ -140,6 +137,80 @@ pub fn open_at(
         book = book.with_image_names(move |handle| bmp_path(&dir, handle.0).to_string_lossy().into_owned());
     }
     Ok(Book { book, toc: None, resumed: resume.map(Box::new) })
+}
+
+/// The most pages of a note that its popup shows; a longer note ends there.
+pub const MAX_NOTE_PAGES: usize = 8;
+
+/// The pages of the note `note` of the book at `source`, laid out alone by `config` (the
+/// reader's, at the size of the popup) with `measure`, at most [`MAX_NOTE_PAGES`]: the events of
+/// its file read from `at`, where the index of the book's notes has its body, or from the start
+/// of its file; pictures show as their placeholders. No pages if the book has no such note.
+pub fn note_pages(
+    source: &BookSource,
+    config: &RenderConfig,
+    work_dir: &Path,
+    limits: BookLimits,
+    note: NoteId,
+    at: Option<u32>,
+    measure: &dyn TextMeasure,
+) -> io::Result<Vec<Page>> {
+    let pages = note_pages_from(source, config, work_dir, limits, note, at, measure);
+    match (at, pages) {
+        // A place the note is not at (an index of another time of the book, a place past the
+        // end): the note is read from the start of its file.
+        (Some(_), Ok(pages)) if pages.is_empty() => {
+            note_pages_from(source, config, work_dir, limits, note, None, measure)
+        }
+        (Some(_), Err(_)) => note_pages_from(source, config, work_dir, limits, note, None, measure),
+        (_, pages) => pages,
+    }
+}
+
+fn note_pages_from(
+    source: &BookSource,
+    config: &RenderConfig,
+    work_dir: &Path,
+    limits: BookLimits,
+    note: NoteId,
+    at: Option<u32>,
+    measure: &dyn TextMeasure,
+) -> io::Result<Vec<Page>> {
+    // Beside the reader's source, which reads what `open` unpacked of an archive.
+    let OpenBook { mut events, rules } = paperust_formats::open_again(source, work_dir, None, limits.zip)?;
+    events.set_css_rules(config.css);
+    let layout = config.layout();
+    let em = u16::try_from(measure.line_height().max(0)).unwrap_or(u16::MAX);
+    events.set_em(em, layout.viewport_width);
+    events.select_note(note, at)?;
+    let mut book =
+        Paginated::new(NoteEvents::new(events, note), layout).with_long_blocks(long_blocks(rules.long_blocks));
+    if rules.html_blocks {
+        book = book.with_html_blocks();
+    }
+    let mut pages = Vec::new();
+    while pages.len() < MAX_NOTE_PAGES && book.has_more_content() {
+        let room = (MAX_NOTE_PAGES - pages.len()) as u32;
+        if !book.parse_pages(measure, &mut |page| pages.push(page), room, &mut || false) {
+            let kind = book.last_error().map_or(io::ErrorKind::InvalidData, io::Error::kind);
+            return Err(io::Error::from(kind));
+        }
+    }
+    pages.truncate(MAX_NOTE_PAGES);
+    if !book.source().found() {
+        pages.clear();
+    }
+    Ok(pages)
+}
+
+/// The rule of long blocks of a format, for the paginator.
+fn long_blocks(rule: paperust_formats::LongBlocks) -> LongBlocks {
+    match rule {
+        paperust_formats::LongBlocks::Cut => LongBlocks::Cut,
+        paperust_formats::LongBlocks::KeepLastLine => LongBlocks::KeepLastLine,
+        paperust_formats::LongBlocks::MovingMark => LongBlocks::MovingMark,
+        paperust_formats::LongBlocks::MarkAtSoftBreak => LongBlocks::MarkAtSoftBreak,
+    }
 }
 
 /// The pages of a book: its events laid out by the paginator.
@@ -160,6 +231,12 @@ impl Book {
     #[cfg(test)]
     pub(crate) fn resumed_part(&self) -> Option<u16> {
         self.resumed.as_ref().map(|resumed| resumed.part)
+    }
+
+    /// The notes found since the last call, with the positions of their bodies, for the index
+    /// of the book's notes ([`crate::note_index`]).
+    pub fn take_notes(&mut self) -> Vec<(NoteId, SourcePos)> {
+        self.book.take_notes()
     }
 
     /// The anchors of the file `spine` that the table of contents points at, with their pages in
