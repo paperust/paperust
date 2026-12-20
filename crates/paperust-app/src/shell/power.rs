@@ -206,10 +206,7 @@ impl Shell {
     /// Whether the allocator can give the block the custom sleep image needs for its conversion:
     /// always without a probe of the allocator or a limit of the profile.
     pub(super) fn sleep_image_memory(&self) -> bool {
-        match (&self.largest_free_block, self.ctx.limits.sleep_image_block) {
-            (Some(probe), Some(block)) => probe() >= block,
-            _ => true,
-        }
+        self.ctx.has_free_block(self.ctx.limits.sleep_image_block)
     }
 
     /// The time and the power supply, from the platform: UTC seconds (`None` without a set

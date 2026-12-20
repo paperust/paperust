@@ -55,9 +55,6 @@ fn empty_plane(plane: Plane) -> paperust_platform::Color {
 pub struct Shell {
     /// What the screens share.
     ctx: Ctx,
-    /// The largest block the platform's allocator can give now; `None` where a shortage is not
-    /// a concern (a PC, PSRAM).
-    largest_free_block: Option<Box<dyn Fn() -> usize>>,
     /// Awake, the clock instead of sleep, or asleep.
     power: Power,
     /// When the device was last in use, for the auto-sleep and the light timer.
@@ -108,7 +105,6 @@ impl Shell {
             turns: 0,
             bw_drawn: false,
             shown: Orientation::Portrait,
-            largest_free_block: None,
             parked: None,
         }
     }
@@ -127,10 +123,11 @@ impl Shell {
     }
 
     /// Gives the size of the largest block the allocator can give now, which the custom sleep
-    /// image needs before it is converted ([`paperust_platform::Limits::sleep_image_block`]).
-    /// Without it the conversion is never held back for memory.
+    /// image needs before it is converted ([`paperust_platform::Limits::sleep_image_block`]),
+    /// and a note before it opens ([`paperust_platform::Limits::note_block`]). Without it neither
+    /// is held back for memory.
     pub fn set_largest_free_block(&mut self, probe: impl Fn() -> usize + 'static) {
-        self.largest_free_block = Some(Box::new(probe));
+        self.ctx.largest_free_block = Some(Box::new(probe));
     }
 
     /// The hotspot password kept on the card, if there is one.

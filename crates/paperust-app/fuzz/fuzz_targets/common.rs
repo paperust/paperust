@@ -134,10 +134,11 @@ pub fn read_book(name: &str, data: &[u8], show_images: bool) {
     let _ = parser.progress();
     for (n, (note, pos)) in notes.into_iter().enumerate() {
         let at = (n % 2 == 0).then_some(pos.byte);
-        if let Ok(note_pages) =
+        if let Ok((note_pages, cut)) =
             paperust_app::book::note_pages(&source, &config, &work, BookLimits::DEFAULT, note, at, &measure)
         {
             assert!(note_pages.len() <= MAX_NOTE_PAGES, "{} pages of a note", note_pages.len());
+            assert!(!cut || note_pages.len() == MAX_NOTE_PAGES, "a note cut short of its pages");
         }
     }
 }

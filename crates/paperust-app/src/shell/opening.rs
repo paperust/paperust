@@ -29,6 +29,9 @@ pub(crate) enum Work {
     /// Open the book closed while the radio was on again, on its place, under the screens that
     /// were over it; `wake`: at a start after sleep.
     Resume { source: paperust_formats::BookSource, wake: bool },
+    /// Open the popup of a note over the page of the book, on a small heap
+    /// ([`crate::screens::note::open`]).
+    Note(paperust_doc::NoteId),
 }
 
 /// Why a book is being opened, which decides what follows.
@@ -53,20 +56,21 @@ impl Work {
             Work::Resume { .. } | Work::Open(_, Opening::Resume { .. }) => (Text::OpeningBook, Text::BackToYourPage),
             Work::Open(..) => (Text::OpeningBook, Text::FindingThePlace),
             Work::LayOut(_) => (Text::GoTo, Text::LayingOutToEnd),
+            Work::Note(_) => (Text::Note, Text::OpeningNote),
         }
     }
 
     /// How far the work got, as parts of a whole.
     fn progress(&self) -> (u64, u64) {
         match self {
-            Work::Reopen(_) | Work::Resume { .. } => (0, 1),
+            Work::Reopen(_) | Work::Resume { .. } | Work::Note(_) => (0, 1),
             Work::Open(reader, _) | Work::LayOut(reader) => reader.layout_progress(),
         }
     }
 
     /// The screens stay on the stack under the message: the book opens again under them.
     fn keeps_screens(&self) -> bool {
-        matches!(self, Work::Resume { .. } | Work::Open(_, Opening::Resume { .. }))
+        matches!(self, Work::Resume { .. } | Work::Open(_, Opening::Resume { .. }) | Work::Note(_))
     }
 }
 
@@ -259,7 +263,7 @@ impl Shell {
             let step = match &mut work {
                 Work::Open(reader, _) => reader.open_step(),
                 Work::LayOut(reader) => reader.lay_out_step(),
-                Work::Reopen(_) | Work::Resume { .. } => Ok(false),
+                Work::Reopen(_) | Work::Resume { .. } | Work::Note(_) => Ok(false),
             };
             match step {
                 Ok(true) if thousandths(work.progress()) >= shown + PROGRESS_STEP => {
@@ -285,6 +289,10 @@ impl Shell {
             Work::Open(reader, opening) => self.finish_opening(renderer, reader, opening, Return::Library),
             Work::LayOut(reader) => self.open_go_to(renderer, reader),
             Work::Reopen(_) | Work::Resume { .. } => self.go_home(renderer),
+            Work::Note(note) => {
+                let transition = crate::screens::note::open_now(&mut self.ctx, note);
+                self.apply(renderer, transition)
+            }
         }
     }
 

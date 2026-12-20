@@ -65,7 +65,7 @@ impl Screen for Reading {
             Event::Back => Reading::open_menu(ctx),
             Event::Tap { x, y } => {
                 // A reference to a note opens it.
-                if let Some(note) = ctx.book.as_deref().and_then(|reader| reader.note_at(x, y)) {
+                if let Some(note) = ctx.book.as_deref().and_then(|reader| reader.note_at(x, y, view.screen_width())) {
                     return note::open(ctx, note);
                 }
                 let third = view.screen_width() / 3;

@@ -3,8 +3,10 @@
 //!
 //! The index is a hint: a note it does not hold, or holds at a wrong place, is read from the
 //! start of its file ([`paperust_doc::EventSource::select_note`]), which costs time and nothing
-//! else. So it is a plain file, `notes.bin` beside `pages.bin`, appended to after every batch of
-//! the layout and synced with the pages:
+//! else. So it is a plain file, `notes.bin` beside `pages.bin`, created with the first note
+//! found and appended to after every batch of the layout, synced with the pages. Only the books
+//! whose format reads a note from where it is given have one
+//! ([`paperust_formats::Format::seeks_notes`]: FB2); the others read the note's file anyway:
 //! - a 32-byte header: the magic `PRNT`, the u16 version of this file, two zero bytes, the u64
 //!   key of the pages ([`PagesKey`]: the book file, the layout settings, the versions of the
 //!   layout and the parsers) and 16 zero bytes;
@@ -48,18 +50,27 @@ fn header(key: &PagesKey) -> [u8; HEADER_LEN as usize] {
 
 /// The index of a book while its layout goes on: appended to after every batch.
 pub struct NoteIndex {
-    file: File,
+    path: PathBuf,
+    header: [u8; HEADER_LEN as usize],
+    /// `None` until a note is found, if there was no index.
+    file: Option<File>,
     records: u64,
 }
 
 impl NoteIndex {
     /// Opens the index of the pages of `key` for a layout that goes on at the file `from` of
     /// the source (`0` from the start of the book): the records of the files before it stay,
-    /// the others are cut off, as the layout finds their notes again. An index of other pages,
-    /// or none, starts empty.
+    /// the others are cut off, as the layout finds their notes again. An index of other pages
+    /// starts empty; without one, the file is made when the first note is appended.
     pub fn open(path: &Path, key: &PagesKey, from: u16) -> io::Result<Self> {
         let header = header(key);
-        let mut file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
+        let mut file = match OpenOptions::new().read(true).write(true).open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Self { path: path.to_path_buf(), header, file: None, records: 0 });
+            }
+            Err(error) => return Err(error),
+        };
         let mut found = [0; HEADER_LEN as usize];
         let same = file.read_exact(&mut found).is_ok() && found == header;
         let records = if same && from > 0 { records_before(&mut file, from)? } else { 0 };
@@ -69,7 +80,7 @@ impl NoteIndex {
             file.write_all(&header)?;
         }
         file.set_len(HEADER_LEN + records * RECORD_LEN as u64)?;
-        Ok(Self { file, records })
+        Ok(Self { path: path.to_path_buf(), header, file: Some(file), records })
     }
 
     /// Appends the notes of a batch, as many as fit in [`MAX_NOTES`].
@@ -78,7 +89,16 @@ impl NoteIndex {
         if notes.is_empty() || room == 0 {
             return Ok(());
         }
-        self.file.seek(SeekFrom::Start(HEADER_LEN + self.records * RECORD_LEN as u64))?;
+        let file = match &mut self.file {
+            Some(file) => file,
+            None => {
+                let mut file =
+                    OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&self.path)?;
+                file.write_all(&self.header)?;
+                self.file.insert(file)
+            }
+        };
+        file.seek(SeekFrom::Start(HEADER_LEN + self.records * RECORD_LEN as u64))?;
         let mut buffer = [[0; RECORD_LEN]; RECORDS_PER_READ];
         for chunk in notes[..notes.len().min(room)].chunks(RECORDS_PER_READ) {
             for (record, (note, pos)) in buffer.iter_mut().zip(chunk) {
@@ -87,7 +107,7 @@ impl NoteIndex {
                 record[10..12].fill(0);
                 record[12..].copy_from_slice(&pos.byte.to_le_bytes());
             }
-            self.file.write_all(buffer[..chunk.len()].as_flattened())?;
+            file.write_all(buffer[..chunk.len()].as_flattened())?;
             self.records += chunk.len() as u64;
         }
         Ok(())
@@ -95,13 +115,13 @@ impl NoteIndex {
 
     /// Makes the appended notes durable, as [`crate::page_store::PageStore::sync`] the pages.
     pub fn sync(&mut self) -> io::Result<()> {
-        self.file.sync_all()
+        self.file.as_mut().map_or(Ok(()), |file| file.sync_all())
     }
 
     /// Where the body of `note` is, if the index holds it: [`find`] through the open file, as
     /// FatFs does not open a file again while it is open for writing.
     pub fn find(&mut self, note: NoteId) -> Option<u32> {
-        find_record(&mut self.file, note)
+        find_record(self.file.as_mut()?, note)
     }
 }
 
@@ -190,6 +210,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = path(&dir);
         let mut index = NoteIndex::open(&path, &KEY, 0).unwrap();
+        // No file until a note is found.
+        index.append(&[]).unwrap();
+        index.sync().unwrap();
+        assert_eq!(index.find(NoteId { spine: 0, id: 0 }), None);
+        assert!(!path.exists(), "a book without notes has no index");
         let notes: Vec<_> = (0..100).map(|n| note(n / 40, u64::from(n) * 7, u32::from(n) * 10)).collect();
         index.append(&notes[..50]).unwrap();
         // Searched while it is open for writing, between batches.

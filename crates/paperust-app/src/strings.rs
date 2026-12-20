@@ -100,6 +100,8 @@ texts! {
     Note => "Note", "Сноска";
     NoteHint => "Back: close", "Назад: закрыть";
     NoteNotFound => "Note not found", "Сноска не найдена";
+    NoteNoMemory => "Not enough memory for the note", "Не хватает памяти для сноски";
+    OpeningNote => "Opening the note", "Открытие сноски";
     // Reading settings.
     ReadingSettings => "Reading settings", "Настройки чтения";
     Back => "Back", "Назад";

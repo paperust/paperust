@@ -4181,7 +4181,8 @@ fn a_note_opens_over_the_page_from_the_menu_and_by_a_tap() {
     tap_row(&mut shell, &mut renderer, 2);
     assert!(shell.top() == Kind::Note);
     let (at, pages) = shell.top_as::<NotePopup>().unwrap().pages();
-    assert!(at == 0 && pages > 1, "the long note has pages: {pages}");
+    assert!(at == 0 && pages == crate::book::MAX_NOTE_PAGES, "the long note has pages: {pages}");
+    assert!(shell.top_as::<NotePopup>().unwrap().cut(), "and goes on past them");
     press(&mut shell, &mut renderer, DOWN);
     assert_eq!(shell.top_as::<NotePopup>().unwrap().pages().0, 1);
     press(&mut shell, &mut renderer, UP);
@@ -4197,6 +4198,17 @@ fn a_note_opens_over_the_page_from_the_menu_and_by_a_tap() {
     let notes = shell.ctx.book.as_deref().unwrap().page_notes().unwrap();
     assert_eq!(notes.iter().map(|note| note.label.as_str()).collect::<Vec<_>>(), ["1", "2"]);
     let first = &notes[0];
+    // Beside the word, a tap finds it within 12 pixels, and anywhere on its line; never on the
+    // side margins, where taps turn pages.
+    let reader = shell.ctx.book.as_deref().unwrap();
+    let width = shown(&shell, &renderer).screen_width();
+    let (right, middle) = (first.x + first.width, first.y + first.height / 2);
+    assert_eq!(reader.note_at(right + 12, middle, width), Some(first.note));
+    assert_eq!(reader.note_at(right + 12, first.y, width), Some(first.note));
+    assert_eq!(reader.note_at(right + 12, first.y + first.height - 1, width), Some(first.note));
+    assert_eq!(reader.note_at(right + 13, middle, width), None);
+    assert_eq!(reader.note_at(first.x, first.y + 2 * first.height, width), None, "the line below");
+    assert_eq!(reader.note_at(0, middle, width), None);
     tap(&mut shell, &mut renderer, first.x + first.width / 2, first.y + first.height / 2);
     assert!(shell.top() == Kind::Note);
     assert_eq!(shell.top_as::<NotePopup>().unwrap().pages(), (0, 1));
@@ -4208,6 +4220,47 @@ fn a_note_opens_over_the_page_from_the_menu_and_by_a_tap() {
     // A page without references has no row of notes: the bookmarks follow the bookmark row.
     press(&mut shell, &mut renderer, DOWN);
     assert!(shell.ctx.book.as_deref().unwrap().page_notes().unwrap().is_empty());
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// On a small heap (`Limits::note_block`) a message comes before the note, the layout of the
+/// book stops to free its memory and goes on after; without a block for the note, a notice.
+#[test]
+fn a_note_on_a_small_heap_stops_the_layout_and_needs_a_block() {
+    use crate::screens::message::Notice;
+    use crate::screens::note::NotePopup;
+    let root = notes_card("notes-lite");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    shell.set_profile(Profile::Lite);
+    let block = Profile::Lite.limits().note_block.unwrap();
+    let free = Rc::new(std::cell::Cell::new(block));
+    let probe = Rc::clone(&free);
+    shell.set_largest_free_block(move || probe.get());
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    assert!(shell.top() == Kind::Reader);
+    let open_first = |shell: &mut Shell, renderer: &mut Renderer| {
+        press(shell, renderer, POWER);
+        tap_row(shell, renderer, MENU_BOOKMARK + 1);
+        // The message before the note: `settle` checks a fast frame comes first.
+        tap_row(shell, renderer, 1)
+    };
+    open_first(&mut shell, &mut renderer);
+    assert!(shell.top() == Kind::Note);
+    assert_eq!(shell.top_as::<NotePopup>().unwrap().pages(), (0, 1));
+    press(&mut shell, &mut renderer, Button::Back);
+    assert!(shell.top() == Kind::Reader);
+    // The layout goes on where it stopped.
+    let known = shell.ctx.book.as_deref().unwrap().pages_known();
+    while shell.ctx.book.as_deref_mut().unwrap().idle().unwrap() {}
+    assert!(shell.ctx.book.as_deref().unwrap().pages_known() >= known);
+
+    free.set(block - 1);
+    open_first(&mut shell, &mut renderer);
+    assert!(shell.top() == Kind::Notice);
+    assert!(matches!(shell.top_as::<Notice>().unwrap().title, Text::NoteNoMemory));
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }

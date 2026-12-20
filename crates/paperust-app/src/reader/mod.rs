@@ -64,11 +64,12 @@ const PAGE_LABEL_PREFIX: &str = "[Page ";
 const SHEET_FIFTHS: i32 = 2;
 const SHEET_GAP: i32 = 12;
 const SHEET_FOOTER: i32 = 30;
-/// How far beside a reference to a note a tap still finds it, in pixels.
-const TAP_SLOP: i32 = 24;
+/// How far beside the word of a reference to a note a tap still finds it, in pixels; above and
+/// below, half the gap between its line and the next.
+const TAP_SLOP_X: i32 = 12;
 
 /// A reference to a note on the page shown: its note, the word that refers to it, and the box
-/// of the word on the screen.
+/// of the word on the screen, as high as its line.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PageNote {
     pub note: NoteId,
@@ -77,6 +78,14 @@ pub struct PageNote {
     pub y: i32,
     pub width: i32,
     pub height: i32,
+}
+
+/// The pages of a note for its sheet ([`Reader::note_pages`]).
+#[derive(Debug)]
+pub struct NotePages {
+    pub pages: Vec<PageBuf>,
+    /// The note goes on past the last page, which [`crate::book::MAX_NOTE_PAGES`] cut.
+    pub cut: bool,
 }
 
 pub struct Reader {
@@ -481,10 +490,20 @@ impl Reader {
         Ok(parser)
     }
 
-    /// Opens the index of the notes for a layout from the file `from` of the source on. An index
-    /// that cannot be written is done without: the notes are then read from their files.
+    /// Opens the index of the notes for a layout from the file `from` of the source on, for a
+    /// format that uses one ([`Reader::seeks_notes`]). An index that cannot be written is done
+    /// without: the notes are then read from their files.
     fn open_note_index(&mut self, from: u16) {
-        self.note_index = NoteIndex::open(&note_index::path(self.files.dir()), &self.files.pages_key(), from).ok();
+        self.note_index = self
+            .seeks_notes()
+            .then(|| NoteIndex::open(&note_index::path(self.files.dir()), &self.files.pages_key(), from).ok())
+            .flatten();
+    }
+
+    /// The book's format reads a note from where its body is, which the index of the notes keeps
+    /// ([`paperust_formats::Format::seeks_notes`]).
+    fn seeks_notes(&self) -> bool {
+        self.source.format().is_some_and(paperust_formats::Format::seeks_notes)
     }
 
     /// The references to notes of the page shown, in the order of the page, with the boxes of
@@ -523,20 +542,38 @@ impl Reader {
         Ok(found)
     }
 
-    /// The note a tap at `(x, y)` on the page refers to: the nearest reference whose word is
-    /// within [`TAP_SLOP`] of the tap.
-    pub fn note_at(&self, x: i32, y: i32) -> Option<NoteId> {
+    /// The note a tap at `(x, y)` on a page `screen_width` wide refers to: the nearest reference
+    /// whose word is within [`TAP_SLOP_X`] beside the tap and whose line, with half the gap to
+    /// the lines around it, is under it. A tap on the side margins turns the page whatever is
+    /// near.
+    pub fn note_at(&self, x: i32, y: i32, screen_width: i32) -> Option<NoteId> {
+        if x < self.margin_side || x >= screen_width - self.margin_side {
+            return None;
+        }
+        let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
+        let height = fonts.measure(self.config.typesetting.shaper()).line_height();
+        let pitch = (height as f32 * self.config.line_compression) as i32;
+        let half_gap = (pitch - height).max(0) / 2;
         let distance = |from: i32, low: i32, high: i32| if from < low { low - from } else { (from - high).max(0) };
         self.page_notes()
             .ok()?
             .into_iter()
-            .map(|note| {
-                let (dx, dy) = (distance(x, note.x, note.x + note.width), distance(y, note.y, note.y + note.height));
-                (dx.max(dy), note.note)
+            .filter_map(|note| {
+                let line = note.height.min(pitch.max(1));
+                let dx = distance(x, note.x, note.x + note.width);
+                let dy = distance(y, note.y - half_gap, note.y + line + half_gap);
+                (dx <= TAP_SLOP_X && dy == 0).then(|| (dx, (y - note.y - line / 2).abs(), note.note))
             })
-            .filter(|(distance, _)| *distance <= TAP_SLOP)
-            .min_by_key(|(distance, _)| *distance)
-            .map(|(_, note)| note)
+            .min_by_key(|&(dx, dy, _)| (dx, dy))
+            .map(|(.., note)| note)
+    }
+
+    /// Stops the layout to free its memory, for a note to open on a small heap: the parser and
+    /// the index of the notes go; the next step of the layout opens the parser again, at the
+    /// start of the last part laid out to its end ([`PageStore::resume`]).
+    pub fn release_layout(&mut self) {
+        self.parser = None;
+        self.note_index = None;
     }
 
     /// The top of the sheet of a note on the screen, its text and its height.
@@ -550,30 +587,47 @@ impl Reader {
     /// The pages of `note`, laid out alone at the reader's style for its sheet, at most
     /// [`crate::book::MAX_NOTE_PAGES`]: none if the book has no such note. Neither the place of
     /// the reader nor the layout of the book changes.
-    pub fn note_pages(&mut self, note: NoteId) -> Result<Vec<PageBuf>, AppError> {
+    pub fn note_pages(&mut self, note: NoteId) -> Result<NotePages, AppError> {
         self.check_font()?;
         let (_, _, height) = self.sheet();
         let config = RenderConfig { viewport_height: height.max(1) as u16, ..self.config.clone() };
+        let seeks = self.seeks_notes();
         let at = match self.note_index.as_mut() {
             Some(index) => index.find(note),
-            None => note_index::find(&note_index::path(self.files.dir()), &self.files.pages_key(), note),
+            None if seeks => note_index::find(&note_index::path(self.files.dir()), &self.files.pages_key(), note),
+            None => None,
         };
         let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
         let measure = fonts.measure(self.config.typesetting.shaper());
-        let pages = crate::book::note_pages(&self.source, &config, self.files.dir(), self.limits, note, at, &measure)
-            .map_err(AppError::BookGone)?;
+        let (pages, cut) =
+            crate::book::note_pages(&self.source, &config, self.files.dir(), self.limits, note, at, &measure)
+                .map_err(AppError::BookGone)?;
         self.check_font()?;
-        pages.iter().map(PageBuf::from_page).collect::<Result<_, _>>().map_err(AppError::CacheCorrupt)
+        let pages = pages.iter().map(PageBuf::from_page).collect::<Result<_, _>>().map_err(AppError::CacheCorrupt)?;
+        Ok(NotePages { pages, cut })
     }
 
     /// Draws the page with the sheet of a note over its bottom: the page `page` of the note's
-    /// `pages`, and how many there are.
-    pub fn draw_note(&mut self, canvas: &mut Canvas, pages: &[PageBuf], page: usize) -> Result<(), AppError> {
-        self.draw_on(canvas, Color::White, true)?;
+    /// `pages`, and how many there are. With `sheet_only`, the frame of the sheet over the same
+    /// page is in the canvas (a turn of the note's pages): only the sheet is drawn again.
+    pub fn draw_note(
+        &mut self,
+        canvas: &mut Canvas,
+        note: &NotePages,
+        page: usize,
+        sheet_only: bool,
+    ) -> Result<(), AppError> {
         let (top, text, _) = self.sheet();
         let width = canvas.screen_width();
-        canvas.fill_rect(0, top, width, canvas.screen_height() - top, Color::White);
+        let mut cover = top;
+        if !sheet_only {
+            self.draw_on(canvas, Color::White, true)?;
+            // A line of the page the sheet cuts through is covered whole.
+            cover = self.covered_from(top).unwrap_or(top);
+        }
+        canvas.fill_rect(0, cover, width, canvas.screen_height() - cover, Color::White);
         canvas.fill_rect(0, top, width, 2, Color::Black);
+        let pages = &note.pages;
         if let Some(buf) = pages.get(page) {
             self.draw_elements(canvas, buf.view(), text, false);
         }
@@ -581,12 +635,30 @@ impl Reader {
         let font = paperust_builtin_fonts::UI;
         let hint = Text::NoteHint.get(self.language);
         canvas.draw_text(font, self.margin_side, footer, hint, true, Style::Regular);
-        if pages.len() > 1 {
-            let count = format!("{}/{}", page + 1, pages.len());
+        if pages.len() > 1 || note.cut {
+            // A note cut short says so on its last page.
+            let more = if note.cut && page + 1 == pages.len() { "+" } else { "" };
+            let count = format!("{}/{}{more}", page + 1, pages.len());
             let x = width - self.margin_side - canvas.text_width(font, &count, Style::Regular);
             canvas.draw_text(font, x, footer, &count, true, Style::Regular);
         }
         self.check_font()
+    }
+
+    /// The top on the screen of the line of the page shown that `top` cuts through, if any.
+    fn covered_from(&self, top: i32) -> Option<i32> {
+        let mut buf = PageBuf::default();
+        self.load(self.current, &mut buf).ok()?;
+        let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
+        let height = fonts.measure(self.config.typesetting.shaper()).line_height();
+        buf.view()
+            .elements()
+            .filter_map(|element| match element {
+                Element::Line { y, .. } => Some(MARGIN_TOP + i32::from(y)),
+                // A picture the sheet cuts keeps what shows of it.
+                Element::Image { .. } => None,
+            })
+            .find(|&y| y < top && y + height > top)
     }
 
     /// Whether a point of the screen is on the sheet of a note.

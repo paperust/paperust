@@ -77,9 +77,21 @@ pub(crate) struct Ctx {
     pub(crate) theme: paperust_ui::Theme,
     /// The limits of the board's memory profile ([`Ctx::set_limits`]).
     pub(crate) limits: Limits,
+    /// The largest block the platform's allocator can give now; `None` where a shortage is not
+    /// a concern (a PC, PSRAM).
+    pub(crate) largest_free_block: Option<Box<dyn Fn() -> usize>>,
 }
 
 impl Ctx {
+    /// Whether the allocator can give a block of `block` bytes: always without a probe of the
+    /// allocator or a block to ask for.
+    pub(crate) fn has_free_block(&self, block: Option<usize>) -> bool {
+        match (&self.largest_free_block, block) {
+            (Some(probe), Some(block)) => probe() >= block,
+            _ => true,
+        }
+    }
+
     /// Keeps to the limits of the board's memory profile, and so do the browser and the recent
     /// list.
     pub(crate) fn set_limits(&mut self, limits: Limits) {
@@ -131,6 +143,7 @@ impl Ctx {
             import_answered: false,
             theme: paperust_ui::Theme::light(),
             limits: Profile::Full.limits(),
+            largest_free_block: None,
         }
     }
 }

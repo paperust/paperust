@@ -128,8 +128,11 @@ pub fn open_at(
     if let Some(resume) = &resume {
         events.seek_part(resume.part)?;
     }
-    let mut book =
-        Paginated::new(events, config.layout()).with_long_blocks(long_blocks(rules.long_blocks)).with_note_index();
+    let mut book = Paginated::new(events, config.layout()).with_long_blocks(long_blocks(rules.long_blocks));
+    // The notes found are kept where an index of them is of use.
+    if source.format().is_some_and(paperust_formats::Format::seeks_notes) {
+        book = book.with_note_index();
+    }
     if rules.html_blocks {
         book = book.with_html_blocks();
     }
@@ -145,7 +148,8 @@ pub const MAX_NOTE_PAGES: usize = 8;
 /// The pages of the note `note` of the book at `source`, laid out alone by `config` (the
 /// reader's, at the size of the popup) with `measure`, at most [`MAX_NOTE_PAGES`]: the events of
 /// its file read from `at`, where the index of the book's notes has its body, or from the start
-/// of its file; pictures show as their placeholders. No pages if the book has no such note.
+/// of its file; pictures show as their placeholders. No pages if the book has no such note; true
+/// with them if the note goes on past the last.
 pub fn note_pages(
     source: &BookSource,
     config: &RenderConfig,
@@ -154,12 +158,12 @@ pub fn note_pages(
     note: NoteId,
     at: Option<u32>,
     measure: &dyn TextMeasure,
-) -> io::Result<Vec<Page>> {
+) -> io::Result<(Vec<Page>, bool)> {
     let pages = note_pages_from(source, config, work_dir, limits, note, at, measure);
     match (at, pages) {
         // A place the note is not at (an index of another time of the book, a place past the
         // end): the note is read from the start of its file.
-        (Some(_), Ok(pages)) if pages.is_empty() => {
+        (Some(_), Ok((pages, _))) if pages.is_empty() => {
             note_pages_from(source, config, work_dir, limits, note, None, measure)
         }
         (Some(_), Err(_)) => note_pages_from(source, config, work_dir, limits, note, None, measure),
@@ -175,7 +179,7 @@ fn note_pages_from(
     note: NoteId,
     at: Option<u32>,
     measure: &dyn TextMeasure,
-) -> io::Result<Vec<Page>> {
+) -> io::Result<(Vec<Page>, bool)> {
     // Beside the reader's source, which reads what `open` unpacked of an archive.
     let OpenBook { mut events, rules } = paperust_formats::open_again(source, work_dir, None, limits.zip)?;
     events.set_css_rules(config.css);
@@ -189,18 +193,20 @@ fn note_pages_from(
         book = book.with_html_blocks();
     }
     let mut pages = Vec::new();
-    while pages.len() < MAX_NOTE_PAGES && book.has_more_content() {
-        let room = (MAX_NOTE_PAGES - pages.len()) as u32;
+    // A page past the last tells that the note is cut.
+    while pages.len() <= MAX_NOTE_PAGES && book.has_more_content() {
+        let room = (MAX_NOTE_PAGES + 1 - pages.len()) as u32;
         if !book.parse_pages(measure, &mut |page| pages.push(page), room, &mut || false) {
             let kind = book.last_error().map_or(io::ErrorKind::InvalidData, io::Error::kind);
             return Err(io::Error::from(kind));
         }
     }
+    let cut = pages.len() > MAX_NOTE_PAGES;
     pages.truncate(MAX_NOTE_PAGES);
     if !book.source().found() {
         pages.clear();
     }
-    Ok(pages)
+    Ok((pages, cut))
 }
 
 /// The rule of long blocks of a format, for the paginator.

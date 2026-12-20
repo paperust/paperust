@@ -18,6 +18,7 @@ impl Profile {
         match self {
             Profile::Lite => Limits {
                 sleep_image_block: Some(SLEEP_IMAGE_BLOCK),
+                note_block: Some(NOTE_BLOCK),
                 remote_parked: 2,
                 zip_entries: 4096,
                 glyph_cache: 16 * 1024,
@@ -27,6 +28,7 @@ impl Profile {
             },
             Profile::Full => Limits {
                 sleep_image_block: None,
+                note_block: None,
                 remote_parked: 4,
                 zip_entries: 10_000,
                 glyph_cache: 32 * 1024,
@@ -43,6 +45,11 @@ impl Profile {
 /// to spare, so that its allocations cannot fail on a fragmented heap.
 const SLEEP_IMAGE_BLOCK: usize = 112 * 1024;
 
+/// The largest free block a note needs to open on [`Profile::Lite`], the layout of the book
+/// stopped: the inflater of an EPUB file (its 32 KiB window and its state in one block, 42 KiB
+/// measured with `just heap`), with room to spare.
+const NOTE_BLOCK: usize = 48 * 1024;
+
 /// The limits a [`Profile`] sets: the values of the product that differ between the boards.
 /// The libraries of their own repositories keep their own limits, or take them as parameters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +57,11 @@ pub struct Limits {
     /// The largest free block the allocator must be able to give before the custom sleep image
     /// is converted; `None`: the conversion is not held back for memory.
     pub sleep_image_block: Option<usize>,
+    /// The largest free block the allocator must be able to give before a note opens (G1);
+    /// short of it, a notice says so instead of the note. With a value, the layout of the book
+    /// stops first, its parser freed, and goes on later where its last part starts: 48 KiB on
+    /// [`Profile::Lite`]. `None`: the note opens beside the layout ([`Profile::Full`]).
+    pub note_block: Option<usize>,
     /// Requests of the remote image's API that may wait at once (`paperust-remote`).
     pub remote_parked: usize,
     /// Entries of a zip archive (an EPUB book, a book in an archive, an archive browsed as a
@@ -100,6 +112,7 @@ mod tests {
                         limits,
                         Limits {
                             sleep_image_block: None,
+                            note_block: None,
                             remote_parked: 4,
                             zip_entries: 10_000,
                             glyph_cache: 32_768,
@@ -115,6 +128,7 @@ mod tests {
                         limits,
                         Limits {
                             sleep_image_block: Some(114_688),
+                            note_block: Some(49_152),
                             remote_parked: 2,
                             zip_entries: 4096,
                             glyph_cache: 16_384,

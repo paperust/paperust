@@ -17,20 +17,41 @@ use paperust_ui::{ListState, Row, RowSource};
 
 use crate::ctx::Ctx;
 use crate::error::AppError;
-use crate::page_store::PageBuf;
-use crate::reader::PageNote;
+use crate::reader::{NotePages, PageNote};
 use crate::screens::message::Notice;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
+use crate::shell::Work;
 use crate::strings::Text;
 
-/// Opens the popup of `note` of the open book, or a notice if the book has no such note.
+/// Opens the popup of `note` of the open book, or a notice if the book has no such note. On a
+/// small heap ([`paperust_platform::Limits::note_block`]) a message comes first, as the note can
+/// take a while to find with the layout of the book stopped.
 pub(crate) fn open(ctx: &mut Ctx, note: NoteId) -> Transition {
+    if ctx.book.is_none() {
+        return Transition::Stay;
+    }
+    match ctx.limits.note_block {
+        Some(_) => Transition::Work(Work::Note(note)),
+        None => open_now(ctx, note),
+    }
+}
+
+/// Opens the popup of `note` of the open book now, the layout of the book stopped first on a
+/// small heap, or a notice if the book has no such note or the heap no block for it.
+pub(crate) fn open_now(ctx: &mut Ctx, note: NoteId) -> Transition {
+    let block = ctx.limits.note_block;
+    let Some(reader) = ctx.book.as_deref_mut() else { return Transition::Stay };
+    let notice = |title| Transition::Push(Box::new(Notice { title, hint: Text::HintReturn }), RefreshMode::Fast);
+    if block.is_some() {
+        reader.release_layout();
+    }
+    if !ctx.has_free_block(block) {
+        return notice(Text::NoteNoMemory);
+    }
     let Some(reader) = ctx.book.as_deref_mut() else { return Transition::Stay };
     match reader.note_pages(note) {
-        Ok(pages) if pages.is_empty() => {
-            Transition::Push(Box::new(Notice { title: Text::NoteNotFound, hint: Text::HintReturn }), RefreshMode::Fast)
-        }
-        Ok(pages) => Transition::Push(Box::new(NotePopup { pages, page: 0 }), RefreshMode::Fast),
+        Ok(note) if note.pages.is_empty() => notice(Text::NoteNotFound),
+        Ok(note) => Transition::Push(Box::new(NotePopup { note, page: 0, sheet_only: false }), RefreshMode::Fast),
         Err(error) => Transition::Error(error),
     }
 }
@@ -38,16 +59,19 @@ pub(crate) fn open(ctx: &mut Ctx, note: NoteId) -> Transition {
 /// The popup of a note over the page of the book.
 #[derive(Debug)]
 pub(crate) struct NotePopup {
-    pages: Vec<PageBuf>,
+    note: NotePages,
     page: usize,
+    /// The canvas holds the popup over the page, and only the sheet changes: a turn of its pages.
+    sheet_only: bool,
 }
 
 impl NotePopup {
     /// To the next page of the note, or the one before; the first and last stay.
     fn turn(&mut self, forward: bool) -> Transition {
         let page = if forward { self.page + 1 } else { self.page.wrapping_sub(1) };
-        if page < self.pages.len() {
+        if page < self.note.pages.len() {
             self.page = page;
+            self.sheet_only = true;
             Transition::Redraw(RefreshMode::Fast)
         } else {
             Transition::Stay
@@ -56,7 +80,12 @@ impl NotePopup {
 
     #[cfg(test)]
     pub(crate) fn pages(&self) -> (usize, usize) {
-        (self.page, self.pages.len())
+        (self.page, self.note.pages.len())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cut(&self) -> bool {
+        self.note.cut
     }
 }
 
@@ -75,7 +104,7 @@ impl Screen for NotePopup {
                 let on_sheet = ctx.book.as_deref().is_some_and(|reader| reader.on_sheet(y));
                 match on_sheet {
                     // A tap on the last page closes the note.
-                    true if self.page + 1 < self.pages.len() => self.turn(true),
+                    true if self.page + 1 < self.note.pages.len() => self.turn(true),
                     _ => Transition::PopToRoot,
                 }
             }
@@ -91,7 +120,8 @@ impl Screen for NotePopup {
     fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let Some(reader) = ctx.book.as_deref_mut() else { return Ok(Drawn::Frame) };
         reader.battery = ctx.battery;
-        reader.draw_note(canvas, &self.pages, self.page)?;
+        let sheet_only = std::mem::take(&mut self.sheet_only);
+        reader.draw_note(canvas, &self.note, self.page, sheet_only)?;
         Ok(Drawn::Frame)
     }
 
