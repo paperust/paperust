@@ -25,6 +25,7 @@ python3 /work/tools/heap/genbook.py /tmp/novel.txt
 python3 /work/tools/heap/genbook.py /tmp/novel.md
 python3 /work/tools/heap/genbook.py /tmp/novel.fb2
 python3 /work/tools/heap/genbook.py /tmp/novel-many.epub
+python3 /work/tools/heap/genbook.py /tmp/novel-notes.epub
 # The books with notes of the golden trace.
 PAPERUST_SIBLINGS=/ python3 -c "
 import sys; sys.path.insert(0, '/work/tools/golden'); import golden
@@ -65,6 +66,10 @@ for board in x3 x4; do
   fresh /tmp/notes.epub
   run_sim "$board-notes-epub" $board "power,power,idle,power,up,power,back"
   run_sim "$board-notes-cold" $board "power,power,power,up,power,back"
+  # A large EPUB book with notes, cold: a note opened while the layout goes on (on the C3 the
+  # layout stops for it and goes on after).
+  fresh /tmp/novel-notes.epub
+  run_sim "$board-novel-with-notes-cold" $board "power,power,power,up,power,back,idle,down,down,down"
   # A family from the card of .epdfont version 1 (a regular and a bold face), as users have.
   fresh /tmp/novel.epub
   mkdir -p /tmp/card/.config/paperust/fonts/Card

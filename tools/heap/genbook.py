@@ -3,7 +3,9 @@
 # for .md, as Markdown: a header per chapter, and every fifth paragraph begins with a bold word;
 # or, for .fb2, as FictionBook: a titled section per chapter, the same bold words; or, for a name
 # ending in -many.epub, an EPUB of 2000 files: 200 chapters of about 5 KB and 1800 small pictures
-# that no chapter shows, for the index of a large archive.
+# that no chapter shows, for the index of a large archive; or, for a name ending in -notes.epub,
+# the novel's EPUB with a reference to a note at the start of each chapter and the 40 notes in a
+# document of their own at the end (G1).
 import random, zipfile, sys
 random.seed(7)
 words_en = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua".split()
@@ -40,15 +42,23 @@ out = zipfile.ZipFile(sys.argv[1], "w", compression=zipfile.ZIP_DEFLATED)
 out.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", compress_type=zipfile.ZIP_STORED)
 out.writestr("META-INF/container.xml", '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
 many = sys.argv[1].endswith("-many.epub")
+notes = sys.argv[1].endswith("-notes.epub")
 chapters, paragraphs = (200, 8) if many else (40, 40)
 items, spine, nav = [], [], []
 for c in range(1, chapters + 1):
     body = "".join(f"<p>{para(random.randint(40, 120))}</p>\n" for _ in range(paragraphs))
+    if notes:
+        body = body.replace("</p>", f'<a epub:type="noteref" href="notes.xhtml#n{c}"><sup>{c}</sup></a></p>', 1)
     name = f"ch{c:02}.xhtml"
-    out.writestr("OEBPS/" + name, f'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter {c}</title></head><body><h1>Chapter {c}</h1>\n{body}</body></html>')
+    out.writestr("OEBPS/" + name, f'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Chapter {c}</title></head><body><h1>Chapter {c}</h1>\n{body}</body></html>')
     items.append(f'<item id="c{c}" href="{name}" media-type="application/xhtml+xml"/>')
     spine.append(f'<itemref idref="c{c}"/>')
     nav.append(f'<navPoint id="n{c}" playOrder="{c}"><navLabel><text>Chapter {c}</text></navLabel><content src="{name}"/></navPoint>')
+if notes:
+    asides = "".join(f'<aside epub:type="footnote" id="n{c}"><p>{c}. {para(random.randint(30, 200))}</p></aside>\n' for c in range(1, chapters + 1))
+    out.writestr("OEBPS/notes.xhtml", f'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Notes</title></head><body>\n{asides}</body></html>')
+    items.append('<item id="notes" href="notes.xhtml" media-type="application/xhtml+xml"/>')
+    spine.append('<itemref idref="notes"/>')
 for p in range(1, 1801 if many else 1):
     name = f"images/fig{p:04}.png"
     out.writestr(zipfile.ZipInfo("OEBPS/" + name), bytes([137, 80, 78, 71]) + bytes(60), compress_type=zipfile.ZIP_STORED)
