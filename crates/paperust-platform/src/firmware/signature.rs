@@ -78,11 +78,15 @@ impl TrustedKey {
     }
 }
 
+/// The name of [`DEV_KEY`], unique to it: an image that trusts the key holds the name (the
+/// firmware logs the names of its keys), so `just fw` makes sure a release image does not.
+pub const DEV_KEY_MARKER: &str = "paperust-development-signing-key";
+
 /// The key of local builds and of the simulator. Its private half is in the repository
-/// (`crates/paperust-platform/keys/dev-signing-key.pem`), so anyone can sign with it: a release
-/// image never trusts it (the `dev-key` feature is off).
+/// (`crates/paperust-platform/keys/paperust-development-signing-key.pem`), so anyone can sign
+/// with it: a release image never trusts it (the `dev-key` feature is off).
 pub const DEV_KEY: TrustedKey = TrustedKey {
-    name: "development",
+    name: DEV_KEY_MARKER,
     public: [
         0x7d, 0xbc, 0x32, 0x8f, 0xcf, 0x52, 0x69, 0x26, 0xc7, 0x35, 0x5b, 0x62, 0x98, 0xea, 0x77, 0x3b, 0x51, 0x74,
         0xeb, 0x1a, 0x08, 0x0f, 0xf6, 0x46, 0x6b, 0xef, 0x43, 0xf3, 0xce, 0xf2, 0xe1, 0xe5,
@@ -212,6 +216,18 @@ fn layout(image: &[u8]) -> Result<Layout, ImageError> {
     Ok(Layout { pad_end, hash_appended, segments })
 }
 
+/// Checks the signature of `image`, a whole application image, against `keys` alone, without
+/// the board rules of [`super::verify_image`]: for the signer, which checks what it wrote.
+pub fn check_image(image: &[u8], keys: &[TrustedKey]) -> Result<KeyId, ImageError> {
+    let layout = layout(image)?;
+    let first = layout.segments.first().ok_or(ImageError::BadSegments)?;
+    let desc = image.get(first.start..first.end.min(first.start + APP_DESC_SIZE)).ok_or(ImageError::BadSegments)?;
+    let block = Block::read(desc).ok_or(ImageError::Unsigned)?;
+    let mut digest = SignedDigest::new();
+    digest.update(image.get(..layout.pad_end - 1).ok_or(ImageError::BadSize)?);
+    check(&block, &digest.finish(), keys)
+}
+
 /// Signs `image`, an ESP-IDF application image with an `esp_app_desc_t` at the start of its
 /// first segment, in place: writes the block with `key` and the signature `sign` makes of the
 /// message it is given, then the checksum and the appended SHA-256 again. Any image with a
@@ -228,6 +244,11 @@ pub fn sign_image(image: &mut [u8], key: KeyId, sign: impl FnOnce(&[u8]) -> [u8;
         return Err(ImageError::BadDescriptor);
     }
     let block = desc_start + BLOCK_OFFSET;
+    // Bytes some later ESP-IDF put there are never overwritten; an earlier signature is.
+    let reserved = &image[block..block + BLOCK_SIZE];
+    if reserved[..4] != MAGIC && reserved.iter().any(|&byte| byte != 0) {
+        return Err(ImageError::BadDescriptor);
+    }
     image[block..block + 4].copy_from_slice(&MAGIC);
     image[block + 4..block + 8].copy_from_slice(&key.0);
     image[block + 8..block + BLOCK_SIZE].fill(0);

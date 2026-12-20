@@ -8,9 +8,9 @@
 //! parts of a pass itself ([`Runtime::handle`], [`Runtime::drive_radio`], [`Runtime::clock`],
 //! [`Runtime::auto_sleep`]), and the tests do the same with a scripted host.
 
-use std::path::{Path, PathBuf};
-
-use paperust_app::{Action, ClockFrame, Effect, FirmwareResult, Light, NetEvent, NetRequest, Plane, Shell, Step};
+use paperust_app::{
+    Action, ClockFrame, Effect, FirmwareResult, Light, NetEvent, NetRequest, Plane, Shell, Step, UpdateRequest,
+};
 use paperust_epd::gray::{self, PlaneSource};
 use paperust_epd::{FrameRef, PanelError};
 use paperust_gfx::{Orientation, Renderer};
@@ -113,7 +113,7 @@ pub trait Host: Clock + Screen {
     /// slot, calling `progress` with the screen to draw it on (the host itself, or what a
     /// decorating host puts in front of it), the bytes written and the total. The simulator
     /// only verifies it.
-    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult;
+    fn ota(&mut self, request: &UpdateRequest, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult;
 
     /// Restarts into the image [`Host::ota`] wrote, once its result was read. The simulator
     /// goes on.
@@ -150,7 +150,7 @@ struct Core {
     /// The request to the radio not carried out yet: a newer one replaces it.
     request: Option<NetRequest>,
     /// The firmware image an update was asked from, carried out after the input that asked.
-    update: Option<PathBuf>,
+    update: Option<UpdateRequest>,
 }
 
 impl Core {
@@ -162,7 +162,7 @@ impl Core {
             match effect {
                 Effect::Radio(request) => self.request = Some(request),
                 Effect::Show(action) => shown = action,
-                Effect::Update(image) => self.update = Some(image),
+                Effect::Update(request) => self.update = Some(request),
             }
         }
         shown
@@ -362,8 +362,8 @@ impl<H: Host> Runtime<H> {
         self.settle();
         // An update the settings asked for: written with its progress on the screen, then a
         // restart after the result was shown.
-        if let Some(image) = self.core.update.take() {
-            self.update(&image);
+        if let Some(request) = self.core.update.take() {
+            self.update(&request);
         }
     }
 
@@ -459,9 +459,9 @@ impl<H: Host> Runtime<H> {
 
     /// The firmware update from `image`, with its progress and result on the screen, then the
     /// restart into it.
-    fn update(&mut self, image: &Path) {
+    fn update(&mut self, request: &UpdateRequest) {
         let Self { host, core } = self;
-        let result = host.ota(image, &mut |screen, done, total| {
+        let result = host.ota(request, &mut |screen, done, total| {
             let shown = core.step(Step::FirmwareProgress { done, total });
             // A progress frame never sleeps; a failed one is logged by the host.
             let _ = core.frame(screen, shown);

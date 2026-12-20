@@ -611,7 +611,7 @@ impl Shell {
     /// platform then verifies it while writing it to the spare slot, reports through
     /// [`crate::Step::FirmwareProgress`] and [`crate::Step::FirmwareFinished`], and restarts
     /// after [`crate::FirmwareResult::Updated`].
-    pub(crate) fn take_firmware_update(&mut self) -> Option<PathBuf> {
+    pub(crate) fn take_firmware_update(&mut self) -> Option<crate::UpdateRequest> {
         self.ctx.firmware_request.take()
     }
 

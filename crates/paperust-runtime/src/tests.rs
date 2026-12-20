@@ -2,10 +2,10 @@
 //! are recorded in order.
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
-use paperust_app::{Action, FirmwareResult, NetEvent, NetRequest, Shell, Step};
+use paperust_app::{Action, FirmwareResult, NetEvent, NetRequest, Shell, Step, UpdateRequest};
 use paperust_builtin_fonts as builtin;
 use paperust_epd::gray::Plane;
 use paperust_epd::{FrameRef, PanelError};
@@ -181,7 +181,7 @@ impl Host for Scripted {
         self.calls.push(Call::Serve);
     }
 
-    fn ota(&mut self, _: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
+    fn ota(&mut self, _: &UpdateRequest, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
         self.calls.push(Call::Ota);
         progress(self, 50_000, 100_000);
         // Lent by reference, as the firmware does: the same screen.
@@ -530,7 +530,7 @@ fn the_progress_of_long_work_comes_between_the_frame_of_its_event_and_an_update(
     pass(&mut runtime, &[InputEvent::Press(Button::Power)]);
     // "Go to" lays the book out to its end as long work. An update waiting at the same time
     // (set here by hand: the settings ask for it from a screen of their own) comes after it.
-    runtime.core.update = Some(card.0.join("firmware.bin"));
+    runtime.core.update = Some(UpdateRequest { image: card.0.join("firmware.bin"), unsigned_confirmed: false });
     let calls = pass(&mut runtime, &[InputEvent::Release { button: Button::Power, long: false }]);
     assert!(runtime.app().book_is_complete(), "laid out: {calls:?}");
     let shown = shown(&calls);

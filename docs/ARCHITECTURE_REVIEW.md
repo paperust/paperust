@@ -119,9 +119,9 @@ What stays, for installing without USB (owner's decision, 2026-12-15):
   `paperust-<board tag>` and the firmware version (`firmware/paperust-fw/src/app_desc.rs`);
   `paperust_platform::firmware` judges an image claiming `paperust` by it alone. There is no
   minimum bootloader field: Paperust never installs a bootloader and nothing reads its version.
-  Other images are checked as PapyriX checks them (a tag, if present, must name this board; an
-  untagged image passes, as PapyriX releases carry none), so the card can go back to PapyriX
-  (owner's decision, 2026-12-16).
+  Other images are checked as PapyriX checks them (a tag, if present, must name this board), so
+  the card can go back to PapyriX (owner's decision, 2026-12-16); since stage 5 step 2 an
+  unsigned one needs the tag and a second confirmation (docs/RELEASE.md).
 
 What goes away:
 - The NVS namespace `papyrix_hw` and the C++ keys (`dev_ovr`, `dev_det`, `epd_ovr`, …). They are
@@ -1152,8 +1152,9 @@ both images.
      poll, goodbye on drop). The old one-service-per-socket printer advertiser is gone; IPP
      gives its `Service` (`ipp::net::advertisement`, the TXT as before). LocalSend has its own
      multicast discovery (224.0.0.167:53317) and stays out of mDNS. The firmware runs one
-     responder per link on the main loop (`net::Radio::advertise`, every pass): `paperust.local`
-     always, `_http._tcp` while the web server runs, `_ipp._tcp` while the printer runs, the
+     responder per link (a joined network or the hotspot) on the main loop
+     (`net::Radio::advertise`, every pass) while a service is wanted: `paperust.local` with it,
+     `_http._tcp` while the web server runs, `_ipp._tcp` while the printer runs, the
      remote image's held service (its own host name, as before); the web server answers the
      host it owns (`Host` and `Origin` checks follow a rename). The simulator runs it with
      `--web PORT --mdns PORT` on a loopback port (unicast `dig` works). Tests (`tests/mdns.rs`,
@@ -1196,7 +1197,7 @@ both images.
      screen: `Firmware is not signed`, `Firmware signature is not valid`. Keys: `RELEASE_KEYS`
      (empty until the owner makes one with `just keygen` outside the repository), and the
      development key, trusted with the feature `dev-key` (local `just fw`, the simulator, the
-     tests), whose private half is committed as `crates/paperust-platform/keys/dev-signing-key.pem`.
+     tests), whose private half is committed as `crates/paperust-platform/keys/paperust-development-signing-key.pem`.
      `just fw` signs with it; `PAPERUST_RELEASE=1 PAPERUST_SIGNING_KEY=<path> just fw` builds
      without it and signs with the release key, and does not compile while `RELEASE_KEYS` is
      empty. `bins/paperust-sign` (sign, keygen, public, check) and `docs/RELEASE.md`. The
@@ -1219,11 +1220,29 @@ both images.
    The golden trace against `cfc7f9e` has 973 cases, 0 differ (no script reaches an update with
    an image); `just remote-smoke` passes; `verify_image` accepts the four signed images for
    their boards with the development key and refuses them with the release keys alone.
+   After a security review (2026-12-20): the responder multicasts a record at most once a
+   second (RFC 6762 section 6) and drops only the removed service's queued answers, goodbyes
+   outside the queue cap; an unsigned foreign image needs this board's PapyriX tag and, after
+   the check, Power held 3 s on the device ("Not signed and not Paperust"), and the remote
+   image takes none; a refused update erases the first 4 KiB of the spare slot once written;
+   the firmware asserts at build time that `reserv2` of the ESP-IDF `esp_app_desc_t` is the
+   signature block (a host test pins the 5.5 layout). `just fw` refuses a non-development key
+   without `PAPERUST_RELEASE` and the development key with it, checks that the development
+   key's name (`paperust-development-signing-key`, now also the file's) is in a local image
+   and in no release image, and runs `verify_image` on the signed file with the keys of its
+   kind; `paperust-sign sign` checks its own output. A release build with a throwaway key
+   (never committed) built, signed, verified without `dev-key` and held no marker. Sizes:
+   X4 Pro 4,902,912 B (+6,240 over the step above), remote 4,980,432 (+5,760), C3 4,924,928
+   (+6,560), remote 5,005,088 (+6,496). ESP-IDF's mbedtls SHA-256 and SHA-512 (both linked
+   already, for TLS) were not used: the platform's own SHA-256 is about 1 KB on the C3 and
+   would need a hash hook through the platform crate; the SHA-512 inside `ed25519-compact`
+   (about 1.5 KB) has no hook without a fork. About 2.5 KB at most.
    Left for a device: `paperust.local` resolved from macOS, Windows and Android (station mode,
    web server screen), `paperust-2.local` with two readers on one network, the printer found
    by macOS and iOS, the goodbye seen when the screen is left (`dns-sd -B _http._tcp`), an
    update from the card with a signed image and the refusal of an unsigned one, a web upload
-   refused with its message, and the return to PapyriX from the card with an unsigned release.
+   refused with its message, and the return to PapyriX from the card with an unsigned tagged
+   release after holding Power 3 s (and the refusal of an untagged one).
 3. Fuzzing every network parser (N5).
 4. image: `RowSource`, `Pipeline`, `miniz_oxide` in place of its own inflate (I1, I2); dithering
    and tone options (I3); `MemoryBudget` (I4).

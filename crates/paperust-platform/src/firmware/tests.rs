@@ -201,19 +201,19 @@ fn duplicate_tag_in_another_segment_is_rejected() {
 
 #[test]
 fn valid_images_pass() {
-    for (tags, tagged) in [(MATCHING, true), ("", false)] {
-        let img = build(64 * 1024, true, CHIP_ID_ESP32_S3, tags);
-        let info = verify(&img).unwrap();
-        let expected = ImageInfo {
-            len: img.len() as u64,
-            segments: 1,
-            sha256_appended: true,
-            board_tagged: tagged,
-            firmware: Firmware::Papyrix,
-            signed_by: None,
-        };
-        assert_eq!(info, expected);
-    }
+    // Untagged, an unsigned foreign image is refused: see the signature tests.
+    let img = build(64 * 1024, true, CHIP_ID_ESP32_S3, MATCHING);
+    let info = verify(&img).unwrap();
+    let expected = ImageInfo {
+        len: img.len() as u64,
+        segments: 1,
+        sha256_appended: true,
+        board_tagged: true,
+        firmware: Firmware::Papyrix,
+        signed_by: None,
+    };
+    assert_eq!(info, expected);
+    assert_eq!(verify(&build(64 * 1024, true, CHIP_ID_ESP32_S3, "")), Err(ImageError::Unsigned));
 }
 
 // --- The Paperust descriptor and the PapyriX tag ---
@@ -277,14 +277,15 @@ fn a_paperust_image_with_a_damaged_version_is_refused() {
 }
 
 #[test]
-fn a_papyrix_image_passes_by_its_tag_for_this_board_or_untagged() {
+fn a_papyrix_image_passes_by_its_tag_for_this_board_or_untagged_when_signed() {
     for name in ["papyrix-reader", "arduino-lib-builder", "libespidf", "", "Paperust-x4pro"] {
         let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(name.as_bytes(), b"1.33.0")), MATCHING);
         assert_eq!(firmware(&img), Ok(Firmware::Papyrix), "{name}");
         let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(name.as_bytes(), b"1.33.0")), WRONG);
         assert_eq!(firmware(&img), Err(ImageError::BadBoard), "{name}");
         let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(name.as_bytes(), b"1.33.0")), "");
-        let info = verify(&img).unwrap();
+        assert_eq!(firmware(&img), Err(ImageError::Unsigned), "untagged and unsigned: {name}");
+        let info = verify(&signed(img)).unwrap();
         assert_eq!((info.firmware, info.board_tagged), (Firmware::Papyrix, false), "{name}");
     }
     assert_eq!(firmware(&build(64 * 1024, true, CHIP_ID_ESP32_S3, MATCHING)), Ok(Firmware::Papyrix));
@@ -300,10 +301,10 @@ fn a_foreign_tag_refuses_even_a_paperust_image_for_this_board() {
 fn a_paperust_name_without_the_magic_word_is_no_descriptor() {
     let mut desc = app_desc(b"paperust-xteink_c3", VERSION.as_bytes());
     desc[0] ^= 1;
-    for tags in ["", MATCHING] {
-        let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(desc), tags);
-        assert_eq!(firmware(&img), Ok(Firmware::Papyrix), "{tags:?}");
-    }
+    let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(desc), MATCHING);
+    assert_eq!(firmware(&img), Ok(Firmware::Papyrix));
+    let img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(desc), "");
+    assert_eq!(firmware(&img), Err(ImageError::Unsigned), "foreign, untagged and unsigned");
 }
 
 #[test]
@@ -313,6 +314,7 @@ fn the_descriptor_is_read_from_the_first_segment_only() {
     for first in [0usize, 4, 100, 255] {
         let mut data = vec![Vec::from(&desc[..first]), desc.to_vec()];
         data[1].resize(70_000, 7);
+        data[1][1000..1000 + MATCHING.len()].copy_from_slice(MATCHING.as_bytes());
         let img = segments(&data);
         assert_eq!(firmware(&img), Ok(Firmware::Papyrix), "first {first}");
     }
@@ -785,7 +787,11 @@ fn a_truncated_signed_image_is_refused_before_its_signature() {
 
 #[test]
 fn foreign_images_need_a_signature_unless_the_rules_let_them_in() {
-    let papyrix = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(b"arduino-lib-builder", b"1.38.2")), "");
+    let papyrix =
+        build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(b"arduino-lib-builder", b"1.38.2")), MATCHING);
+    // Without this board's tag, as releases before the tag came, not even the settings take it.
+    let untagged = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(b"arduino-lib-builder", b"1.33.0")), "");
+    assert_eq!(verify(&untagged), Err(ImageError::Unsigned));
     let strict = ImageRules::for_board(Board::X4Pro, MATCHING.as_bytes()).unwrap().with_keys(test_keys());
     assert_eq!(verify_image(&papyrix[..], papyrix.len() as u64, &strict), Err(ImageError::Unsigned));
     let info = verify(&papyrix).unwrap();
@@ -803,6 +809,26 @@ fn foreign_images_need_a_signature_unless_the_rules_let_them_in() {
     assert_eq!(signature::sign_image(&mut bare, KeyId([0; 4]), |_| [0; 64]), Err(ImageError::BadDescriptor));
     assert!(verify(&bare).is_ok());
     assert_eq!(verify_image(&bare[..], bare.len() as u64, &strict), Err(ImageError::Unsigned));
+}
+
+#[test]
+fn the_signer_checks_its_work_and_keeps_bytes_it_does_not_know() {
+    let img = paperust(APP_NAME, VERSION, MATCHING);
+    assert_eq!(signature::check_image(&img, test_keys()), Ok(test_keys()[0].id()));
+    let other = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([0x33; 32]));
+    let others = [TrustedKey { name: "other", public: *other.pk }];
+    assert_eq!(signature::check_image(&img, &others), Err(ImageError::UnknownKey));
+    let mut changed = img.clone();
+    changed[40_000] ^= 1;
+    fix_trailer(&mut changed);
+    assert_eq!(signature::check_image(&changed, test_keys()), Err(ImageError::BadSignature));
+    let unsigned = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(APP_NAME.as_bytes(), b"1")), "");
+    assert_eq!(signature::check_image(&unsigned, test_keys()), Err(ImageError::Unsigned));
+    // Something else in the reserved words (a later ESP-IDF): never overwritten.
+    let mut desc = app_desc(APP_NAME.as_bytes(), VERSION.as_bytes());
+    desc[signature::BLOCK_OFFSET + 20] = 1;
+    let mut img = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(desc), MATCHING);
+    assert_eq!(signature::sign_image(&mut img, KeyId([0; 4]), |_| [0; 64]), Err(ImageError::BadDescriptor));
 }
 
 #[test]
@@ -866,4 +892,32 @@ fn fix_trailer(img: &mut [u8]) {
     sha.update(&img[..pad_end]);
     let hash = sha.finish();
     img[pad_end..pad_end + 32].copy_from_slice(&hash);
+}
+
+/// `esp_app_desc_t` as `esp_app_format.h` of ESP-IDF 5.5 declares it: the signature block is its
+/// `reserv2`. The firmware checks the same against the bindings of the ESP-IDF it builds with.
+#[test]
+fn the_signature_block_is_the_reserved_words_of_esp_app_desc_t() {
+    #[allow(dead_code)]
+    #[repr(C)]
+    struct EspAppDesc {
+        magic_word: u32,
+        secure_version: u32,
+        reserv1: [u32; 2],
+        version: [u8; 32],
+        project_name: [u8; 32],
+        time: [u8; 16],
+        date: [u8; 16],
+        idf_ver: [u8; 32],
+        app_elf_sha256: [u8; 32],
+        min_efuse_blk_rev_full: u16,
+        max_efuse_blk_rev_full: u16,
+        mmu_page_size: u8,
+        reserv3: [u8; 3],
+        reserv2: [u32; 18],
+    }
+    assert_eq!(std::mem::offset_of!(EspAppDesc, reserv2), signature::BLOCK_OFFSET);
+    assert_eq!(std::mem::size_of::<[u32; 18]>(), signature::BLOCK_SIZE);
+    assert_eq!(std::mem::size_of::<EspAppDesc>(), 256);
+    assert_eq!(signature::SIGNATURE_START, 24 + 8 + 184 + 8);
 }

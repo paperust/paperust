@@ -11,7 +11,7 @@ use paperust_platform::firmware::signature::{KeyId, sign_image};
 use paperust_platform::firmware::{CHIP_ID_ESP32_S3, board_tag};
 
 const CODE: &str = "SIMWEB1";
-const DEV_KEY_PEM: &str = include_str!("../../../crates/paperust-platform/keys/dev-signing-key.pem");
+const DEV_KEY_PEM: &str = include_str!("../../../crates/paperust-platform/keys/paperust-development-signing-key.pem");
 
 /// An empty card, removed when dropped.
 struct Card(PathBuf);

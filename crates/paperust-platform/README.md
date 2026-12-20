@@ -90,8 +90,9 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
   the standard `esp_app_desc_t` at the start of the first segment: `project_name` is
   `paperust-<tag>` (`paperust-x4pro`, `paperust-xteink_c3`) and `version` is the firmware
   version, which `ImageInfo::firmware` reports. Any other image is checked as PapyriX checks it,
-  so that the card can go back to PapyriX: the board tag `PAPYRIX-BOARD-V1:<tag>;` is optional
-  (PapyriX releases carry none), but when present it must name this board. Paperust
+  so that the card can go back to PapyriX: the board tag `PAPYRIX-BOARD-V1:<tag>;`, when present,
+  must name this board; an unsigned foreign image needs it (PapyriX releases since October 2026
+  carry it). Paperust
   images carry the tag too, only so that the PapyriX updater installs them. `app_name_names_board`
   and `tag_names_board` check both names at build time. `write_update` verifies the image while
   writing the same bytes to an `UpdateSlot` and activates the slot only if all of it passed.
@@ -106,8 +107,11 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
   checksum byte with the signature bytes as zeros. A Paperust image must be signed by one of
   the rules' keys (`ImageRules::with_keys`, by default `TRUSTED_KEYS`); any image with a block
   must match it; an image without a Paperust descriptor may come unsigned only under
-  `ImageRules::allowing_unsigned_foreign`, the rules of the settings screen, so that the card can
-  go back to PapyriX. `sign_image` signs an image in place with any signer and writes the
+  `ImageRules::allowing_unsigned_foreign`, the rules of the settings screen, and with this
+  board's tag, so that the card can go back to PapyriX (`ImageInfo::signed_by` is `None`: the
+  firmware asks for a second confirmation before writing it). `signature::check_image` checks a
+  whole image in memory, as the signer does with its output; `sign_image` refuses a descriptor
+  whose reserved bytes hold something else. `sign_image` signs an image in place with any signer and writes the
   checksum and the SHA-256 again (the tool `bins/paperust-sign`). The keys are compiled in:
   `RELEASE_KEYS`, and `DEV_KEY` with the feature `dev-key` (its private half is committed in
   `keys/`; never in a release). Keys and releases: `docs/RELEASE.md` of the repository.

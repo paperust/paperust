@@ -185,6 +185,8 @@ texts! {
     UpdateWrongDevice => "Wrong firmware", "Прошивка не для этого устройства";
     UpdateUnsigned => "Firmware is not signed", "Прошивка не подписана";
     UpdateBadSignature => "Firmware signature is not valid", "Подпись прошивки неверна";
+    UpdateUnsignedForeign => "Not signed and not Paperust", "Не подписана и не Paperust";
+    UpdateHoldPower => "Hold Power 3 s to install it anyway", "Удерживайте Power 3 с, чтобы всё же установить";
     PressAnyButton => "Press any button to continue", "Нажмите любую кнопку";
     HintRunUpdate => "Power: update, Up/Down: back", "Power: обновить, вверх/вниз: назад";
     HintAnyButtonBack => "Any button: back", "Любая кнопка: назад";

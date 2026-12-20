@@ -42,6 +42,9 @@ fn sign(image_path: &Path, key_path: &Path) -> Result<(), String> {
     let mut image = fs::read(image_path).map_err(|error| format!("{}: {error}", image_path.display()))?;
     signature::sign_image(&mut image, key, |message| *pair.sk.sign(message, None))
         .map_err(|error| format!("{}: cannot sign: {error}", image_path.display()))?;
+    // What goes to the file is checked first, as the updater will check it.
+    signature::check_image(&image, &[TrustedKey { name: "signer", public }])
+        .map_err(|error| format!("{}: the signed image does not check: {error}", image_path.display()))?;
     // Written next to the image and renamed over it, so a failure leaves the old file.
     let temporary = image_path.with_extension("bin.signing");
     fs::write(&temporary, &image)
@@ -129,8 +132,8 @@ mod tests {
 
     #[test]
     fn the_committed_development_key_is_the_trusted_one() {
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/paperust-platform/keys/dev-signing-key.pem");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../crates/paperust-platform/keys/paperust-development-signing-key.pem");
         let pair = read_key(&path).unwrap();
         assert_eq!(public_key(&pair), DEV_KEY.public);
         assert_eq!(DEV_KEY.id().to_string(), "759b6640");

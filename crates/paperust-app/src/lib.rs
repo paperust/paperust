@@ -34,7 +34,6 @@ mod transfer;
 pub mod wifi;
 
 use std::ops::ControlFlow;
-use std::path::PathBuf;
 
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::{Kind, Storage};
@@ -42,7 +41,9 @@ use paperust_platform::InputEvent;
 
 pub use calibre_password::CalibrePassword;
 pub use clock_sleep::{ClockFrame, FRAME_WORDS, draw_clock_frame, next_minute_delay};
-pub use firmware_update::{FORCED_FILE as FORCED_FIRMWARE_FILE, FirmwareResult, ForcedEnd, forced_end};
+pub use firmware_update::{
+    FORCED_FILE as FORCED_FIRMWARE_FILE, FirmwareResult, ForcedEnd, UNSIGNED_HOLD_MS, UpdateRequest, forced_end,
+};
 /// Where and how the reader reads font families from the card, for the web server that takes
 /// them.
 pub use fonts::{
@@ -230,5 +231,5 @@ pub enum Effect {
     /// work, the platform verifies the image while writing it to the spare slot, reports with
     /// [`Step::FirmwareProgress`] and [`Step::FirmwareFinished`], and restarts after
     /// [`FirmwareResult::Updated`].
-    Update(PathBuf),
+    Update(UpdateRequest),
 }

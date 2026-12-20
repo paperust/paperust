@@ -35,3 +35,18 @@ pub fn label(partition: &sys::esp_partition_t) -> &CStr {
     // and the string lives as long as the entry it borrows from.
     unsafe { CStr::from_ptr(partition.label.as_ptr()) }
 }
+
+/// `esp_ota_get_next_update_partition`: the slot an update writes, the one not running.
+pub fn next_update_partition() -> Option<&'static sys::esp_partition_t> {
+    // SAFETY: a null start makes ESP-IDF take the running partition; the result is null or an
+    // entry of the partition table, which lives as long as the program.
+    unsafe { sys::esp_ota_get_next_update_partition(std::ptr::null()).as_ref() }
+}
+
+/// `esp_partition_erase_range` of the first `len` bytes of `partition` (a multiple of the
+/// 4 KiB sector). The result of the call.
+pub fn erase_start(partition: &'static sys::esp_partition_t, len: usize) -> sys::esp_err_t {
+    // SAFETY: a partition entry ESP-IDF gave; ESP-IDF checks the range against the partition
+    // and the sector size, and erases only flash inside it.
+    unsafe { sys::esp_partition_erase_range(partition, 0, len) }
+}

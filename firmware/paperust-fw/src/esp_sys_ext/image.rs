@@ -23,6 +23,15 @@ static esp_app_desc: sys::esp_app_desc_t = crate::app_desc::app_desc(crate::APP_
 pub static PAPYRIX_BOARD_TAG: [u8; crate::PAPYRIX_TAG.len()] = crate::PAPYRIX_TAG;
 
 /// An `esp_app_desc_t` of zeros, which the descriptor fills in.
+// The signature block of `paperust_platform::firmware::signature` is the reserved words at the
+// end of the descriptor: checked against the `esp_app_desc_t` of the ESP-IDF this builds with,
+// so a version that moves or uses them stops the build instead of breaking signatures.
+const _: () = {
+    use paperust_platform::firmware::signature::{BLOCK_OFFSET, BLOCK_SIZE};
+    assert!(core::mem::size_of::<sys::esp_app_desc_t>() == BLOCK_OFFSET + BLOCK_SIZE);
+    assert!(core::mem::offset_of!(sys::esp_app_desc_t, reserv2) == BLOCK_OFFSET);
+};
+
 pub const fn blank_app_desc() -> sys::esp_app_desc_t {
     // SAFETY: `esp_app_desc_t` holds only integers and byte arrays, for which all zeros is a
     // valid value; the reserved fields stay zero, as ESP-IDF leaves them.

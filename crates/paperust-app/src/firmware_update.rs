@@ -32,6 +32,19 @@ pub const FORCED_FILE: &str = "force_update.bin";
 /// The bar is drawn again after this many thousandths more.
 const PROGRESS_STEP: u64 = 50;
 
+/// An update the settings ask of the platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateRequest {
+    /// The image, `/firmware.bin`.
+    pub image: PathBuf,
+    /// The user held Power for [`UNSIGNED_HOLD_MS`] to install an image that is neither
+    /// signed nor Paperust's ([`FirmwareResult::UnsignedForeign`]).
+    pub unsigned_confirmed: bool,
+}
+
+/// How long Power is held to install an unsigned image that is not Paperust's.
+pub const UNSIGNED_HOLD_MS: u64 = 3000;
+
 /// How an update ended, from the platform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FirmwareResult {
@@ -43,6 +56,9 @@ pub enum FirmwareResult {
     Unsigned,
     /// An image signed with a key this build does not trust, or whose signature does not match.
     BadSignature,
+    /// An image that passed every check but is neither signed nor Paperust's (PapyriX): nothing
+    /// was written; the user must confirm it once more on the device.
+    UnsignedForeign,
     /// Anything else: a damaged image, the card, the flash. The boot slot is unchanged.
     Failed,
 }
@@ -75,6 +91,11 @@ enum Phase {
     Ended(FirmwareResult),
     /// Power found no image.
     NoFile,
+    /// The image is neither signed nor Paperust's: Power held for [`UNSIGNED_HOLD_MS`]
+    /// installs it anyway, any other button goes back. `held_since`: when Power went down.
+    ConfirmUnsigned {
+        held_since: Option<u64>,
+    },
 }
 
 /// The screen.
@@ -84,7 +105,7 @@ pub struct UpdateScreen {
     file: PathBuf,
     phase: Phase,
     /// The update asked of the platform, until it takes it.
-    request: Option<PathBuf>,
+    request: Option<UpdateRequest>,
 }
 
 impl UpdateScreen {
@@ -95,7 +116,7 @@ impl UpdateScreen {
     }
 
     /// The image to update from, once Power asked for it.
-    pub fn take_request(&mut self) -> Option<PathBuf> {
+    pub fn take_request(&mut self) -> Option<UpdateRequest> {
         self.request.take()
     }
 
@@ -113,6 +134,14 @@ impl UpdateScreen {
     }
 
     pub fn handle(&mut self, event: InputEvent) -> Transition {
+        self.handle_at(event, 0)
+    }
+
+    /// A button event at `now_ms` on the platform's clock.
+    pub fn handle_at(&mut self, event: InputEvent, now_ms: u64) -> Transition {
+        if let Phase::ConfirmUnsigned { held_since } = self.phase {
+            return self.confirm_unsigned(event, held_since, now_ms);
+        }
         let pressed = matches!(event, InputEvent::Release { long: false, .. });
         if !pressed || self.busy() {
             return Transition::Stay;
@@ -121,20 +150,51 @@ impl UpdateScreen {
         match self.phase {
             // Any button goes on after a failure (`PRESS_ANY_BUTTON`).
             Phase::Ended(_) | Phase::NoFile => self.ready(),
-            Phase::Ready { found: true } if run => self.start(),
+            Phase::Ready { found: true } if run => self.start(false),
             // Three buttons have no Back: the others leave, as Back of C++ does.
             Phase::Ready { .. } => return Transition::Pop,
-            Phase::Updating { .. } => return Transition::Stay,
+            Phase::Updating { .. } | Phase::ConfirmUnsigned { .. } => return Transition::Stay,
         }
         Transition::Redraw(RefreshMode::Fast)
     }
 
+    /// The second confirmation of an unsigned image that is not Paperust's: Power released at
+    /// least [`UNSIGNED_HOLD_MS`] after it went down asks for the update again, confirmed; a
+    /// shorter press does nothing; any other button goes back to the start.
+    fn confirm_unsigned(&mut self, event: InputEvent, held_since: Option<u64>, now_ms: u64) -> Transition {
+        match event {
+            InputEvent::Press(Button::Power) => {
+                self.phase = Phase::ConfirmUnsigned { held_since: Some(now_ms) };
+                Transition::Stay
+            }
+            InputEvent::Release { button: Button::Power, .. } => {
+                if held_since.is_some_and(|since| now_ms.saturating_sub(since) >= UNSIGNED_HOLD_MS) {
+                    self.start(true);
+                    Transition::Redraw(RefreshMode::Fast)
+                } else {
+                    self.phase = Phase::ConfirmUnsigned { held_since: None };
+                    Transition::Stay
+                }
+            }
+            InputEvent::Release { .. } => {
+                self.ready();
+                Transition::Redraw(RefreshMode::Fast)
+            }
+            _ => Transition::Stay,
+        }
+    }
+
     /// A tap starts, or goes on after a failure, as Power does.
     pub fn tap(&mut self) -> Transition {
+        if matches!(self.phase, Phase::ConfirmUnsigned { .. }) {
+            // Only a held Power button confirms; a tap goes back.
+            self.ready();
+            return Transition::Redraw(RefreshMode::Fast);
+        }
         self.handle(InputEvent::Release { button: Button::Power, long: false })
     }
 
-    fn start(&mut self) {
+    fn start(&mut self, unsigned_confirmed: bool) {
         // The card may have changed since the screen opened.
         let Ok(meta) = self.storage.metadata(&self.file) else {
             self.phase = Phase::NoFile;
@@ -145,7 +205,7 @@ impl UpdateScreen {
             return;
         }
         self.phase = Phase::Updating { done: 0, total: meta.len, shown: 0 };
-        self.request = Some(self.file.clone());
+        self.request = Some(UpdateRequest { image: self.file.clone(), unsigned_confirmed });
     }
 
     /// The platform wrote `done` of `total` bytes; true when the bar moved enough to be drawn.
@@ -158,7 +218,10 @@ impl UpdateScreen {
     }
 
     pub fn finished(&mut self, result: FirmwareResult) {
-        self.phase = Phase::Ended(result);
+        self.phase = match result {
+            FirmwareResult::UnsignedForeign => Phase::ConfirmUnsigned { held_since: None },
+            result => Phase::Ended(result),
+        };
     }
 
     pub fn draw(&self, canvas: &mut Canvas, theme: &Theme, language: Language) {
@@ -198,6 +261,11 @@ impl UpdateScreen {
             }
             Phase::Ended(FirmwareResult::Updated) => {
                 text(canvas, t(Text::UpdateComplete));
+                None
+            }
+            Phase::ConfirmUnsigned { .. } => {
+                text(canvas, t(Text::UpdateUnsignedForeign));
+                text(canvas, t(Text::UpdateHoldPower));
                 None
             }
             Phase::Ended(result) => {
@@ -250,7 +318,7 @@ impl screens::Screen for UpdateScreen {
 
     fn event(&mut self, event: Event, _: &View, ctx: &mut Ctx) -> Transition {
         let transition = match event {
-            Event::Button(event) => self.handle(event),
+            Event::Button(event) => self.handle_at(event, ctx.now_ms),
             Event::Back => self.back(),
             Event::Tap { .. } => self.tap(),
             // The bar, now and then.
@@ -342,6 +410,42 @@ mod tests {
     }
 
     #[test]
+    fn an_unsigned_foreign_image_needs_power_held_three_seconds() {
+        let root = card("unsigned");
+        std::fs::write(root.join(FILE), vec![0u8; 3000]).unwrap();
+        let mut screen = UpdateScreen::new(Rc::new(StdStorage), &root);
+        let request = |confirmed| Some(UpdateRequest { image: root.join(FILE), unsigned_confirmed: confirmed });
+        short(&mut screen, Button::Power);
+        assert_eq!(screen.take_request(), request(false));
+        screen.finished(FirmwareResult::UnsignedForeign);
+        assert!(!screen.busy(), "it can be left");
+        let hold = |screen: &mut UpdateScreen, from: u64, to: u64| {
+            screen.handle_at(InputEvent::Press(Button::Power), from);
+            screen.handle_at(InputEvent::Release { button: Button::Power, long: to - from >= 500 }, to)
+        };
+        // A press, and a hold just short of 3 s: nothing.
+        assert!(matches!(hold(&mut screen, 10_000, 10_300), Transition::Stay));
+        assert!(matches!(hold(&mut screen, 20_000, 22_999), Transition::Stay));
+        assert_eq!(screen.take_request(), None);
+        // A release without a press seen on this screen: nothing either.
+        screen.handle_at(InputEvent::Release { button: Button::Power, long: true }, 40_000);
+        assert_eq!(screen.take_request(), None);
+        // Held 3 s: asked again, confirmed, and the screen holds.
+        assert!(matches!(hold(&mut screen, 50_000, 53_000), Transition::Redraw(_)));
+        assert_eq!(screen.take_request(), request(true));
+        assert!(screen.busy());
+        // Any other button, or a tap, goes back to the start.
+        screen.finished(FirmwareResult::UnsignedForeign);
+        short(&mut screen, Button::Up);
+        assert_eq!(screen.phase, Phase::Ready { found: true });
+        screen.finished(FirmwareResult::UnsignedForeign);
+        screen.tap();
+        assert_eq!(screen.phase, Phase::Ready { found: true });
+        assert_eq!(screen.take_request(), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn power_asks_for_the_update_and_the_screen_holds_until_it_ends() {
         let root = card("flow");
         let mut screen = UpdateScreen::new(Rc::new(StdStorage), &root);
@@ -360,7 +464,7 @@ mod tests {
         assert_eq!(screen.phase, Phase::Ready { found: true });
 
         short(&mut screen, Button::Power);
-        assert_eq!(screen.take_request(), Some(root.join(FILE)));
+        assert_eq!(screen.take_request().map(|request| request.image), Some(root.join(FILE)));
         assert_eq!(screen.take_request(), None, "asked once");
         assert!(screen.busy());
         assert!(matches!(screen.back(), Transition::Stay), "no leaving while it writes");

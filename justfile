@@ -158,13 +158,16 @@ fw_extra_arg := if fw_extra == "" { "" } else { "," + fw_extra }
 # The name of the API the remote crate embeds: a normal image must not contain it.
 remote_marker := "paperust-remote-api"
 fw_remote_features := ",remote" + fw_extra_arg
-# A release image (`PAPERUST_RELEASE=1`) trusts only the release keys and is signed with the
-# key at PAPERUST_SIGNING_KEY, which stays outside the repository (docs/RELEASE.md). Any other
-# build trusts the development key too and is signed with it.
+# A release image (PAPERUST_RELEASE set to anything but empty, even `0`) trusts only the
+# release keys and is signed with the key at PAPERUST_SIGNING_KEY, which stays outside the
+# repository (docs/RELEASE.md). Any other build trusts the development key too and is signed
+# with it; a release key signs release images only, and the development key never does.
 release := env("PAPERUST_RELEASE", "")
-dev_key := "crates/paperust-platform/keys/dev-signing-key.pem"
+dev_key := "crates/paperust-platform/keys/paperust-development-signing-key.pem"
 signing_key := env("PAPERUST_SIGNING_KEY", if release == "" { dev_key } else { "" })
 fw_key_arg := if release == "" { ",dev-key" } else { "" }
+# The name of the development key: in every image that trusts it, in no release image.
+dev_marker := "paperust-development-signing-key"
 fw_features := fw_key_arg + fw_extra_arg
 fw_remote_all := fw_key_arg + fw_remote_features
 
@@ -180,6 +183,7 @@ fw-remote board="x4pro": (_fw board fw_remote_all "-remote")
 _fw board features suffix:
     {{ if board == "x4pro" { "" } else if board == "xteink-c3" { "" } else { error("unknown image " + board + ": x4pro or xteink-c3") } }}
     {{ if signing_key == "" { error("a release image needs PAPERUST_SIGNING_KEY: the path of the release key (docs/RELEASE.md)") } else { "" } }}
+    {{ if release == "" { if signing_key != dev_key { error("PAPERUST_SIGNING_KEY signs release images only: set PAPERUST_RELEASE=1, or unset the key for a local build") } else { "" } } else { if signing_key == dev_key { error("a release image is never signed with the development key") } else { "" } } }}
     mkdir -p out/fw
     # Named volumes start root-owned; the image builds as user `esp`.
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
@@ -191,7 +195,11 @@ _fw board features suffix:
       bash -c 'cp /work/firmware/paperust-fw/target/paperust-{{board}}{{suffix}}.bin /work/out/fw/ && chown {{uid}} /work/out/fw/paperust-{{board}}{{suffix}}.bin'
     # The remote code is in the remote image and nowhere else.
     {{ if suffix == "" { "! LC_ALL=C grep -qa " + remote_marker } else { "LC_ALL=C grep -qa " + remote_marker } }} out/fw/paperust-{{board}}{{suffix}}.bin
+    # The development key is trusted by local images and by no release image.
+    {{ if release == "" { "LC_ALL=C grep -qa " + dev_marker } else { "! LC_ALL=C grep -qa " + dev_marker } }} out/fw/paperust-{{board}}{{suffix}}.bin
     just sign out/fw/paperust-{{board}}{{suffix}}.bin "{{signing_key}}"
+    # Checked as the updater of the board checks it, with the keys of this kind of build.
+    cargo run -q -p paperust-platform {{ if release == "" { "--features dev-key " } else { "" } }}--example verify_image -- {{ if board == "x4pro" { "x4pro" } else { "x4" } }} out/fw/paperust-{{board}}{{suffix}}.bin
     ls -l out/fw/paperust-{{board}}{{suffix}}.bin
 
 # Sign a firmware image in place for the updater (paperust_platform::firmware::signature):

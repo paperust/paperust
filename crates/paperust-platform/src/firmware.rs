@@ -31,9 +31,10 @@
 //!
 //! Last, the signature ([`signature`]): an Ed25519 signature by one of the rules' keys, kept in
 //! the descriptor. A Paperust image must carry one. Any other image must too, unless the rules
-//! allow unsigned foreign images ([`ImageRules::allowing_unsigned_foreign`]): the update from
-//! the card's settings screen does, so that the card can go back to PapyriX, whose releases we
-//! do not sign (owner's decision, 2026-12-16).
+//! allow unsigned foreign images ([`ImageRules::allowing_unsigned_foreign`]) and it carries
+//! this board's PapyriX tag: the update from the card's settings screen does, after a second
+//! confirmation on the device, so that the card can go back to PapyriX, whose releases we do
+//! not sign (owner's decision, 2026-12-16).
 
 mod sha256;
 pub mod signature;
@@ -435,7 +436,9 @@ pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> 
         .flatten();
     let signed_by = match block {
         Some(block) => Some(signature::check(&block, &signed.finish(), rules.keys)?),
-        None if firmware == Firmware::Papyrix && rules.unsigned_foreign => None,
+        // An unsigned foreign image must at least carry this board's PapyriX tag, as every
+        // PapyriX release since the tag came does: a sanity filter, not a proof.
+        None if firmware == Firmware::Papyrix && rules.unsigned_foreign && scanner.found() => None,
         None => return Err(ImageError::Unsigned),
     };
     Ok(ImageInfo { len, segments, sha256_appended: hash_appended, board_tagged: scanner.found(), firmware, signed_by })

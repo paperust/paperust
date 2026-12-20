@@ -1,6 +1,6 @@
 # Development signing key
 
-`dev-signing-key.pem` is the private half of the **development** key
+`paperust-development-signing-key.pem` is the private half of the **development** key
 (`paperust_platform::firmware::signature::DEV_KEY`, id `759b6640`). It is committed on purpose:
 local builds (`just fw`, which builds with the `dev-key` feature), the simulator and the tests
 trust it, and `just sign IMAGE` signs with it when no other key is given, so that an image built

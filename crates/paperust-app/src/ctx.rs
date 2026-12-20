@@ -68,7 +68,7 @@ pub(crate) struct Ctx {
     /// The password Calibre asks for, read at start and kept in step with its page.
     pub(crate) calibre_password: crate::CalibrePassword,
     /// The firmware image to update from, for [`crate::Shell::take_firmware_update`].
-    pub(crate) firmware_request: Option<PathBuf>,
+    pub(crate) firmware_request: Option<crate::UpdateRequest>,
     /// The question about the imported PapyriX files was answered since `new`: it is not asked
     /// again, even when its list could not be removed from the card.
     pub(crate) import_answered: bool,

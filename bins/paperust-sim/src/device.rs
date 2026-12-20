@@ -6,6 +6,7 @@ use std::rc::Rc;
 
 use paperust_app::{
     CalibreStatus, ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, ScannedNetwork, Service, Shell, TimeStatus,
+    UpdateRequest,
 };
 use paperust_builtin_fonts as builtin;
 use paperust_epd::gray::Plane;
@@ -50,36 +51,45 @@ pub(crate) struct SimBoard {
     /// Asleep on battery in "Power saving": the clock on the panel, which a timer wake moves
     /// on at every new minute, as the firmware does without the shell.
     sleep_clock: Option<ClockFrame>,
+    /// The board runs the remote image: its update takes no unsigned image at all.
+    remote_image: bool,
 }
 
 /// Checks the image at `path` for `board` as the firmware does, with the trusted keys of a
 /// local build (the development key): from the settings screen (`settings`), where an
 /// unsigned PapyriX image passes, or strictly, as the update at start and a web upload. The
-/// image's size, or why it is refused.
+/// image's facts, or why it is refused.
 pub(crate) fn check_image(
     board: Board,
     path: &Path,
     settings: bool,
-) -> Result<u64, paperust_platform::firmware::ImageError> {
+) -> Result<paperust_platform::firmware::ImageInfo, paperust_platform::firmware::ImageError> {
     use paperust_platform::firmware::{ImageError, ImageRules, board_tag, verify_image};
     let tag = board_tag(board);
     let rules = ImageRules::for_board(board, &tag).ok_or(ImageError::BadBoard)?;
     let rules = if settings { rules.allowing_unsigned_foreign() } else { rules };
     let file = std::fs::File::open(path).map_err(|error| ImageError::Read(error.kind()))?;
     let len = file.metadata().map_err(|error| ImageError::Read(error.kind()))?.len();
-    verify_image(std::io::BufReader::new(file), len, &rules).map(|_| len)
+    verify_image(std::io::BufReader::new(file), len, &rules)
 }
 
-/// How the firmware would end an update from the settings screen from the image at `path`
-/// for `board`, and the image's size.
-fn firmware_result(board: Board, path: &Path) -> (FirmwareResult, u64) {
-    match check_image(board, path, true) {
-        Ok(len) => (FirmwareResult::Updated, len),
-        Err(error) => (FirmwareResult::refused(error), std::fs::metadata(path).map_or(0, |meta| meta.len())),
+/// How the firmware would end the update of `request` for `board` from the settings screen
+/// (`settings`; false in the remote image, which takes no unsigned image), and the image's size.
+fn firmware_result(board: Board, request: &UpdateRequest, settings: bool) -> (FirmwareResult, u64) {
+    let len = std::fs::metadata(&request.image).map_or(0, |meta| meta.len());
+    match check_image(board, &request.image, settings) {
+        Ok(info) if info.signed_by.is_none() && !request.unsigned_confirmed => (FirmwareResult::UnsignedForeign, len),
+        Ok(info) => (FirmwareResult::Updated, info.len),
+        Err(error) => (FirmwareResult::refused(error), len),
     }
 }
 
 impl SimBoard {
+    /// Makes the board run the remote image: its update refuses every unsigned image.
+    pub(crate) fn set_remote_image(&mut self) {
+        self.remote_image = true;
+    }
+
     /// Sets the clock of the board, in milliseconds: the remote image runs on real time.
     pub(crate) fn set_now(&mut self, now_ms: u64) {
         self.clock_ms = now_ms;
@@ -263,8 +273,8 @@ impl Host for SimBoard {
     fn serve(&mut self, _: &mut Shell) {}
 
     /// The image is verified as the firmware verifies it, but nothing is written.
-    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
-        let (result, len) = firmware_result(self.board, image);
+    fn ota(&mut self, request: &UpdateRequest, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
+        let (result, len) = firmware_result(self.board, request, !self.remote_image);
         progress(self, len, len);
         result
     }
@@ -299,6 +309,7 @@ pub(crate) fn parts(board: Board, sd_root: &Path, now_ms: u64) -> (SimBoard, She
         wall_clock: None,
         ntp_servers: Vec::new(),
         sleep_clock: None,
+        remote_image: false,
     };
     let mut app = Shell::new(Rc::new(StdStorage), sd_root, format!("simulator, {}", board.name()));
     app.set_touch_screen(board.has_touch());
@@ -741,28 +752,36 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// The settings' update of the image at `path`, confirmed for an unsigned foreign image or not.
+    fn settings_update(board: Board, path: &Path, unsigned_confirmed: bool) -> (FirmwareResult, u64) {
+        firmware_result(board, &UpdateRequest { image: path.to_path_buf(), unsigned_confirmed }, true)
+    }
+
     #[test]
     fn the_simulated_update_only_verifies() {
         use paperust_platform::firmware::{CHIP_ID_ESP32_C3, CHIP_ID_ESP32_S3, board_tag};
         let root = std::env::temp_dir().join(format!("paperust-sim-firmware-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("firmware.bin");
+        // A foreign image with this board's tag, unsigned, as PapyriX releases are: it asks
+        // for the second confirmation, then passes.
         let good = image(CHIP_ID_ESP32_S3, &board_tag(Board::X4Pro));
         std::fs::write(&path, &good).unwrap();
-        assert_eq!(firmware_result(Board::X4Pro, &path), (FirmwareResult::Updated, good.len() as u64));
+        assert_eq!(settings_update(Board::X4Pro, &path, false), (FirmwareResult::UnsignedForeign, good.len() as u64));
+        assert_eq!(settings_update(Board::X4Pro, &path, true), (FirmwareResult::Updated, good.len() as u64));
         assert_eq!(std::fs::read(&path).unwrap(), good, "the image stays");
         std::fs::write(&path, image(CHIP_ID_ESP32_C3, &board_tag(Board::X4Pro))).unwrap();
-        assert_eq!(firmware_result(Board::X4Pro, &path).0, FirmwareResult::WrongDevice);
+        assert_eq!(settings_update(Board::X4Pro, &path, true).0, FirmwareResult::WrongDevice);
         std::fs::write(&path, image(CHIP_ID_ESP32_S3, &board_tag(Board::X4))).unwrap();
-        assert_eq!(firmware_result(Board::X4Pro, &path).0, FirmwareResult::WrongDevice);
-        // An untagged image, as PapyriX releases are.
+        assert_eq!(settings_update(Board::X4Pro, &path, true).0, FirmwareResult::WrongDevice);
+        // Untagged and unsigned: not even confirmed.
         std::fs::write(&path, image(CHIP_ID_ESP32_S3, b"")).unwrap();
-        assert_eq!(firmware_result(Board::X4Pro, &path).0, FirmwareResult::Updated);
+        assert_eq!(settings_update(Board::X4Pro, &path, true).0, FirmwareResult::Unsigned);
         let mut damaged = good.clone();
         damaged[5000] ^= 1;
         std::fs::write(&path, damaged).unwrap();
-        assert_eq!(firmware_result(Board::X4Pro, &path).0, FirmwareResult::Failed);
-        assert_eq!(firmware_result(Board::X4Pro, &root.join("none.bin")).0, FirmwareResult::Failed);
+        assert_eq!(settings_update(Board::X4Pro, &path, true).0, FirmwareResult::Failed);
+        assert_eq!(settings_update(Board::X4Pro, &root.join("none.bin"), true).0, FirmwareResult::Failed);
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -774,11 +793,13 @@ mod tests {
         img
     }
 
-    const DEV_KEY_PEM: &str = include_str!("../../../crates/paperust-platform/keys/dev-signing-key.pem");
+    const DEV_KEY_PEM: &str =
+        include_str!("../../../crates/paperust-platform/keys/paperust-development-signing-key.pem");
 
-    /// Every update path checks the signature: the settings screen (the card and the remote
-    /// image's update both end in `ota`), the update at start and a web upload (the strict
-    /// rules). Only the settings screen lets an unsigned PapyriX image in.
+    /// Every update path checks the signature: the settings screen (and the remote image's
+    /// update, with the strict rules), the update at start and a web upload (the strict rules).
+    /// Only the settings screen lets an unsigned PapyriX image in, with its tag and a second
+    /// confirmation.
     #[test]
     fn every_update_path_refuses_unsigned_images() {
         use paperust_platform::firmware::{CHIP_ID_ESP32_C3, CHIP_ID_ESP32_S3, ImageError, board_tag};
@@ -798,7 +819,7 @@ mod tests {
             let signed = signed_with(unsigned.clone(), DEV_KEY_PEM);
             assert_eq!(check(&signed, true), Ok(()), "{board:?}");
             assert_eq!(check(&signed, false), Ok(()), "{board:?}");
-            assert_eq!(firmware_result(board, &path).0, FirmwareResult::Updated);
+            assert_eq!(settings_update(board, &path, false).0, FirmwareResult::Updated);
             for settings in [true, false] {
                 assert_eq!(check(&unsigned, settings), Err(ImageError::Unsigned), "{board:?}");
                 assert_eq!(check(&signed_with(unsigned.clone(), &other_key), settings), Err(ImageError::UnknownKey));
@@ -809,12 +830,19 @@ mod tests {
                 assert_eq!(check(&signed[..signed.len() - 100], settings), Err(ImageError::BadSegments));
             }
             assert_eq!(check(&unsigned, true), Err(ImageError::Unsigned));
-            assert_eq!(firmware_result(board, &path).0, FirmwareResult::Unsigned);
-            // PapyriX, untagged and without a Paperust descriptor: back through the card only.
-            let papyrix = image_with(chip, b"", Some("arduino-lib-builder"));
+            assert_eq!(settings_update(board, &path, true).0, FirmwareResult::Unsigned, "confirmed or not");
+            // PapyriX with this board's tag, without a Paperust descriptor: back through the
+            // card's settings only, after the second confirmation; never in the remote image.
+            let papyrix = image_with(chip, &tag, Some("arduino-lib-builder"));
             assert_eq!(check(&papyrix, true), Ok(()));
+            assert_eq!(settings_update(board, &path, false).0, FirmwareResult::UnsignedForeign);
+            assert_eq!(settings_update(board, &path, true).0, FirmwareResult::Updated);
+            let remote = UpdateRequest { image: path.clone(), unsigned_confirmed: true };
+            assert_eq!(firmware_result(board, &remote, false).0, FirmwareResult::Unsigned, "remote image");
             assert_eq!(check(&papyrix, false), Err(ImageError::Unsigned));
             assert_eq!(check(&signed_with(papyrix, DEV_KEY_PEM), false), Ok(()));
+            // Untagged, as releases before the tag: not even on the settings screen.
+            assert_eq!(check(&image_with(chip, b"", Some("arduino-lib-builder")), true), Err(ImageError::Unsigned));
         }
         std::fs::remove_dir_all(&root).unwrap();
     }

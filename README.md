@@ -1,6 +1,6 @@
 # Paperust
 
-The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font, web file manager and remote crates, the ESP-IDF firmware, the PC simulator, the heap, OTA boot-slot, web server and remote API tools, and the design notes.
+The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font, web file manager and remote crates, the ESP-IDF firmware, the PC simulator, the heap, OTA boot-slot, firmware signing, web server and remote API tools, and the design notes.
 
 Paperust is an independent, open-source e-reader firmware in Rust for [Xteink](https://www.xteink.com)
 e-paper readers: the X4 Pro (ESP32-S3) and the X3 / X4 (ESP32-C3). It was written with an eye on
@@ -83,9 +83,9 @@ page.
   folder, recent books, the 2048 game, English and Russian interface, on-screen keyboard.
 - **Network:** Wi-Fi (saved networks, scan, WPA2 hotspot `Paperust` with a random password), a
   web server for file transfer with a QR code and an access code on the screen, also reachable as
-  `http://paperust.local` on a network, Calibre wireless device, LocalSend receiver, a driverless
-  IPP printer, time sync over NTP; one mDNS responder announces the reader's name, the web
-  server and the printer; one network service at a time. On the X3 and X4 the open book
+  `http://paperust.local`, Calibre wireless device, LocalSend receiver, a driverless
+  IPP printer, time sync over NTP; while the web server or the printer runs, one mDNS responder
+  announces the reader's name and them; one network service at a time. On the X3 and X4 the open book
   is closed while Wi-Fi is on (time sync from its settings) and reopens at the same place
   after it, so that the book and the radio never share the memory.
 - **Power and clock:** sleep screen with the cover, text or your own picture (uploaded from the
@@ -153,7 +153,7 @@ Rust program could use have repositories of their own:
 
 | Repository | Contents |
 | --- | --- |
-| [paperust](https://github.com/paperust/paperust) | The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font, web file manager and remote crates, the ESP-IDF firmware, the PC simulator, the heap, OTA boot-slot, web server and remote API tools, and the design notes |
+| [paperust](https://github.com/paperust/paperust) | The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font, web file manager and remote crates, the ESP-IDF firmware, the PC simulator, the heap, OTA boot-slot, firmware signing, web server and remote API tools, and the design notes |
 | [paperust-formats](https://github.com/paperust/paperust-formats) | Book formats: EPUB 2/3 with CSS, FB2, HTML, Markdown, plain text with its encodings, ZIP, pictures, covers and metadata |
 | [paperust-doc](https://github.com/paperust/paperust-doc) | A resumable stream of document events between book parsers and page layout |
 | [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination of document events, and the `ContentParser` trait |

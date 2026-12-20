@@ -36,22 +36,39 @@ pub const UPDATED_WAIT: Duration = Duration::from_secs(2);
 /// The message that `force_update.bin` stayed is read before the reader starts.
 const FILE_KEPT_WAIT: Duration = Duration::from_secs(5);
 
-/// The spare slot, being written.
-struct OtaSlot<'a>(EspOtaUpdate<'a>);
+/// The spare slot, being written, and whether anything reached it yet.
+struct OtaSlot<'a> {
+    update: EspOtaUpdate<'a>,
+    written: bool,
+}
 
 impl UpdateSlot for OtaSlot<'_> {
     fn write(&mut self, data: &[u8]) -> io::Result<()> {
-        self.0.write(data).map_err(io::Error::other)
+        self.written = true;
+        self.update.write(data).map_err(io::Error::other)
     }
 
     fn activate(self) -> io::Result<()> {
         // `esp_ota_end` checks the image, then `esp_ota_set_boot_partition`.
-        self.0.finish().and_then(|finished| finished.activate()).map_err(io::Error::other)
+        self.update.finish().and_then(|finished| finished.activate()).map_err(io::Error::other)
     }
 
     fn abort(self) {
-        // Dropping the update calls `esp_ota_abort`; the boot slot is untouched.
-        let _ = self.0.abort();
+        // `esp_ota_abort`; the boot slot is untouched.
+        let _ = self.update.abort();
+        // Once anything was written, the slot holds the start of the refused image over the
+        // erased rest of the old one: its first sector, with the image header, goes, so no
+        // later slot switch (`just boot-app0`, a rollback) can take what is left for an image.
+        // A slot nothing reached keeps the image it had.
+        if !self.written {
+            return;
+        }
+        if let Some(slot) = ota::next_update_partition() {
+            let erased = ota::erase_start(slot, 4096);
+            if erased != sys::ESP_OK {
+                log::warn!("update: the start of the spare slot was not erased ({erased})");
+            }
+        }
     }
 }
 
@@ -129,19 +146,32 @@ fn check_upload_here(path: &Path) -> Result<(), String> {
     }
 }
 
-/// Updates from the image at `path` for `rules`: `verified` is called once the image passed the
+/// Updates from the image at `path` for `rules`. An image that passes unsigned (only a foreign
+/// one, under rules that allow it) is written only when `unsigned_confirmed`; else nothing is
+/// touched and the result is [`FirmwareResult::UnsignedForeign`], for the second confirmation.
+/// Then: `verified` is called once the image passed the
 /// first check and before the slot is touched, `progress` with the bytes written and the total.
 /// Returns how it ended; after [`FirmwareResult::Updated`] the caller restarts.
 pub fn run(
     path: &Path,
     rules: &ImageRules<'_>,
+    unsigned_confirmed: bool,
     verified: impl FnOnce(),
     progress: impl FnMut(u64, u64),
 ) -> FirmwareResult {
+    let keys: Vec<&str> = paperust_platform::firmware::signature::TRUSTED_KEYS.iter().map(|key| key.name).collect();
+    log::info!("update: {} for keys {keys:?}", path.display());
     let checked = open(path).and_then(|(reader, len)| verify_image(reader, len, rules).map_err(UpdateError::Image));
-    if let Err(error) = checked {
-        log::warn!("update: {} rejected: {error}", path.display());
-        return result(error);
+    match checked {
+        Err(error) => {
+            log::warn!("update: {} rejected: {error}", path.display());
+            return result(error);
+        }
+        Ok(info) if info.signed_by.is_none() && !unsigned_confirmed => {
+            log::warn!("update: {} is unsigned and not Paperust: waits for a confirmation", path.display());
+            return FirmwareResult::UnsignedForeign;
+        }
+        Ok(_) => {}
     }
     verified();
     let (reader, len) = match open(path) {
@@ -166,7 +196,7 @@ pub fn run(
             return FirmwareResult::Failed;
         }
     };
-    match write_update(reader, len, rules, OtaSlot(update), progress) {
+    match write_update(reader, len, rules, OtaSlot { update, written: false }, progress) {
         Ok(info) => {
             log::info!("update: {len} bytes written and set to boot ({info:?})");
             FirmwareResult::Updated
@@ -192,7 +222,7 @@ pub fn forced_at_start<H: Host>(runtime: &mut Runtime<H>, card: &Path, rules: &I
         return;
     }
     log::info!("update: {} at start", forced.display());
-    let result = run(&forced, rules, || runtime.show(Step::FirmwareNotice), |_, _| {});
+    let result = run(&forced, rules, false, || runtime.show(Step::FirmwareNotice), |_, _| {});
     let removed = match std::fs::remove_file(&forced) {
         Ok(()) => true,
         Err(error) => {

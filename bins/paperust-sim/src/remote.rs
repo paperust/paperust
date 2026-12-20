@@ -100,6 +100,7 @@ pub fn run(options: &Options) -> Result<(), String> {
         state.config = Some(config);
         let (mut board, app, renderer) = parts(options.board, options.sd, now());
         board.set_now(now());
+        board.set_remote_image();
         server = match mode {
             Mode::Remote => run_remote(board, app, renderer, state, server, now),
             Mode::Display => run_display(board, state, server, now),

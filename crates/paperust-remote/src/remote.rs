@@ -4,9 +4,8 @@
 
 use std::collections::VecDeque;
 use std::net::Ipv4Addr;
-use std::path::Path;
 
-use paperust_app::{ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, ScannedNetwork, Shell};
+use paperust_app::{ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, ScannedNetwork, Shell, UpdateRequest};
 use paperust_epd::{FrameRef, PanelError};
 use paperust_gfx::Orientation;
 use paperust_hal::{Clock, RefreshMode};
@@ -487,9 +486,9 @@ impl<H: Host> Host for Remote<H> {
         self.poll();
     }
 
-    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
+    fn ota(&mut self, request: &UpdateRequest, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
         let Self { inner, state, .. } = self;
-        inner.ota(image, &mut |screen, done, total| progress(&mut Mirrored { screen, state }, done, total))
+        inner.ota(request, &mut |screen, done, total| progress(&mut Mirrored { screen, state }, done, total))
     }
 
     fn restart(&mut self) {

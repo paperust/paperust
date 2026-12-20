@@ -2,10 +2,10 @@
 //! mirror keeps, and the input from the network.
 
 use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
-use paperust_app::{ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, ScannedNetwork, Shell};
+use paperust_app::{ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, ScannedNetwork, Shell, UpdateRequest};
 use paperust_builtin_fonts as builtin;
 use paperust_epd::gray::Plane;
 use paperust_epd::{FrameRef, PanelError};
@@ -121,7 +121,7 @@ impl Host for Fake {
         self.calls.push(Call::Serve);
     }
 
-    fn ota(&mut self, _: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
+    fn ota(&mut self, _: &UpdateRequest, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
         self.calls.push(Call::Ota);
         progress(self, 50, 100);
         progress(self, 100, 100);
@@ -363,7 +363,8 @@ fn the_progress_of_an_update_is_mirrored_too() {
     let before = runtime.host().state().mirror.seq();
     let remote = runtime.host_mut();
     let mut shown = 0;
-    let result = remote.ota(Path::new("/firmware.bin"), &mut |screen, _, _| {
+    let request = UpdateRequest { image: "/firmware.bin".into(), unsigned_confirmed: false };
+    let result = remote.ota(&request, &mut |screen, _, _| {
         let frame = [0u8; 48_000];
         screen.light(Light { brightness: 7, warmth: 0, smooth: false });
         screen.show(FrameRef::Mono(&frame), RefreshMode::Fast, Orientation::Portrait).unwrap();

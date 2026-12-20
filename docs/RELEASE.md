@@ -36,11 +36,19 @@ take it as before. ESP-IDF 5.x leaves these bytes zero and reads nothing from th
   on every path. Unsigned: "Firmware is not signed". Another key, or a signature that does not
   match: "Firmware signature is not valid".
 - **Any other image** (PapyriX, which has no Paperust descriptor) is checked the same way if it
-  carries a signature block. Without one, only the update from the settings screen takes it,
-  after the user confirms with Power on the device; `/force_update.bin` and the web upload
-  refuse it. This keeps the way back to PapyriX through the card (owner's decision of
-  2026-12-16): copy the PapyriX image to the card as `/firmware.bin` and run Settings →
-  Firmware Update. A PapyriX image signed with a trusted key (`just sign`) passes everywhere.
+  carries a signature block. Without one, only the update from the settings screen of the
+  normal image takes it, and only if it carries this board's tag `PAPYRIX-BOARD-V1:<tag>;`
+  (PapyriX releases since October 2026 carry it; older ones are refused). After every check
+  passed, nothing is written yet: the screen says "Not signed and not Paperust" and asks to hold
+  Power for 3 seconds (`FirmwareResult::UnsignedForeign`, then the update again with
+  `UpdateRequest::unsigned_confirmed`); any other button goes back. `/force_update.bin`, the web
+  upload and the remote image refuse it. This keeps the way back to PapyriX through the card
+  (owner's decision of 2026-12-16): copy the PapyriX image to the card as `/firmware.bin` and
+  run Settings → Firmware Update. A PapyriX image signed with a trusted key (`just sign`)
+  passes everywhere, an older untagged one too.
+
+A refused or failed update erases the first 4 KiB of the spare slot once anything was written
+to it, so that a later slot switch cannot boot a half-written image.
 
 ## Keys
 
@@ -49,7 +57,7 @@ The public keys are compiled in (`TRUSTED_KEYS`):
 - `RELEASE_KEYS`: the public halves of the release keys, listed in the `release_keys!` macro of
   `signature.rs`. The private halves never enter a repository.
 - `DEV_KEY` (id `759b6640`): the development key. Its private half is committed on purpose at
-  `crates/paperust-platform/keys/dev-signing-key.pem`, so anyone can sign with it. It is trusted
+  `crates/paperust-platform/keys/paperust-development-signing-key.pem`, so anyone can sign with it. It is trusted
   only with the Cargo feature `dev-key` of paperust-platform: by every local `just fw` build, the
   simulator and the tests, never by a release image.
 
@@ -80,9 +88,15 @@ PAPERUST_RELEASE=1 PAPERUST_SIGNING_KEY=~/.paperust/release-1.pem nix develop -c
 PAPERUST_RELEASE=1 PAPERUST_SIGNING_KEY=~/.paperust/release-1.pem nix develop -c just fw xteink-c3
 ```
 
-`PAPERUST_RELEASE=1` builds without `dev-key`, so the image trusts only `RELEASE_KEYS`; the build
-fails while `RELEASE_KEYS` is empty (a build that trusts no key could never be updated again) and
-when `PAPERUST_SIGNING_KEY` is not set. An image built elsewhere is signed with
+Any non-empty `PAPERUST_RELEASE` (even `0`) means a release. It builds without `dev-key`, so the
+image trusts only `RELEASE_KEYS`; the build fails while `RELEASE_KEYS` is empty (a build that
+trusts no key could never be updated again), when `PAPERUST_SIGNING_KEY` is not set and when it
+is the development key. Without `PAPERUST_RELEASE`, `PAPERUST_SIGNING_KEY` may not name another
+key: a release key signs release images only. Every image is checked after the build: the name
+of the development key (`paperust-development-signing-key`, which the firmware logs among its
+trusted keys) must be in a local image and in no release image, and `verify_image` checks the
+signed file with the keys of its kind of build (no `dev-key` for a release). `paperust-sign
+sign` checks its own output with the public half of the key before writing it. An image built elsewhere is signed with
 `just sign IMAGE KEY` (or `PAPERUST_SIGNING_KEY`); `cargo run -p paperust-sign -- check IMAGE`
 shows its block, and
 `cargo run -p paperust-platform --example verify_image -- x4pro IMAGE` checks it with the release

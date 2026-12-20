@@ -1,7 +1,6 @@
 //! Xteink X4 Pro under the loop of paperust-runtime: the panel on its SPI bus, the front light,
 //! the input thread's channel, the radio, the battery, the wall clock and the sleep.
 
-use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -10,7 +9,7 @@ use esp_idf_svc::hal::delay::Delay;
 use esp_idf_svc::hal::gpio::{Input, Output, PinDriver};
 use esp_idf_svc::hal::spi::{SpiBusDriver, SpiDriver};
 use esp_idf_svc::sys;
-use paperust_app::{ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, Shell};
+use paperust_app::{ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, Shell, UpdateRequest};
 use paperust_epd::{AnyPanel, FrameRef, Panel, PanelError, SpiPanelBus};
 use paperust_gfx::Orientation;
 use paperust_hal::{Clock, RefreshMode};
@@ -162,15 +161,19 @@ impl<Card> Host for X4Pro<Card> {
         net::serve(self.radio.as_mut(), app);
     }
 
-    fn ota(&mut self, image: &Path, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
-        log::info!("update: {}", image.display());
+    fn ota(&mut self, request: &UpdateRequest, progress: &mut dyn FnMut(&mut dyn Screen, u64, u64)) -> FirmwareResult {
+        log::info!("update: {}", request.image.display());
         // ESP-IDF refuses an update from a pending image.
         self.confirmation.before_restart();
         // The update from the settings screen, which the user starts on the device: an
-        // unsigned PapyriX image may go back onto the reader from the card (docs/RELEASE.md).
-        let rules = self.update_rules.allowing_unsigned_foreign();
+        // unsigned PapyriX image may go back onto the reader from the card after a second
+        // confirmation (docs/RELEASE.md). Never in the remote image, which a browser drives.
+        let rules =
+            if cfg!(feature = "remote") { self.update_rules } else { self.update_rules.allowing_unsigned_foreign() };
         // Lent by reference: see `impl Screen for &mut S` of paperust-runtime.
-        update::run(image, &rules, || {}, |done, total| progress(&mut &mut *self, done, total))
+        update::run(&request.image, &rules, request.unsigned_confirmed, || {}, |done, total| {
+            progress(&mut &mut *self, done, total)
+        })
     }
 
     fn restart(&mut self) {

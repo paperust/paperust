@@ -573,7 +573,10 @@ fn the_settings_hand_a_firmware_update_to_the_platform() {
 
     // A failure: the boot slot stays, any button goes on, Down leaves.
     press(&mut shell, &mut renderer, POWER);
-    assert_eq!(shell.take_firmware_update(), Some(root.join(crate::firmware_update::FILE)));
+    assert_eq!(
+        shell.take_firmware_update().map(|request| request.image),
+        Some(root.join(crate::firmware_update::FILE))
+    );
     assert_eq!(shell.take_firmware_update(), None);
     assert_eq!(shell.firmware_progress(&mut renderer, 1000, 100_000), Action::None);
     assert_eq!(shell.firmware_progress(&mut renderer, 50_000, 100_000), Action::Refresh(RefreshMode::Fast));
@@ -621,7 +624,10 @@ fn a_step_returns_the_request_before_its_frame_and_the_update_after_it() {
     let effects = shell.step(&mut renderer, release(POWER));
     assert_eq!(
         effects.last(),
-        Some(&Effect::Update(root.join(crate::firmware_update::FILE))),
+        Some(&Effect::Update(crate::UpdateRequest {
+            image: root.join(crate::firmware_update::FILE),
+            unsigned_confirmed: false
+        })),
         "after the frame: {effects:?}"
     );
     assert_eq!(shell.take_firmware_update(), None, "handed over once");
