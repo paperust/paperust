@@ -73,6 +73,12 @@ pub trait Host: Clock + Screen {
     /// host that the one before is handled.
     fn next_event(&mut self) -> Option<InputEvent>;
 
+    /// Whether an input event waits, without taking it: long work in idle time (the home-screen
+    /// thumbnail) stops for it. A host that cannot tell answers `false`.
+    fn input_waiting(&mut self) -> bool {
+        false
+    }
+
     /// Nothing to do in this pass: no input, no work in idle time. The firmware sleeps for one
     /// sample of the buttons.
     fn rest(&mut self);
@@ -329,7 +335,7 @@ impl<H: Host> Runtime<H> {
         }
         self.auto_sleep();
         // Time without input goes to laying out the open book, one short step at a time.
-        if !handled && !self.core.app.idle() {
+        if !handled && !self.idle() {
             self.host.rest();
         }
     }
@@ -407,9 +413,11 @@ impl<H: Host> Runtime<H> {
         }
     }
 
-    /// Gives the application idle time; whether it has more work for idle time.
+    /// Gives the application idle time, which an input event cuts short; whether it has more
+    /// work for idle time.
     pub fn idle(&mut self) -> bool {
-        self.core.app.idle()
+        let host = &mut self.host;
+        self.core.app.idle_or_yield(&mut || host.input_waiting())
     }
 
     /// Long work that the screen just announced, showing its progress as it goes.

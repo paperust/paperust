@@ -259,6 +259,12 @@ impl Shell {
     /// Uses time without input: lays out more of the open book. Returns whether calling again
     /// would do more work; the platform may rest when it does not.
     pub fn idle(&mut self) -> bool {
+        self.idle_or_yield(&mut || false)
+    }
+
+    /// [`Self::idle`], stopping the home-screen thumbnail when `should_yield` tells that input
+    /// waits; the thumbnail is made at a later idle time then.
+    pub fn idle_or_yield(&mut self, should_yield: &mut dyn FnMut() -> bool) -> bool {
         let Some(reader) = self.ctx.book.as_deref_mut() else { return false };
         if reader.idle().unwrap_or(false) {
             // Laying out keeps the device awake, as indexing does in C++.
@@ -274,7 +280,11 @@ impl Shell {
             let images = crate::book::image_budget(&self.ctx.limits);
             let request = crate::book::cover::CoverRequest { max_width, max_height, zip, images };
             let dir = book_dir(&self.ctx.data_root, &source);
-            let _ = crate::book::cover::book_thumbnail(&source, &dir, request, &mut || false);
+            let outcome = crate::book::cover::book_thumbnail(&source, &dir, request, should_yield);
+            if outcome == crate::book::cover::CoverOutcome::Cancelled {
+                // Input came first: tried again at the next idle time.
+                return true;
+            }
             self.thumbnail_tried = Some(source);
         }
         false

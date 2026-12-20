@@ -430,6 +430,10 @@ impl<H: Host> Host for Remote<H> {
         self.state.queue.pop_front()
     }
 
+    fn input_waiting(&mut self) -> bool {
+        self.inner.input_waiting() || (!self.state.asleep && !self.state.queue.is_empty())
+    }
+
     /// Nothing waits: once the input from the network is all taken, the application is idle.
     fn rest(&mut self) {
         if self.state.queue.is_empty() {

@@ -339,6 +339,7 @@ fn main() -> Result<(), sys::EspError> {
         read: Default::default(),
         update_rules,
         handling: None,
+        waiting: None,
         shown_at: Instant::now(),
         last_report: Instant::now(),
         book_open: false,

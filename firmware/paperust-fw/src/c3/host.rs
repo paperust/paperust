@@ -46,6 +46,8 @@ pub struct XteinkC3<Card> {
     pub confirmation: update::Confirmation,
     /// The buttons, sampled on their own thread.
     pub events: mpsc::Receiver<InputEvent>,
+    /// An event taken from `events` by [`Host::input_waiting`], given out next.
+    pub waiting: Option<InputEvent>,
     /// The radio driver while a screen uses the radio: see [`Host::radio_demand`].
     pub radio: Option<net::Radio>,
     /// The printer's page: the screen in portrait.
@@ -157,10 +159,20 @@ impl<Card> Host for XteinkC3<Card> {
         if let Some(InputEvent::Repeat(_)) = self.handling.take() {
             buttons::REPEAT_WAITING.store(false, Ordering::Relaxed);
         }
-        let event = self.events.try_recv().ok()?;
+        let event = match self.waiting.take() {
+            Some(event) => event,
+            None => self.events.try_recv().ok()?,
+        };
         log::info!("{event:?}");
         self.handling = Some(event);
         Some(event)
+    }
+
+    fn input_waiting(&mut self) -> bool {
+        if self.waiting.is_none() {
+            self.waiting = self.events.try_recv().ok();
+        }
+        self.waiting.is_some()
     }
 
     fn rest(&mut self) {

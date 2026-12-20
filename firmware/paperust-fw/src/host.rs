@@ -46,6 +46,8 @@ pub struct X4Pro<Card> {
     pub confirmation: update::Confirmation,
     /// The buttons and the touch screen, sampled on their own thread.
     pub events: mpsc::Receiver<InputEvent>,
+    /// An event taken from `events` by [`Host::input_waiting`], given out next.
+    pub waiting: Option<InputEvent>,
     /// The radio of the file transfer screen, from the first screen on.
     pub radio: Option<net::Radio>,
     pub wall_clock: clock::Clock<'static>,
@@ -127,12 +129,22 @@ impl<Card> Host for X4Pro<Card> {
                 REPEAT_WAITING.store(false, Ordering::Relaxed);
             }
         }
-        let event = self.events.try_recv().ok()?;
+        let event = match self.waiting.take() {
+            Some(event) => event,
+            None => self.events.try_recv().ok()?,
+        };
         log::info!("{event:?}");
         // The screen is about to change: a touch now is aimed at what is no longer there.
         TOUCH_IGNORED.store(true, Ordering::Relaxed);
         self.handling = Some(event);
         Some(event)
+    }
+
+    fn input_waiting(&mut self) -> bool {
+        if self.waiting.is_none() {
+            self.waiting = self.events.try_recv().ok();
+        }
+        self.waiting.is_some()
     }
 
     fn rest(&mut self) {

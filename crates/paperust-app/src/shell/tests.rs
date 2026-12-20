@@ -1159,6 +1159,11 @@ fn home_shows_the_cover_of_the_last_book() {
     shell.go_home(&mut renderer);
     assert!(shell.ctx.home.as_ref().unwrap().thumbnail.is_none(), "made in idle time, not by home");
     shell.open_book(&mut renderer, paperust_formats::BookSource::file(root.join("book.txt")), Return::Library);
+    // Input that waits stops the thumbnail, which a later idle time makes.
+    for _ in 0..1000 {
+        shell.idle_or_yield(&mut || true);
+    }
+    assert!(shell.idle_or_yield(&mut || true), "the thumbnail still waits for idle time without input");
     while shell.idle() {}
     assert!(!shell.idle(), "made once");
     shell.ctx.last_book.clear();

@@ -402,6 +402,7 @@ fn main() -> Result<(), sys::EspError> {
         external_power,
         update_rules,
         handling: None,
+        waiting: None,
         shown_at: Instant::now(),
         last_report: Instant::now(),
     };
