@@ -351,10 +351,10 @@ Severity: H high, M medium, L low.
 
 | # | Sev | Verdict | Problem | Target |
 | --- | --- | --- | --- | --- |
-| I1 | M | REWRITE (delete) | Two inflate implementations in the firmware: `miniz_oxide` in formats and a tinfl port in `image/src/inflate.rs` (879 lines) | `miniz_oxide::InflateState` everywhere |
-| I2 | M | REWRITE | No common decoder interface. PNG calls back once per pixel. The scale → tone → dither → encode glue is repeated four times in `convert.rs` | `trait RowSource { info(); next_row(&mut [u8]) }` and one `Pipeline<S>` |
-| I3 | M | IMPROVE | Only Atkinson dithering, which drops 1/4 of the error and crushes the shadows. Contrast is fixed at 1.35. Scaling averages in gamma space | `Dither { Atkinson, FloydSteinberg (serpentine), Ordered/BlueNoise }`, a tone LUT, averaging in linear light, levels measured on the panel |
-| I4 | L/M | IMPROVE | Uneven memory limits: PNG scanlines up to 64 KB, BMP width at most 2048, JPEG up to 16384². Progressive JPEG refuses files over 512 KB, so real covers silently fail | A `MemoryBudget` per board in `ConvertConfig` |
+| I1 | M | REWRITE (delete) | Two inflate implementations in the firmware: `miniz_oxide` in formats and a tinfl port in `image/src/inflate.rs` (879 lines) | `miniz_oxide::InflateState` everywhere. Done (stage 5, step 4): `inflate.rs` deleted, PNG inflates with `miniz_oxide` |
+| I2 | M | REWRITE | No common decoder interface. PNG calls back once per pixel. The scale → tone → dither → encode glue is repeated four times in `convert.rs` | `trait RowSource { info(); next_row(&mut [u8]) }` and one `Pipeline<S>`. Done (stage 5, step 4): `next_row` lends the row from the decoder; PNG gives whole scanlines |
+| I3 | M | IMPROVE | Only Atkinson dithering, which drops 1/4 of the error and crushes the shadows. Contrast is fixed at 1.35. Scaling averages in gamma space | `Dither { Atkinson, FloydSteinberg (serpentine), Ordered/BlueNoise }`, a tone LUT, averaging in linear light, levels measured on the panel. Done (stage 5, step 4) in paperust-image, Bayer for ordered; the reader keeps Atkinson and 1.35 until the levels are measured on the panel |
+| I4 | L/M | IMPROVE | Uneven memory limits: PNG scanlines up to 64 KB, BMP width at most 2048, JPEG up to 16384². Progressive JPEG refuses files over 512 KB, so real covers silently fail | A `MemoryBudget` per board in `ConvertConfig`. Done (stage 5, step 4): `Limits::image_memory` and `image_max_size` |
 
 ### 4.4 Network
 
@@ -1303,6 +1303,66 @@ both images.
    mDNS 6.3).
 4. image: `RowSource`, `Pipeline`, `miniz_oxide` in place of its own inflate (I1, I2); dithering
    and tone options (I3); `MemoryBudget` (I4).
+   Done 2026-12-20; stage 5 is complete. I1: the tinfl port (`inflate.rs`, 879 lines) is gone;
+   PNG inflates with `miniz_oxide::inflate::stream::InflateState`, the inflater the zip archives
+   already used. The PNG decoder (`png.rs`, derived from pngle 1.0.2, replacing `pngle.rs`) is
+   pulled a row at a time: it keeps pngle's chunk rules and its 1 KiB read buffer, so damaged
+   files fail where they failed, unfilters each scanline into the row above as its bytes are
+   inflated (one scanline and a row of gray instead of a call per pixel), and refuses interlaced
+   files. A zlib stream with an invalid code that tinfl let through is now refused, as zlib
+   refuses it; for some other damaged files the error kind changed (they all still fail).
+   I2: `RowSource { info, next_row, finish }`, where `next_row` lends the row from the decoder's
+   own buffers (the review's `next_row(&mut [u8])` cost a copy of every row and its buffer,
+   2 KiB on the heap at 2048 pixels), with `BmpRows`, `JpegRows`, `ProgressiveDecoder` and
+   `PngRows` as the four sources, and one `Pipeline<S: RowSource>` (scale, tone, dither,
+   encode, the abort latch) behind every `convert_*`. `convert.rs` lost the four copies of the
+   glue (over `src/`, 2212 lines out and 2011 in, the new PNG decoder included). I3: `Dither { Atkinson,
+   FloydSteinberg, Ordered }` (serpentine Floyd-Steinberg, an 8 x 8 Bayer matrix; blue noise
+   was left out, it needs a stored mask), `Tone { contrast, gamma }` as a table of 256, and
+   `linear_light` averaging through sRGB's curve, all in `ConvertConfig`. The defaults are
+   today's: Atkinson, contrast 1.35, no gamma, averaging gray values. Side by side on the panel's
+   four levels (`out/image-dither/`, not committed), Floyd-Steinberg keeps dark grays that
+   Atkinson crushes to black and ordered dithering is regular but coarse; which looks better
+   depends on the panel, so the reader keeps the default until its levels are measured, and no
+   setting was added (a change would also have to invalidate the converted pictures).
+   I4: `MemoryBudget { bytes, max_width, max_height }` in `ConvertConfig`; each decoder
+   estimates its memory from the header (the progressive decoder's tables and band, the
+   baseline decoder's MCU row, the PNG inflater and scanline, the BMP row) and adds the
+   pipeline's rows, and refuses a larger image as `TooLarge` before it allocates. It replaces
+   `MAX_JPEG_*`, `MAX_PNG_*`, `MAX_MCU_ROW_BYTES`, `MAX_SCANLINE_BYTES`, the 2048 x 3072 cap of
+   the progressive decoder and its 512 KiB file limit, which never bounded memory: the decoder
+   reads through a 512-byte window. `Limits::image_memory` and `image_max_size` give 120 KiB and
+   2048 x 3072 on `Lite`, what the converters took on the C3 (`MemoryBudget::DEFAULT`, a test
+   holds it), and 1 MiB and 8192 x 8192 on `Full`; the pictures of books (`BookLimits` through
+   the reader and `open_at`), the covers and the custom sleep image convert within it. A
+   picture over it shows the placeholder, as a damaged one does.
+   Checks. A differential harness ran main's paperust-image and each commit over 1542 inputs
+   (the test images, 412 generated ones of every PNG kind, bit depth and filter, JPEG sampling
+   and BMP depth, both fuzz corpora, large covers) in 10 output configurations: 15,420
+   conversions, the same output after I1, I2 and I4 but for the stream above and the three
+   progressive covers over 512 KiB (1200 x 1800, 1400 x 2100 and 1600 x 2400, 1 to 1.7 MB) that
+   main refused and that now convert; after I3, 0 differ (the defaults are kept). The snapshots
+   of `testdata/golden/images` did not change. The golden trace against `71dd04f`: 973 cases,
+   0 differ. Converting to 480 x 800 on the PC, with peaks counted by a counting allocator: a
+   baseline JPEG of 2048 x 3072 39.1 KiB as on main (10 allocations, main 13), a progressive one
+   101.3 KiB (main 101.4; 13, main 16), an RGBA PNG 59.4 KiB (main 59.8; 12, main 17); PNG
+   decoding takes half the time (all PNG conversions of the harness 4.9 s, now 2.6 s), JPEG and
+   BMP the same. Covers on `Full`: a progressive JPEG of 2560 x 3840 (2 MB) converts with a
+   126.7 KiB peak, a baseline one of the same size 51.5 KiB, a PNG of 3000 x 4000 72.8 KiB; on
+   `Lite` the three are `TooLarge`. `just heap` against main measured again (the books with
+   pictures and the sleep image now on the X4 Pro too): X3 EPUB with pictures 193.7 KiB (193.2),
+   FB2 with pictures 149.1 (148.4), the sleep image 114.5, 176.7 and 134.8 (114.5, 176.8,
+   135.2); X4 and X4 Pro alike. The analyzer samples 1000 snapshots, and two scenarios without
+   pictures moved as much (the X3 font from the card +2.1 KiB, the X4 book with the radio
+   +3.4), now that the zip inflater is no longer inlined into `ZipArchive::read`; the
+   conversions themselves peak at or below main's. Fuzz targets `bmp` (rows and conversion
+   with every dithering, within two budgets) and `pipeline` (synthetic rows, any size, every
+   option, a complete BMP of the size announced) joined `jpeg` and `png`; 120 s each found
+   nothing. Image sizes against main (`71dd04f` with the libraries' main, the same
+   container): X4 Pro 4,910,880 B (+6,592), its remote image 4,987,360 B (+5,616), C3
+   4,932,112 B (+5,824), its remote image 5,011,168 B (+4,848): the second inflater is gone,
+   but the pipeline, the two new ditherers, the tone and linear tables and the per-source
+   instances of the pipeline cost more.
 
 ## 6. Growth areas (after the stages that make them possible)
 

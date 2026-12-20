@@ -62,7 +62,9 @@ page.
 - **Books:** EPUB 2/3 with CSS, FB2 (also `.fb2.zip` and `.fbz`), HTML, Markdown and plain text in
   UTF-8, Windows-1251, KOI8-R or Windows-1252; a zip with exactly one book inside opens as the
   book. An archive (an EPUB too) opens with up to 4096 files on the X3 and X4 and up to 10,000
-  on the X4 Pro. Images in EPUB and FB2 (BMP, baseline and progressive JPEG, PNG), dithered to the panel.
+  on the X4 Pro. Images in EPUB and FB2 (BMP, baseline and progressive JPEG, PNG), dithered to the panel,
+  up to 2048 x 3072 pixels on the X3 and X4 and up to 8192 x 8192 on the X4 Pro, each within the
+  board's memory budget for pictures; a larger one shows the placeholder.
   The book's CSS gives alignment, bold and italic, margins, first-line indents, page breaks,
   kept spaces and line breaks, and what is shown as a block, inline or not at all.
 - **Layout and text:** justified or left-aligned text, line spacing, first-line indent, page
