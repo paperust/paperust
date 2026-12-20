@@ -42,9 +42,16 @@ impl Host for Simulator {
         self.open_book.clone()
     }
 
-    /// As on the device: the image must be one the update would take, signature included.
+    /// As on the device: the image must be one the update would take, signature included; on a
+    /// thread of its own, as the firmware does, since the Ed25519 verification of a debug build
+    /// needs more than the server thread's 16 KiB of stack.
     fn check_firmware(&self, path: &Path) -> Result<(), String> {
-        crate::device::check_image(self.board, path, false).map(|_| ()).map_err(|error| error.to_string())
+        let (board, path) = (self.board, path.to_path_buf());
+        std::thread::spawn(move || crate::device::check_image(board, &path, false))
+            .join()
+            .map_err(|_| "Firmware check failed".to_string())?
+            .map(|_| ())
+            .map_err(|error| error.to_string())
     }
 }
 

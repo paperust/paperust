@@ -78,12 +78,38 @@ fn open(path: &Path) -> Result<(BufReader<File>, u64), UpdateError> {
     Ok((BufReader::with_capacity(4096, file), len))
 }
 
+/// The stack of the thread that checks an uploaded image: the Ed25519 verification needs a few
+/// KiB more than the web server's thread (16 KiB) can be sure to spare. Heap only while the
+/// check runs; the thread logs how much of it stayed unused.
+const CHECK_STACK: usize = 12 * 1024;
+
 /// Checks an image uploaded over the web (`Host::check_firmware` of paperust-web) by the strict
 /// rules of the update at start: the board's chip and tag, and a signature by a trusted key, so
 /// that only an image the device would install waits on the card for the user to confirm. A
-/// PapyriX image goes back on the card by hand, not over the web. Runs on the web server's
-/// thread: its buffers are on the heap.
+/// PapyriX image goes back on the card by hand, not over the web. Called on the web server's
+/// thread, which waits while a thread of its own priority with [`CHECK_STACK`] checks.
 pub fn check_upload(path: &Path) -> Result<(), String> {
+    let configured = crate::esp_sys_ext::system::spawn_at_own_priority();
+    if configured != sys::ESP_OK {
+        log::warn!("web: firmware check priority not set ({configured})");
+    }
+    let path = path.to_path_buf();
+    let checker = std::thread::Builder::new().name("fwcheck".into()).stack_size(CHECK_STACK).spawn(move || {
+        let checked = check_upload_here(&path);
+        let free = crate::esp_sys_ext::system::stack_high_water_mark();
+        log::info!("web: firmware check done, {free} B of its {CHECK_STACK} B stack never used");
+        checked
+    });
+    match checker {
+        Ok(checker) => checker.join().unwrap_or_else(|_| Err("Firmware check failed".into())),
+        Err(error) => {
+            log::error!("web: no thread for the firmware check: {error}");
+            Err("Not enough memory to check the firmware".into())
+        }
+    }
+}
+
+fn check_upload_here(path: &Path) -> Result<(), String> {
     #[cfg(feature = "esp32c3")]
     const CHIP: u16 = paperust_platform::firmware::CHIP_ID_ESP32_C3;
     #[cfg(not(feature = "esp32c3"))]
