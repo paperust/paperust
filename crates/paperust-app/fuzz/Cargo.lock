@@ -33,6 +33,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
+name = "ed25519-compact"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9547879431a90e352a35863a54416d92898a787b9af09e6ae2e09a96bd78be80"
+
+[[package]]
 name = "embedded-hal"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -188,6 +194,7 @@ dependencies = [
 name = "paperust-hal"
 version = "0.0.0"
 dependencies = [
+ "getrandom",
  "paperust-epd",
 ]
 
@@ -216,6 +223,7 @@ dependencies = [
 name = "paperust-platform"
 version = "0.0.0"
 dependencies = [
+ "ed25519-compact",
  "embedded-hal",
  "paperust-drivers",
 ]

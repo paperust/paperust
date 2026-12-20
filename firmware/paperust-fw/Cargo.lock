@@ -1133,6 +1133,7 @@ version = "0.0.0"
 dependencies = [
  "getrandom",
  "memchr",
+ "paperust-image",
  "paperust-text",
 ]
 
