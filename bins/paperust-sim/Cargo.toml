@@ -20,9 +20,14 @@ paperust-gfx.workspace = true
 paperust-hal.workspace = true
 paperust-net.workspace = true
 paperust-web.workspace = true
-paperust-platform.workspace = true
+# The simulator checks images as a local build does: the development key is trusted.
+paperust-platform = { workspace = true, features = ["dev-key"] }
 paperust-remote.workspace = true
 paperust-runtime.workspace = true
+
+[dev-dependencies]
+# Signing test images with the development key of crates/paperust-platform/keys.
+ed25519-compact = { version = "2.6", default-features = false, features = ["pem", "std"] }
 
 [lints]
 workspace = true

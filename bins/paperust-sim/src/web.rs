@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use paperust_net::http::server::Link;
 use paperust_net::mdns;
+use paperust_platform::Board;
 use paperust_web::{Host, Server, Status};
 
 /// How often the waiting main thread looks at the server.
@@ -19,6 +20,8 @@ const POLL_EVERY: Duration = Duration::from_millis(50);
 
 struct Simulator {
     started: Instant,
+    /// The board whose updater checks uploaded firmware images.
+    board: Board,
     /// The book the script left open: the server leaves it alone, as on the device.
     open_book: Option<String>,
 }
@@ -37,6 +40,11 @@ impl Host for Simulator {
 
     fn open_book(&self) -> Option<String> {
         self.open_book.clone()
+    }
+
+    /// As on the device: the image must be one the update would take, signature included.
+    fn check_firmware(&self, path: &Path) -> Result<(), String> {
+        crate::device::check_image(self.board, path, false).map(|_| ()).map_err(|error| error.to_string())
     }
 }
 
@@ -68,10 +76,11 @@ fn advertiser(port: u16, mdns_port: u16) -> Result<mdns::Advertiser, String> {
     Ok(advertiser)
 }
 
-/// Serves `card` on `port` until the process ends, to requests with the access `code` (a random
-/// one if `None`), leaving `open_book` (a web path) alone; with `mdns_port`, advertised by the
-/// mDNS responder there.
+/// Serves `card` of `board` on `port` until the process ends, to requests with the access `code`
+/// (a random one if `None`), leaving `open_book` (a web path) alone; with `mdns_port`,
+/// advertised by the mDNS responder there.
 pub fn run(
+    board: Board,
     card: &Path,
     port: u16,
     code: Option<&str>,
@@ -86,7 +95,7 @@ pub fn run(
         |code| code.to_ascii_uppercase(),
     );
     println!("web server: http://127.0.0.1:{port}/#code={code} (access code {code})");
-    let mut server = Server::new(card, Simulator { started: Instant::now(), open_book });
+    let mut server = Server::new(card, Simulator { started: Instant::now(), board, open_book });
     let names = ["127.0.0.1".to_string(), "localhost".to_string(), format!("{MDNS_HOST}.local")];
     server.restrict_origins(names.iter().map(|name| format!("http://{name}:{port}")).collect());
     server.restrict_hosts(names.iter().flat_map(|name| [name.clone(), format!("{name}:{port}")]).collect());

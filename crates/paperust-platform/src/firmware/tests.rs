@@ -15,8 +15,32 @@ const FOREIGN_CHIP: u16 = CHIP_ID_ESP32_C3;
 const APP_NAME: &str = "paperust-x4pro";
 const VERSION: &str = "1.2.3";
 
+/// The test key: made from a fixed seed, trusted by [`rules`].
+fn test_pair() -> ed25519_compact::KeyPair {
+    ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([0x5A; 32]))
+}
+
+fn test_keys() -> &'static [TrustedKey] {
+    static KEYS: std::sync::OnceLock<[TrustedKey; 1]> = std::sync::OnceLock::new();
+    KEYS.get_or_init(|| [TrustedKey { name: "test", public: *test_pair().pk }])
+}
+
+/// The rules of the card update for the X4 Pro, trusting the test key: PapyriX images pass
+/// unsigned.
 fn rules() -> ImageRules<'static> {
-    ImageRules::for_board(Board::X4Pro, MATCHING.as_bytes()).unwrap()
+    ImageRules::for_board(Board::X4Pro, MATCHING.as_bytes()).unwrap().with_keys(test_keys()).allowing_unsigned_foreign()
+}
+
+/// `img` signed with `pair`.
+fn signed_with(mut img: Vec<u8>, pair: &ed25519_compact::KeyPair) -> Vec<u8> {
+    let key = KeyId::of(&pair.pk);
+    signature::sign_image(&mut img, key, |message| *pair.sk.sign(message, None)).unwrap();
+    img
+}
+
+/// `img` signed with the test key.
+fn signed(img: Vec<u8>) -> Vec<u8> {
+    signed_with(img, &test_pair())
 }
 
 /// `buildValidFirmware`: one segment of `size` pattern bytes with `tags` at 4090 (across the
@@ -186,6 +210,7 @@ fn valid_images_pass() {
             sha256_appended: true,
             board_tagged: tagged,
             firmware: Firmware::Papyrix,
+            signed_by: None,
         };
         assert_eq!(info, expected);
     }
@@ -193,8 +218,9 @@ fn valid_images_pass() {
 
 // --- The Paperust descriptor and the PapyriX tag ---
 
+/// A Paperust image, signed with the test key.
 fn paperust(name: &str, version: &str, tags: &str) -> Vec<u8> {
-    build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(name.as_bytes(), version.as_bytes())), tags)
+    signed(build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(name.as_bytes(), version.as_bytes())), tags))
 }
 
 fn firmware(img: &[u8]) -> Result<Firmware, ImageError> {
@@ -221,7 +247,7 @@ fn the_remote_image_and_the_normal_one_install_each_other() {
     let Firmware::Paperust { version } = remote.firmware else { panic!("{remote:?}") };
     assert_eq!(version.as_str(), "1.2.3+remote");
     // Run from the remote image: the same rules, built from the same name and tag.
-    let rules = ImageRules::for_board(Board::X4Pro, MATCHING.as_bytes()).unwrap();
+    let rules = ImageRules::for_board(Board::X4Pro, MATCHING.as_bytes()).unwrap().with_keys(test_keys());
     let normal = paperust(APP_NAME, VERSION, MATCHING);
     assert!(verify_image(&normal[..], normal.len() as u64, &rules).is_ok());
     // A remote image for another board is refused as any image for another board.
@@ -293,7 +319,7 @@ fn the_descriptor_is_read_from_the_first_segment_only() {
     // A segment of exactly the descriptor; for another board it is refused.
     let other = app_desc(b"paperust-xteink_c3", VERSION.as_bytes());
     assert_eq!(firmware(&segments(&[other.to_vec(), vec![7; 70_000]])), Err(ImageError::BadBoard));
-    let img = segments(&[desc.to_vec(), vec![7; 70_000]]);
+    let img = signed(segments(&[desc.to_vec(), vec![7; 70_000]]));
     assert!(matches!(firmware(&img), Ok(Firmware::Paperust { .. })));
 }
 
@@ -548,7 +574,9 @@ fn tag_names_board_in_const_context() {
 /// Real images, when present: Paperust builds in `out/fw` of this repository (`just fw <board>`)
 /// must pass by their Paperust descriptor and carry the PapyriX tag as well; extra X4 Pro images
 /// (for example PapyriX releases, tagged or not) can be listed in
-/// `PAPERUST_FW_IMAGES`, separated by `:`.
+/// `PAPERUST_FW_IMAGES`, separated by `:`. A signed image must be signed by the development key
+/// or a release key; an unsigned one is checked signed with the test key, which also shows that
+/// the signer takes it.
 #[test]
 fn real_images_when_present() {
     let out = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../out/fw");
@@ -563,11 +591,15 @@ fn real_images_when_present() {
     }
     for (path, board, paperust) in images {
         let tag = format!("{PREFIX}{};", board.firmware_tag());
-        let rules = ImageRules::for_board(board, tag.as_bytes()).unwrap();
-        let file = std::fs::File::open(&path).unwrap();
-        let len = file.metadata().unwrap().len();
-        let info = verify_image(io::BufReader::new(file), len, &rules)
-            .unwrap_or_else(|err| panic!("{}: {err}", path.display()));
+        let known: Vec<TrustedKey> = signature::RELEASE_KEYS.iter().copied().chain([signature::DEV_KEY]).collect();
+        let rules = ImageRules::for_board(board, tag.as_bytes()).unwrap().allowing_unsigned_foreign();
+        let mut img = std::fs::read(&path).unwrap();
+        let mut info = verify_image(&img[..], img.len() as u64, &rules.with_keys(&known));
+        if info == Err(ImageError::Unsigned) {
+            img = signed(img);
+            info = verify_image(&img[..], img.len() as u64, &rules.with_keys(test_keys()));
+        }
+        let info = info.unwrap_or_else(|err| panic!("{}: {err}", path.display()));
         eprintln!("{}: {info:?}", path.display());
         if paperust {
             assert!(info.board_tagged, "{} has no board tag", path.display());
@@ -686,4 +718,152 @@ fn a_failed_write_or_switch_keeps_the_boot_slot() {
 fn the_board_tag_is_built_for_the_board() {
     assert_eq!(board_tag(Board::X4Pro), MATCHING.as_bytes());
     assert!(ImageRules::for_board(Board::X4Pro, &board_tag(Board::X4Pro)).is_some());
+}
+
+// --- Signatures ---
+
+#[test]
+fn a_signed_paperust_image_names_its_key() {
+    let img = paperust(APP_NAME, VERSION, MATCHING);
+    let info = verify(&img).unwrap();
+    assert_eq!(info.signed_by, Some(test_keys()[0].id()));
+    // Signing changes only the block, the checksum and the appended SHA-256.
+    let unsigned = build_with(
+        64 * 1024,
+        true,
+        CHIP_ID_ESP32_S3,
+        Some(app_desc(APP_NAME.as_bytes(), VERSION.as_bytes())),
+        MATCHING,
+    );
+    assert_eq!(img.len(), unsigned.len());
+    let changed: Vec<usize> = (0..img.len()).filter(|&at| img[at] != unsigned[at]).collect();
+    let block = 32 + signature::BLOCK_OFFSET..32 + signature::BLOCK_OFFSET + signature::BLOCK_SIZE;
+    let trailer = img.len() - 33..img.len();
+    assert!(changed.iter().all(|at| block.contains(at) || trailer.contains(at)), "{changed:?}");
+    // Signing again gives the same image: Ed25519 is deterministic.
+    assert_eq!(signed(img.clone()), img);
+}
+
+#[test]
+fn unsigned_and_badly_signed_images_are_refused() {
+    let desc = Some(app_desc(APP_NAME.as_bytes(), VERSION.as_bytes()));
+    let unsigned = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, desc, MATCHING);
+    assert_eq!(verify(&unsigned), Err(ImageError::Unsigned));
+    // Another key, which the rules do not hold.
+    let other = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([0x33; 32]));
+    assert_eq!(verify(&signed_with(unsigned.clone(), &other)), Err(ImageError::UnknownKey));
+    // A key id the rules hold over another key's signature.
+    let mut forged = signed_with(unsigned.clone(), &other);
+    let id_at = 32 + signature::BLOCK_OFFSET + 4;
+    forged[id_at..id_at + 4].copy_from_slice(&test_keys()[0].id().0);
+    fix_trailer(&mut forged);
+    assert_eq!(verify(&forged), Err(ImageError::BadSignature));
+    // A signed image changed afterwards, with its checksum and SHA-256 made to match again.
+    let good = paperust(APP_NAME, VERSION, MATCHING);
+    for at in [0x30usize, 4000, 40_000, good.len() - 40, 32 + signature::BLOCK_OFFSET + 8, 32 + 255] {
+        let mut changed = good.clone();
+        changed[at] ^= 0x10;
+        fix_trailer(&mut changed);
+        assert_eq!(verify(&changed), Err(ImageError::BadSignature), "byte {at}");
+    }
+    // A block without its magic is no signature.
+    let mut no_magic = good.clone();
+    no_magic[32 + signature::BLOCK_OFFSET] ^= 1;
+    fix_trailer(&mut no_magic);
+    assert_eq!(verify(&no_magic), Err(ImageError::Unsigned));
+}
+
+#[test]
+fn a_truncated_signed_image_is_refused_before_its_signature() {
+    let good = paperust(APP_NAME, VERSION, MATCHING);
+    for cut in [100, 250, 300, 4096, good.len() - 33, good.len() - 1] {
+        let short = &good[..cut];
+        assert!(verify_image(short, good.len() as u64, &rules()).is_err(), "{cut}");
+        assert!(verify_image(short, short.len() as u64, &rules()).is_err(), "{cut}");
+    }
+}
+
+#[test]
+fn foreign_images_need_a_signature_unless_the_rules_let_them_in() {
+    let papyrix = build_with(64 * 1024, true, CHIP_ID_ESP32_S3, Some(app_desc(b"arduino-lib-builder", b"1.38.2")), "");
+    let strict = ImageRules::for_board(Board::X4Pro, MATCHING.as_bytes()).unwrap().with_keys(test_keys());
+    assert_eq!(verify_image(&papyrix[..], papyrix.len() as u64, &strict), Err(ImageError::Unsigned));
+    let info = verify(&papyrix).unwrap();
+    assert_eq!((info.firmware, info.signed_by), (Firmware::Papyrix, None));
+    // A PapyriX release signed by the owner passes everywhere; badly signed nowhere.
+    let signed_papyrix = signed(papyrix.clone());
+    let info = verify_image(&signed_papyrix[..], signed_papyrix.len() as u64, &strict).unwrap();
+    assert_eq!((info.firmware, info.signed_by), (Firmware::Papyrix, Some(test_keys()[0].id())));
+    let mut broken = signed_papyrix.clone();
+    broken[5000] ^= 1;
+    fix_trailer(&mut broken);
+    assert_eq!(verify(&broken), Err(ImageError::BadSignature), "a block is checked even where none is needed");
+    // An image without a descriptor cannot be signed, and passes only where foreign images may.
+    let mut bare = build(64 * 1024, true, CHIP_ID_ESP32_S3, MATCHING);
+    assert_eq!(signature::sign_image(&mut bare, KeyId([0; 4]), |_| [0; 64]), Err(ImageError::BadDescriptor));
+    assert!(verify(&bare).is_ok());
+    assert_eq!(verify_image(&bare[..], bare.len() as u64, &strict), Err(ImageError::Unsigned));
+}
+
+#[test]
+fn signatures_survive_any_read_split_and_the_writer() {
+    let img = paperust(APP_NAME, VERSION, MATCHING);
+    for step in 0..9 {
+        assert!(verify_image(Trickle { data: &img, step }, img.len() as u64, &rules()).unwrap().signed_by.is_some());
+    }
+    let (result, end, _) = write(&img, img.as_slice(), FakeSlot::default());
+    assert!(result.unwrap().signed_by.is_some());
+    assert_eq!(end.unwrap().0, "activated");
+    let unsigned = build_with(
+        64 * 1024,
+        true,
+        CHIP_ID_ESP32_S3,
+        Some(app_desc(APP_NAME.as_bytes(), VERSION.as_bytes())),
+        MATCHING,
+    );
+    let (result, end, _) = write(&unsigned, unsigned.as_slice(), FakeSlot::default());
+    assert_eq!(result, Err(UpdateError::Image(ImageError::Unsigned)));
+    assert_eq!(end.unwrap().0, "aborted", "nothing of an unsigned image becomes the boot slot");
+}
+
+#[test]
+fn the_signed_digest_zeroes_the_signature_however_it_is_fed() {
+    let img = paperust(APP_NAME, VERSION, MATCHING);
+    let end = img.len() - 33;
+    let mut whole = SignedDigest::new();
+    whole.update(&img[..end]);
+    let whole = whole.finish();
+    for step in [1usize, 7, 64, 200, 225, 4096] {
+        let mut pieces = SignedDigest::new();
+        img[..end].chunks(step).for_each(|chunk| pieces.update(chunk));
+        assert_eq!(pieces.finish(), whole, "{step}");
+    }
+    let mut zeroed = img[..end].to_vec();
+    zeroed[signature::SIGNATURE_START as usize..signature::SIGNATURE_END as usize].fill(0);
+    let mut sha = Sha256::new();
+    sha.update(&zeroed);
+    assert_eq!(sha.finish(), whole);
+}
+
+#[test]
+fn the_development_key_is_trusted_only_with_its_feature() {
+    assert_eq!(signature::TRUSTED_KEYS.contains(&signature::DEV_KEY), cfg!(feature = "dev-key"));
+    assert!(signature::RELEASE_KEYS.iter().all(|key| signature::TRUSTED_KEYS.contains(key)));
+    assert!(signature::RELEASE_KEYS.iter().all(|key| key.public != signature::DEV_KEY.public));
+}
+
+/// Writes the checksum and the SHA-256 of an image again after a change.
+fn fix_trailer(img: &mut [u8]) {
+    let len = img.len();
+    let data_end = len - 32 - 16;
+    // One segment from 32 on, padded: the checksum is the last byte before the SHA-256.
+    let size = u32::from_le_bytes([img[28], img[29], img[30], img[31]]) as usize;
+    let checksum = img[32..32 + size].iter().fold(CHECKSUM_SEED, |acc, byte| acc ^ byte);
+    let pad_end = (32 + size + 16) & !15;
+    assert!(pad_end >= data_end);
+    img[pad_end - 1] = checksum;
+    let mut sha = Sha256::new();
+    sha.update(&img[..pad_end]);
+    let hash = sha.finish();
+    img[pad_end..pad_end + 32].copy_from_slice(&hash);
 }

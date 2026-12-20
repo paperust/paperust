@@ -117,6 +117,12 @@ It needs no USB and works with either slot active; the built-in updater checks t
 2. On the device: **Settings → Firmware Update → Run**.
 3. Wait for the restart. Do not turn the device off or remove the SD card during the update.
 
+From Paperust (going back to PapyriX): copy the PapyriX image to the card as `/firmware.bin` and
+run **Settings → Firmware Update**. Paperust requires an Ed25519 signature on its own images, but
+its settings screen also takes an unsigned image without a Paperust descriptor, as PapyriX
+releases are, after you confirm with Power. The web upload and `/force_update.bin` of Paperust
+refuse unsigned images, so the PapyriX image goes onto the card by hand (docs/RELEASE.md).
+
 ## Links
 
 - Firmware: <https://github.com/bigbag/papyrix-reader> (`README.md`, `docs/user_guide.md`, `docs/device-support-matrix.md`, `docs/x4pro-specifications.md`)

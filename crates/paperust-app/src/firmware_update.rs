@@ -39,8 +39,25 @@ pub enum FirmwareResult {
     Updated,
     /// An image for another chip or board (`UPDATE_WRONG_DEVICE`).
     WrongDevice,
+    /// An image without the signature it needs (`paperust_platform::firmware::signature`).
+    Unsigned,
+    /// An image signed with a key this build does not trust, or whose signature does not match.
+    BadSignature,
     /// Anything else: a damaged image, the card, the flash. The boot slot is unchanged.
     Failed,
+}
+
+impl FirmwareResult {
+    /// How an update ends when the image check refuses the image with `error`.
+    pub fn refused(error: paperust_platform::firmware::ImageError) -> FirmwareResult {
+        use paperust_platform::firmware::ImageError;
+        match error {
+            ImageError::BadChip | ImageError::BadBoard => FirmwareResult::WrongDevice,
+            ImageError::Unsigned => FirmwareResult::Unsigned,
+            ImageError::UnknownKey | ImageError::BadSignature => FirmwareResult::BadSignature,
+            _ => FirmwareResult::Failed,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -186,7 +203,12 @@ impl UpdateScreen {
             Phase::Ended(result) => {
                 text(
                     canvas,
-                    t(if result == FirmwareResult::WrongDevice { Text::UpdateWrongDevice } else { Text::UpdateFailed }),
+                    t(match result {
+                        FirmwareResult::WrongDevice => Text::UpdateWrongDevice,
+                        FirmwareResult::Unsigned => Text::UpdateUnsigned,
+                        FirmwareResult::BadSignature => Text::UpdateBadSignature,
+                        _ => Text::UpdateFailed,
+                    }),
                 );
                 text(canvas, t(Text::PressAnyButton));
                 None
@@ -293,6 +315,18 @@ mod tests {
         assert_eq!(forced_end(FirmwareResult::Updated, false), ForcedEnd::FileKept);
         assert_eq!(forced_end(FirmwareResult::Failed, true), ForcedEnd::Boot);
         assert_eq!(forced_end(FirmwareResult::WrongDevice, false), ForcedEnd::FileKept);
+        assert_eq!(forced_end(FirmwareResult::Unsigned, true), ForcedEnd::Boot);
+    }
+
+    #[test]
+    fn refused_images_end_by_their_error() {
+        use paperust_platform::firmware::ImageError;
+        assert_eq!(FirmwareResult::refused(ImageError::BadBoard), FirmwareResult::WrongDevice);
+        assert_eq!(FirmwareResult::refused(ImageError::BadChip), FirmwareResult::WrongDevice);
+        assert_eq!(FirmwareResult::refused(ImageError::Unsigned), FirmwareResult::Unsigned);
+        assert_eq!(FirmwareResult::refused(ImageError::UnknownKey), FirmwareResult::BadSignature);
+        assert_eq!(FirmwareResult::refused(ImageError::BadSignature), FirmwareResult::BadSignature);
+        assert_eq!(FirmwareResult::refused(ImageError::BadChecksum), FirmwareResult::Failed);
     }
 
     fn card(name: &str) -> PathBuf {

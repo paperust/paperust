@@ -1,0 +1,17 @@
+[package]
+name = "paperust-sign"
+description = "Signs Paperust firmware images with Ed25519 and makes signing keys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+# PEM (PKCS#8) keys as OpenSSL writes them; the seed of a new key comes from paperust-hal.
+ed25519-compact = { version = "2.6", default-features = false, features = ["pem", "std"] }
+paperust-hal.workspace = true
+paperust-platform.workspace = true
+
+[lints]
+workspace = true

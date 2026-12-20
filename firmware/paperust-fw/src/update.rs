@@ -20,6 +20,13 @@ use paperust_app::{FirmwareResult, ForcedEnd, Step};
 use paperust_platform::firmware::{
     APP_SLOT_SIZE, ImageError, ImageRules, MIN_IMAGE_SIZE, UpdateError, UpdateSlot, verify_image, write_update,
 };
+
+// A build that trusts no key could install nothing: a release build (without `dev-key`) needs
+// a release key in `RELEASE_KEYS` (docs/RELEASE.md).
+const _: () = assert!(
+    !paperust_platform::firmware::signature::TRUSTED_KEYS.is_empty(),
+    "no trusted signing key: add a release key to RELEASE_KEYS or build with dev-key"
+);
 use paperust_runtime::{Host, Runtime};
 
 use crate::esp_sys_ext::ota;
@@ -60,8 +67,8 @@ pub fn boot_running() {
 
 fn result(error: UpdateError) -> FirmwareResult {
     match error {
-        UpdateError::Image(ImageError::BadChip | ImageError::BadBoard) => FirmwareResult::WrongDevice,
-        _ => FirmwareResult::Failed,
+        UpdateError::Image(error) => FirmwareResult::refused(error),
+        UpdateError::Flash => FirmwareResult::Failed,
     }
 }
 
@@ -69,6 +76,31 @@ fn open(path: &Path) -> Result<(BufReader<File>, u64), UpdateError> {
     let file = File::open(path).map_err(|error| UpdateError::Image(ImageError::Read(error.kind())))?;
     let len = file.metadata().map_err(|error| UpdateError::Image(ImageError::Read(error.kind())))?.len();
     Ok((BufReader::with_capacity(4096, file), len))
+}
+
+/// Checks an image uploaded over the web (`Host::check_firmware` of paperust-web) by the strict
+/// rules of the update at start: the board's chip and tag, and a signature by a trusted key, so
+/// that only an image the device would install waits on the card for the user to confirm. A
+/// PapyriX image goes back on the card by hand, not over the web. Runs on the web server's
+/// thread: its buffers are on the heap.
+pub fn check_upload(path: &Path) -> Result<(), String> {
+    #[cfg(feature = "esp32c3")]
+    const CHIP: u16 = paperust_platform::firmware::CHIP_ID_ESP32_C3;
+    #[cfg(not(feature = "esp32c3"))]
+    const CHIP: u16 = paperust_platform::firmware::CHIP_ID_ESP32_S3;
+    let tag = &crate::esp_sys_ext::image::PAPYRIX_BOARD_TAG;
+    let rules = ImageRules::new(CHIP, APP_SLOT_SIZE, tag).ok_or("Firmware check unavailable")?;
+    let checked = open(path).and_then(|(reader, len)| verify_image(reader, len, &rules).map_err(UpdateError::Image));
+    match checked {
+        Ok(info) => {
+            log::info!("web: firmware upload accepted ({info:?})");
+            Ok(())
+        }
+        Err(error) => {
+            log::warn!("web: firmware upload refused: {error}");
+            Err(error.to_string())
+        }
+    }
 }
 
 /// Updates from the image at `path` for `rules`: `verified` is called once the image passed the

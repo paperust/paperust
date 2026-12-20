@@ -33,6 +33,10 @@ impl Host for Device {
     fn status(&self) -> Status {
         Status::default()
     }
+
+    fn check_firmware(&self, _: &std::path::Path) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 fuzz_target!(|data: &[u8]| {

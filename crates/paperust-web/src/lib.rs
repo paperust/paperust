@@ -126,6 +126,12 @@ pub trait Host {
     fn open_book(&self) -> Option<String> {
         None
     }
+
+    /// Checks an uploaded firmware image, complete at `path` (beside the reader's data), before
+    /// it replaces `/firmware.bin`: `Err` gives the reason, which the browser shows, and the
+    /// image is deleted. The device checks it as an update would, signature included, so that
+    /// only an image it would install waits on the card for the user to confirm.
+    fn check_firmware(&self, path: &Path) -> Result<(), String>;
 }
 
 /// The answer to a change of the book the reader has open.
@@ -203,6 +209,8 @@ struct Upload {
     /// arrives; `head` keeps its first [`IMAGE_HEAD_BYTES`].
     image: bool,
     head: Vec<u8>,
+    /// A firmware image: checked by [`Host::check_firmware`] once complete.
+    firmware: bool,
     /// A family folder made for this upload, removed again if the upload fails and leaves it
     /// empty.
     made_folder: Option<PathBuf>,
@@ -294,7 +302,9 @@ impl Upload {
         self.size += data.len() as u64;
     }
 
-    fn finish(&mut self) {
+    /// Ends the upload; `check_firmware` checks a complete firmware image before it replaces
+    /// the destination.
+    fn finish(&mut self, check_firmware: impl FnOnce(&Path) -> Result<(), String>) {
         if !self.error.is_empty() {
             return;
         }
@@ -314,6 +324,13 @@ impl Upload {
         }
         drop(file);
         let Some(temporary) = self.temporary.clone() else { return };
+        if self.firmware
+            && let Err(reason) = check_firmware(&temporary)
+        {
+            self.error = reason;
+            self.abort();
+            return;
+        }
         let had_file = self.destination.exists();
         // Where the backup goes back, for `card::sweep` after a power loss. A note that cannot
         // be written (a nearly full card) does not fail the upload: it goes on as before notes.
@@ -1145,7 +1162,9 @@ impl<H: Host> Server<H> {
                     return;
                 }
                 let destination = self.local(path);
-                self.upload.begin(&data_dir, destination);
+                if self.upload.begin(&data_dir, destination) {
+                    self.upload.firmware = kind == UploadKind::Firmware;
+                }
             }
         }
     }
@@ -1267,7 +1286,8 @@ impl<H: Host> UploadSink for Server<H> {
     }
 
     fn end(&mut self) {
-        self.upload.finish();
+        let host = &self.host;
+        self.upload.finish(|path| host.check_firmware(path));
     }
 
     fn abort(&mut self) {

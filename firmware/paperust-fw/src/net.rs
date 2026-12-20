@@ -157,6 +157,10 @@ impl Host for Device {
         self.open_book.lock().ok()?.clone()
     }
 
+    fn check_firmware(&self, path: &std::path::Path) -> Result<(), String> {
+        crate::update::check_upload(path)
+    }
+
     fn status(&self) -> Status {
         let mut rssi = 0;
         if !self.access_point {

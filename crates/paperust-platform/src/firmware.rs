@@ -28,14 +28,22 @@
 //! not span two segments. Any other occurrence of the `PAPYRIX-BOARD-V1:` prefix in the image
 //! breaks the check, so this module never spells the prefix out: the caller passes the whole
 //! tag, which on the device is the tag static of the firmware itself.
+//!
+//! Last, the signature ([`signature`]): an Ed25519 signature by one of the rules' keys, kept in
+//! the descriptor. A Paperust image must carry one. Any other image must too, unless the rules
+//! allow unsigned foreign images ([`ImageRules::allowing_unsigned_foreign`]): the update from
+//! the card's settings screen does, so that the card can go back to PapyriX, whose releases we
+//! do not sign (owner's decision, 2026-12-16).
 
 mod sha256;
+pub mod signature;
 
 use std::fmt;
 use std::io::{self, Read};
 
 use crate::{Board, Chip};
 use sha256::Sha256;
+use signature::{Block, KeyId, SignedDigest, TRUSTED_KEYS, TrustedKey};
 
 /// Size of the application slots `app0` and `app1` in `partitions.csv`.
 pub const APP_SLOT_SIZE: u64 = 0x64_0000;
@@ -138,6 +146,10 @@ pub struct ImageRules<'a> {
     tag: &'a [u8],
     /// The board name of the tag; the Paperust descriptor must say `paperust-<name>`.
     name: &'a [u8],
+    /// The keys a signature may be made with.
+    keys: &'a [TrustedKey],
+    /// An image without a Paperust descriptor may come without a signature.
+    unsigned_foreign: bool,
 }
 
 impl<'a> ImageRules<'a> {
@@ -148,7 +160,19 @@ impl<'a> ImageRules<'a> {
         let (_, name) = split_tag(tag)?;
         let valid = !name.is_empty() && name.len() <= MAX_NAME && !name.contains(&b';') && !name.contains(&b':');
         // No ESP32 flash reaches 4 GB; the cap keeps every offset sum far from overflow.
-        valid.then_some(ImageRules { chip_id, max_len: max_len.min(u64::from(u32::MAX)), tag, name })
+        let max_len = max_len.min(u64::from(u32::MAX));
+        valid.then_some(ImageRules { chip_id, max_len, tag, name, keys: TRUSTED_KEYS, unsigned_foreign: false })
+    }
+
+    /// The same rules with signatures checked against `keys` instead of [`TRUSTED_KEYS`].
+    pub fn with_keys(self, keys: &'a [TrustedKey]) -> Self {
+        ImageRules { keys, ..self }
+    }
+
+    /// The same rules, letting an image without a Paperust descriptor (PapyriX) in unsigned:
+    /// for the update from the card, which the user starts on the device.
+    pub fn allowing_unsigned_foreign(self) -> Self {
+        ImageRules { unsigned_foreign: true, ..self }
     }
 
     /// Rules for `board` and an application slot. `None` unless `tag` names this board.
@@ -180,6 +204,8 @@ pub struct ImageInfo {
     pub board_tagged: bool,
     /// Which firmware the image is, by the marker that named the board.
     pub firmware: Firmware,
+    /// The key that signed it; `None` for an unsigned foreign image the rules let in.
+    pub signed_by: Option<KeyId>,
 }
 
 /// The firmware of an accepted image.
@@ -252,8 +278,15 @@ pub enum ImageError {
     /// A Paperust descriptor or a board tag for another board; a tag malformed, split across
     /// segments, or repeated.
     BadBoard,
-    /// A Paperust descriptor whose version is not 1 to 31 printable ASCII bytes.
+    /// A Paperust descriptor whose version is not 1 to 31 printable ASCII bytes; for the
+    /// signer, an image without a descriptor.
     BadDescriptor,
+    /// No signature, where one is needed.
+    Unsigned,
+    /// Signed with a key the rules do not hold.
+    UnknownKey,
+    /// The signature does not match the image.
+    BadSignature,
 }
 
 impl ImageError {
@@ -270,6 +303,9 @@ impl ImageError {
             ImageError::BadSha => "Firmware SHA-256 mismatch",
             ImageError::BadBoard => "Firmware is for another board",
             ImageError::BadDescriptor => "Firmware description is damaged",
+            ImageError::Unsigned => "Firmware is not signed",
+            ImageError::UnknownKey => "Firmware is signed with an unknown key",
+            ImageError::BadSignature => "Firmware signature is not valid",
         }
     }
 }
@@ -284,8 +320,8 @@ impl std::error::Error for ImageError {}
 
 /// Checks the image of `len` bytes that `reader` yields, in the order of the C++ updater: size,
 /// magic, chip, segment layout, total size, checksum, SHA-256, then the board: the Paperust
-/// descriptor, or else the PapyriX board tag if any. Reads the whole image and then makes sure the
-/// reader has nothing more.
+/// descriptor, or else the PapyriX board tag if any; last the signature. Reads the whole image
+/// and then makes sure the reader has nothing more.
 pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> Result<ImageInfo, ImageError> {
     if len < MIN_IMAGE_SIZE {
         return Err(ImageError::TooSmall);
@@ -308,11 +344,14 @@ pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> 
 
     let mut sha = Sha256::new();
     sha.update(&header);
+    let mut signed = SignedDigest::new();
+    signed.update(&header);
     let mut checksum = CHECKSUM_SEED;
     let mut scanner = BoardTagScanner::new(rules.tag);
     let mut app_desc = [0u8; APP_DESC_SIZE];
     let mut app_desc_len = 0usize;
-    let mut buf = [0u8; CHUNK];
+    // On the heap: the web server's thread, 16 KiB of stack, checks uploads with it.
+    let mut buf = vec![0u8; CHUNK];
     let mut pos = HEADER_SIZE as u64;
 
     for segment in 0..segments {
@@ -322,6 +361,7 @@ pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> 
         let mut segment_header = [0u8; SEGMENT_HEADER_SIZE];
         read_exact(&mut reader, &mut segment_header)?;
         sha.update(&segment_header);
+        signed.update(&segment_header);
         pos += SEGMENT_HEADER_SIZE as u64;
 
         let data_len =
@@ -335,6 +375,7 @@ pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> 
             let chunk = buf.get_mut(..want).unwrap_or_default();
             read_exact(&mut reader, chunk)?;
             sha.update(chunk);
+            signed.update(chunk);
             scanner.feed(chunk);
             if segment == 0 {
                 let room = app_desc.get_mut(app_desc_len..).unwrap_or_default();
@@ -359,6 +400,8 @@ pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> 
     let padding = pad_buf.get_mut(..(pad_end - pos) as usize).unwrap_or_default();
     read_exact(&mut reader, padding)?;
     sha.update(padding);
+    // The checksum byte follows from the data and is not signed.
+    signed.update(padding.get(..padding.len().saturating_sub(1)).unwrap_or_default());
     if padding.last() != Some(&checksum) {
         return Err(ImageError::BadChecksum);
     }
@@ -376,7 +419,8 @@ pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> 
     if !scanner.compatible() {
         return Err(ImageError::BadBoard);
     }
-    let firmware = match app_desc.get(..app_desc_len).and_then(paperust_descriptor) {
+    let desc = app_desc.get(..app_desc_len).unwrap_or_default();
+    let firmware = match paperust_descriptor(desc) {
         Some((name, version)) => {
             if name.strip_prefix(b"paperust-") != Some(rules.name) {
                 return Err(ImageError::BadBoard);
@@ -385,7 +429,16 @@ pub fn verify_image(mut reader: impl Read, len: u64, rules: &ImageRules<'_>) -> 
         }
         None => Firmware::Papyrix,
     };
-    Ok(ImageInfo { len, segments, sha256_appended: hash_appended, board_tagged: scanner.found(), firmware })
+    // A block counts only in a descriptor; a signed image of any kind must match its signature.
+    let block = (desc.len() == APP_DESC_SIZE && desc.first_chunk::<4>() == Some(&APP_DESC_MAGIC.to_le_bytes()))
+        .then(|| Block::read(desc))
+        .flatten();
+    let signed_by = match block {
+        Some(block) => Some(signature::check(&block, &signed.finish(), rules.keys)?),
+        None if firmware == Firmware::Papyrix && rules.unsigned_foreign => None,
+        None => return Err(ImageError::Unsigned),
+    };
+    Ok(ImageInfo { len, segments, sha256_appended: hash_appended, board_tagged: scanner.found(), firmware, signed_by })
 }
 
 /// The `project_name` (up to its NUL) and the raw `version` field of `desc`, the start of the

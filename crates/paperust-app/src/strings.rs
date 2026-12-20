@@ -183,6 +183,8 @@ texts! {
     UpdateComplete => "Update complete! Restarting...", "Обновлено! Перезапуск...";
     UpdateFailed => "Update failed", "Обновить не удалось";
     UpdateWrongDevice => "Wrong firmware", "Прошивка не для этого устройства";
+    UpdateUnsigned => "Firmware is not signed", "Прошивка не подписана";
+    UpdateBadSignature => "Firmware signature is not valid", "Подпись прошивки неверна";
     PressAnyButton => "Press any button to continue", "Нажмите любую кнопку";
     HintRunUpdate => "Power: update, Up/Down: back", "Power: обновить, вверх/вниз: назад";
     HintAnyButtonBack => "Any button: back", "Любая кнопка: назад";

@@ -70,6 +70,10 @@ files are listed, uploaded, hidden or protected, and where uploads go. The firmw
   file are written only by their own routes.
 - Uploads take only books, images, fonts and firmware images; the limits of the connection are
   those of `paperust_net::http`.
+- A firmware upload is checked by the device (`Host::check_firmware`, which the firmware and
+  the simulator implement with the image check of an update, signature included) once it is
+  complete and before it replaces `/firmware.bin`: a refused image is deleted, an earlier
+  `/firmware.bin` stays, and the browser gets the reason with status 400.
 - Fonts: a new family needs a browser name (`paperust_net::names`, stored in NFC) of at most
   `MAX_FONT_NAME_BYTES` (31) bytes, without leading or trailing spaces or a trailing dot, and
   not a hidden name; it is refused when `MAX_FONT_FAMILIES` (64) families exist, and its regular
@@ -98,6 +102,11 @@ struct Device;
 impl Host for Device {
     fn status(&self) -> Status {
         Status { version: "0.1.0".into(), ip: "192.168.1.20".into(), ..Status::default() }
+    }
+
+    // Called once a firmware upload is complete: refuse what the device would not install.
+    fn check_firmware(&self, path: &std::path::Path) -> Result<(), String> {
+        my_device::verify_image_file(path).map_err(|error| error.to_string())
     }
 }
 

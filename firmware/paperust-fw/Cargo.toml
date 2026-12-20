@@ -22,6 +22,10 @@ rollback-test = []
 # 8080, or display mode; on the C3 display mode only. Version `<version>+remote`, file
 # `paperust-<board>-remote.bin` (`just fw-remote`). Never in the normal images.
 remote = ["dep:paperust-remote"]
+# Trust the development signing key for updates (crates/paperust-platform/keys): every local
+# build (`just fw`). A release image (`PAPERUST_RELEASE=1 just fw`) leaves it out and trusts only
+# the release keys (docs/RELEASE.md).
+dev-key = ["paperust-platform/dev-key"]
 
 [[bin]]
 name = "paperust-fw"

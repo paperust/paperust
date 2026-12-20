@@ -158,18 +158,28 @@ fw_extra_arg := if fw_extra == "" { "" } else { "," + fw_extra }
 # The name of the API the remote crate embeds: a normal image must not contain it.
 remote_marker := "paperust-remote-api"
 fw_remote_features := ",remote" + fw_extra_arg
+# A release image (`PAPERUST_RELEASE=1`) trusts only the release keys and is signed with the
+# key at PAPERUST_SIGNING_KEY, which stays outside the repository (docs/RELEASE.md). Any other
+# build trusts the development key too and is signed with it.
+release := env("PAPERUST_RELEASE", "")
+dev_key := "crates/paperust-platform/keys/dev-signing-key.pem"
+signing_key := env("PAPERUST_SIGNING_KEY", if release == "" { dev_key } else { "" })
+fw_key_arg := if release == "" { ",dev-key" } else { "" }
+fw_features := fw_key_arg + fw_extra_arg
+fw_remote_all := fw_key_arg + fw_remote_features
 
 # Build the firmware in Docker and write the application image to out/fw/paperust-<board>.bin.
 # One image per chip family, named by its firmware tag: x4pro (ESP32-S3, feature `esp32s3`),
 # xteink-c3 (X3 and X4 on ESP32-C3, feature `esp32c3`); the boards are data in paperust-platform.
-fw board="x4pro": (_fw board fw_extra_arg "")
+fw board="x4pro": (_fw board fw_features "")
 
 # The remote image (docs/REMOTE.md), version `<version>+remote`, to out/fw/paperust-<board>-remote.bin;
 # on xteink-c3 display mode only.
-fw-remote board="x4pro": (_fw board fw_remote_features "-remote")
+fw-remote board="x4pro": (_fw board fw_remote_all "-remote")
 
 _fw board features suffix:
     {{ if board == "x4pro" { "" } else if board == "xteink-c3" { "" } else { error("unknown image " + board + ": x4pro or xteink-c3") } }}
+    {{ if signing_key == "" { error("a release image needs PAPERUST_SIGNING_KEY: the path of the release key (docs/RELEASE.md)") } else { "" } }}
     mkdir -p out/fw
     # Named volumes start root-owned; the image builds as user `esp`.
     docker run --rm -u 0 {{fw_mounts}} {{fw_image}} \
@@ -181,7 +191,20 @@ _fw board features suffix:
       bash -c 'cp /work/firmware/paperust-fw/target/paperust-{{board}}{{suffix}}.bin /work/out/fw/ && chown {{uid}} /work/out/fw/paperust-{{board}}{{suffix}}.bin'
     # The remote code is in the remote image and nowhere else.
     {{ if suffix == "" { "! LC_ALL=C grep -qa " + remote_marker } else { "LC_ALL=C grep -qa " + remote_marker } }} out/fw/paperust-{{board}}{{suffix}}.bin
+    just sign out/fw/paperust-{{board}}{{suffix}}.bin "{{signing_key}}"
     ls -l out/fw/paperust-{{board}}{{suffix}}.bin
+
+# Sign a firmware image in place for the updater (paperust_platform::firmware::signature):
+# with KEY, else PAPERUST_SIGNING_KEY, else the development key, which only local builds
+# trust. The release key stays outside the repository (docs/RELEASE.md).
+sign image key=signing_key:
+    {{ if key == "" { error("no key: pass KEY or set PAPERUST_SIGNING_KEY") } else { "" } }}
+    cargo run -q -p paperust-sign -- sign "{{image}}" "{{key}}"
+
+# Make a new signing key at PATH (mode 0600; never inside the repository) and print the public
+# half for RELEASE_KEYS in crates/paperust-platform/src/firmware/signature.rs.
+keygen path:
+    cargo run -q -p paperust-sign -- keygen "{{path}}"
 
 # Write the Rust image to the spare slot app1 and boot it. The C++ firmware in app0 stays intact.
 flash-app1 board="x4pro":

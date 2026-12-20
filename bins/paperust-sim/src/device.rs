@@ -52,24 +52,31 @@ pub(crate) struct SimBoard {
     sleep_clock: Option<ClockFrame>,
 }
 
-/// How the firmware would end an update from the image at `path` for `board`, and the
-/// image's size.
-fn firmware_result(board: Board, path: &Path) -> (FirmwareResult, u64) {
+/// Checks the image at `path` for `board` as the firmware does, with the trusted keys of a
+/// local build (the development key): from the settings screen (`settings`), where an
+/// unsigned PapyriX image passes, or strictly, as the update at start and a web upload. The
+/// image's size, or why it is refused.
+pub(crate) fn check_image(
+    board: Board,
+    path: &Path,
+    settings: bool,
+) -> Result<u64, paperust_platform::firmware::ImageError> {
     use paperust_platform::firmware::{ImageError, ImageRules, board_tag, verify_image};
     let tag = board_tag(board);
-    let Some(rules) = ImageRules::for_board(board, &tag) else {
-        return (FirmwareResult::Failed, 0);
-    };
-    let opened = std::fs::File::open(path).and_then(|file| Ok((file.metadata()?.len(), file)));
-    let Ok((len, file)) = opened else {
-        return (FirmwareResult::Failed, 0);
-    };
-    let result = match verify_image(std::io::BufReader::new(file), len, &rules) {
-        Ok(_) => FirmwareResult::Updated,
-        Err(ImageError::BadChip | ImageError::BadBoard) => FirmwareResult::WrongDevice,
-        Err(_) => FirmwareResult::Failed,
-    };
-    (result, len)
+    let rules = ImageRules::for_board(board, &tag).ok_or(ImageError::BadBoard)?;
+    let rules = if settings { rules.allowing_unsigned_foreign() } else { rules };
+    let file = std::fs::File::open(path).map_err(|error| ImageError::Read(error.kind()))?;
+    let len = file.metadata().map_err(|error| ImageError::Read(error.kind()))?.len();
+    verify_image(std::io::BufReader::new(file), len, &rules).map(|_| len)
+}
+
+/// How the firmware would end an update from the settings screen from the image at `path`
+/// for `board`, and the image's size.
+fn firmware_result(board: Board, path: &Path) -> (FirmwareResult, u64) {
+    match check_image(board, path, true) {
+        Ok(len) => (FirmwareResult::Updated, len),
+        Err(error) => (FirmwareResult::refused(error), std::fs::metadata(path).map_or(0, |meta| meta.len())),
+    }
 }
 
 impl SimBoard {
@@ -682,6 +689,11 @@ mod tests {
     /// An image as the ESP-IDF tools lay it out: one segment of `size` bytes holding `tag`, the
     /// checksum, no SHA-256.
     fn image(chip: u16, tag: &[u8]) -> Vec<u8> {
+        image_with(chip, tag, None)
+    }
+
+    /// An image whose first segment starts with the `esp_app_desc_t` of `name`, if any.
+    fn image_with(chip: u16, tag: &[u8], name: Option<&str>) -> Vec<u8> {
         let size = 70_000usize;
         let mut img = vec![0u8; 24];
         img[0] = 0xE9;
@@ -691,7 +703,13 @@ mod tests {
         img.extend_from_slice(&(size as u32).to_le_bytes());
         let start = img.len();
         img.extend((0..size).map(|i| (i % 251) as u8));
-        img[start + 100..start + 100 + tag.len()].copy_from_slice(tag);
+        if let Some(name) = name {
+            img[start..start + 256].fill(0);
+            img[start..start + 4].copy_from_slice(&0xABCD_5432u32.to_le_bytes());
+            img[start + 16..start + 21].copy_from_slice(b"1.2.3");
+            img[start + 48..start + 48 + name.len()].copy_from_slice(name.as_bytes());
+        }
+        img[start + 300..start + 300 + tag.len()].copy_from_slice(tag);
         let checksum = img[start..].iter().fold(0xEFu8, |acc, byte| acc ^ byte);
         img.resize(((img.len() + 16) & !15) - 1, 0);
         img.push(checksum);
@@ -745,6 +763,59 @@ mod tests {
         std::fs::write(&path, damaged).unwrap();
         assert_eq!(firmware_result(Board::X4Pro, &path).0, FirmwareResult::Failed);
         assert_eq!(firmware_result(Board::X4Pro, &root.join("none.bin")).0, FirmwareResult::Failed);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// `img` signed with the key in the PEM file `key`.
+    fn signed_with(mut img: Vec<u8>, key: &str) -> Vec<u8> {
+        use paperust_platform::firmware::signature::{KeyId, sign_image};
+        let pair = ed25519_compact::KeyPair::from_pem(key).unwrap();
+        sign_image(&mut img, KeyId::of(&pair.pk), |message| *pair.sk.sign(message, None)).unwrap();
+        img
+    }
+
+    const DEV_KEY_PEM: &str = include_str!("../../../crates/paperust-platform/keys/dev-signing-key.pem");
+
+    /// Every update path checks the signature: the settings screen (the card and the remote
+    /// image's update both end in `ota`), the update at start and a web upload (the strict
+    /// rules). Only the settings screen lets an unsigned PapyriX image in.
+    #[test]
+    fn every_update_path_refuses_unsigned_images() {
+        use paperust_platform::firmware::{CHIP_ID_ESP32_C3, CHIP_ID_ESP32_S3, ImageError, board_tag};
+        let root = std::env::temp_dir().join(format!("paperust-sim-signed-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("firmware.bin");
+        let other_key = ed25519_compact::KeyPair::from_seed(ed25519_compact::Seed::new([9; 32])).sk.to_pem();
+        let cases =
+            [(Board::X4Pro, CHIP_ID_ESP32_S3, "paperust-x4pro"), (Board::X3, CHIP_ID_ESP32_C3, "paperust-xteink_c3")];
+        for (board, chip, name) in cases {
+            let tag = board_tag(board);
+            let unsigned = image_with(chip, &tag, Some(name));
+            let check = |img: &[u8], settings: bool| {
+                std::fs::write(&path, img).unwrap();
+                check_image(board, &path, settings).map(|_| ())
+            };
+            let signed = signed_with(unsigned.clone(), DEV_KEY_PEM);
+            assert_eq!(check(&signed, true), Ok(()), "{board:?}");
+            assert_eq!(check(&signed, false), Ok(()), "{board:?}");
+            assert_eq!(firmware_result(board, &path).0, FirmwareResult::Updated);
+            for settings in [true, false] {
+                assert_eq!(check(&unsigned, settings), Err(ImageError::Unsigned), "{board:?}");
+                assert_eq!(check(&signed_with(unsigned.clone(), &other_key), settings), Err(ImageError::UnknownKey));
+                let mut changed = signed.clone();
+                changed[5000] ^= 1;
+                assert!(check(&changed, settings).is_err());
+                // Truncated: its last segment runs past the end.
+                assert_eq!(check(&signed[..signed.len() - 100], settings), Err(ImageError::BadSegments));
+            }
+            assert_eq!(check(&unsigned, true), Err(ImageError::Unsigned));
+            assert_eq!(firmware_result(board, &path).0, FirmwareResult::Unsigned);
+            // PapyriX, untagged and without a Paperust descriptor: back through the card only.
+            let papyrix = image_with(chip, b"", Some("arduino-lib-builder"));
+            assert_eq!(check(&papyrix, true), Ok(()));
+            assert_eq!(check(&papyrix, false), Err(ImageError::Unsigned));
+            assert_eq!(check(&signed_with(papyrix, DEV_KEY_PEM), false), Ok(()));
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 

@@ -244,7 +244,9 @@ impl<Card> Host for XteinkC3<Card> {
         log::info!("update: {}", image.display());
         // ESP-IDF refuses an update from a pending image.
         self.confirmation.before_restart();
-        let rules = self.update_rules;
+        // The update from the settings screen, which the user starts on the device: an
+        // unsigned PapyriX image may go back onto the reader from the card (docs/RELEASE.md).
+        let rules = self.update_rules.allowing_unsigned_foreign();
         // Lent by reference: see `impl Screen for &mut S` of paperust-runtime.
         update::run(image, &rules, || {}, |done, total| progress(&mut &mut *self, done, total))
     }

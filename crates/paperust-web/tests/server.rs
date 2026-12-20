@@ -91,6 +91,12 @@ impl Host for Device {
             uptime_seconds: 7,
         }
     }
+
+    /// An image passes unless it starts with `unsigned`.
+    fn check_firmware(&self, path: &Path) -> Result<(), String> {
+        let data = std::fs::read(path).map_err(|error| error.to_string())?;
+        if data.starts_with(b"unsigned") { Err("Firmware is not signed".into()) } else { Ok(()) }
+    }
 }
 
 fn card(name: &str) -> PathBuf {
@@ -284,6 +290,41 @@ fn uploads_replace_files_safely() {
     let firmware = request(&mut server, &multipart("/api/firmware", &[], Some(("fw.img", b"x"))));
     assert_eq!(firmware.body(), b"Only .bin files accepted");
     assert_eq!(get(&mut server, "/api/firmware").body(), br#"{"exists":false}"#);
+}
+
+/// The device checks a complete firmware upload (`Host::check_firmware`) before it replaces
+/// `/firmware.bin`: a refused image is deleted, the old one stays, the browser gets the reason.
+#[test]
+fn a_firmware_upload_the_device_refuses_never_reaches_the_card() {
+    let root = card("firmware-check");
+    let mut server = Server::new(&root, Device);
+    let firmware = root.join("firmware.bin");
+    let refused = request(&mut server, &multipart("/api/firmware", &[], Some(("fw.bin", b"unsigned image"))));
+    assert_eq!((refused.status(), refused.body()), (Some(400), b"Firmware is not signed".to_vec()));
+    assert!(!firmware.exists());
+    let accepted = request(&mut server, &multipart("/api/firmware", &[], Some(("fw.bin", b"signed image"))));
+    assert_eq!(accepted.body(), b"Firmware file uploaded");
+    assert_eq!(std::fs::read(&firmware).unwrap(), b"signed image");
+    let refused = request(&mut server, &multipart("/api/firmware", &[], Some(("fw.bin", b"unsigned again"))));
+    assert_eq!(refused.status(), Some(400));
+    assert_eq!(std::fs::read(&firmware).unwrap(), b"signed image", "the image before stays");
+    // Nothing of the refused uploads is left beside the reader's data.
+    let leftovers: Vec<_> =
+        walk(&root).into_iter().filter(|path| path.to_string_lossy().contains(".upload-")).collect();
+    assert!(leftovers.is_empty(), "{leftovers:?}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(walk(&path));
+        }
+        found.push(path);
+    }
+    found
 }
 
 #[test]
@@ -929,6 +970,10 @@ struct Reading;
 impl Host for Reading {
     fn status(&self) -> Status {
         Device.status()
+    }
+
+    fn check_firmware(&self, path: &Path) -> Result<(), String> {
+        Device.check_firmware(path)
     }
 
     fn open_book(&self) -> Option<String> {

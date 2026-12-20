@@ -84,7 +84,8 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
   namespace `paperust_hw`; `read_stored` reads a key missing there once from PapyriX's
   `papyrix_hw` (read-only), so a device keeps the choice it had before the update.
 - Firmware updates (`firmware`): `verify_image` checks an ESP-IDF application image read from any
-  `Read`: size, magic byte, chip ID, segment layout, checksum, appended SHA-256, and the board.
+  `Read`: size, magic byte, chip ID, segment layout, checksum, appended SHA-256, the board and
+  the signature.
   The image must name its board in one of two ways. A Paperust image names it in its descriptor,
   the standard `esp_app_desc_t` at the start of the first segment: `project_name` is
   `paperust-<tag>` (`paperust-x4pro`, `paperust-xteink_c3`) and `version` is the firmware
@@ -97,7 +98,19 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
   The remote image keeps the descriptor name and the tag and adds `+remote` to the version, so
   the normal and the remote image install each other. The example `verify_image` checks a built
   image as the updater of a board does:
-  `cargo run -p paperust-platform --example verify_image -- x4pro out/fw/paperust-x4pro.bin`.
+  `cargo run -p paperust-platform --features dev-key --example verify_image -- x4pro out/fw/paperust-x4pro.bin`.
+- Signed images (`firmware::signature`): an Ed25519 signature (`ed25519-compact`) over the image,
+  kept in the 72 reserved bytes at the end of `esp_app_desc_t` (magic `PRSG`, a 4-byte key id,
+  the signature), so that a signed image keeps the size and layout the PapyriX updater and the
+  bootloader check. The message is a domain string and the SHA-256 of the image up to its
+  checksum byte with the signature bytes as zeros. A Paperust image must be signed by one of
+  the rules' keys (`ImageRules::with_keys`, by default `TRUSTED_KEYS`); any image with a block
+  must match it; an image without a Paperust descriptor may come unsigned only under
+  `ImageRules::allowing_unsigned_foreign`, the rules of the settings screen, so that the card can
+  go back to PapyriX. `sign_image` signs an image in place with any signer and writes the
+  checksum and the SHA-256 again (the tool `bins/paperust-sign`). The keys are compiled in:
+  `RELEASE_KEYS`, and `DEV_KEY` with the feature `dev-key` (its private half is committed in
+  `keys/`; never in a release). Keys and releases: `docs/RELEASE.md` of the repository.
 
 ## Limits and security
 
@@ -112,12 +125,18 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
   unterminated tag, a tag split across segments, or two tags is refused. The descriptor is the first 256 bytes of the first segment, copied while
   that segment streams through. A test flips random bytes of an image 200 times and checks that
   each flip is rejected and that truncated copies do not panic.
+- The signature is checked last, over the bytes streamed through, so the check costs a second
+  SHA-256 of the image and one Ed25519 verification; an image changed after signing, signed by
+  another key, or carrying the id of a trusted key over another key's signature is refused
+  (`Unsigned`, `UnknownKey`, `BadSignature`). Verification only: the device never holds a
+  private key.
 - There is no minimum bootloader rule: Paperust never installs a bootloader (the devices keep
   the PapyriX one, which a card update cannot replace), and nothing reads its version. A later
   descriptor that needs one can use a `project_name` form that today's updater refuses.
 - On any failure `write_update` aborts the slot, and the boot slot stays unchanged.
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`). The crate builds on
-  `std`; it depends on `embedded-hal` and paperust-drivers.
+  `std`; it depends on `embedded-hal`, `ed25519-compact` (verification only, no default
+  features) and paperust-drivers.
 
 ## Usage
 

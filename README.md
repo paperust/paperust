@@ -81,16 +81,18 @@ page.
   same words when the font, the margins or the orientation change.
 - **Library:** home screen with the current book and its cover, a library rooted at a books
   folder, recent books, the 2048 game, English and Russian interface, on-screen keyboard.
-- **Network:** Wi-Fi (saved networks, scan, WPA2 hotspot `Paperust`), a web server for file
-  transfer with a QR code and an access code on the screen, Calibre wireless device, LocalSend receiver, a driverless IPP printer
-  with mDNS, time sync over NTP; one network service at a time. On the X3 and X4 the open book
+- **Network:** Wi-Fi (saved networks, scan, WPA2 hotspot `Paperust` with a random password), a
+  web server for file transfer with a QR code and an access code on the screen, also reachable as
+  `http://paperust.local` on a network, Calibre wireless device, LocalSend receiver, a driverless
+  IPP printer, time sync over NTP; one mDNS responder announces the reader's name, the web
+  server and the printer; one network service at a time. On the X3 and X4 the open book
   is closed while Wi-Fi is on (time sync from its settings) and reopens at the same place
   after it, so that the book and the radio never share the memory.
 - **Power and clock:** sleep screen with the cover, text or your own picture (uploaded from the
   web file manager's Sleep tab), a clock while on external power, an optional deep-sleep clock
   on battery, auto-sleep, front light on the X4 Pro.
-- **System:** firmware update from `/firmware.bin` or `/force_update.bin` with image checks and
-  rollback, a one-time import of the PapyriX settings and Wi-Fi networks on the first start, the PC
+- **System:** firmware update from `/firmware.bin` or `/force_update.bin` with image checks, an
+  Ed25519 signature check and rollback, a one-time import of the PapyriX settings and Wi-Fi networks on the first start, the PC
   simulator.
 - **Remote image:** a separate image (`paperust-<board>-remote.bin`, version `+remote`) that
   serves an API and a page on port 8080: in remote mode the reader runs, mirrored to a browser and
@@ -132,7 +134,14 @@ segments, checksum, SHA-256, board) before anything is written. The updater acce
 image whose descriptor (`project_name` `paperust-x4pro` or `paperust-xteink_c3` in the standard
 `esp_app_desc_t`) names this board, and checks any other image as PapyriX does (the board tag, if
 present, must name this board), so going back to PapyriX from the card stays possible; a Paperust
-image for another board is refused. What is taken over from PapyriX:
+image for another board is refused. Every Paperust image must carry an Ed25519 signature by a
+key the running firmware trusts (in the reserved words of its descriptor, so that the PapyriX
+updater still installs it); an unsigned or badly signed image is refused with a message on the
+screen, on every path: the card's `/firmware.bin` and `/force_update.bin`, an upload from the web
+file manager, the remote image. Only the update from the settings screen, which you confirm on the
+device, takes an unsigned PapyriX image, so going back to PapyriX from the card stays possible; a
+web upload must be signed. Signing keys and releases:
+[docs/FIRMWARE_UPDATE.md](docs/RELEASE.md). What is taken over from PapyriX:
 [Switching from PapyriX](https://paperust-site.paperust.workers.dev/guides/migrating/). The update
 procedure of PapyriX itself: [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md).
 
@@ -175,6 +184,7 @@ crates/paperust-web            the web file manager: the routes of the web serve
 crates/paperust-remote         the remote image: the board wrapped for a browser or a test, the mirror of the frames
 firmware/paperust-fw           ESP-IDF firmware: the boards under the runtime (separate Cargo workspace, built in Docker)
 bins/paperust-sim              PC simulator: a simulated board under the runtime
+bins/paperust-sign             signs firmware images and makes signing keys (`just sign`, `just keygen`)
 tools/fatlock                  the file locking of FatFs on the PC, under the tests, the simulator and the golden trace
 tools/golden                   the golden trace: every screen of 973 simulator scripts against a commit of main
 tools/heap                     heap measurements under valgrind
@@ -240,7 +250,14 @@ The remote image ([docs/REMOTE.md](docs/REMOTE.md)) is the same firmware with th
 image installs the other like any update. `just fw` fails if a normal image contains the name of
 the remote API (`paperust-remote-api`), and `just fw-remote` if the remote image does not. To
 check a built image as the updater of a board does:
-`cargo run -p paperust-platform --example verify_image -- x4pro out/fw/paperust-x4pro-remote.bin`.
+`cargo run -p paperust-platform --features dev-key --example verify_image -- x4pro out/fw/paperust-x4pro-remote.bin`.
+
+`just fw` and `just fw-remote` sign the image they build: a local build trusts the development
+key, whose private half is in the repository (`crates/paperust-platform/keys`), and is signed
+with it, so it installs on a device running another local build. `just sign IMAGE [KEY]` signs
+any image. A release build (`PAPERUST_RELEASE=1 PAPERUST_SIGNING_KEY=<path> just fw x4pro`)
+trusts only the release keys and is signed with the release key, which never enters the
+repository: [docs/FIRMWARE_UPDATE.md](docs/RELEASE.md).
 
 One image serves each chip family: the Cargo feature `esp32s3` builds the X4 Pro image,
 `esp32c3` the image of the X3 and the X4, which tells them apart at start. The boards themselves

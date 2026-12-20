@@ -10,7 +10,15 @@ rust-version.workspace = true
 # A product crate of this repository: not published.
 publish = false
 
+[features]
+# Trust the development key (`firmware::signature::DEV_KEY`), whose private half is in the
+# repository: local builds, the simulator and tests. Never in a release image.
+dev-key = []
+
 [dependencies]
+# Ed25519 verification of firmware images; without its defaults (no `std`, random or PEM), and
+# `opt_size`: without it the verification inlines into one function of 620 KB on the ESP32-C3.
+ed25519-compact = { version = "2.6", default-features = false, features = ["opt_size"] }
 embedded-hal = "1.0"
 paperust-drivers.workspace = true
 
