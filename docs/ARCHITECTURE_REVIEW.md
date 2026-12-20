@@ -1420,19 +1420,21 @@ both images.
 
 G6 was done on 2026-12-20 ([DOC_IR.md](DOC_IR.md), "Typographic scale: layout version 5
 (G6)"), but drop caps. The events got sizes in percent (`Block::size`, `Block::line_height`,
-`InlineStyle::size`, `InlineStyle::small_caps`, additive in paperust-doc); the layout lays a
+`InlineStyle::size`, `small_caps` and `baseline`, additive in paperust-doc); the layout lays a
 size out as a step of the font (`TextMeasure::size_step`, `FontMeasure::with_sizes`: the four
-sizes of the built-in reader face; a card font has one), headings of levels 1 and 2 two and
-one steps up (`Typesetting::heading_sizes`), CSS `font-size`, `line-height` and
-`font-variant: small-caps` read by parser version 3 (`CssRules::font_size`, `line_height`,
-`small_caps`); each word keeps its step in the page store (format 5) and is drawn with the face
-of its size on the line's baseline. `LAYOUT_VERSION` 5 and `PARSER_VERSION` 3; the digests of
+sizes of the built-in reader face; a card font has one), headings of levels 1 and 2 up to two
+and one steps up, limited by the largest face (`Typesetting::heading_sizes`), and joins a
+glued run to the word before it (`Typesetting::joined_runs`), so a word cut by markup stays
+one word; CSS `font-size`, `line-height` and `font-variant: small-caps` and the glue of a word
+cut by markup are read by parser version 3 (`CssRules::font_size`, `line_height`,
+`small_caps`, `glue`); each word keeps its step and baseline in the page store (format 5) and
+is drawn with the face of its size on the line's baseline, `sup` raised and `sub` lowered. `LAYOUT_VERSION` 5 and `PARSER_VERSION` 3; the digests of
 version 4 stay as the proof that the old pages are kept with the switches off (the golden
 trace: 0 differ before the turn-on). Every book keeps its text and its saved places; the
 heading sizes change exactly the books with a heading of level 1 or 2 (35 of 70 Markdown, 58 of
 94 FB2, 88 of 167 HTML and EPUB books of the corpus), the CSS sizes the seven with `sup` or a
-style sheet of sizes. Allocations per page turn and the peak heap are those of `main` (within
-3.1 KiB below and 1.1 KiB above); the C3 image is 11.7 KB larger, the X4 Pro image 11.9 KB.
+style sheet of sizes, the joined runs the 47 with a word cut by markup. Allocations per page turn and the peak heap are those of `main` (within
+3.1 KiB below and 3.1 KiB above); the C3 image is 13.3 KB larger, the X4 Pro image 14.2 KB.
 Drop caps were left out: they need lines of two widths beside a float the paginator does not
 have.
 

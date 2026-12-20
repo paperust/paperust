@@ -71,9 +71,11 @@ page.
 - **Layout and text:** justified or left-aligned text, line spacing, first-line indent, page
   margins, four font sizes, four orientations, a light or dark theme; justified lines end
   exactly at the margin; page breaks avoid widows and orphans and keep a heading with the text
-  after it; headings of the first two levels (and FB2 titles and Markdown headers) are set one
-  or two sizes up, and the font sizes of CSS at the nearest size of the built-in reader face (a
-  family from the card has one size); hyphenation for en, fr, de, ru, es, it and uk; 15 built-in faces and `.epdfont`
+  after it; headings of the first two levels (and FB2 titles and Markdown headers) are set up
+  to two sizes up, limited by the largest face, and the font sizes of CSS at the nearest size of
+  the built-in reader face (a family from the card has one size), with superscripts raised and
+  subscripts lowered; a word cut by markup (`note<sup>12</sup>`, bold inside a word) stays one
+  word; hyphenation for en, fr, de, ru, es, it and uk; 15 built-in faces and `.epdfont`
   families from the card, version 1 or 2 (`/.config/paperust/fonts/<family>/`, uploaded from
   the web file manager's Fonts tab), read in place through a glyph cache of 16 KiB (32 KiB on
   the X4 Pro); fractional advances and kerning of the built-in reader faces; Thai clusters,
