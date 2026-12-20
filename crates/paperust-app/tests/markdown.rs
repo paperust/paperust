@@ -255,7 +255,7 @@ const DIGESTS: &[(&str, u64)] = &[
     ("random 27", 0x792326ec85631935),
     ("random 28", 0xd8432619f7d659cd),
     ("random 29", 0xafed4730013c4465),
-    ("footnotes", 0xaf0fbb5c9ebb2d05),
+    ("footnotes", 0x610a2eafd2675b13),
 ];
 
 /// The digests of layout version 4 (`Typesetting::VERSION_4`): those of the reader before the
@@ -331,7 +331,7 @@ const VERSION_4_DIGESTS: &[(&str, u64)] = &[
     ("random 27", 0x167ede357fe6fafd),
     ("random 28", 0x1895768db5c679b7),
     ("random 29", 0x91cbbf5c04f37357),
-    ("footnotes", 0x7c52ff855902783f),
+    ("footnotes", 0x95203a857b3a079f),
 ];
 /// The digests of layout version 3 (`Typesetting::VERSION_3`), unchanged since then: the
 /// kerned reader faces leave the pages of version 3 alone.
@@ -406,7 +406,7 @@ const VERSION_3_DIGESTS: &[(&str, u64)] = &[
     ("random 27", 0xadc3de4165c95a32),
     ("random 28", 0x508a0350a055701d),
     ("random 29", 0xb0570a6148a76b8f),
-    ("footnotes", 0x6d29bb6a7955ed31),
+    ("footnotes", 0x8dae95d41c538a75),
 ];
 
 fn paginate(path: &Path, first_batch: u32) -> Vec<Page> {

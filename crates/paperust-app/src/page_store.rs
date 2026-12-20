@@ -846,18 +846,21 @@ fn emit(page: &Page, put: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result
             put(path.as_bytes())?;
         }
     }
-    let notes = page.lines().map(|(line, ..)| line.notes.len()).sum::<usize>();
-    if notes > 0 {
-        put(&count(notes)?.to_le_bytes())?;
-        let mut first = 0usize;
-        for (line, ..) in page.lines() {
-            for note in &line.notes {
-                let word = count(first + usize::from(note.word))?;
-                put(&word.to_le_bytes())?;
-                put(&note.note.spine.to_le_bytes())?;
-                put(&note.note.id.to_le_bytes())?;
+    if !page.notes.is_empty() {
+        put(&count(page.notes.len())?.to_le_bytes())?;
+        // A reference names a word of the page: the words of the lines before its line count.
+        // The references come in the order of the lines.
+        let (mut line, mut first) = (0usize, 0usize);
+        for note in &page.notes {
+            for element in page.elements.get(line..usize::from(note.line)).ok_or_else(invalid)? {
+                if let PageElement::Line { line, .. } = element {
+                    first += line.words.len();
+                }
             }
-            first += line.words.len();
+            line = usize::from(note.line);
+            put(&count(first + usize::from(note.word))?.to_le_bytes())?;
+            put(&note.note.spine.to_le_bytes())?;
+            put(&note.note.id.to_le_bytes())?;
         }
     }
     Ok(())
@@ -942,14 +945,14 @@ pub fn read_page_files(dir: &Path, data: &[u8]) {
                     line: paperust_layout::TextLine {
                         words: vec![word("слово", 3), word("w", 40)],
                         style: BlockStyle::Center,
-                        notes: vec![paperust_layout::LineNote { word: 1, note: NoteId { spine, id: 5 } }],
                     },
                     x: 1,
                     y: 2,
                 },
                 PageElement::Image { x: 4, y: 5, width: 6, height: 7, path: "images/0.bmp".into() },
             ];
-            let page = Page { elements, start: SourcePos { spine, byte: 9 } };
+            let notes = vec![paperust_layout::PageNote { line: 0, word: 1, note: NoteId { spine, id: 5 } }];
+            let page = Page { elements, start: SourcePos { spine, byte: 9 }, notes };
             if store.append(&page).is_err() {
                 return;
             }
@@ -1164,13 +1167,15 @@ impl<'a> PageView<'a> {
     /// The page as the layout made it.
     #[cfg(test)]
     pub fn to_page(self) -> Page {
-        use paperust_layout::{LineNote, LineWord, TextLine};
+        use paperust_layout::{LineWord, PageNote, TextLine};
         let mut styles = self.line_styles().into_iter();
-        let notes: Vec<(u16, NoteId)> = self.notes().collect();
+        let mut notes: Vec<(u16, NoteId)> = self.notes().collect();
+        let mut page_notes = Vec::new();
         let mut first = 0u16;
         let elements = self
             .elements()
-            .map(|element| match element {
+            .enumerate()
+            .map(|(index, element)| match element {
                 Element::Line { x, y, words } => {
                     let style = styles.next().expect("a style per line");
                     let words: Vec<LineWord> = words
@@ -1184,20 +1189,22 @@ impl<'a> PageView<'a> {
                         })
                         .collect();
                     let end = first + words.len() as u16;
-                    let notes = notes
-                        .iter()
-                        .filter(|(word, _)| (first..end).contains(word))
-                        .map(|&(word, note)| LineNote { word: word - first, note })
-                        .collect();
+                    notes.retain(|&(word, note)| {
+                        let on_line = (first..end).contains(&word);
+                        if on_line {
+                            page_notes.push(PageNote { line: index as u16, word: word - first, note });
+                        }
+                        !on_line
+                    });
                     first = end;
-                    PageElement::Line { line: TextLine { words, style, notes }, x, y }
+                    PageElement::Line { line: TextLine { words, style }, x, y }
                 }
                 Element::Image { x, y, width, height, path } => {
                     PageElement::Image { path: path.to_string(), x, y, width, height }
                 }
             })
             .collect();
-        Page { elements, start: self.start() }
+        Page { elements, start: self.start(), notes: page_notes }
     }
 }
 
@@ -1297,7 +1304,7 @@ impl<'a> Iterator for Words<'a> {
 
 #[cfg(test)]
 mod tests {
-    use paperust_layout::{LineNote, LineWord, TextLine};
+    use paperust_layout::{LineWord, PageNote, TextLine};
 
     use std::fs;
     use std::path::PathBuf;
@@ -1314,11 +1321,11 @@ mod tests {
                 word("", 120, Style::BoldItalic),
             ],
             style: BlockStyle::Justified,
-            notes: vec![LineNote { word: 2, note: NoteId { spine, id: u64::from(seed) << 40 | 7 } }],
         };
-        let last = TextLine::new(Vec::new(), BlockStyle::Center);
+        let last = TextLine { words: Vec::new(), style: BlockStyle::Center };
         Page {
             start: SourcePos::new(spine, u32::from(seed) * 1000 + 70_000),
+            notes: vec![PageNote { line: 0, word: 2, note: NoteId { spine, id: u64::from(seed) << 40 | 7 } }],
             elements: vec![
                 PageElement::Line { line, x: 0, y: seed as i16 },
                 PageElement::Image {
@@ -1743,7 +1750,6 @@ mod tests {
                             LineWord { size: -8, ..LineWord::new(b"d".to_vec(), 0x07FF, Style::Regular) },
                         ],
                         style: BlockStyle::Left,
-                        notes: vec![LineNote { word: 2, note: NoteId { spine: 0x0708, id: 0x1122_3344_5566_7788 } }],
                     },
                     x: 1,
                     y: 2,
@@ -1751,6 +1757,7 @@ mod tests {
                 PageElement::Image { path: "p".to_string(), x: -1, y: 5, width: 6, height: 7 },
             ],
             start: SourcePos::new(0x0102, 0x0304_0506),
+            notes: vec![PageNote { line: 0, word: 2, note: NoteId { spine: 0x0708, id: 0x1122_3344_5566_7788 } }],
         };
         let mut record = Vec::new();
         encode(&page, &mut record).unwrap();
@@ -1806,12 +1813,12 @@ mod tests {
                 line: TextLine {
                     words: vec![LineWord::new(vec![b'a'; MAX_WORD_BYTES + 1], 0, Style::Regular)],
                     style: BlockStyle::Left,
-                    notes: Vec::new(),
                 },
                 x: 0,
                 y: 0,
             }],
             start: SourcePos::START,
+            notes: Vec::new(),
         };
         assert!(encode(&long, &mut record).is_err());
     }

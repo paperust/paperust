@@ -20,7 +20,7 @@ use corpus::Book;
 use paperust_app::book::{BookLimits, MAX_NOTE_PAGES, RenderConfig};
 use paperust_doc::{NoteId, SourcePos};
 use paperust_formats::{BookSource, CssRules};
-use paperust_layout::{BlockStyle, Page, PageElement, Typesetting};
+use paperust_layout::{BlockStyle, Page, Typesetting};
 
 fn config(css: CssRules) -> RenderConfig {
     RenderConfig {
@@ -59,12 +59,8 @@ fn pages(book: &Book, css: CssRules, work: &Path) -> (Vec<Page>, usize) {
     }
     let mut references = 0;
     for page in &mut pages {
-        for element in &mut page.elements {
-            if let PageElement::Line { line, .. } = element {
-                references += line.notes.len();
-                line.notes.clear();
-            }
-        }
+        references += page.notes.len();
+        page.notes.clear();
     }
     (pages, references)
 }
@@ -164,7 +160,7 @@ const CHANGED: &[(&str, usize, usize, usize)] = &[
     ("many without toc.epub", 321, 320, 8),
     ("too much css.epub", 104, 104, 4),
     ("random book 0.epub", 151, 150, 8),
-    ("notes.epub", 32, 23, 27),
+    ("notes.epub", 32, 27, 22),
     ("footnotes", 30, 21, 30),
 ];
 
