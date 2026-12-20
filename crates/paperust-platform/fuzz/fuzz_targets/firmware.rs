@@ -8,8 +8,7 @@ use libfuzzer_sys::fuzz_target;
 use paperust_platform::Board;
 use paperust_platform::firmware::signature::{KeyId, TrustedKey, check_image, sign_image};
 use paperust_platform::firmware::{
-    ImageError, ImageRules, MIN_IMAGE_SIZE, UpdateError, UpdateSlot, board_tag, esp_chip_id, verify_image,
-    write_update,
+    ImageError, ImageRules, MIN_IMAGE_SIZE, UpdateError, UpdateSlot, board_tag, esp_chip_id, verify_image, write_update,
 };
 use sha2::{Digest, Sha256};
 
@@ -87,7 +86,8 @@ struct Layout {
 
 /// Writes the checksum and the appended SHA-256 of `image` again.
 fn seal(image: &mut [u8], layout: &Layout) {
-    let checksum = layout.segments.iter().fold(0xEF, |acc, range| image[range.clone()].iter().fold(acc, |acc, b| acc ^ b));
+    let checksum =
+        layout.segments.iter().fold(0xEF, |acc, range| image[range.clone()].iter().fold(acc, |acc, b| acc ^ b));
     image[layout.pad_end - 1] = checksum;
     if layout.hash_appended {
         let hash = Sha256::digest(&image[..layout.pad_end]);
@@ -147,7 +147,11 @@ fn lay_out(mut raw: &[u8], flags: u16) -> (Vec<u8>, Layout) {
     (image, layout)
 }
 
-fn verify(image: &[u8], piece: usize, rules: &ImageRules<'_>) -> Result<paperust_platform::firmware::ImageInfo, ImageError> {
+fn verify(
+    image: &[u8],
+    piece: usize,
+    rules: &ImageRules<'_>,
+) -> Result<paperust_platform::firmware::ImageInfo, ImageError> {
     verify_image(Pieces { data: image, piece }, image.len() as u64, rules)
 }
 
@@ -186,7 +190,11 @@ fuzz_target!(|data: &[u8]| {
         assert!(
             !matches!(
                 whole,
-                Err(ImageError::BadSignature | ImageError::UnknownKey | ImageError::Unsigned | ImageError::BadChecksum | ImageError::BadSha)
+                Err(ImageError::BadSignature
+                    | ImageError::UnknownKey
+                    | ImageError::Unsigned
+                    | ImageError::BadChecksum
+                    | ImageError::BadSha)
             ),
             "{whole:?}"
         );
