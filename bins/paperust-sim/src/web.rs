@@ -2,12 +2,16 @@
 //! connection at a time on a thread of its own, as the device does (with its limits). Requests from pages of other origins or
 //! addressed to other names (DNS rebinding) are refused, and so are requests without the access
 //! code printed at the start, as on the device. Links on the card are followed (FAT has none).
+//! With `--mdns`, the reader's mDNS responder runs on the main thread beside it, as on the
+//! device, on a loopback port: it advertises `paperust.local` and `_http._tcp` and answers
+//! unicast queries (loopback has no multicast group).
 
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, SocketAddrV4, TcpListener};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 use paperust_net::http::server::Link;
+use paperust_net::mdns;
 use paperust_web::{Host, Server, Status};
 
 /// How often the waiting main thread looks at the server.
@@ -36,9 +40,44 @@ impl Host for Simulator {
     }
 }
 
+/// The mDNS host label, as on the device.
+const MDNS_HOST: &str = "paperust";
+
+/// The responder of the web server on `port`, on loopback port `mdns_port`.
+fn advertiser(port: u16, mdns_port: u16) -> Result<mdns::Advertiser, String> {
+    let fill = |out: &mut [u8]| paperust_hal::Rng::fill(&mut paperust_hal::SystemRng, out);
+    let responder =
+        mdns::Responder::new(MDNS_HOST, Ipv4Addr::LOCALHOST, Ipv4Addr::new(255, 0, 0, 0), fill, Instant::now())
+            .ok_or("no mDNS name")?;
+    let mut advertiser = mdns::Advertiser::new(
+        responder,
+        SocketAddrV4::new(Ipv4Addr::LOCALHOST, mdns_port),
+        None,
+        SocketAddrV4::new(mdns::GROUP, mdns::PORT),
+    )
+    .map_err(|error| format!("cannot open the mDNS port {mdns_port}: {error}"))?;
+    let service = mdns::Service {
+        instance: "Paperust".into(),
+        kind: "_http._tcp".into(),
+        subtypes: Vec::new(),
+        port,
+        txt: vec!["path=/".into()],
+    };
+    advertiser.responder_mut().add(service, Instant::now());
+    println!("mdns: {MDNS_HOST}.local and _http._tcp on 127.0.0.1:{}", advertiser.port());
+    Ok(advertiser)
+}
+
 /// Serves `card` on `port` until the process ends, to requests with the access `code` (a random
-/// one if `None`), leaving `open_book` (a web path) alone.
-pub fn run(card: &Path, port: u16, code: Option<&str>, open_book: Option<String>) -> Result<(), String> {
+/// one if `None`), leaving `open_book` (a web path) alone; with `mdns_port`, advertised by the
+/// mDNS responder there.
+pub fn run(
+    card: &Path,
+    port: u16,
+    code: Option<&str>,
+    open_book: Option<String>,
+    mdns_port: Option<u16>,
+) -> Result<(), String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
     let port = listener.local_addr().map_err(|error| error.to_string())?.port();
@@ -48,19 +87,19 @@ pub fn run(card: &Path, port: u16, code: Option<&str>, open_book: Option<String>
     );
     println!("web server: http://127.0.0.1:{port}/#code={code} (access code {code})");
     let mut server = Server::new(card, Simulator { started: Instant::now(), open_book });
-    server.restrict_origins(vec![format!("http://127.0.0.1:{port}"), format!("http://localhost:{port}")]);
-    server.restrict_hosts(vec![
-        "127.0.0.1".into(),
-        format!("127.0.0.1:{port}"),
-        "localhost".into(),
-        format!("localhost:{port}"),
-    ]);
+    let names = ["127.0.0.1".to_string(), "localhost".to_string(), format!("{MDNS_HOST}.local")];
+    server.restrict_origins(names.iter().map(|name| format!("http://{name}:{port}")).collect());
+    server.restrict_hosts(names.iter().flat_map(|name| [name.clone(), format!("{name}:{port}")]).collect());
     server.require_code(&code);
     let mut link = Link::start(listener, server, paperust_web::thread_options())
         .map_err(|error| format!("cannot start the web server: {error}"))?;
+    let mut advertiser = mdns_port.map(|mdns_port| advertiser(port, mdns_port)).transpose()?;
     // No recent list to update here: the news is only taken.
     while !link.ended() {
         while link.poll().is_some() {}
+        if let Some(advertiser) = &mut advertiser {
+            advertiser.poll(Instant::now());
+        }
         std::thread::sleep(POLL_EVERY);
     }
     Err("the web server stopped".into())

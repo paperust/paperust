@@ -33,6 +33,8 @@ struct Args {
     web: Option<u16>,
     /// The access code of the web server; a random one when not given.
     web_code: Option<String>,
+    /// The mDNS responder of the web server on 127.0.0.1 and this port.
+    mdns: Option<u16>,
     /// UTC seconds at the start, with external power connected.
     plugged: Option<i64>,
     /// The NTP servers of a time sync.
@@ -44,7 +46,7 @@ struct Args {
 }
 
 const USAGE: &str =
-    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--window] [--web PORT] [--web-code CODE]
+    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--window] [--web PORT] [--web-code CODE] [--mdns PORT]
        paperust-sim [--board x4pro|x4|x3] [--sd DIR] --remote PORT [--remote-mode remote|display] [--remote-code CODE]
   --sd DIR         directory used as the SD card (default: out/sdcard)
   --script STEPS   comma-separated steps: up, down, power, back, confirm, left, right (short
@@ -64,6 +66,9 @@ const USAGE: &str =
                    the reader kept as the script left it (its memory with the server's, as on
                    the device); it asks for the access code it prints, as the reader does
   --web-code CODE  the access code of --web instead of a random one (for scripts)
+  --mdns PORT      with --web, the reader's mDNS responder on 127.0.0.1:PORT advertising
+                   paperust.local and the web server; loopback has no group, so it answers
+                   unicast (legacy) queries such as `dig @127.0.0.1 -p PORT paperust.local`
   --remote PORT    run the remote image instead of a script: the remote API and its page on
                    http://127.0.0.1:PORT/ (0: any free port), on real time, until stopped
                    (docs/REMOTE.md); the access code is in remote.txt on the card
@@ -80,6 +85,7 @@ fn parse_args() -> Result<Args, String> {
         window: false,
         web: None,
         web_code: None,
+        mdns: None,
         plugged: None,
         ntp: Vec::new(),
         remote: None,
@@ -114,6 +120,10 @@ fn parse_args() -> Result<Args, String> {
                 }
                 parsed.web_code = Some(code);
             }
+            "--mdns" => {
+                let port = value("--mdns")?;
+                parsed.mdns = Some(port.parse().map_err(|_| format!("not a port: {port}"))?);
+            }
             "--remote" => {
                 let port = value("--remote")?;
                 parsed.remote = Some(port.parse().map_err(|_| format!("not a port: {port}"))?);
@@ -133,6 +143,9 @@ fn parse_args() -> Result<Args, String> {
             }
             other => return Err(format!("unknown argument: {other}")),
         }
+    }
+    if parsed.mdns.is_some() && parsed.web.is_none() {
+        return Err("--mdns advertises the web server: it needs --web".into());
     }
     if parsed.remote.is_some() && (parsed.window || parsed.web.is_some() || !parsed.script.is_empty()) {
         return Err("--remote runs alone: without --script, --web and --window".into());
@@ -249,7 +262,7 @@ fn main() -> ExitCode {
     } else {
         // The device stays while the card is served: the heap of `just heap` holds both.
         run_headless(&args).and_then(|device| match args.web {
-            Some(port) => web::run(&args.sd, port, args.web_code.as_deref(), device.open_book_path()),
+            Some(port) => web::run(&args.sd, port, args.web_code.as_deref(), device.open_book_path(), args.mdns),
             None => Ok(()),
         })
     };

@@ -178,10 +178,14 @@ impl<Card> Host for X4Pro<Card> {
 
     fn pass(&mut self) {
         self.confirmation.poll();
-        // The held link of the remote image and its mDNS name.
+        // The held link of the remote image.
         #[cfg(feature = "remote")]
         if let Some(radio) = self.radio.as_mut() {
             radio.tend();
+        }
+        // The mDNS name and the services that run.
+        if let Some(radio) = self.radio.as_mut() {
+            radio.advertise();
         }
         if self.last_report.elapsed() >= REPORT_EVERY {
             self.last_report = Instant::now();

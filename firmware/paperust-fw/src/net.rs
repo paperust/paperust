@@ -5,7 +5,9 @@
 //! main loop never waits for a client; while it wants Calibre, runs the Calibre session of
 //! `paperust-net` on the network joined; while it wants LocalSend, runs the LocalSend receiver
 //! of `paperust-net` on the network joined or the hotspot; while it wants the printer, runs
-//! the IPP printer and its mDNS advertisement of `paperust-net` there. Port of the radio side
+//! the IPP printer of `paperust-net` there. While the web server or the printer runs (or the
+//! remote image holds its link), one mDNS responder of `paperust-net` on port 5353 advertises
+//! `paperust.local` and those services ([`Radio::advertise`]). Port of the radio side
 //! of `NetworkState`, `CalibreSyncState`, `LocalsendApp`, `PrinterApp` and `WifiRadio` of the
 //! C++ firmware.
 
@@ -28,6 +30,7 @@ use paperust_net::card::FreeSpace;
 use paperust_net::http::server::{Event as WebEvent, Link as WebLink, Options as WebOptions};
 use paperust_net::ipp;
 use paperust_net::localsend;
+use paperust_net::mdns;
 use paperust_web::{Host, Server, Status};
 use paperust_net::sntp;
 
@@ -102,6 +105,11 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// A lost link is tried again this often, as the Arduino driver reconnects by itself.
 const RECONNECT_EVERY: Duration = Duration::from_secs(5);
 const HTTP_PORT: u16 = 80;
+/// The mDNS host label of the reader, `paperust.local`; `paperust-2` and on when another
+/// device has it.
+const MDNS_HOST: &str = "paperust";
+/// The instance name of the reader's services, as browsers and print dialogs list them.
+const MDNS_INSTANCE: &str = "Paperust";
 
 /// A scan asked for right after another one waits this long (the retry delay of C++).
 const SCAN_PAUSE: Duration = Duration::from_millis(500);
@@ -171,6 +179,25 @@ struct Web {
     code: String,
     link: WebLink<String>,
     open_book: Arc<Mutex<Option<String>>>,
+    /// The mDNS host label the server answers to; a rename starts a new server.
+    host: String,
+}
+
+/// The mDNS responder of the link, on the address it was made for.
+struct Mdns {
+    advertiser: mdns::Advertiser,
+    ip: Ipv4Addr,
+}
+
+/// The web server as DNS-SD sees it: `Paperust._http._tcp` on port 80.
+fn web_service() -> mdns::Service {
+    mdns::Service {
+        instance: MDNS_INSTANCE.to_string(),
+        kind: "_http._tcp".to_string(),
+        subtypes: Vec::new(),
+        port: HTTP_PORT,
+        txt: vec!["path=/".to_string()],
+    }
 }
 
 /// The path of a deletion among the web server's events; a connection served is logged.
@@ -205,7 +232,13 @@ pub struct Radio {
     calibre: calibre::net::Driver,
     localsend: localsend::net::Driver,
     printer: ipp::net::Driver,
+    /// The printer's uuid, for its DNS-SD record, once it started.
+    printer_uuid: Option<String>,
     time: sntp::Driver,
+    /// The mDNS responder while something is advertised; dropping it says goodbye.
+    mdns: Option<Mdns>,
+    /// When the responder could not start, to try again later.
+    mdns_failed: Option<Instant>,
     /// The printer's page: the screen in portrait.
     page: (i32, i32),
     card: &'static str,
@@ -224,13 +257,10 @@ pub struct Radio {
 struct Held {
     /// The link is followed by [`Radio::tend`] (display mode), not by the shell's news.
     follow: bool,
-    /// The service advertised; its address is set when the advertiser starts.
-    service: paperust_net::mdns::ServiceInfo,
-    advertiser: Option<paperust_net::mdns::Advertiser>,
-    /// When the advertiser could not start, to try again later.
-    failed: Option<Instant>,
-    /// The printer runs its own responder on the mDNS port meanwhile.
-    printing: bool,
+    /// The mDNS host label, the image's own name.
+    host: String,
+    /// The API's DNS-SD service, advertised while the link is up.
+    service: mdns::Service,
 }
 
 impl Radio {
@@ -260,7 +290,10 @@ impl Radio {
             calibre: calibre::net::Driver::default(),
             localsend: localsend::net::Driver::default(),
             printer: ipp::net::Driver::default(),
+            printer_uuid: None,
             time: sntp::Driver::default(),
+            mdns: None,
+            mdns_failed: None,
             page,
             card,
             boot,
@@ -456,6 +489,8 @@ impl Radio {
         if self.held.is_some() {
             return;
         }
+        // The goodbye goes out while the link is still up.
+        self.mdns = None;
         if !matches!(self.link, Link::Off) {
             let _ = self.wifi.stop();
         }
@@ -539,9 +574,14 @@ impl Radio {
         let open_book = Arc::new(Mutex::new(open_book));
         let device = Device { started: self.boot, ip, access_point, open_book: Arc::clone(&open_book) };
         let mut server = Server::new(self.card, device);
-        // Only pages of the device itself, addressed by its own IP (no DNS rebinding).
-        server.restrict_origins(vec![format!("http://{ip}"), format!("http://{ip}:{HTTP_PORT}")]);
-        server.restrict_hosts(vec![ip.to_string(), format!("{ip}:{HTTP_PORT}")]);
+        // Only pages of the device itself, addressed by its own IP or its mDNS name, which only
+        // the network's devices answer for (no DNS rebinding from a public name).
+        let host = self.mdns_host();
+        let names = [ip.to_string(), format!("{host}.local")];
+        server.restrict_origins(
+            names.iter().flat_map(|name| [format!("http://{name}"), format!("http://{name}:{HTTP_PORT}")]).collect(),
+        );
+        server.restrict_hosts(names.iter().flat_map(|name| [name.clone(), format!("{name}:{HTTP_PORT}")]).collect());
         // Anyone on the same network reaches the port: only who reads the screen gets in.
         server.require_code(code);
         let options = WebOptions { at_end: Some(log_web_stack), ..paperust_web::thread_options() };
@@ -549,8 +589,8 @@ impl Radio {
             .and_then(|listener| WebLink::start(listener, server, options));
         match link {
             Ok(link) => {
-                log::info!("web: serving http://{ip}/");
-                self.server = Some(Web { code: code.to_string(), link, open_book });
+                log::info!("web: serving http://{ip}/ and http://{host}.local/");
+                self.server = Some(Web { code: code.to_string(), link, open_book, host });
                 log_heap("serving");
                 true
             }
@@ -582,7 +622,8 @@ impl Radio {
             Link::Hotspot { ip } => Some((ip, true)),
             _ => None,
         };
-        let running = self.server.as_ref().map(|web| (web.code.as_str(), web.link.ended()));
+        let host = self.mdns_host();
+        let running = self.server.as_ref().map(|web| (web.code.as_str(), web.link.ended() || web.host != host));
         let stale = match (running, code) {
             (Some((running, ended)), Some(code)) => running != code || ended || up.is_none(),
             (Some(_), None) => true,
@@ -713,16 +754,8 @@ impl Radio {
             Link::Station { ip, lost_at: None } | Link::Hotspot { ip } => Some(ip),
             _ => None,
         };
-        // The printer's responder takes the mDNS port: the remote image's pauses.
-        #[cfg(feature = "remote")]
-        if let Some(held) = &mut self.held {
-            held.printing = wanted && ip.is_some();
-            if held.printing {
-                held.advertiser = None;
-            }
-        }
         let (card, wifi, (page_width, page_height)) = (self.card, &self.wifi, self.page);
-        let hotspot = matches!(self.link, Link::Hotspot { .. });
+        let uuid = &mut self.printer_uuid;
         let update = self.printer.step(wanted && ip.is_some(), || {
             let mut options = ipp::net::Options::new(card, ip.unwrap_or(Ipv4Addr::UNSPECIFIED));
             options.folder = PRINTER_FOLDER.to_string();
@@ -730,12 +763,7 @@ impl Radio {
             if let Ok(mac) = wifi.sta_netif().get_mac() {
                 options.uuid = ipp::net::uuid_from(mac);
             }
-            // mDNS answers only its own subnet.
-            let netif = if hotspot { wifi.ap_netif() } else { wifi.sta_netif() };
-            if let Ok(info) = netif.get_ip_info() {
-                let bits = u32::from(info.subnet.mask.0.min(32));
-                options.netmask = Ipv4Addr::from(u32::MAX.checked_shl(32 - bits).unwrap_or(0));
-            }
+            *uuid = Some(options.uuid.clone());
             options.page_width = page_width;
             options.page_height = page_height;
             options.free_space = Some(FreeSpace::new(move || free_space(card)));
@@ -760,6 +788,108 @@ impl Radio {
             }
         };
         Some(NetEvent::Printer(status))
+    }
+
+    /// The mDNS host label the reader answers to now: the responder's, after any rename, or
+    /// the one it will probe.
+    fn mdns_host(&self) -> String {
+        if let Some(mdns) = &self.mdns {
+            return mdns.advertiser.responder().host().to_string();
+        }
+        #[cfg(feature = "remote")]
+        if let Some(held) = &self.held {
+            return held.host.clone();
+        }
+        MDNS_HOST.to_string()
+    }
+
+    /// Runs the one mDNS responder while the link is up and something is advertised: the web
+    /// server while it runs (`_http._tcp`), the printer while it runs (`_ipp._tcp`), the
+    /// remote image's API while it holds its link. Called on every pass of the main loop; the
+    /// responder probes, announces, answers and says goodbye as its clock comes due. A new
+    /// address starts a new responder; one that could not bind is tried again every
+    /// [`RECONNECT_EVERY`].
+    pub fn advertise(&mut self) {
+        let up = match self.link {
+            Link::Station { ip, lost_at: None } => Some((ip, false)),
+            Link::Hotspot { ip } => Some((ip, true)),
+            _ => None,
+        };
+        let mut wanted = Vec::new();
+        if self.server.is_some() {
+            wanted.push(web_service());
+        }
+        if self.printer.running()
+            && let Some(uuid) = &self.printer_uuid
+        {
+            wanted.push(ipp::net::advertisement(uuid, ipp::net::PORT));
+        }
+        #[cfg(feature = "remote")]
+        if let Some(held) = &self.held {
+            wanted.push(held.service.clone());
+        }
+        let Some((ip, access_point)) = up.filter(|_| !wanted.is_empty()) else {
+            if self.mdns.take().is_some() {
+                log::info!("mdns: stopped");
+            }
+            return;
+        };
+        if self.mdns.as_ref().is_some_and(|mdns| mdns.ip != ip) {
+            // A new address from DHCP: the names are probed again there.
+            self.mdns = None;
+        }
+        if self.mdns.is_none() && self.mdns_failed.is_none_or(|at| at.elapsed() >= RECONNECT_EVERY) {
+            let netif = if access_point { self.wifi.ap_netif() } else { self.wifi.sta_netif() };
+            let netmask = netif.get_ip_info().ok().map_or(Ipv4Addr::new(255, 255, 255, 0), |info| {
+                let bits = u32::from(info.subnet.mask.0.min(32));
+                Ipv4Addr::from(u32::MAX.checked_shl(32 - bits).unwrap_or(0))
+            });
+            let host = self.mdns_host();
+            let started = mdns::Responder::new(&host, ip, netmask, crate::esp_sys_ext::system::fill_random, Instant::now())
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::InvalidInput))
+                .and_then(|responder| {
+                    mdns::Advertiser::new(
+                        responder,
+                        std::net::SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, mdns::PORT),
+                        Some(ip),
+                        std::net::SocketAddrV4::new(mdns::GROUP, mdns::PORT),
+                    )
+                });
+            match started {
+                Ok(advertiser) => {
+                    log::info!("mdns: {host}.local on {ip}");
+                    self.mdns = Some(Mdns { advertiser, ip });
+                    self.mdns_failed = None;
+                }
+                Err(error) => {
+                    log::warn!("mdns: cannot start: {error}");
+                    self.mdns_failed = Some(Instant::now());
+                }
+            }
+        }
+        let Some(mdns) = &mut self.mdns else { return };
+        let now = Instant::now();
+        let responder = mdns.advertiser.responder_mut();
+        let gone: Vec<String> = responder
+            .services()
+            .filter(|service| !wanted.iter().any(|wanted| wanted.kind == service.kind))
+            .map(|service| service.kind.clone())
+            .collect();
+        for kind in gone {
+            responder.remove(&kind, now);
+        }
+        for service in wanted {
+            let kind = service.kind.clone();
+            if !responder.add(service, now) {
+                log::warn!("mdns: {kind} not advertised");
+            }
+        }
+        let host = responder.host().to_string();
+        mdns.advertiser.poll(now);
+        let renamed = mdns.advertiser.responder().host();
+        if renamed != host {
+            log::info!("mdns: {host}.local is taken; now {renamed}.local");
+        }
     }
 }
 
@@ -826,9 +956,9 @@ impl Radio {
     /// Keeps the link from now on: [`NetRequest::Stop`] stops the services only, and a lost
     /// station is joined again every [`RECONNECT_EVERY`]. `follow` when no shell polls the
     /// radio (display mode): [`Radio::tend`] follows the link then. `service` is advertised
-    /// over mDNS while the link is up.
-    pub fn hold_link(&mut self, follow: bool, service: paperust_net::mdns::ServiceInfo) {
-        self.held = Some(Held { follow, service, advertiser: None, failed: None, printing: false });
+    /// over mDNS as `<host>.local` while the link is up.
+    pub fn hold_link(&mut self, follow: bool, host: String, service: mdns::Service) {
+        self.held = Some(Held { follow, host, service });
     }
 
     /// The MAC address of the station, for the mDNS name.
@@ -836,8 +966,8 @@ impl Radio {
         self.wifi.sta_netif().get_mac().ok()
     }
 
-    /// One step of the held link, from the board's pass: follows the link in display mode,
-    /// and runs the mDNS advertisement while the link is up and the printer does not run.
+    /// One step of the held link, from the board's pass: follows the link in display mode and
+    /// keeps its address for [`held_address`].
     pub fn tend(&mut self) {
         if self.held.as_ref().is_some_and(|held| held.follow)
             && let Some(event) = self.poll()
@@ -845,53 +975,11 @@ impl Radio {
             log::info!("remote: {event:?}");
         }
         let up = match self.link {
-            Link::Station { ip, lost_at: None } => Some((ip, false)),
-            Link::Hotspot { ip } => Some((ip, true)),
+            Link::Station { ip, lost_at: None } | Link::Hotspot { ip } => Some(ip),
             _ => None,
         };
-        let netif = match up {
-            Some((_, true)) => self.wifi.ap_netif(),
-            _ => self.wifi.sta_netif(),
-        };
-        let netmask = netif.get_ip_info().ok().map(|info| {
-            let bits = u32::from(info.subnet.mask.0.min(32));
-            Ipv4Addr::from(u32::MAX.checked_shl(32 - bits).unwrap_or(0))
-        });
-        let Some(held) = &mut self.held else { return };
-        HELD_ADDRESS.store(up.map_or(0, |(ip, _)| u32::from(ip)), std::sync::atomic::Ordering::Relaxed);
-        let Some((ip, _)) = up.filter(|_| !held.printing) else {
-            held.advertiser = None;
-            return;
-        };
-        if held.advertiser.as_ref().is_some_and(|_| held.service.ip != ip) {
-            // A new address from DHCP: advertise it.
-            held.advertiser = None;
-        }
-        if held.advertiser.is_none() && held.failed.is_none_or(|at| at.elapsed() >= RECONNECT_EVERY) {
-            use paperust_net::mdns::{self, Advertiser, Responder};
-            held.service.ip = ip;
-            held.service.netmask = netmask.unwrap_or(Ipv4Addr::new(255, 255, 255, 0));
-            let advertiser = Advertiser::new(
-                Responder::new(held.service.clone()),
-                std::net::SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, mdns::PORT),
-                Some(ip),
-                std::net::SocketAddrV4::new(mdns::GROUP, mdns::PORT),
-            );
-            match advertiser {
-                Ok(advertiser) => {
-                    advertiser.announce(false);
-                    log::info!("remote: mDNS {}.local on {ip}", held.service.host);
-                    held.advertiser = Some(advertiser);
-                    held.failed = None;
-                }
-                Err(error) => {
-                    log::warn!("remote: no mDNS yet: {error}");
-                    held.failed = Some(Instant::now());
-                }
-            }
-        }
-        if let Some(advertiser) = &held.advertiser {
-            advertiser.poll();
+        if self.held.is_some() {
+            HELD_ADDRESS.store(up.map_or(0, u32::from), std::sync::atomic::Ordering::Relaxed);
         }
     }
 }

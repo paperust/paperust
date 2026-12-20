@@ -15,7 +15,7 @@ use paperust_epd::FrameRef;
 use paperust_gfx::{Orientation, Renderer};
 use paperust_hal::RefreshMode;
 use paperust_hal::storage::{StdStorage, Storage};
-use paperust_net::mdns::ServiceInfo;
+use paperust_net::mdns;
 use paperust_platform::firmware::ImageRules;
 use paperust_platform::{Board, InputEvent};
 use paperust_remote::config::{self, Config, ConfigFile, Hotspot};
@@ -137,7 +137,7 @@ pub fn run<H: RemoteBoard>(
         None => secrets::access_code(&mut HardwareRng),
     };
     let name = format!("{}-{}", image.replace('_', "-"), mac_suffix(radio.mac()));
-    radio.hold_link(state.mode == Mode::Display, service(&name, board, state.mode));
+    radio.hold_link(state.mode == Mode::Display, name.clone(), service(&name, board, state.mode));
     *host.radio_slot() = Some(radio);
     let server = serve(&link, &name, &code, profile.limits().remote_parked);
     log::info!(
@@ -306,16 +306,12 @@ fn mac_suffix(mac: Option<[u8; 6]>) -> String {
     mac.map_or_else(|| "0000".into(), |mac| format!("{:02x}{:02x}", mac[4], mac[5]))
 }
 
-/// The mDNS advertisement of the API: `_http._tcp` on port 8080 as `<name>.local`.
-fn service(name: &str, board: Board, mode: Mode) -> ServiceInfo {
-    ServiceInfo {
+/// The mDNS advertisement of the API: `_http._tcp` on port 8080, the instance named as the host.
+fn service(name: &str, board: Board, mode: Mode) -> mdns::Service {
+    mdns::Service {
         instance: name.into(),
-        service: "_http._tcp".into(),
+        kind: "_http._tcp".into(),
         subtypes: Vec::new(),
-        host: name.into(),
-        // Set when the advertisement starts.
-        ip: Ipv4Addr::UNSPECIFIED,
-        netmask: Ipv4Addr::UNSPECIFIED,
         port: REMOTE_PORT,
         txt: vec![format!("board={}", board.firmware_tag()), format!("mode={}", mode.name()), "path=/".into()],
     }

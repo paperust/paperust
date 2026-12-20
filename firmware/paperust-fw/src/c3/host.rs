@@ -256,10 +256,14 @@ impl<Card> Host for XteinkC3<Card> {
 
     fn pass(&mut self) {
         self.confirmation.poll();
-        // The held link of the remote image and its mDNS name.
+        // The held link of the remote image.
         #[cfg(feature = "remote")]
         if let Some(radio) = self.radio.as_mut() {
             radio.tend();
+        }
+        // The mDNS name and the services that run.
+        if let Some(radio) = self.radio.as_mut() {
+            radio.advertise();
         }
     }
 }
