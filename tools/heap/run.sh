@@ -2,7 +2,7 @@
 # Peak heap of the reader under valgrind massif: the simulator on the X3 and X4 profiles (home,
 # a novel opened cold and warm as EPUB, as an EPUB of 2000 files, as plain text, as Markdown and
 # as FB2, pictures in EPUB and FB2, the reference FB2, the novel in a font family from the card,
-# the custom sleep image), its web server
+# the custom sleep image; the pictures and the sleep image also on the X4 Pro), its web server
 # with a novel uploaded and downloaded, alone and with the novel read and its time synced from the
 # book's settings (the radio on, the reader kept as that left it: on X3 and X4 the book is
 # closed), the Calibre, LocalSend and IPP sessions and the mDNS advertiser of `paperust-net`
@@ -69,6 +69,19 @@ for board in x3 x4; do
     cp "/tmp/pictures/$picture" /tmp/card/.config/paperust/sleep/image
     run_sim "$board-sleep-${picture%.*}" $board "power-hold"
   done
+done
+# The X4 Pro (the Full profile, with its larger picture budget): the books with pictures and the
+# custom sleep image.
+fresh /paperust-formats/testdata/books/images.epub
+run_sim "x4pro-images-epub" x4pro "power,power,idle,down,down,down,down"
+fresh /paperust-formats/testdata/books/images.fb2
+run_sim "x4pro-images-fb2" x4pro "power,power,idle,down,down,down,down"
+for picture in baseline.jpg progressive.jpg rgba.png; do
+  fresh
+  mkdir -p /tmp/card/.config/paperust/sleep
+  printf 'sleep_screen=Custom image\n' > /tmp/card/.config/paperust/settings.txt
+  cp "/tmp/pictures/$picture" /tmp/card/.config/paperust/sleep/image
+  run_sim "x4pro-sleep-${picture%.*}" x4pro "power-hold"
 done
 for test in "calibre_net a_book_is_received_and_another_deleted" \
             "localsend_net the_device_announces_itself_and_answers_senders" \
