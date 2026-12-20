@@ -74,6 +74,8 @@ pub enum Event<'a> {
     Marker { text: &'a [u8], style: InlineStyle },   // one word made for markup: `[Image]`
     PageBreak,
     BlockEnd,
+    NoteRef { spine: u16, id: &'a str },     // the word before refers to the note `id` of file `spine`
+    NoteStart(&'a str), NoteEnd,             // a note body; in the flow back to back, its text left out
 }
 pub struct Located<'a> { pub pos: SourcePos, pub event: Event<'a> }
 ```
@@ -423,7 +425,8 @@ From them:
   layout, which the layout finds again, so nothing reads a position of theirs yet. Keeping one
   cost 8 bytes per chapter of the list the reader holds (a `Section` is 16 bytes on riscv32,
   24 with it, for up to `MAX_SECTIONS` = 1000 chapters) and holding each chapter back until its
-  first word was placed. Search and footnotes can add them when they read them.
+  first word was placed. Search can add them when it reads them; notes (G1, below) keep the
+  position of each note body in an index of their own, beside the pages.
 - The page cache of the app (`page_store`, format 2; format 4 since page cache v2, below) stores
   the start in each record (six bytes, read alone for a binary search, not kept in memory; a
   record too short to hold one is dropped with what follows, as a torn one); `position.txt` is `pos=spine:byte`, the start of the
@@ -1554,6 +1557,128 @@ a float the paginator does not have, and a rule for a page that ends inside the 
 a day to do robustly), sizes between those of the font (no scaling of bitmaps, by design), and
 the sizes of a family from the card, which has one.
 
+## Notes: parser version 4 (G1)
+
+Built 2026-12-20. A reference to a note is marked on its word, the note bodies a book keeps
+for them are left out of the reading flow, and the reader shows a note in a popup over the
+page, laid out alone at the reader's style.
+
+**Events** (paperust-doc, additive). `NoteRef { spine, id }` follows the word that refers to a
+note (its position is the reference's end, so positions never go back): `id` is the target's
+id, `spine` the file it is in (an EPUB link to another document names that document's spine).
+`NoteStart(id)` and `NoteEnd` mark a note body; in the reading flow they come back to back at
+the body's position and its text is not read. `NoteId { spine, id: u64 }` names a note by the
+64-bit FNV-1a hash of its id (`NoteId::new`), the key of the index and of the references kept
+on pages. `EventSource::select_note(note, at)` turns a source into the source of one note: the
+events of its body between `NoteStart` and `NoteEnd`, read from `at` (the body's byte in its
+file, a hint) or from the start of its file; `NoteEvents` ends the stream at `NoteEnd`. A
+source that has no notes answers `Unsupported` (plain text).
+
+**What a note is** (paperust-formats, behind `CssRules::notes`, bit 9):
+
+| Format | Reference | Body, left out of the flow |
+| --- | --- | --- |
+| EPUB, HTML | a link of `epub:type` or `role` `noteref` (`doc-noteref`); or a link whose words are all raised (`sup`) note marks: digits, `*`, `†`, `‡`, `§`, `¶`, `#`, in brackets or not | an element of `epub:type` or `role` `footnote`, `endnote`, `rearnote` (`doc-footnote`, `doc-endnote`) with an id |
+| FB2 | `<a type="note">` with an `l:href` (any prefix of the xlink namespace) to `#id` | a `section` with an id in a `body` after the first |
+| Markdown | `[^label]`, shown as the label raised | `[^label]: text` to the next blank line |
+
+Anything else stays as it was: a plain link, an `aside` without a note type (the notes of
+`long.epub` in the golden trace: their references are found by their raised numbers, their
+text stays in the flow), a `section` of the first FB2 body. A note selected alone is the body
+with its id; in HTML an element of the text (`a`, `span`, `sup`: a number in front of the
+note) starts a note that runs to the end of the block around it, any other element is the
+note to its end. Ids and labels longer than 128 (FB2, HTML) or 64 (Markdown) bytes are not
+notes.
+
+**Layout** (paperust-layout). The word before a `NoteRef` gets the flag `NOTE` and the line
+keeps `TextLine::notes` (`LineNote { word, note }`), at most `MAX_NOTES_PER_BATCH` (64) a batch;
+`NoteStart` and `NoteEnd` are skipped in the flow. With `Paginated::with_note_index` the
+paginator keeps the position of every note body it passes (`take_notes`), up to 64 a batch.
+`LAYOUT_VERSION` stays 5: no page of a book without notes changes.
+
+**Storage** (paperust-app). The page records of `pages.bin` (format 6) end with an optional
+table of the references of the page: a count and, per reference, the word and the `NoteId`
+(12 bytes); a page without references has none, so its record is that of format 5 with the new
+version. `notes.bin` beside the pages is the note index: a 32-byte header (`PRNT`, version 1,
+the key of the pages) and records of 16 bytes (the id, the spine, the byte of the body),
+appended after every batch with the pages, at most 16,384 (256 KiB on the card), never held in
+memory (searched 32 records at a time). It is a hint: a note it lacks, or holds at a wrong
+place, is read from the start of its file, which costs time and nothing else. While the layout
+goes on the index is searched through its open file, as FatFs does not open a file again that
+is open for writing.
+
+**The popup** (paperust-app, `screens/note.rs`). `book::note_pages` opens a second source of
+the book (`paperust_formats::open_again`: an archive entry that the reader's source unpacked
+is read as it is, not unpacked again under it), selects the note and lays it out with the reader's settings at the width of the page
+and the height of the sheet (two fifths of the screen), at most `MAX_NOTE_PAGES` (8): a longer
+note is cut there. The sheet is drawn over the bottom of the page with a rule above it, a hint
+("Back: close") and the page of the note ("2/8"). The reader's place and the layout of the book
+do not change: the popup is a screen over the reader, which closes back to the page as it was.
+
+| Board | Opens a note | In the popup |
+| --- | --- | --- |
+| X4 Pro (touch) | a tap on a reference word (24 px of slop); the book menu, as below | a tap on the sheet: the next page, on the last page closes; a swipe: next or previous page; a tap above the sheet, Back or Power: close; Down and Up turn pages |
+| X3, X4 (buttons) | the book menu: "Notes on this page", a row after the bookmark row only on a page with references; one note opens at once, more open a list ("Note 1", "Note *") | Down and Up: the pages of the note; Back or Power: close |
+
+The remote image mirrors every frame the panel gets, so the popup is mirrored as any screen.
+Notes at the bottom of the page (as printed books place them) are not done and are not planned
+here: they need the paginator to reserve room at the foot of a page for bodies it has not read
+yet, and change every page of a book with notes.
+
+**Switch and versions**: `CssRules::notes` (on in `VERSION_4` = `CURRENT`, off in `NONE`,
+`VERSION_2` and `VERSION_3`, which give the events of parser version 3 byte for byte: their
+digest tables stay in the tests). `PARSER_VERSION` went from 3 to 4 and the page store from
+format 5 to 6, so every cached book is laid out again once; `LAYOUT_VERSION` stays 5.
+
+**What changed** (`tests/notes.rs` of paperust-app: every FB2, HTML, EPUB and Markdown book of
+the corpus laid out with parser version 3 and 4, the references taken off the lines; every
+place saved with version 3 (D5) opens on a page with words of its page that the book kept):
+
+| Book | Pages, version 3 | Pages, version 4 | Pages of version 3 not kept as they were | References |
+| --- | --- | --- | --- | --- |
+| `notes` (FB2, generated: 150 notes) | 42 | 42 | 42 | 150 |
+| `footnotes.html`, `footnotes.epub` | 46 | 46 | 4 | 3 |
+| `many.epub`, `many without toc.epub` | 321 | 320 | 8 | 3 |
+| `too much css.epub` | 104 | 104 | 4 | 3 |
+| `random book 0.epub` | 151 | 150 | 8 | 3 |
+| `notes.epub` (generated: 240 references, footnotes and rear notes) | 32 | 23 | 27 | 240 |
+| `footnotes` (Markdown, generated) | 30 | 21 | 30 | 121 |
+
+Every other FB2, HTML, EPUB and Markdown book of the corpus has the same pages, byte for byte
+(plain text has no notes). The generated FB2 book keeps its page count but every page changes:
+FB2 never showed the notes body, but a reference was a word of its own after a space, and now
+joins the word before it as in the source (`sed.1`). The HTML books with footnotes lose the
+bodies of their `aside`s of `epub:type="footnote"`, the Markdown book its definitions.
+
+**Cost** (against `main`, `2fbf3b0`). Heap (`just heap`, the application's part): the popup of
+a long FB2 note read through its eight pages 110.0 KiB on the X3 (104.6 on the X4), of an EPUB
+note in a book laid out to its end 137.7 (132.3), of an EPUB note while the book is still laid
+out, two parsers open, 123.4 (119.3); in each the popup stays below the peak of the book's own
+layout, or is it (the last). The popup's own share at its peak: 42.3 KiB of inflate state for
+the second reader of the archive and 8.1 KiB of HTML source for an EPUB note, 16 KiB of words
+for an FB2 note. The other scenarios are within 1.8 KiB below and 3.2 KiB above `main`: a line
+of a batch is 24 bytes larger (`TextLine::notes`, empty but for references). Allocations over
+`Shell::step` (counting allocator, generated EPUB, FB2 and Markdown novels and the books with
+notes of the golden trace): a page turn makes the 11 or 12 allocations of `main`, 2.1 to 2.6 KB;
+a turn that lays out the next batch the same count with 5 to 8 KB more (the larger lines);
+opening a note 230 allocations and 29 KB (FB2) or 353 and 179 KB (EPUB, with the archive's
+inflate state), turning its pages none, closing it two. The C3 image is 26,736 bytes larger
+(4,970,416), the X4 Pro image 24,512 (4,946,240). The golden trace against `2fbf3b0`: 45 of
+973 cases differ, all on the EPUB card, whose `long.epub` links raised letters to a notes
+document: those are references now (the notes stay in the flow, an `aside` without a note
+type), so the book menu of their pages has "Notes on this page" and its frame differs, and
+three scripts that walk the menu by rows take another path (48 frames become 34, 50 become 46,
+23 become 21); 80 page turns of `long.epub` on each board in two settings give the same frames
+as `main`. Appended: 25 cases of a card of two books with notes (the menu on every board, with
+the popup's pages, the list, a restart and a place saved by an earlier firmware; taps on the X4 Pro).
+The book fuzz targets now lay out the first eight notes found in a book alone, as the popup
+does; they ran 60 s each without a finding. The fatlock emulation of the golden trace refused
+nothing (it found the index opened twice before the popup searched it through its open file).
+
+Not done: notes at the bottom of the page (above), references inside a note (shown as text in
+the popup, not followed), links of other kinds (G3), and notes longer than eight pages of the
+sheet (cut).
+
 ## Tests
 
 - **paperust-doc**: the type rules (order of positions, saturation) and a lending source behind
@@ -1578,6 +1703,14 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   `book::open` and lay it out with the paginator to its end, as the reader does
   (`book_fb2_images` and `book_epub_images` with the pictures converted), and check that the
   chapters of a finished book are on its pages or at its end.
+- **Notes** (G1; `fb2/mod.rs`, `html/source.rs`, `markdown/` and `tests/events.rs` of
+  paperust-formats, the paginator tests of paperust-layout, `page_store.rs`, `note_index.rs`,
+  `shell/tests.rs` and `tests/notes.rs` of paperust-app): the references and bodies of each
+  format and a note read alone, from its place and from the start of its file; the events of
+  parser version 3 kept with `CssRules::VERSION_3`; references through the page record and its
+  damage; the index cut where the layout goes on, searched while open; the popup from the menu
+  and by a tap closing on the same page; the pages of every book with and without notes, the
+  places of version 3 kept. The book fuzz targets lay out the first eight notes found alone.
 - **Zip archives** (B9; `zip.rs`, `html/source.rs` of paperust-formats, `browser.rs` and
   `shell/tests.rs` of paperust-app): an archive of 3001 entries finds every entry by its name and
   the first of two with one name; names with the same 32-bit hash ("costarring" and "liquid")

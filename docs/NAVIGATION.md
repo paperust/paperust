@@ -45,8 +45,11 @@ Library
       ├─ Go to... ──► (layout to the end) ──► Go to: 0 % … 100 % ──► Book
       ├─ Statistics ──► Reading statistics ──► Book menu
       ├─ Add / Remove bookmark ► Book (the same page)
+      ├─ Notes on this page ──► Note (one note) / Notes list ──► Note     (a page with references)
       ├─ * Bookmark 1 … N ──► Book (the bookmark's page)
       └─ Chapter 1 … Chapter N ─► Book (the first page of the chapter)
+
+Book ── tap on a reference (X4 Pro) ──► Note (a sheet over the page) ── Back, Power ──► Book (the same page)
 
 Outside the tree:
 • "Cannot read": an error message, from any screen; it leaves to the Library.
@@ -80,6 +83,12 @@ stateDiagram-v2
     BookMenu --> Statistics: Statistics
     Statistics --> BookMenu: Power, Back, tap
     Statistics --> Sleep: Power, hold
+    Book --> Note: tap on a reference
+    BookMenu --> Note: Notes on this page, one note
+    BookMenu --> NotesList: Notes on this page, more notes
+    NotesList --> Note: a note
+    NotesList --> BookMenu: Back
+    Note --> Book: Back, Power, tap above the sheet, tap on the last page
     GoTo --> Book: percent
     Settings --> BookMenu: Back without changes
     Settings --> Applying: Back with changes
@@ -271,6 +280,7 @@ remapped, as in C++.
 | `Up⏵` | the start of the current chapter; if already there, of the previous one | half |
 | `Power` | → **Book menu** | half |
 | `Back` | → **Book menu** | half |
+| `Tap` on a reference to a note (24 px around its word) | → **Note** | fast |
 | `Tap` in the left third | the previous page | as for `Up` |
 | `Tap` in the right third | the next page | as for `Down` |
 | `Tap` in the middle third | → **Book menu** | half |
@@ -293,7 +303,7 @@ The position is saved to the card on every page turn.
 
 The title is the file name. Rows: `Continue reading` (the current page number on the right), `Library`,
 `Settings`, `Go to...`, `Statistics`, `Add bookmark` (on a page with a bookmark, `Remove bookmark`; at 50 bookmarks,
-`Bookmarks are full`), then the bookmarks in book order (`* first words of the page`, the page
+`Bookmarks are full`), `Notes on this page` (only on a page that refers to notes), then the bookmarks in book order (`* first words of the page`, the page
 number on the right), then the chapters with the number of their first page. A chapter without a
 title is `Section N`. The menu opens on the current chapter, placed in the middle of the screen;
 if there are no chapters or the page is before the first chapter, on `Continue reading`. While
@@ -319,12 +329,36 @@ remembers the new page. In a book without chapters only the page number remains.
 | `Power` on `Remove bookmark` | the bookmark is removed → **Book**, the same page | half |
 | `Power` on `Bookmarks are full` | nothing | — |
 | `Power` on a bookmark | → **Book**, the bookmark's page | half |
+| `Power` on `Notes on this page` | one note: → **Note**; more: → **Notes list** | fast; half |
 | `Back` | → **Book**, the same page | half |
 | `Tap` on a row | the same as `Power` on that row | half |
 | `Tap` outside the rows | nothing | — |
 | `Swipe ↑` / `Swipe ↓` | the list one screen down / up | fast |
 | `Swipe ←` / `Swipe →` | nothing | — |
 | `Power⏵` | → **Sleep** (it wakes in the book) | full |
+
+### 4.3.1. Note and notes list
+
+A note (G1: EPUB `noteref` links and links of raised note numbers, FB2 `type="note"` links,
+Markdown `[^1]`) opens in a sheet over the bottom two fifths of the page: a rule, the note laid
+out at the reader's style, `Back: close` at the bottom left and, for a note of more than one
+page, `2/8` at the bottom right. The page above stays as it was; closing the sheet returns to
+it without changing the place. A note of more than eight pages of the sheet is cut after the
+eighth. A note that is not in the book shows "Note not found".
+
+| Input | What happens | Refresh |
+|---|---|---|
+| `Down` / `Up` | the next / previous page of the note; on the last / first, nothing | fast |
+| `Power`, `Back` | → **Book**, the same page | half |
+| `Tap` on the sheet | the next page; on the last page → **Book** | fast; half |
+| `Tap` above the sheet | → **Book** | half |
+| `Swipe ←` / `Swipe ↑` | the next page | fast |
+| `Swipe →` / `Swipe ↓` | the previous page | fast |
+| `Power⏵` | → **Sleep** (it wakes in the book) | full |
+
+The notes list (the title `Notes on this page`) has `Back`, then a row per reference of the page,
+`Note 1`, `Note *`, by the reference's word. `Power` or a tap on a note opens it; `Back`, or
+`Power` on `Back`, returns to the book menu.
 
 ### 4.4. Reading settings
 
@@ -488,6 +522,7 @@ The folder the Library was on is not remembered between starts.
 | The PapyriX import question | `/.config/paperust/papyrix-import.txt` (lines `file=.papyrix/settings.bin`, `file=.papyrix/wifi.bin`, `file=.papyrix/wifi.bin.bak`: the PapyriX files the first start imported, and the backup of `wifi.bin`) | written by the import; removed when the question "Erase the imported PapyriX files from the card?" is answered (Yes erases those files, No or Back keeps them) |
 | The 2048 game | `/.config/paperust/apps/2048.txt` (lines `cells=` 16 powers of two, `score=`, `won=`) | on leaving the game and before sleep |
 | Laid-out pages and the contents | `/.config/paperust/cache/<book>/pages.bin`, `sections.txt` | as layout proceeds |
+| Where the notes of a book are | `/.config/paperust/cache/<book>/notes.bin` (a hint: a note it lacks is read from the start of its file) | as layout proceeds |
 
 The `/.paperust/` folder of earlier versions is moved to `/.config/paperust/` at start.
 
@@ -498,6 +533,7 @@ The `/.paperust/` folder of earlier versions is moved to `/.config/paperust/` at
 | Turn pages | `Down` / `Up` | the edges of the screen or a swipe |
 | To the next chapter | `Down⏵` | the middle → the chapter's row |
 | Contents | `Power` | the middle of the screen or `Back` |
+| Read a note | `Power`, select `Notes on this page`, `Power` | tap the reference |
 | Return from the menu | `Power` on `Continue reading` | `Back` |
 | Leave the book | `Power`, select `Library`, `Power` | the middle → `Library` |
 | Change the font | `Power` → `Settings` → `Font size` → the first row | the same with taps |
@@ -526,3 +562,5 @@ takes a second, which is how a script accumulates reading time). The simulator h
 ## 8. What is missing so far
 
 - no search;
+- notes only in a sheet over the page, not at the bottom of the page as printed books place
+  them; references inside a note are not followed;
