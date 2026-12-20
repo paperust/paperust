@@ -234,10 +234,14 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
   "Notes on this page" in the book menu, a row only on a page with references (one note opens
   at once, more are listed). `book::note_pages` lays the note out alone, from a second source
   of the book (`EventSource::select_note`), at the reader's settings and the sheet's height, at
-  most `MAX_NOTE_PAGES` (8); the place and the layout of the book do not change. `notes.bin`
-  (`note_index`, beside `pages.bin`, on `std::fs`) keeps where each note body is, appended
-  with the pages after every batch, at most `MAX_NOTES` (16,384) records of 16 bytes searched
-  32 at a time, never held: a hint, as a note it lacks is read from the start of its file.
+  most `MAX_NOTE_PAGES` (8, the last marked `8/8+` when the note goes on); the place does not
+  change. On a small heap (`Limits::note_block`, the C3) a message comes first, the layout stops
+  (`Reader::release_layout`) and goes on later, and a notice shows without a free block of
+  48 KiB. `notes.bin` (`note_index`, beside `pages.bin`, on `std::fs`; FB2 only, whose source
+  starts a note at its place, `Format::seeks_notes`; made with the first note found) keeps
+  where each note body is, appended with the pages after every batch, at most `MAX_NOTES`
+  (16,384) records of 16 bytes searched 32 at a time, never held: a hint, as a note it lacks is
+  read from the start of its file.
 - Recent books: `MAX_RECENT` (20), a file of at most 64 KiB; bookmarks: `MAX_BOOKMARKS` (50) per
   book, labels of `MAX_BOOKMARK_LABEL_BYTES` (63), a file of at most 64 KiB; a position that does
   not parse, and in a file of the older form a page number above 1 000 000, is a damaged line.

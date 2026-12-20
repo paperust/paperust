@@ -86,8 +86,8 @@ page.
 - **Reading:** table of contents, chapter jumps, bookmarks, "Go to" by percent, reading
   statistics. Notes (EPUB `noteref` links and raised note numbers, FB2 `type="note"` links,
   Markdown `[^1]`) open in a sheet over the page: a tap on the reference on the X4 Pro, "Notes
-  on this page" in the book menu on every board; the note bodies are left out of the reading
-  flow (not placed at the bottom of the page). The place and the bookmarks are positions in the book's text, so they stay on the
+  on this page" in the book menu on every board; footnote bodies are left out of the reading
+  flow (not placed at the bottom of the page), end notes stay in it. The place and the bookmarks are positions in the book's text, so they stay on the
   same words when the font, the margins or the orientation change.
 - **Library:** home screen with the current book and its cover, a library rooted at a books
   folder, recent books, the 2048 game, English and Russian interface, on-screen keyboard.

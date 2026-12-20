@@ -1443,18 +1443,20 @@ G1 was done on 2026-12-20 in a popup ([DOC_IR.md](DOC_IR.md), "Notes: parser ver
 a reference and `NoteStart`/`NoteEnd` around a note body (additive in paperust-doc), and
 `EventSource::select_note`, which reads one note alone; parser version 4 (`CssRules::notes`)
 finds EPUB `noteref` links and links of raised note marks, FB2 `type="note"` links and
-Markdown `[^1]`, and leaves EPUB `footnote`/`endnote`/`rearnote` bodies and Markdown
-definitions out of the flow (FB2 never showed its notes body). The paginator marks the word,
-keeps the references on the line and the positions of the bodies; the page store (format 6)
-keeps the references of a page, `notes.bin` the bodies' positions as a hint (bounded at 16,384
-records on the card, never in memory). A note opens in a sheet over the page, laid out by the
+Markdown `[^1]`, and leaves EPUB `footnote` bodies and Markdown definitions out of the flow
+(EPUB end notes stay in it; FB2 never showed its notes body). The paginator marks the word,
+keeps the references of a page in one list and the positions of the bodies; the page store
+(format 6) keeps the references of a page, `notes.bin` the positions of an FB2 book's note
+bodies as a hint (the only format that reads a note from a position; bounded at 16,384 records
+on the card, never in memory). A note opens in a sheet over the page, laid out by the
 same paginator at the reader's style, up to eight pages: by a tap on the X4 Pro, from "Notes on
 this page" in the book menu on every board; Back returns to the page as it was, and the remote
 image mirrors it as any frame. `PARSER_VERSION` 4, `LAYOUT_VERSION` stays 5. Only books with
 note bodies or references change (9 of the corpus, the generated ones among them); every place
-of version 3 opens on its words. With a popup open the heap stays below the book's own peak on
-the C3, or is it while the book is still laid out (123.4 KiB, two parsers); page turns
-allocate as on `main`; the C3 image is 26.7 KB larger, the X4 Pro image 24.5 KB. The golden
+of version 3 opens on its words. On the C3 the layout stops while a note opens (a message
+first; a notice without a free block of 48 KiB), so the heap with a popup open stays at or below
+the book's own peak, also for a large EPUB book opened cold with a note; page turns allocate as
+on `main`; the C3 image is 28.5 KB larger, the X4 Pro image 26.8 KB. The golden
 trace differs in 45 of 973 cases, all the book menu of `long.epub`, whose raised letters are
 references now. Notes at the bottom of the page were left out: the paginator would have to
 reserve room at the foot of a page for bodies it has not read yet, and every page of a book

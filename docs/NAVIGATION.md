@@ -280,7 +280,7 @@ remapped, as in C++.
 | `Up⏵` | the start of the current chapter; if already there, of the previous one | half |
 | `Power` | → **Book menu** | half |
 | `Back` | → **Book menu** | half |
-| `Tap` on a reference to a note (24 px around its word) | → **Note** | fast |
+| `Tap` on a reference to a note (12 px beside its word, anywhere on its line; the nearest; not on the side margins) | → **Note** | fast |
 | `Tap` in the left third | the previous page | as for `Up` |
 | `Tap` in the right third | the next page | as for `Down` |
 | `Tap` in the middle third | → **Book menu** | half |
@@ -342,9 +342,12 @@ remembers the new page. In a book without chapters only the page number remains.
 A note (G1: EPUB `noteref` links and links of raised note numbers, FB2 `type="note"` links,
 Markdown `[^1]`) opens in a sheet over the bottom two fifths of the page: a rule, the note laid
 out at the reader's style, `Back: close` at the bottom left and, for a note of more than one
-page, `2/8` at the bottom right. The page above stays as it was; closing the sheet returns to
-it without changing the place. A note of more than eight pages of the sheet is cut after the
-eighth. A note that is not in the book shows "Note not found".
+page, `2/8` at the bottom right. The page above stays as it was (a line the sheet cuts through
+is covered whole); closing the sheet returns to it without changing the place. A note of more
+than eight pages of the sheet is cut after the eighth, which shows `8/8+`. A note that is not in
+the book shows "Note not found". On the X3 and X4 "Opening the note" shows first (the layout of
+the book pauses for the note's memory and goes on later); without the memory for it, "Not
+enough memory for the note" shows instead.
 
 | Input | What happens | Refresh |
 |---|---|---|
@@ -522,7 +525,7 @@ The folder the Library was on is not remembered between starts.
 | The PapyriX import question | `/.config/paperust/papyrix-import.txt` (lines `file=.papyrix/settings.bin`, `file=.papyrix/wifi.bin`, `file=.papyrix/wifi.bin.bak`: the PapyriX files the first start imported, and the backup of `wifi.bin`) | written by the import; removed when the question "Erase the imported PapyriX files from the card?" is answered (Yes erases those files, No or Back keeps them) |
 | The 2048 game | `/.config/paperust/apps/2048.txt` (lines `cells=` 16 powers of two, `score=`, `won=`) | on leaving the game and before sleep |
 | Laid-out pages and the contents | `/.config/paperust/cache/<book>/pages.bin`, `sections.txt` | as layout proceeds |
-| Where the notes of a book are | `/.config/paperust/cache/<book>/notes.bin` (a hint: a note it lacks is read from the start of its file) | as layout proceeds |
+| Where the notes of a book are | `/.config/paperust/cache/<book>/notes.bin`, FB2 books with notes only (a hint: a note it lacks is read from the start of its file) | as layout proceeds |
 
 The `/.paperust/` folder of earlier versions is moved to `/.config/paperust/` at start.
 
