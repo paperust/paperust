@@ -1116,6 +1116,9 @@ dependencies = [
 [[package]]
 name = "paperust-image"
 version = "0.0.0"
+dependencies = [
+ "miniz_oxide",
+]
 
 [[package]]
 name = "paperust-layout"
