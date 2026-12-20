@@ -434,6 +434,7 @@ dependencies = [
 name = "paperust-hal"
 version = "0.0.0"
 dependencies = [
+ "getrandom",
  "paperust-epd",
 ]
 
@@ -462,6 +463,7 @@ dependencies = [
 name = "paperust-net"
 version = "0.0.0"
 dependencies = [
+ "getrandom",
  "memchr",
  "paperust-text",
 ]

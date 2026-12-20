@@ -1,13 +1,14 @@
 //! Secrets the reader shows on its screen to be typed or scanned elsewhere: the password of
 //! its hotspot and the access code of its web server.
 //!
-//! They are made from random bytes of the platform ([`crate::Shell::set_random`]: the hardware
-//! generator on the device), in an alphabet without symbols that look alike (no 0, O, 1, I), so
+//! They are made from random bytes of the platform's [`Rng`] ([`crate::Shell::set_random`]: the
+//! hardware generator on the device, drawn while the radio is on), in an alphabet without symbols that look alike (no 0, O, 1, I), so
 //! they read and type easily.
 
 use std::io;
 use std::path::Path;
 
+use paperust_hal::Rng;
 use paperust_hal::storage::Storage;
 
 /// 32 symbols: one per five bits of a random byte, so every symbol is equally likely.
@@ -19,8 +20,8 @@ pub const CODE_LEN: usize = 8;
 /// Symbols of the hotspot password: 50 bits, more than the 8 symbols WPA2 needs.
 pub const PASSWORD_LEN: usize = 10;
 
-/// A source of random bytes: fills the slice it is given.
-pub type Random = Box<dyn FnMut(&mut [u8])>;
+/// The platform's source of random bytes, as the shell keeps it.
+pub type Random = Box<dyn Rng>;
 
 const HOTSPOT_FILE: &str = "hotspot.txt";
 const HEADER: &str = "# Paperust hotspot password\n";
@@ -31,9 +32,9 @@ fn secret(random: &[u8]) -> String {
 }
 
 /// A new access code of the web server.
-pub fn access_code(random: &mut dyn FnMut(&mut [u8])) -> String {
+pub fn access_code(random: &mut dyn Rng) -> String {
     let mut bytes = [0; CODE_LEN];
-    random(&mut bytes);
+    random.fill(&mut bytes);
     secret(&bytes)
 }
 
@@ -51,36 +52,16 @@ pub fn load_hotspot_password(storage: &dyn Storage, data_root: &Path) -> Option<
 
 /// The hotspot password: the one kept in `data_root`, or a new one, kept there for the next
 /// time so that a phone that joined once joins again.
-pub fn hotspot_password(
-    storage: &dyn Storage,
-    data_root: &Path,
-    random: &mut dyn FnMut(&mut [u8]),
-) -> io::Result<String> {
+pub fn hotspot_password(storage: &dyn Storage, data_root: &Path, random: &mut dyn Rng) -> io::Result<String> {
     if let Some(password) = load_hotspot_password(storage, data_root) {
         return Ok(password);
     }
     let mut bytes = [0; PASSWORD_LEN];
-    random(&mut bytes);
+    random.fill(&mut bytes);
     let password = secret(&bytes);
     let text = format!("{HEADER}version={VERSION}\npassword={password}\n");
     storage.write_durable(&data_root.join(HOTSPOT_FILE), text.as_bytes())?;
     Ok(password)
-}
-
-/// Random bytes for a platform that gives none: SipHash under the standard library's hasher
-/// keys, which it takes from the operating system's generator (`esp_fill_random` under
-/// ESP-IDF), over the time. The device gives its own source anyway, so that it draws the bytes
-/// while the radio is on and the hardware generator is truly random.
-pub fn system_random(out: &mut [u8]) {
-    use std::hash::{BuildHasher, Hasher};
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_nanos());
-    for (index, chunk) in out.chunks_mut(8).enumerate() {
-        let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
-        hasher.write_u128(nanos);
-        hasher.write_usize(index);
-        let bytes = hasher.finish().to_le_bytes();
-        chunk.copy_from_slice(&bytes[..chunk.len()]);
-    }
 }
 
 #[cfg(test)]

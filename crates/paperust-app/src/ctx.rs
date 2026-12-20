@@ -109,7 +109,7 @@ impl Ctx {
             recent: RecentBooks::new(Rc::clone(&storage), &data_root, &sd_root),
             stats: stats::Store::new(Rc::clone(&storage), &data_root, &sd_root),
             storage,
-            random: Box::new(crate::secrets::system_random),
+            random: Box::new(paperust_hal::SystemRng),
             book: None,
             session: Session::default(),
             now_ms: 0,

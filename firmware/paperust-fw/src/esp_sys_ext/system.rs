@@ -30,6 +30,26 @@ pub fn fill_random(out: &mut [u8]) {
     unsafe { sys::esp_fill_random(out.as_mut_ptr().cast(), out.len()) }
 }
 
+/// The hardware generator as the application's [`paperust_hal::Rng`]: the hotspot password,
+/// the access codes, and through `paperust_net` (whose `getrandom` calls the same
+/// `esp_fill_random`) the mDNS delays, tokens and uuids.
+///
+/// It is truly random only while the radio is on: its noise comes from the RF subsystem, and
+/// the SAR ADC entropy the second-stage bootloader enables (`bootloader_random_enable`) is
+/// disabled before the application starts; this firmware does not enable it again, as it
+/// would take the ADC the X4 battery reads. With the radio off the numbers are pseudo-random,
+/// so every secret is drawn with the radio on: the hotspot password once the driver started
+/// (`Radio::start_hotspot`), the access code once the link is up, the services' tokens while
+/// they run.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct HardwareRng;
+
+impl paperust_hal::Rng for HardwareRng {
+    fn fill(&mut self, out: &mut [u8]) {
+        fill_random(out);
+    }
+}
+
 /// `esp_rom_delay_us`: a busy wait in ROM code.
 pub fn delay_us(microseconds: u32) {
     // SAFETY: a wait without memory access.

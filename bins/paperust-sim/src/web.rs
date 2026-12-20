@@ -43,7 +43,7 @@ pub fn run(card: &Path, port: u16, code: Option<&str>, open_book: Option<String>
         .map_err(|error| format!("cannot listen on port {port}: {error}"))?;
     let port = listener.local_addr().map_err(|error| error.to_string())?.port();
     let code = code.map_or_else(
-        || paperust_app::secrets::access_code(&mut paperust_app::secrets::system_random),
+        || paperust_app::secrets::access_code(&mut paperust_hal::SystemRng),
         |code| code.to_ascii_uppercase(),
     );
     println!("web server: http://127.0.0.1:{port}/#code={code} (access code {code})");

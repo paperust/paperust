@@ -230,11 +230,14 @@ fn the_wifi_networks() {
 
 #[test]
 fn the_hotspot_password() {
-    let new = crate::secrets::hotspot_password(&*new_card(), &data_root(), &mut |bytes| bytes.fill(7)).unwrap();
+    let new =
+        crate::secrets::hotspot_password(&*new_card(), &data_root(), &mut |bytes: &mut [u8]| bytes.fill(7)).unwrap();
     check_durable(
         None,
         &new,
-        |storage, _| crate::secrets::hotspot_password(&**storage, &data_root(), &mut |bytes| bytes.fill(7)).is_ok(),
+        |storage, _| {
+            crate::secrets::hotspot_password(&**storage, &data_root(), &mut |bytes: &mut [u8]| bytes.fill(7)).is_ok()
+        },
         |storage| crate::secrets::load_hotspot_password(&**storage, &data_root()),
     );
 }

@@ -15,6 +15,12 @@ slot an update is written to) stay in [paperust-platform](../paperust-platform);
   the application, the simulator and the panel drivers share one type.
 - `Clock`: monotonic milliseconds since boot. `std::time::Instant` implements it, counting from
   that instant; the firmware takes one at boot.
+- `Rng`: a source of random bytes for secrets and tokens (the hotspot password, the access
+  codes), given to `Shell::set_random`. The firmware implements it over `esp_fill_random`
+  (`HardwareRng` in its `esp_sys_ext`), `SystemRng` over the operating system's generator
+  (`getrandom`) for the simulator and tests, and any closure that fills a slice is one too. The
+  hardware generator of the ESP32 family is truly random only while the radio is on (the
+  bootloader's entropy source is off once the application runs), so secrets are drawn then.
 - `storage::Storage`: the card the application keeps its files on, passed to `Shell::new`.
   Paths are absolute, under the mount point. The operations of a file system (`open`, `create`
   with `WriteFile::sync`, `metadata`, `list`, `create_dir_all`, `rename`, `remove_file`,
@@ -39,6 +45,8 @@ slot an update is written to) stay in [paperust-platform](../paperust-platform);
 
 ## Limits and security
 
+- `SystemRng` panics if the system's generator fails, rather than give a guessable secret; no
+  supported system has one that can fail.
 - `Clock` has no state and allocates nothing. `Clock::now_ms` of an `Instant` saturates at
   `u64::MAX`.
 - `Storage::open` and `Storage::create` return a boxed file: one small allocation per file
@@ -82,7 +90,8 @@ turn: what reads back is always the old content or the new one, and the next wri
 
 ## Paperust dependencies
 
-[paperust-epd](https://github.com/paperust/paperust-epd), for `RefreshMode`.
+[paperust-epd](https://github.com/paperust/paperust-epd), for `RefreshMode`; `getrandom` for
+`SystemRng`.
 
 Used by [paperust-app](../paperust-app), [paperust-runtime](../paperust-runtime), the
 firmware (`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).

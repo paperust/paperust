@@ -114,9 +114,9 @@ impl Shell {
     }
 
     /// Gives the source of random bytes for the secrets the reader shows: the hotspot password
-    /// and the access code of the web server. Without one they come from the standard library's
-    /// hasher, keyed from the system's generator (`secrets::system_random`).
-    pub fn set_random(&mut self, source: impl FnMut(&mut [u8]) + 'static) {
+    /// and the access code of the web server. Without one they come from the operating
+    /// system's generator ([`paperust_hal::SystemRng`]).
+    pub fn set_random(&mut self, source: impl paperust_hal::Rng + 'static) {
         self.ctx.random = Box::new(source);
     }
 

@@ -252,20 +252,21 @@ fn holding_up_on_the_status_screen_makes_a_new_code_and_holding_power_starts_the
     let mut device = Device::new("buttons", Profile::Full, Box::new(MemoryPlanes::default()));
     let data = device.card.0.join(paperust_app::DATA_DIR);
     let storage: Rc<dyn Storage> = Rc::new(StdStorage);
-    let mut config = ConfigFile::open(storage.clone(), &data, &mut |bytes| bytes.fill(1)).unwrap();
+    let mut config = ConfigFile::open(storage.clone(), &data, &mut |bytes: &mut [u8]| bytes.fill(1)).unwrap();
     config.set_mode(Mode::Display).unwrap();
     device.display.state_mut().config = Some(config);
 
     // On the status screen (the first one): a new code.
     device.press(&[InputEvent::LongPress(Button::Up)]);
     assert_eq!(device.call("GET", "/api/status").status, 401, "the old code is refused");
-    let code = ConfigFile::open(storage.clone(), &data, &mut |_| unreachable!()).unwrap().config().code.clone();
+    let code =
+        ConfigFile::open(storage.clone(), &data, &mut |_: &mut [u8]| unreachable!()).unwrap().config().code.clone();
     assert_ne!(code, CODE);
     assert_eq!(device.display.server().unwrap().code(), code);
 
     device.press(&[InputEvent::LongPress(Button::Power)]);
     assert!(device.display.restarting());
-    let reread = ConfigFile::open(storage, &data, &mut |_| unreachable!()).unwrap();
+    let reread = ConfigFile::open(storage, &data, &mut |_: &mut [u8]| unreachable!()).unwrap();
     assert_eq!(reread.config().mode, Mode::Remote);
 }
 
@@ -274,7 +275,7 @@ fn an_image_with_display_mode_only_refuses_remote_mode() {
     let mut device = Device::new("only", Profile::Lite, Box::new(MemoryPlanes::default()));
     let data = device.card.0.join(paperust_app::DATA_DIR);
     let storage: Rc<dyn Storage> = Rc::new(StdStorage);
-    let mut config = ConfigFile::open(storage.clone(), &data, &mut |bytes| bytes.fill(1)).unwrap();
+    let mut config = ConfigFile::open(storage.clone(), &data, &mut |bytes: &mut [u8]| bytes.fill(1)).unwrap();
     config.set_mode(Mode::Display).unwrap();
     device.display.state_mut().config = Some(config);
     device.display.state_mut().facts.remote_mode = false;
@@ -290,7 +291,7 @@ fn an_image_with_display_mode_only_refuses_remote_mode() {
     device.press(&[InputEvent::LongPress(Button::Power)]);
     assert!(!device.display.restarting());
     assert!(device.fake().calls.len() > shown, "the status screen again");
-    let reread = ConfigFile::open(storage, &data, &mut |_| unreachable!()).unwrap();
+    let reread = ConfigFile::open(storage, &data, &mut |_: &mut [u8]| unreachable!()).unwrap();
     assert_eq!(reread.config().mode, Mode::Display);
 }
 

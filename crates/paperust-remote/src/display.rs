@@ -227,7 +227,7 @@ impl<H: Host> Display<H> {
             status_since: None,
             last: None,
             port: crate::REMOTE_PORT,
-            random: Box::new(paperust_app::secrets::system_random),
+            random: Box::new(paperust_hal::SystemRng),
         };
         Self { host, core, server: None }
     }

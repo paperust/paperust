@@ -345,7 +345,7 @@ fn the_mode_is_kept_for_the_next_start() {
     assert_eq!(device.post("/api/mode", "mode=display").status, 503, "no configuration");
     let data = device._card.0.join(paperust_app::DATA_DIR);
     let storage: Rc<dyn Storage> = Rc::new(StdStorage);
-    let config = ConfigFile::open(storage.clone(), &data, &mut |bytes| bytes.fill(1)).unwrap();
+    let config = ConfigFile::open(storage.clone(), &data, &mut |bytes: &mut [u8]| bytes.fill(1)).unwrap();
     device.runtime.host_mut().state_mut().config = Some(config);
 
     assert_eq!(device.post("/api/mode", "mode=remote").status, 200, "already");
@@ -353,7 +353,7 @@ fn the_mode_is_kept_for_the_next_start() {
     assert_eq!(device.post("/api/mode", "mode=sideways").status, 400);
     assert_eq!(device.post("/api/mode", "mode=display").status, 202);
     assert!(device.runtime.host().restarting());
-    let reread = ConfigFile::open(storage, &data, &mut |_| unreachable!("kept")).unwrap();
+    let reread = ConfigFile::open(storage, &data, &mut |_: &mut [u8]| unreachable!("kept")).unwrap();
     assert_eq!(reread.config().mode, Mode::Display);
 }
 

@@ -9,6 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use paperust_hal::Rng;
 use paperust_hal::storage::Storage;
 
 use crate::Mode;
@@ -104,7 +105,7 @@ impl std::fmt::Debug for ConfigFile {
 impl ConfigFile {
     /// The configuration in the data folder `data_root`; a new code from `random` when it has
     /// none, written back so that the next start finds it.
-    pub fn open(storage: Rc<dyn Storage>, data_root: &Path, random: &mut dyn FnMut(&mut [u8])) -> io::Result<Self> {
+    pub fn open(storage: Rc<dyn Storage>, data_root: &Path, random: &mut dyn Rng) -> io::Result<Self> {
         let path = data_root.join(FILE);
         let text = storage.read_durable_to_string(&path).unwrap_or_default();
         let (code, mode, hotspot) = Config::parse(&text);
@@ -128,7 +129,7 @@ impl ConfigFile {
     }
 
     /// Replaces the code with a new random one; the code.
-    pub fn new_code(&mut self, random: &mut dyn FnMut(&mut [u8])) -> io::Result<String> {
+    pub fn new_code(&mut self, random: &mut dyn Rng) -> io::Result<String> {
         self.config.code = paperust_app::secrets::access_code(random);
         self.save()?;
         Ok(self.config.code.clone())
@@ -191,7 +192,8 @@ mod tests {
         let mut state =
             crate::State::new(crate::tests::facts(paperust_platform::Board::X4Pro), paperust_platform::Profile::Full);
         let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::new());
-        state.config = Some(ConfigFile::open(storage, Path::new("/card"), &mut |bytes| bytes.fill(b'Q')).unwrap());
+        state.config =
+            Some(ConfigFile::open(storage, Path::new("/card"), &mut |bytes: &mut [u8]| bytes.fill(b'Q')).unwrap());
         let code = state.config.as_ref().unwrap().config().code.clone();
         assert!(!format!("{config:?} {state:?}").contains("ABCD"));
         assert!(!format!("{state:?}").contains(&code), "the code stays out of logs");

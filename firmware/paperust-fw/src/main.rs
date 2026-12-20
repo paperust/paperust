@@ -373,7 +373,7 @@ fn main() -> Result<(), sys::EspError> {
     app.set_touch_screen(has_touch);
     app.set_front_light(BOARD.has_front_light());
     app.set_profile(BOARD.profile());
-    app.set_random(net::hardware_random);
+    app.set_random(crate::esp_sys_ext::system::HardwareRng);
     // After `Shell::new`, which moves the data folder of earlier versions.
     if sd.is_some() {
         report_reader_state();

@@ -74,7 +74,7 @@ pub fn run(options: &Options) -> Result<(), String> {
     let port = listener.local_addr().map_err(|error| error.to_string())?.port();
     let data = options.sd.join(paperust_app::DATA_DIR);
     let open = || {
-        ConfigFile::open(Rc::new(StdStorage), &data, &mut paperust_app::secrets::system_random)
+        ConfigFile::open(Rc::new(StdStorage), &data, &mut paperust_hal::SystemRng)
             .map_err(|error| format!("cannot open remote.txt in {}: {error}", data.display()))
     };
     let config = open()?;

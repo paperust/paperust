@@ -97,12 +97,6 @@ pub fn serve(radio: Option<&mut Radio>, app: &mut Shell) {
     }
 }
 
-/// Random bytes of the hardware generator, for the shell's secrets. They are truly random only
-/// while the radio is on, which is when the shell asks for them.
-pub fn hardware_random(out: &mut [u8]) {
-    crate::esp_sys_ext::system::fill_random(out);
-}
-
 /// `updateConnection` gives up on a network after 15 s.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// A lost link is tried again this often, as the Arduino driver reconnects by itself.

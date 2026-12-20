@@ -11,6 +11,8 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+# The operating system's random generator, for `SystemRng` (`esp_fill_random` under ESP-IDF).
+getrandom = "0.4"
 paperust-epd.workspace = true
 
 [lints]

@@ -307,7 +307,7 @@ fn main() -> Result<(), sys::EspError> {
     app.set_touch_screen(false);
     app.set_front_light(false);
     app.set_profile(board.profile());
-    app.set_random(net::hardware_random);
+    app.set_random(crate::esp_sys_ext::system::HardwareRng);
     // No PSRAM: the custom sleep image is converted only with a block of the profile's limit.
     app.set_largest_free_block(|| heap().2);
     if sd.is_some() {

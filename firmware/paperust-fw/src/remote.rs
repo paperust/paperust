@@ -23,6 +23,7 @@ use paperust_remote::display::draw_status;
 use paperust_remote::{Display, Facts, Heap, Link, LinkKind, Mode, PlaneStore, REMOTE_PORT, Remote, Server, State};
 use paperust_runtime::{Host, Runtime};
 
+use crate::esp_sys_ext::system::HardwareRng;
 use crate::{SD_ROOT, app_desc, net, update};
 
 /// A round of the saved networks that joined none is tried again after this long.
@@ -124,7 +125,7 @@ pub fn run<H: RemoteBoard>(
     };
     state.notice = None;
     let storage: Rc<dyn Storage> = Rc::new(StdStorage);
-    let config = match ConfigFile::open(storage, &data_root(), &mut net::hardware_random) {
+    let config = match ConfigFile::open(storage, &data_root(), &mut HardwareRng) {
         Ok(config) => Some(config),
         Err(error) => {
             log::error!("remote: cannot keep {}: {error}", config::FILE);
@@ -133,7 +134,7 @@ pub fn run<H: RemoteBoard>(
     };
     let code = match &config {
         Some(config) => config.config().code.clone(),
-        None => secrets::access_code(&mut net::hardware_random),
+        None => secrets::access_code(&mut HardwareRng),
     };
     let name = format!("{}-{}", image.replace('_', "-"), mac_suffix(radio.mac()));
     radio.hold_link(state.mode == Mode::Display, service(&name, board, state.mode));
@@ -167,7 +168,7 @@ pub fn run<H: RemoteBoard>(
         Mode::Display => {
             // Display mode draws with its own renderer.
             drop((app, renderer));
-            let mut display = Display::new(host, state, planes).with_random(Box::new(net::hardware_random));
+            let mut display = Display::new(host, state, planes).with_random(Box::new(HardwareRng));
             if let Some(server) = server {
                 display = display.with_server(server);
             }
@@ -264,8 +265,8 @@ fn bring_up<H: Host>(
                 // Without a card the password lives for this start only (two access codes, 16
                 // characters of 32); the screen shows it.
                 let password =
-                    secrets::hotspot_password(&*storage, &data, &mut net::hardware_random).unwrap_or_else(|_| {
-                        let mut random = net::hardware_random;
+                    secrets::hotspot_password(&*storage, &data, &mut HardwareRng).unwrap_or_else(|_| {
+                        let mut random = HardwareRng;
                         format!("{}{}", secrets::access_code(&mut random), secrets::access_code(&mut random))
                     });
                 made = Some(password.clone());
