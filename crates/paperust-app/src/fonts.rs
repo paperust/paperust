@@ -105,6 +105,10 @@ pub struct ReaderFont {
     pub family: FontFamily<'static>,
     /// The glyph cache of a family from the card.
     pub cache: Option<GlyphCache>,
+    /// The identifiers of the sizes of the font in the renderer, from the smallest, `id` among
+    /// them: the four of the built-in font, the one of a family from the card. A font whose
+    /// `id` is not among them has one size.
+    pub sizes: &'static [FontId],
 }
 
 /// A family loaded from the card, with what identifies its files for the page cache.

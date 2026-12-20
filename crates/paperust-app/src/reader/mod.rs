@@ -24,7 +24,7 @@ use paperust_formats::BookSource;
 use paperust_gfx::{Canvas, FontId, Orientation, Renderer};
 use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
-use paperust_layout::{ContentParser, FontMeasure, Section, Typesetting};
+use paperust_layout::{ContentParser, FontMeasure, MAX_SIZES, Section, Typesetting};
 use paperust_platform::Color;
 use paperust_ui::{Status, StatusBar, Theme};
 
@@ -66,6 +66,10 @@ pub struct Reader {
     limits: BookLimits,
     /// The family of `config.font_id`.
     family: FontFamily<'static>,
+    /// The sizes of the font in the renderer, from the smallest, and the body text's among them;
+    /// `None` for a font of one size.
+    sizes: &'static [FontId],
+    base: Option<usize>,
     /// Battery charge for the status bar: `None` without a gauge, `Some(None)` while unknown.
     pub(crate) battery: Option<Option<u16>>,
     /// Left and right margin of the page, from the settings.
@@ -188,6 +192,8 @@ impl Reader {
             config,
             limits,
             family: font.family.clone(),
+            sizes: font.sizes,
+            base: font.sizes.iter().position(|id| *id == font.id).filter(|_| font.sizes.len() > 1),
             battery: None,
             margin_side: settings.side_margin(),
             language: settings.language(),
@@ -359,7 +365,8 @@ impl Reader {
             self.parser = Some(Box::new(parser));
         }
         let Some(parser) = self.parser.as_mut() else { return Ok(false) };
-        let measure = FontMeasure::with_shaper(&self.family, self.config.typesetting.shaper());
+        let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
+        let measure = fonts.measure(self.config.typesetting.shaper());
 
         let before = (self.store.len(), self.skip_pages);
         let mut failure = None;
@@ -747,24 +754,22 @@ impl Reader {
         self.load(self.current, &mut buf)?;
         canvas.clear_screen(background);
         self.pictures = None;
-        // The words are drawn with the shaper the layout measured them with.
+        // The words are drawn with the shaper the layout measured them with, each at its size,
+        // on the baseline of the largest ascender of the line.
         let shaper = self.config.typesetting.shaper();
+        let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
+        let ascender = |step: i8| i32::from(fonts.font(step).1.regular.ascender());
         for element in buf.view().elements() {
             match element {
                 Element::Line { words, x, y } => {
+                    let baseline = words.clone().map(|word| ascender(word.size)).max().unwrap_or(0);
                     for word in words {
                         let word_x = self.margin_side + i32::from(x) + i32::from(word.x);
                         let dir = if word.rtl { Dir::Rtl } else { Dir::Ltr };
                         let run = Run::new(word.text, dir);
-                        canvas.draw_run(
-                            self.font_id(),
-                            word_x,
-                            MARGIN_TOP + i32::from(y),
-                            run,
-                            true,
-                            word.style,
-                            &shaper,
-                        );
+                        let (font, _) = fonts.font(word.size);
+                        let top = MARGIN_TOP + i32::from(y) + baseline - ascender(word.size);
+                        canvas.draw_run(font, word_x, top, run, true, word.style, &shaper);
                     }
                 }
                 Element::Image { path, x, y, width, height } => {
@@ -807,6 +812,48 @@ impl Reader {
             Status { page: self.current + 1, pages: self.store.len(), growing: !self.complete, battery: self.battery };
         self.status.draw(canvas, &PAGE_THEME, self.margin_side, status_y, status);
         self.check_font()
+    }
+}
+
+/// The fonts of the sizes of the reader font: the identifiers in the canvas and the families.
+struct SizedFonts<'a> {
+    /// From the smallest; the body text's family past the sizes.
+    families: [&'a FontFamily<'static>; MAX_SIZES],
+    ids: &'static [FontId],
+    /// The body text among the sizes; `None` for a font of one size.
+    base: Option<usize>,
+    body: (FontId, &'a FontFamily<'static>),
+}
+
+impl<'a> SizedFonts<'a> {
+    /// The sizes `ids` of the font whose body text is `id` in `family`: the built-in families
+    /// of those identifiers, `family` for the others.
+    fn new(family: &'a FontFamily<'static>, id: FontId, ids: &'static [FontId], base: Option<usize>) -> Self {
+        let mut families = [family; MAX_SIZES];
+        let ids = if base.is_some() { &ids[..ids.len().min(MAX_SIZES)] } else { &[] };
+        for (slot, size) in families.iter_mut().zip(ids) {
+            if let Some((_, builtin)) = paperust_builtin_fonts::families().iter().find(|(other, _)| other == size) {
+                *slot = builtin;
+            }
+        }
+        Self { families, ids, base, body: (id, family) }
+    }
+
+    /// The identifier and the family of the size `step` (the body text's for a step the font
+    /// does not have).
+    fn font(&self, step: i8) -> (FontId, &'a FontFamily<'static>) {
+        let index = self.base.and_then(|base| usize::try_from(base as isize + isize::from(step)).ok());
+        match index.filter(|index| *index < self.ids.len()) {
+            Some(index) => (self.ids[index], self.families[index]),
+            None => self.body,
+        }
+    }
+
+    /// The measure of the layout: the sizes, or the body text's family alone.
+    fn measure(&self, shaper: paperust_fonts::TextShaper) -> FontMeasure<'a> {
+        self.base
+            .and_then(|base| FontMeasure::with_sizes(&self.families[..self.ids.len()], base, shaper))
+            .unwrap_or_else(|| FontMeasure::with_shaper(self.body.1, shaper))
     }
 }
 

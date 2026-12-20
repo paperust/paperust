@@ -28,8 +28,7 @@ use paperust_layout::{BlockStyle, FontMeasure, Page, PageElement, Typesetting};
 use paperust_text::Codepoints;
 
 /// Every part off: the styles of parser version 1.
-const RULES_OFF: CssRules =
-    CssRules { cascade: false, text_indent: false, page_breaks: false, white_space: false, display: false };
+const RULES_OFF: CssRules = CssRules::NONE;
 
 /// The layouts: the snapshots' (justified, no indent), and a small screen with an indent, wide
 /// spacing and taller lines.

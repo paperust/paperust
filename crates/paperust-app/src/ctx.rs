@@ -211,6 +211,7 @@ impl Ctx {
                         key: loaded.key,
                         family: loaded.family,
                         cache: Some(loaded.cache),
+                        sizes: &[CARD_READER_FONT],
                     };
                     renderer.insert_font(CARD_READER_FONT, font.family.clone());
                     font
@@ -227,7 +228,7 @@ impl Ctx {
             .find(|(builtin, _)| *builtin == id)
             .map(|(_, family)| family.clone())
             .unwrap_or_else(|| paperust_builtin_fonts::families()[0].1.clone());
-        ReaderFont { id, key: String::new(), family, cache: None }
+        ReaderFont { id, key: String::new(), family, cache: None, sizes: &paperust_builtin_fonts::READER_SIZES }
     }
 
     /// Gives up the family from the card whose file stopped reading: it leaves the renderer and

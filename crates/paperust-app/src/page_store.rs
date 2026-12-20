@@ -22,9 +22,10 @@
 //!     count of elements, u16 count of words, the elements, the words and the arena. A line is
 //!     u8 kind 0, i16 x, i16 y, u8 block style and the u16 count of its words, which come in the
 //!     order of the lines; a picture is u8 kind 1, i16 x, i16 y, u16 width, u16 height and the
-//!     u16 length of its path. A word is its u16 x (bit 15 set when it is drawn right to left,
-//!     [`LineWord::rtl`], which only layout version 4 sets) and a u16 of its font style (the two
-//!     high bits) and the length of its text. The arena holds the text of every word, then the path
+//!     u16 length of its path. A word is a u16 of its x in the low 11 bits, its size step
+//!     ([`LineWord::size`], from -8 to 7) in the next four, and bit 15 set when it is drawn right
+//!     to left ([`LineWord::rtl`]), and a u16 of its font style (the two high bits) and the
+//!     length of its text. The arena holds the text of every word, then the path
 //!     of every picture, one after the other, so a page is read with one allocation and drawn
 //!     from the bytes as they are ([`PageView`]);
 //!   - a part end (kind 1), once a part is laid out to its end ([`PageStore::finish`]): the u16
@@ -55,6 +56,9 @@
 //! of a page is read alone, six bytes, to find the page that holds a position
 //! ([`PageStore::page_holding`]). The file stays open while the book is.
 //!
+//! Format 5 gave the words their size step, in bits of the place that no page reaches (a page
+//! is at most 2047 pixels wide); format 4 kept them zero, so its pages are laid out again.
+//!
 //! Format 4 (page cache v2) replaced format 2: the arena with the words as spans (format 2 had
 //! each word with its text, and gave each its own allocation), the index in the part ends
 //! (format 2 found its records by walking the file, a seek per page), the parts, and a header
@@ -75,7 +79,7 @@ const BLOCK_STYLES: [BlockStyle; 4] = [BlockStyle::Justified, BlockStyle::Left, 
 const FONT_STYLES: [Style; 4] = [Style::Regular, Style::Bold, Style::Italic, Style::BoldItalic];
 const MAGIC: &[u8; 4] = b"PRPG";
 /// Changes with the header, the records or the part ends.
-pub const FORMAT_VERSION: u16 = 4;
+pub const FORMAT_VERSION: u16 = 5;
 /// The key, then slot A in the first sector of the file and slot B in the second.
 const KEY_LEN: usize = 32;
 const SLOT_LEN: usize = 16;
@@ -807,7 +811,8 @@ fn emit(page: &Page, put: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result
                 return Err(invalid());
             }
             let style = FONT_STYLES.iter().position(|style| *style == word.style).unwrap_or(0) as u16;
-            let [x0, x1] = (word.x.min(X_MASK) | if word.rtl { RTL_BIT } else { 0 }).to_le_bytes();
+            let size = (u16::from(word.size.clamp(-8, 7) as u8) & 0xF) << SIZE_SHIFT;
+            let [x0, x1] = (word.x.min(X_MASK) | size | if word.rtl { RTL_BIT } else { 0 }).to_le_bytes();
             let [l0, l1] = (style << 14 | word.text.len() as u16).to_le_bytes();
             put(&[x0, x1, l0, l1])?;
         }
@@ -895,6 +900,7 @@ pub fn read_page_files(dir: &Path, data: &[u8]) {
             x,
             style: Style::Bold,
             rtl: false,
+            size: 1,
         };
         for spine in [0, 0, 2, 3, 3] {
             let elements = vec![
@@ -1095,6 +1101,7 @@ impl<'a> PageView<'a> {
                         x: word.x,
                         style: word.style,
                         rtl: word.rtl,
+                        size: word.size,
                     });
                     PageElement::Line { line: TextLine { words: words.collect(), style }, x, y }
                 }
@@ -1131,11 +1138,15 @@ pub struct Word<'a> {
     pub style: Style,
     /// Drawn right to left ([`LineWord::rtl`]).
     pub rtl: bool,
+    /// The size step it is drawn at ([`LineWord::size`]).
+    pub size: i8,
 }
 
-/// The bit of a word's `x` that says it is drawn right to left, and the bits of the place.
+/// The bit of a word's `x` that says it is drawn right to left, where its size step is, and the
+/// bits of the place.
 const RTL_BIT: u16 = 0x8000;
-const X_MASK: u16 = 0x7FFF;
+const SIZE_SHIFT: u16 = 11;
+const X_MASK: u16 = 0x07FF;
 
 /// The elements of a page, in order.
 pub struct Elements<'a> {
@@ -1173,6 +1184,7 @@ impl<'a> Iterator for Elements<'a> {
 }
 
 /// The words of a line.
+#[derive(Clone)]
 pub struct Words<'a> {
     table: &'a [u8],
     arena: &'a [u8],
@@ -1187,7 +1199,9 @@ impl<'a> Iterator for Words<'a> {
         (self.table, self.arena) = (table, arena);
         let style = FONT_STYLES[usize::from(entry[3] >> 6)];
         let x = u16::from_le_bytes([entry[0], entry[1]]);
-        Some(Word { text, x: x & X_MASK, style, rtl: x & RTL_BIT != 0 })
+        // The four bits of the size, sign-extended.
+        let size = ((x >> SIZE_SHIFT) as u8) << 4;
+        Some(Word { text, x: x & X_MASK, style, rtl: x & RTL_BIT != 0, size: (size as i8) >> 4 })
     }
 }
 
@@ -1202,7 +1216,7 @@ mod tests {
 
     /// A page of the file `spine` with a line of three words, a picture and an empty line.
     fn page(seed: u16, spine: u16) -> Page {
-        let word = |text: &str, x: u16, style| LineWord { text: text.as_bytes().to_vec(), x, style, rtl: false };
+        let word = |text: &str, x: u16, style| LineWord::new(text.as_bytes().to_vec(), x, style);
         let line = TextLine {
             words: vec![
                 word("Слово", 0, Style::Regular),
@@ -1620,15 +1634,17 @@ mod tests {
     #[test]
     fn a_page_record_is_its_counts_spans_and_arena() {
         // 6 bytes of start and 2 + 2 of counts; a line: kind, x, y, style, count; a picture:
-        // kind, x, y, width, height, path length; the two words: x (the second drawn right to
-        // left) and style with length; the arena: the texts, then the path.
+        // kind, x, y, width, height, path length; the three words: x (the second drawn right to
+        // left, the second and third with a size step) and style with length; the arena: the
+        // texts, then the path.
         let page = Page {
             elements: vec![
                 PageElement::Line {
                     line: TextLine {
                         words: vec![
-                            LineWord { text: b"ab".to_vec(), x: 3, style: Style::Bold, rtl: false },
-                            LineWord { text: b"c".to_vec(), x: 0x0102, style: Style::BoldItalic, rtl: true },
+                            LineWord::new(b"ab".to_vec(), 3, Style::Bold),
+                            LineWord { rtl: true, size: 2, ..LineWord::new(b"c".to_vec(), 0x0102, Style::BoldItalic) },
+                            LineWord { size: -8, ..LineWord::new(b"d".to_vec(), 0x07FF, Style::Regular) },
                         ],
                         style: BlockStyle::Left,
                     },
@@ -1642,11 +1658,11 @@ mod tests {
         let mut record = Vec::new();
         encode(&page, &mut record).unwrap();
         let payload = [
-            2, 1, 6, 5, 4, 3, 2, 0, 2, 0, //
-            0, 1, 0, 2, 0, 1, 2, 0, //
+            2, 1, 6, 5, 4, 3, 2, 0, 3, 0, //
+            0, 1, 0, 2, 0, 1, 3, 0, //
             1, 0xff, 0xff, 5, 0, 6, 0, 7, 0, 1, 0, //
-            3, 0, 2, 0x40, 2, 0x81, 1, 0xc0, //
-            b'a', b'b', b'c', b'p',
+            3, 0, 2, 0x40, 2, 0x91, 1, 0xc0, 0xff, 0x47, 1, 0, //
+            b'a', b'b', b'c', b'd', b'p',
         ];
         assert_eq!(record[..4], (payload.len() as u32).to_le_bytes());
         assert_eq!(record[4..8], check(&payload).to_le_bytes());
@@ -1682,12 +1698,7 @@ mod tests {
         let long = Page {
             elements: vec![PageElement::Line {
                 line: TextLine {
-                    words: vec![LineWord {
-                        text: vec![b'a'; MAX_WORD_BYTES + 1],
-                        x: 0,
-                        style: Style::Regular,
-                        rtl: false,
-                    }],
+                    words: vec![LineWord::new(vec![b'a'; MAX_WORD_BYTES + 1], 0, Style::Regular)],
                     style: BlockStyle::Left,
                 },
                 x: 0,

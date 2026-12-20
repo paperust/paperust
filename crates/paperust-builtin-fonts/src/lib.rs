@@ -15,6 +15,9 @@ pub const READER_SMALL: FontId = FontId::new(-1_039_698_260);
 pub const READER_MEDIUM: FontId = FontId::new(55_684_430);
 pub const READER_LARGE: FontId = FontId::new(871_335_967);
 pub const UI: FontId = FontId::new(124_520_636);
+/// The sizes of the reader font, from the smallest: a heading or a style sheet's size is drawn
+/// at the one nearest to it (layout version 5).
+pub const READER_SIZES: [FontId; 4] = [READER_XSMALL, READER_SMALL, READER_MEDIUM, READER_LARGE];
 pub const SMALL: FontId = FontId::new(347_147_518);
 
 macro_rules! font_bytes {
