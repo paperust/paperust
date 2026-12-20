@@ -62,7 +62,8 @@ fuzz_targets := "bmp epdfont shape http firmware remote_rle remote_script book_t
 # its signature, as an upload or the card brings it) in crates/paperust-platform/fuzz,
 # remote_rle and remote_script (a frame uploaded in display mode, the input script of the
 # remote API) in crates/paperust-remote/fuzz, and book_txt, book_markdown, book_fb2, book_html
-# and book_epub (a book file opened by `book::open` and laid out by the paginator to its end),
+# and book_epub (a book file opened by `book::open_at` and laid out by the paginator to its end,
+# then its first notes alone, as their popup does),
 # book_fb2_images and book_epub_images (the same with the pictures converted) and book_pages
 # (the page cache read from damaged files) in crates/paperust-app/fuzz. The network parsers of
 # the libraries are fuzzed in paperust-net. A fuzz directory with a seeds.py has it write

@@ -3,10 +3,10 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use paperust_app::book::RenderConfig;
+use paperust_app::book::{BookLimits, MAX_NOTE_PAGES, RenderConfig};
 use paperust_fonts::{EpdFont, FontFamily};
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, FontMeasure, Typesetting};
+use paperust_layout::{BlockStyle, ContentParser as _, FontMeasure, Typesetting};
 
 /// Pages read from one input. A seed of a hundred kilobytes can unpack to a hundred megabytes of
 /// text, a legitimate book of many thousand pages. The costliest page (words of 200 letters,
@@ -15,6 +15,9 @@ use paperust_layout::{BlockStyle, FontMeasure, Typesetting};
 const MAX_PAGES: usize = 1_000;
 /// Batches one input may take; a parser that never finishes is a bug.
 const MAX_BATCHES: usize = 20_000;
+/// Notes of one input laid out alone, as their popup does: the first ones found, half from
+/// where the layout found their bodies, half from the start of their files.
+const MAX_NOTES: usize = 8;
 
 /// The four sizes of the reader face of the firmware (extra small, small, medium, large), each
 /// with bold and italic (bold stands in for bold-italic), as the reader measures with them: the
@@ -88,19 +91,23 @@ fn scratch(name: &str) -> PathBuf {
     dir.join(name)
 }
 
-/// Writes the input as a book file named `name`, opens it with `book::open` and lays it out to
+/// Writes the input as a book file named `name`, opens it with `book::open_at` and lays it out to
 /// the end in batches of five pages, as the page cache does. A book laid out to its end has its
-/// chapters on its pages, or at its end. The working folder starts empty, so converted pictures
-/// of an earlier input are not found again.
+/// chapters on its pages, or at its end. The first notes found are laid out alone beside it, as
+/// their popup does, within its pages. The working folder starts empty, so converted pictures of
+/// an earlier input are not found again.
 pub fn read_book(name: &str, data: &[u8], show_images: bool) {
     let path = scratch(name);
     std::fs::write(&path, data).expect("scratch file");
     let work = scratch("work");
     let _ = std::fs::remove_dir_all(&work);
     std::fs::create_dir_all(&work).expect("work folder");
-    let Ok(mut parser) = paperust_app::book::open(&BookSource::file(&path), config(show_images), &work) else {
+    let source = BookSource::file(&path);
+    let config = config(show_images);
+    let Ok(mut parser) = paperust_app::book::open_at(&source, config.clone(), &work, None, BookLimits::DEFAULT) else {
         return;
     };
+    let mut notes = Vec::new();
     let families: Vec<&FontFamily> = sizes().iter().collect();
     let shaper = Typesetting::default().shaper();
     let measure = FontMeasure::with_sizes(&families, 1, shaper).expect("four sizes");
@@ -109,6 +116,7 @@ pub fn read_book(name: &str, data: &[u8], show_images: bool) {
         if !parser.parse_pages(&measure, &mut |_| pages += 1, 5, &mut || false) {
             return;
         }
+        notes.extend(parser.take_notes().into_iter().take(MAX_NOTES.saturating_sub(notes.len())));
         batches += 1;
         if pages >= MAX_PAGES {
             break;
@@ -124,4 +132,12 @@ pub fn read_book(name: &str, data: &[u8], show_images: bool) {
         }
     }
     let _ = parser.progress();
+    for (n, (note, pos)) in notes.into_iter().enumerate() {
+        let at = (n % 2 == 0).then_some(pos.byte);
+        if let Ok(note_pages) =
+            paperust_app::book::note_pages(&source, &config, &work, BookLimits::DEFAULT, note, at, &measure)
+        {
+            assert!(note_pages.len() <= MAX_NOTE_PAGES, "{} pages of a note", note_pages.len());
+        }
+    }
 }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Peak heap of the reader under valgrind massif: the simulator on the X3 and X4 profiles (home,
 # a novel opened cold and warm as EPUB, as an EPUB of 2000 files, as plain text, as Markdown and
-# as FB2, pictures in EPUB and FB2, the reference FB2, the novel in a font family from the card,
+# as FB2, pictures in EPUB and FB2, the reference FB2, the popup of a note in FB2 and EPUB, the novel in a font family from the card,
 # the custom sleep image; the pictures and the sleep image also on the X4 Pro), its web server
 # with a novel uploaded and downloaded, alone and with the novel read and its time synced from the
 # book's settings (the radio on, the reader kept as that left it: on X3 and X4 the book is
@@ -25,6 +25,10 @@ python3 /work/tools/heap/genbook.py /tmp/novel.txt
 python3 /work/tools/heap/genbook.py /tmp/novel.md
 python3 /work/tools/heap/genbook.py /tmp/novel.fb2
 python3 /work/tools/heap/genbook.py /tmp/novel-many.epub
+# The books with notes of the golden trace.
+PAPERUST_SIBLINGS=/ python3 -c "
+import sys; sys.path.insert(0, '/work/tools/golden'); import golden
+open('/tmp/notes.epub', 'wb').write(golden.notes_epub()); open('/tmp/notes.fb2', 'w').write(golden.notes_fb2())"
 mkdir -p /tmp/pictures
 python3 /work/tools/heap/genimage.py /tmp/pictures
 fresh() { rm -rf /tmp/card /tmp/frames; mkdir -p /tmp/card /tmp/frames; [ $# -eq 0 ] || cp "$@" /tmp/card/; }
@@ -54,6 +58,13 @@ for board in x3 x4; do
   run_sim "$board-images-fb2" $board "power,power,idle,down,down,down,down"
   fresh /paperust-formats/testdata/books/reference.fb2
   run_sim "$board-fb2" $board "power,power,idle,down,down"
+  # Notes (G1): the popup of a long note of an FB2 book (eight pages, through to its last) and of
+  # an EPUB book, from the book menu; cold, with the book still being laid out, too.
+  fresh /tmp/notes.fb2
+  run_sim "$board-notes-fb2" $board "power,power,idle,down,power,up,power,down,down,down,down,down,down,down,back"
+  fresh /tmp/notes.epub
+  run_sim "$board-notes-epub" $board "power,power,idle,power,up,power,back"
+  run_sim "$board-notes-cold" $board "power,power,power,up,power,back"
   # A family from the card of .epdfont version 1 (a regular and a bold face), as users have.
   fresh /tmp/novel.epub
   mkdir -p /tmp/card/.config/paperust/fonts/Card

@@ -255,6 +255,77 @@ def make_many_card(root, settings):
         f.write(many_epub())
 
 
+def notes_epub():
+    """An EPUB book with notes (G1): `noteref` links to footnotes in the same document and to
+    rear notes of another, one of them long, and a raised number linked to a plain paragraph."""
+    import io
+    import zipfile
+
+    rng = random.Random(17)
+    words = "лорем ипсум долор сит амет consectetur adipiscing elit sed do eiusmod tempor".split()
+
+    def para(n):
+        return " ".join(rng.choice(words) for _ in range(n)).capitalize() + "."
+
+    text, notes = [], []
+    for p in range(1, 31):
+        ref = f'<a epub:type="noteref" href="notes.xhtml#r{p}"><sup>{p}</sup></a>' if p % 2 else f'<a epub:type="noteref" href="#f{p}">*</a>'
+        text.append(f"<p>{para(rng.randint(30, 90))}{ref} {para(rng.randint(10, 40))}</p>")
+        if p % 2 == 0:
+            text.append(f'<aside epub:type="footnote" id="f{p}"><p>Сноска {p}. {para(8)}</p></aside>')
+        else:
+            size = 400 if p == 3 else rng.randint(5, 30)
+            notes.append(f'<aside epub:type="rearnote" id="r{p}"><p>{p}. {para(size)}</p></aside>')
+    text.append('<p>Плоская ссылка<a href="notes.xhtml#plain"><sup>40</sup></a> в конце.</p>')
+    notes.append(f'<p id="plain">40. {para(12)}</p>')
+    docs = [("text", "<h1>Глава</h1>" + "".join(text)), ("notes", "<h1>Примечания</h1>" + "".join(notes))]
+    manifest = "".join(f'<item id="{n}" href="{n}.xhtml" media-type="application/xhtml+xml"/>' for n, _ in docs)
+    spine = "".join(f'<itemref idref="{n}"/>' for n, _ in docs)
+    opf = ('<package><metadata><dc:title>Сноски</dc:title><dc:language>ru</dc:language></metadata><manifest>'
+           f'{manifest}</manifest><spine>{spine}</spine></package>')
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip")
+        z.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>')
+        z.writestr("OPS/content.opf", opf)
+        for name, body in docs:
+            z.writestr(f"OPS/{name}.xhtml", '<?xml version="1.0" encoding="utf-8"?><html xmlns:epub='
+                       f'"http://www.idpf.org/2007/ops"><head><title>{name}</title></head><body>{body}</body></html>')
+    return out.getvalue()
+
+
+def notes_fb2():
+    """An FB2 book with notes (G1): links of `type="note"` to the sections of the notes body."""
+    rng = random.Random(19)
+    words = "лорем ипсум долор сит амет consectetur adipiscing elit sed do eiusmod tempor".split()
+
+    def para(n):
+        return " ".join(rng.choice(words) for _ in range(n)).capitalize() + "."
+
+    text = "".join(f'<p>{para(rng.randint(30, 90))}<a l:href="#n{p}" type="note">{p}</a> {para(20)}</p>' for p in range(1, 31))
+    notes = "".join(f'<section id="n{p}"><title><p>{p}</p></title><p>{para(300 if p == 2 else rng.randint(5, 30))}</p></section>'
+                    for p in range(1, 31))
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" '
+            'xmlns:l="http://www.w3.org/1999/xlink"><description><title-info><book-title>Сноски</book-title>'
+            f'<lang>ru</lang></title-info></description><body><section><title><p>Глава</p></title>{text}</section></body>'
+            f'<body name="notes"><title><p>Примечания</p></title>{notes}</body></FictionBook>')
+
+
+def make_notes_card(root, settings):
+    """A card of two books with notes, EPUB and FB2 (G1)."""
+    books = os.path.join(root, "books")
+    os.makedirs(books, exist_ok=True)
+    with open(os.path.join(books, "notes.epub"), "wb") as f:
+        f.write(notes_epub())
+    with open(os.path.join(books, "notes.fb2"), "w") as f:
+        f.write(notes_fb2())
+    if settings:
+        data = os.path.join(root, ".config/paperust")
+        os.makedirs(data, exist_ok=True)
+        with open(os.path.join(data, "settings.txt"), "w") as f:
+            f.write(settings)
+
+
 def make_card(root, settings):
     os.makedirs(os.path.join(root, "books"), exist_ok=True)
     for name in [
@@ -363,7 +434,7 @@ def run(sim, board, settings, script, plugged, card="all", pre=None):
     with tempfile.TemporaryDirectory(prefix="golden-") as tmp:
         sd = os.path.join(tmp, "sd")
         out = os.path.join(tmp, "out")
-        {"fb2": make_fb2_card, "epub": make_epub_card, "many": make_many_card}.get(card, make_card)(sd, SETTINGS[settings])
+        {"fb2": make_fb2_card, "epub": make_epub_card, "many": make_many_card, "notes": make_notes_card}.get(card, make_card)(sd, SETTINGS[settings])
         if pre:
             # The saved state of main's firmware on the card, then the firmware under test.
             subprocess.run([MAIN_SIM, "--board", board, "--sd", sd, "--out", out + "-pre", "--script", pre],
@@ -491,6 +562,21 @@ def main():
         cases.append((board, "default", f"{sync},power-hold,power-hold,back,back,down", False))
         cases.append((board, "default", f"{sync},power-hold,power-hold,back,back,down", True))
         cases.append((board, "default", f"{sync},restart,down", False))
+    # G1, notes: from the book menu ("Notes on this page", above the row of the current chapter
+    # the menu opens on) on every board, the popup of a page's one note (Down stays on its last
+    # page, Power closes it) and the list of a page with two; the place stays, across a restart
+    # too. On the X4 Pro a tap on a reference opens its note, a tap on the sheet turns a long
+    # note's pages, a swipe goes back, a tap above the sheet or Back closes it. A place that
+    # main's firmware saved opens on its page.
+    for board in BOARDS:
+        for settings in ["default", "dark"]:
+            cases.append((board, settings, "power,power,power,up,power,down,power,down,down,back,back,down", False, "notes"))
+            cases.append((board, settings, "power,power,down,down,power,up,power,down,power,back,restart,down", False, "notes"))
+            cases.append((board, settings, "power,down,power,power,up,power,back,down,power,up,power,power", False, "notes"))
+        cases.append((board, "default", "down,power,up,power,back,back,down", False, "notes", "power,power,down,down,down"))
+    for settings in ["default", "dark"]:
+        cases.append(("x4pro", settings, "power,down,power,tap:72:587,tap:240:100,down,tap:410:416,tap:240:600,swipe-right,back,down", False, "notes"))
+        cases.append(("x4pro", settings, "power,down,power,down,tap:410:416," + ",".join(["tap:240:600"] * 8) + ",down", False, "notes"))
     if only is not None:
         cases = cases[:only]
     with open(outfile, "w") as f:
