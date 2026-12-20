@@ -24,7 +24,7 @@ use paperust_formats::BookSource;
 use paperust_gfx::{Canvas, FontId, Orientation, Renderer};
 use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
-use paperust_layout::{ContentParser, FontMeasure, MAX_SIZES, Section, Typesetting};
+use paperust_layout::{ContentParser, FontMeasure, LineWord, MAX_SIZES, Section, Typesetting};
 use paperust_platform::Color;
 use paperust_ui::{Status, StatusBar, Theme};
 
@@ -755,7 +755,7 @@ impl Reader {
         canvas.clear_screen(background);
         self.pictures = None;
         // The words are drawn with the shaper the layout measured them with, each at its size,
-        // on the baseline of the largest ascender of the line.
+        // on the baseline of the largest ascender of the line, raised or lowered from it.
         let shaper = self.config.typesetting.shaper();
         let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
         let ascender = |step: i8| i32::from(fonts.font(step).1.regular.ascender());
@@ -768,7 +768,8 @@ impl Reader {
                         let dir = if word.rtl { Dir::Rtl } else { Dir::Ltr };
                         let run = Run::new(word.text, dir);
                         let (font, _) = fonts.font(word.size);
-                        let top = MARGIN_TOP + i32::from(y) + baseline - ascender(word.size);
+                        let raise = LineWord::raise(word.baseline, ascender(word.size));
+                        let top = MARGIN_TOP + i32::from(y) + baseline - ascender(word.size) - raise;
                         canvas.draw_run(font, word_x, top, run, true, word.style, &shaper);
                     }
                 }

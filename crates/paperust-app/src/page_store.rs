@@ -24,8 +24,9 @@
 //!     order of the lines; a picture is u8 kind 1, i16 x, i16 y, u16 width, u16 height and the
 //!     u16 length of its path. A word is a u16 of its x in the low 11 bits, its size step
 //!     ([`LineWord::size`], from -8 to 7) in the next four, and bit 15 set when it is drawn right
-//!     to left ([`LineWord::rtl`]), and a u16 of its font style (the two high bits) and the
-//!     length of its text. The arena holds the text of every word, then the path
+//!     to left ([`LineWord::rtl`]), and a u16 of its font style (the two high bits), its
+//!     baseline ([`LineWord::baseline`]: 0 normal, 1 raised, 2 lowered) in the next two and
+//!     the length of its text in the low twelve. The arena holds the text of every word, then the path
 //!     of every picture, one after the other, so a page is read with one allocation and drawn
 //!     from the bytes as they are ([`PageView`]);
 //!   - a part end (kind 1), once a part is laid out to its end ([`PageStore::finish`]): the u16
@@ -69,7 +70,7 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-use paperust_doc::SourcePos;
+use paperust_doc::{Baseline, SourcePos};
 use paperust_fonts::Style;
 use paperust_layout::{BlockStyle, Page, PageElement};
 
@@ -107,8 +108,12 @@ const IMAGE_LEN: usize = 11;
 const WORD_LEN: usize = 4;
 const KIND_LINE: u8 = 0;
 const KIND_IMAGE: u8 = 1;
-/// The longest text of a word: the low bits of its second field.
-const MAX_WORD_BYTES: usize = 0x3fff;
+/// The longest text of a word: the low bits of its second field (a word is at most
+/// [`paperust_doc::MAX_RUN_BYTES`] long).
+const MAX_WORD_BYTES: usize = 0x0fff;
+/// Where the baseline of a word is in its second field.
+const BASELINE_SHIFT: u16 = 12;
+const BASELINES: [Baseline; 3] = [Baseline::Normal, Baseline::Super, Baseline::Sub];
 /// Bytes hashed, read and written at a time: on the stack.
 const CHUNK: usize = 256;
 
@@ -813,7 +818,8 @@ fn emit(page: &Page, put: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result
             let style = FONT_STYLES.iter().position(|style| *style == word.style).unwrap_or(0) as u16;
             let size = (u16::from(word.size.clamp(-8, 7) as u8) & 0xF) << SIZE_SHIFT;
             let [x0, x1] = (word.x.min(X_MASK) | size | if word.rtl { RTL_BIT } else { 0 }).to_le_bytes();
-            let [l0, l1] = (style << 14 | word.text.len() as u16).to_le_bytes();
+            let baseline = BASELINES.iter().position(|baseline| *baseline == word.baseline).unwrap_or(0) as u16;
+            let [l0, l1] = (style << 14 | baseline << BASELINE_SHIFT | word.text.len() as u16).to_le_bytes();
             put(&[x0, x1, l0, l1])?;
         }
     }
@@ -901,6 +907,7 @@ pub fn read_page_files(dir: &Path, data: &[u8]) {
             style: Style::Bold,
             rtl: false,
             size: 1,
+            baseline: Baseline::Super,
         };
         for spine in [0, 0, 2, 3, 3] {
             let elements = vec![
@@ -1102,6 +1109,7 @@ impl<'a> PageView<'a> {
                         style: word.style,
                         rtl: word.rtl,
                         size: word.size,
+                        baseline: word.baseline,
                     });
                     PageElement::Line { line: TextLine { words: words.collect(), style }, x, y }
                 }
@@ -1140,6 +1148,8 @@ pub struct Word<'a> {
     pub rtl: bool,
     /// The size step it is drawn at ([`LineWord::size`]).
     pub size: i8,
+    /// Raised or lowered ([`LineWord::baseline`]).
+    pub baseline: Baseline,
 }
 
 /// The bit of a word's `x` that says it is drawn right to left, where its size step is, and the
@@ -1201,7 +1211,8 @@ impl<'a> Iterator for Words<'a> {
         let x = u16::from_le_bytes([entry[0], entry[1]]);
         // The four bits of the size, sign-extended.
         let size = ((x >> SIZE_SHIFT) as u8) << 4;
-        Some(Word { text, x: x & X_MASK, style, rtl: x & RTL_BIT != 0, size: (size as i8) >> 4 })
+        let baseline = BASELINES.get(usize::from(entry[3] >> 4 & 3)).copied().unwrap_or(Baseline::Normal);
+        Some(Word { text, x: x & X_MASK, style, rtl: x & RTL_BIT != 0, size: (size as i8) >> 4, baseline })
     }
 }
 
@@ -1634,9 +1645,9 @@ mod tests {
     #[test]
     fn a_page_record_is_its_counts_spans_and_arena() {
         // 6 bytes of start and 2 + 2 of counts; a line: kind, x, y, style, count; a picture:
-        // kind, x, y, width, height, path length; the three words: x (the second drawn right to
-        // left, the second and third with a size step) and style with length; the arena: the
-        // texts, then the path.
+        // kind, x, y, width, height, path length; the five words: x (the second drawn right to
+        // left, the second and last with a size step) and style with baseline (the third raised,
+        // the fourth lowered) and length; the arena: the texts, then the path.
         let page = Page {
             elements: vec![
                 PageElement::Line {
@@ -1644,6 +1655,11 @@ mod tests {
                         words: vec![
                             LineWord::new(b"ab".to_vec(), 3, Style::Bold),
                             LineWord { rtl: true, size: 2, ..LineWord::new(b"c".to_vec(), 0x0102, Style::BoldItalic) },
+                            LineWord {
+                                baseline: Baseline::Super,
+                                ..LineWord::new(b"2".to_vec(), 0x0110, Style::Regular)
+                            },
+                            LineWord { baseline: Baseline::Sub, ..LineWord::new(b"3".to_vec(), 0x0120, Style::Bold) },
                             LineWord { size: -8, ..LineWord::new(b"d".to_vec(), 0x07FF, Style::Regular) },
                         ],
                         style: BlockStyle::Left,
@@ -1658,11 +1674,11 @@ mod tests {
         let mut record = Vec::new();
         encode(&page, &mut record).unwrap();
         let payload = [
-            2, 1, 6, 5, 4, 3, 2, 0, 3, 0, //
-            0, 1, 0, 2, 0, 1, 3, 0, //
+            2, 1, 6, 5, 4, 3, 2, 0, 5, 0, //
+            0, 1, 0, 2, 0, 1, 5, 0, //
             1, 0xff, 0xff, 5, 0, 6, 0, 7, 0, 1, 0, //
-            3, 0, 2, 0x40, 2, 0x91, 1, 0xc0, 0xff, 0x47, 1, 0, //
-            b'a', b'b', b'c', b'd', b'p',
+            3, 0, 2, 0x40, 2, 0x91, 1, 0xc0, 0x10, 1, 1, 0x10, 0x20, 1, 1, 0x60, 0xff, 0x47, 1, 0, //
+            b'a', b'b', b'c', b'2', b'3', b'd', b'p',
         ];
         assert_eq!(record[..4], (payload.len() as u32).to_le_bytes());
         assert_eq!(record[4..8], check(&payload).to_le_bytes());

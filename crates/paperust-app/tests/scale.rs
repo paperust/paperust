@@ -11,7 +11,9 @@
 //!   holds their word;
 //! - which books each part changes, and only those: the heading sizes every book with a heading
 //!   of level 1 or 2 (a word of another size than the body text's on its pages) and no other,
-//!   the sizes of style sheets the books of [`CHANGED`] (with the reason for each), all of them
+//!   the sizes of style sheets the books of [`CHANGED`] (with the reason for each), joining a
+//!   word cut by markup ([`GLUED`]: the glue of the HTML parser, and the layout's joined runs,
+//!   which FB2 and Markdown glue since version 4) the books with such words, all of them
 //!   together the books that any of them changes; `cargo test --test scale -- --nocapture`
 //!   prints how many pages of each book change, and the totals.
 
@@ -27,7 +29,7 @@ use common::READER_SMALL;
 use paperust_app::book::RenderConfig;
 use paperust_fonts::{Dir, Run};
 use paperust_formats::{BookSource, CssRules};
-use paperust_layout::{BlockStyle, Page, PageElement, Typesetting};
+use paperust_layout::{BlockStyle, LineWord, Page, PageElement, Typesetting};
 use paperust_text::Codepoints;
 
 /// The layouts: the snapshots' (justified, no indent), and a small screen with an indent, wide
@@ -69,6 +71,13 @@ const PARTS: &[Part] = &[
     ("font_size", |config| RenderConfig { css: CssRules { font_size: true, ..config.css }, ..config.clone() }),
     ("line_height", |config| RenderConfig { css: CssRules { line_height: true, ..config.css }, ..config.clone() }),
     ("small_caps", |config| RenderConfig { css: CssRules { small_caps: true, ..config.css }, ..config.clone() }),
+    // A word cut by markup kept whole: the glue of the HTML parser, and the layout joining a
+    // glued run to the word before it (FB2 and Markdown have emitted glue since version 4).
+    ("glue", |config| RenderConfig {
+        typesetting: Typesetting { joined_runs: true, ..config.typesetting },
+        css: CssRules { glue: true, ..config.css },
+        ..config.clone()
+    }),
     ("all", |config| RenderConfig { typesetting: Typesetting::CURRENT, css: CssRules::CURRENT, ..config.clone() }),
 ];
 
@@ -93,6 +102,74 @@ const CHANGED: &[(&str, &[&str])] = &[
     // capitals.
     ("line_height", &["css.epub"]),
     ("small_caps", &["css.epub"]),
+];
+
+/// The books whose pages joining glued runs changes, by kind (the names of generated books
+/// repeat across kinds): those with a word cut by markup (`note<sup>12</sup>`, `**bold**er`).
+const GLUED: &[(&str, &[&str])] = &[
+    ("txt", &[]),
+    (
+        "md",
+        &[
+            "cjk",
+            "features.md",
+            "features.md.zip:docs/features.md",
+            "glued styles",
+            "library.zip:Лорем/Ипсум/features.md",
+            "random 1",
+            "random 10",
+            "random 11",
+            "random 12",
+            "random 13",
+            "random 14",
+            "random 16",
+            "random 17",
+            "random 18",
+            "random 19",
+            "random 20",
+            "random 21",
+            "random 24",
+            "random 27",
+            "random 28",
+            "random 29",
+            "random 3",
+            "random 5",
+            "random 6",
+            "random 7",
+            "random 9",
+        ],
+    ),
+    (
+        "fb2",
+        &[
+            "every element",
+            "generated.fb2.zip:every-element.fb2",
+            "random 12",
+            "random 15",
+            "random 31",
+            "random 9",
+            "styled long paragraph",
+            "words cut by markup",
+        ],
+    ),
+    (
+        "html",
+        &[
+            "every element.epub",
+            "every element.html",
+            "generated.html.zip:every-element.html",
+            "many without toc.epub",
+            "many.epub",
+            "random book 0.epub",
+            "random book 1.epub",
+            "reference.epub",
+            "styled long paragraph.epub",
+            "styled long paragraph.html",
+            "styles without spaces.epub",
+            "styles without spaces.html",
+            "too much css.epub",
+        ],
+    ),
 ];
 
 /// A book of the corpus: its name and where it is.
@@ -260,14 +337,23 @@ fn check_kind(kind: &str) -> Vec<(&'static str, Vec<String>)> {
 }
 
 /// The books of `kind` each part changes: the heading sizes those it changed (checked by book),
-/// the parts of the style sheets those [`CHANGED`] lists, all of them those any part changed.
-fn expected(names: &[String], changed: &[(&str, Vec<String>)]) -> Vec<(&'static str, Vec<String>)> {
+/// the parts of the style sheets those [`CHANGED`] lists, the glue those [`GLUED`] lists, all of
+/// them those any part changed.
+fn expected(kind: &str, names: &[String], changed: &[(&str, Vec<String>)]) -> Vec<(&'static str, Vec<String>)> {
     let headings = &changed[0].1;
-    let listed = |part: &str| CHANGED.iter().find(|(name, _)| *name == part).map_or(&[][..], |(_, books)| *books);
+    let find = |table: &[(&str, &'static [&'static str])], key: &str| {
+        table.iter().find(|(name, _)| *name == key).map_or(&[][..], |(_, books)| *books)
+    };
+    let glued = find(GLUED, kind);
+    let listed = |part: &str| if part == "glue" { glued } else { find(CHANGED, part) };
     let of_part = |part: &str| -> Vec<String> {
         let books = names.iter().filter(|name| match part {
             "heading_sizes" => headings.contains(name),
-            "all" => headings.contains(name) || CHANGED.iter().any(|(_, books)| books.contains(&name.as_str())),
+            "all" => {
+                headings.contains(name)
+                    || glued.contains(&name.as_str())
+                    || CHANGED.iter().any(|(_, books)| books.contains(&name.as_str()))
+            }
             part => listed(part).contains(&name.as_str()),
         });
         books.cloned().collect()
@@ -280,7 +366,7 @@ fn check(kind: &str) {
     let names: Vec<String> = books(kind, &dir).into_iter().map(|book| book.name).collect();
     std::fs::remove_dir_all(&dir).unwrap();
     let changed = check_kind(kind);
-    assert!(changed == expected(&names, &changed), "the books changed differ; now:\n{changed:#?}");
+    assert!(changed == expected(kind, &names, &changed), "the books changed differ; now:\n{changed:#?}");
 }
 
 #[test]
@@ -304,7 +390,7 @@ fn html_and_epub() {
 }
 
 /// Draws a page as the reader draws it (each word in the face of its size, the words of a line
-/// on the baseline of the largest, a frame for each picture), with a margin of 8 pixels, black
+/// on the baseline of the largest, raised or lowered from it, a frame for each picture), with a margin of 8 pixels, black
 /// on white.
 fn draw(page: &Page, config: &RenderConfig) -> Vec<bool> {
     use paperust_gfx::{Orientation, Renderer};
@@ -326,7 +412,8 @@ fn draw(page: &Page, config: &RenderConfig) -> Vec<bool> {
                 for word in &line.words {
                     let word_x = 8 + i32::from(*x) + i32::from(word.x);
                     let font = ids[(1 + word.size).clamp(0, 3) as usize];
-                    let top = 8 + i32::from(*y) + baseline - ascender(word.size);
+                    let raise = LineWord::raise(word.baseline, ascender(word.size));
+                    let top = 8 + i32::from(*y) + baseline - ascender(word.size) - raise;
                     let run = Run::new(&word.text, if word.rtl { Dir::Rtl } else { Dir::Ltr });
                     canvas.draw_run(font, word_x, top, run, true, word.style, &shaper);
                 }
@@ -365,8 +452,8 @@ fn side_by_side(before: &Page, after: &Page, config: &RenderConfig) -> Vec<u8> {
 
 /// Not a check, a picture for the eye: pages of version 4 and of version 5 side by side, with a
 /// third panel of the pixels that differ, as PGM files in `out/g6/` of the repository: HTML
-/// headings, a Markdown header, an FB2 title, and the sizes, line heights and small capitals of
-/// the style sheet of the generated `css.epub`.
+/// headings, a Markdown header, an FB2 title, the sizes, line heights and small capitals of the
+/// style sheet of the generated `css.epub`, and the raised note numbers of the footnotes.
 /// `cargo test --release -p paperust-app --test scale -- --ignored --nocapture draw`.
 #[test]
 #[ignore]
@@ -380,12 +467,13 @@ fn draw_pages_of_version_4_and_5() {
     let config = configs()[0].clone();
     let after_config = (PARTS.last().unwrap().1)(&config);
     // A book, a short name, and the words of the pages to draw (capitals of small capitals).
-    let picked: [(&str, &str, &[&str]); 5] = [
+    let picked: [(&str, &str, &[&str]); 6] = [
         ("headings.html", "html-headings", &[]),
         ("features.md", "markdown", &[]),
         ("reference.fb2", "fb2-title", &[]),
         ("css.epub", "css-sizes", &["thirteen"]),
         ("css.epub", "small-caps", &["APITALS"]),
+        ("footnotes.html", "superscripts", &[]),
     ];
     for (name, short, words) in picked {
         let Some(book) = all.iter().find(|book| book.name == name) else { panic!("no book {name}") };
