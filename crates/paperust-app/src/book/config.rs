@@ -75,6 +75,9 @@ impl RenderConfig {
         hash.write(&line_compression.to_bits().to_le_bytes());
         hash.write(&[*indent_level, *spacing_level, alignment]);
         hash.write(&[u8::from(*hyphenation), u8::from(*show_images)]);
+        if *show_images {
+            hash.write(&PICTURE_RULES.to_le_bytes());
+        }
         hash.write(&viewport_width.to_le_bytes());
         hash.write(&viewport_height.to_le_bytes());
         // The reader's rules are those of LAYOUT_VERSION; others only in tests.
@@ -89,6 +92,12 @@ impl RenderConfig {
         hash.0
     }
 }
+
+/// Which pictures of a book convert, as far as the pages depend on it: version 1 is the memory
+/// budget of the board, the markers that keep the cause of a failure, and the markers of older
+/// firmware tried once more (progressive JPEG over 512 KiB converts now). Pages laid out under
+/// other rules hold a placeholder where a picture may now be, so they are laid out again.
+const PICTURE_RULES: u16 = 1;
 
 /// 64-bit FNV-1a: small, stable across builds and platforms.
 struct Fnv(u64);
@@ -157,11 +166,12 @@ mod tests {
 
     /// The key is part of files on the card: it must not change between builds or platforms
     /// unless [`LAYOUT_VERSION`] or the settings do. It changed with layout version 4 (bidi, CJK
-    /// breaks, fine metrics), so the page caches of version 3 on the cards are laid out again.
+    /// breaks, fine metrics), so the page caches of version 3 on the cards are laid out again,
+    /// and with [`PICTURE_RULES`] 1 for books whose pictures are shown.
     #[test]
     fn the_cache_key_is_stable() {
         assert_eq!(config().cache_key(), STABLE_KEY);
     }
 
-    const STABLE_KEY: u64 = 0x1e79_bc2b_c419_25c8;
+    const STABLE_KEY: u64 = 0x1989_bf01_e38f_3ad9;
 }

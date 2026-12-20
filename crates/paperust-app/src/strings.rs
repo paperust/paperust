@@ -574,6 +574,10 @@ mod tests {
             "{hash:016x}.failed",
             ".tmp_{hash:016x}.img",
             "{hash:016x}.bmp.part",
+            // What a marker holds: the cause, and the budget a picture was too large for.
+            "toolarge {} {}x{}",
+            "failed",
+            "toolarge",
             // The cover of a book and its thumbnail, the marks of a search that found nothing.
             "cover.bmp",
             "thumb.bmp",

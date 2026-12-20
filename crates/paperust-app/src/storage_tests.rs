@@ -340,7 +340,7 @@ fn the_sleep_frame_and_its_record() {
         assert!(frame(&storage, true).is_some(), "cut at {cut} of {operations}");
         assert_eq!(made(&storage), complete, "cut at {cut} of {operations}");
         let record = storage.read_durable_to_string(&folder.join(crate::SLEEP_STAMP_FILE)).unwrap();
-        assert!(record.ends_with(" 480x800\nok\n"), "cut at {cut}: {record}");
+        assert!(record.ends_with(" 480x800 122880 2048x3072\nok\n"), "cut at {cut}: {record}");
     }
     // Another screen (the card in another board) makes the frame again, in place of the old one.
     let storage = prepared();
@@ -350,7 +350,7 @@ fn the_sleep_frame_and_its_record() {
             .is_some()
     );
     let record = storage.read_durable_to_string(&folder.join(crate::SLEEP_STAMP_FILE)).unwrap();
-    assert!(record.ends_with(" 100x100\nok\n"), "{record}");
+    assert!(record.ends_with(" 100x100 122880 2048x3072\nok\n"), "{record}");
 }
 
 /// The shell reaches the card only through the storage it is given: on a card in memory it

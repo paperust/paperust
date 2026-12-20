@@ -5,8 +5,11 @@
 //! EPUB archive, a decoded FB2 `<binary>`) is copied to a temporary file (the converters seek),
 //! converted into the 2-bit BMP the reader draws, scaled down to fit the page, and kept as
 //! `<hash>.bmp` in the book's image folder, where later layouts find it. An image that cannot be
-//! converted leaves a `<hash>.failed` marker so it is not tried again; a failure of the card
-//! itself leaves none.
+//! converted leaves a `<hash>.failed` marker with the cause: `toolarge <bytes> <w>x<h>` for one
+//! over the memory budget of the board, tried again when the budget is larger (the card in an
+//! X4 Pro), or `failed` for a damaged or unsupported one, never tried again. A marker of an
+//! older firmware, without a cause, is tried once more. A failure of the card itself, or a heap
+//! too fragmented for the buffers, leaves none.
 
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Write};
@@ -61,9 +64,53 @@ type Extract<'a> = dyn FnMut(&Path, &mut dyn FnMut() -> bool) -> Result<(), Fail
 
 enum Failure {
     /// The image itself cannot be used; a marker keeps it from being tried again.
-    Permanent,
-    /// The card or the request to stop got in the way; the next layout tries again.
+    Permanent(Cause),
+    /// The card, the heap or the request to stop got in the way; the next layout tries again.
     Transient,
+}
+
+/// Why a picture failed for good, as its marker keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    /// Over this budget; a larger one may take it.
+    TooLarge(MemoryBudget),
+    /// Damaged, cut off, or of a type the converter does not read.
+    Broken,
+}
+
+impl Cause {
+    fn text(self) -> String {
+        match self {
+            Cause::TooLarge(budget) => {
+                format!("toolarge {} {}x{}", budget.bytes, budget.max_width, budget.max_height)
+            }
+            Cause::Broken => "failed".to_string(),
+        }
+    }
+
+    /// The cause a marker holds; `None` for a marker of an older firmware, which held none.
+    fn parse(text: &str) -> Option<Self> {
+        let mut words = text.split_whitespace();
+        match (words.next()?, words.next(), words.next(), words.next()) {
+            ("failed", None, None, None) => Some(Cause::Broken),
+            ("toolarge", Some(bytes), Some(size), None) => {
+                let (width, height) = size.split_once('x')?;
+                let budget = MemoryBudget::new(bytes.parse().ok()?, width.parse().ok()?, height.parse().ok()?);
+                Some(Cause::TooLarge(budget))
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether a conversion within `budget` may get past this cause.
+    fn may_pass(self, budget: &MemoryBudget) -> bool {
+        match self {
+            Cause::TooLarge(then) => {
+                budget.bytes > then.bytes || budget.max_width > then.max_width || budget.max_height > then.max_height
+            }
+            Cause::Broken => false,
+        }
+    }
 }
 
 /// The converted picture named `hash` (the handle of its [`Image`]) in the image folder `dir`.
@@ -100,7 +147,7 @@ impl ImageCache {
                 Outcome::Unavailable => Outcome::Missing,
                 outcome => outcome,
             },
-            Err(Failure::Permanent) => Outcome::Missing,
+            Err(Failure::Permanent(_)) => Outcome::Missing,
             Err(Failure::Transient) => Outcome::Unavailable,
         }
     }
@@ -139,35 +186,50 @@ impl ImageCache {
             return Ok((bmp, false));
         }
         let marker = self.dir.join(format!("{hash:016x}.failed"));
-        if marker.exists() {
-            // Counted like a failed attempt: a layout that finds the markers must stop trying at
-            // the same picture as the layout that wrote them, or the two give different pages
-            // (a partly laid-out book is continued by laying it out again).
-            self.consecutive_failures = self.consecutive_failures.saturating_add(1);
-            return Err(Failure::Permanent);
+        if let Ok(text) = fs::read_to_string(&marker) {
+            match Cause::parse(&text) {
+                // Counted like a failed attempt: a layout that finds the markers must stop trying
+                // at the same picture as the layout that wrote them, or the two give different
+                // pages (a partly laid-out book is continued by laying it out again). The budget
+                // of a board does not change, so neither does the answer on one board.
+                Some(cause) if !cause.may_pass(&self.budget) => {
+                    self.consecutive_failures = self.consecutive_failures.saturating_add(1);
+                    return Err(Failure::Permanent(cause));
+                }
+                // A larger budget, or a marker without a cause: tried again, and marked again if
+                // it fails.
+                _ => {}
+            }
+        } else if marker.exists() {
+            // A marker that cannot be read is a card that cannot be read.
+            return Err(Failure::Transient);
         }
         if self.consecutive_failures >= MAX_CONSECUTIVE_FAILURES {
-            return Err(Failure::Permanent);
+            return Err(Failure::Permanent(Cause::Broken));
         }
         match self.convert(hash, size, should_abort, extract) {
             Ok(()) => {
                 self.consecutive_failures = 0;
+                let _ = fs::remove_file(&marker);
                 Ok((bmp, true))
             }
             // A stop or the card: not the picture's failure, and not counted.
             Err(_) if should_abort() => Err(Failure::Transient),
             Err(Failure::Transient) => Err(Failure::Transient),
-            Err(Failure::Permanent) => {
-                self.mark_failed(hash);
-                Err(Failure::Permanent)
+            Err(Failure::Permanent(cause)) => {
+                self.mark_failed(hash, cause);
+                Err(Failure::Permanent(cause))
             }
         }
     }
 
-    /// The picture `hash` is broken: a marker keeps it from being tried again.
-    fn mark_failed(&mut self, hash: u64) {
+    /// The picture `hash` failed for `cause`: a marker keeps it from being tried again (within
+    /// this budget).
+    fn mark_failed(&mut self, hash: u64, cause: Cause) {
         let marker = self.dir.join(format!("{hash:016x}.failed"));
-        let _ = File::create(&marker).and_then(|mut file| file.write_all(&[1]).and_then(|()| file.sync_all()));
+        let text = cause.text();
+        let _ =
+            File::create(&marker).and_then(|mut file| file.write_all(text.as_bytes()).and_then(|()| file.sync_all()));
         self.consecutive_failures = self.consecutive_failures.saturating_add(1);
     }
 
@@ -191,7 +253,7 @@ impl ImageCache {
             ..ConvertConfig::new(i32::from(max_width), i32::from(max_height), false)
         };
         let converted = (|| -> Result<(), ConvertError> {
-            let input = BufReader::new(File::open(&temp)?);
+            let input = BufReader::with_capacity(crate::book::PICTURE_READ_BUFFER, File::open(&temp)?);
             let mut output = BufWriter::new(File::create(&part)?);
             convert_image(input, &mut output, &config, should_abort)?;
             let file = output.into_inner().map_err(|error| error.into_error())?;
@@ -202,11 +264,15 @@ impl ImageCache {
         let result = match converted {
             Ok(()) => fs::rename(&part, bmp_path(&self.dir, hash)).map_err(|_| Failure::Transient),
             // The input is a complete copy on the card: running out of it means a cut-off image.
-            Err(ConvertError::Io(error)) if error.kind() == io::ErrorKind::UnexpectedEof => Err(Failure::Permanent),
-            Err(ConvertError::Io(_) | ConvertError::Aborted) => Err(Failure::Transient),
-            // A damaged picture, or one over the board's budget (`TooLarge`): the placeholder,
-            // for good.
-            Err(_) => Err(Failure::Permanent),
+            Err(ConvertError::Io(error)) if error.kind() == io::ErrorKind::UnexpectedEof => {
+                Err(Failure::Permanent(Cause::Broken))
+            }
+            // The card, a stop, or a heap that could not give a buffer within the budget.
+            Err(ConvertError::Io(_) | ConvertError::Aborted | ConvertError::OutOfMemory) => Err(Failure::Transient),
+            // Over the board's budget: the placeholder, until a board with a larger one.
+            Err(ConvertError::TooLarge) => Err(Failure::Permanent(Cause::TooLarge(self.budget))),
+            // A damaged picture: the placeholder, for good.
+            Err(_) => Err(Failure::Permanent(Cause::Broken)),
         };
         if result.is_err() {
             let _ = fs::remove_file(&part);
@@ -251,18 +317,18 @@ impl ImageSink for PageImages {
                 should_abort,
             );
             if too_large {
-                return Err(Failure::Permanent);
+                return Err(Failure::Permanent(Cause::Broken));
             }
             result.map_err(|error| match error.kind() {
                 io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof | io::ErrorKind::Unsupported => {
-                    Failure::Permanent
+                    Failure::Permanent(Cause::Broken)
                 }
                 _ => Failure::Transient,
             })?;
             // Only the types the converter reads are worth converting.
             let known = usize::try_from(written).map_or(head.len(), |written| written.min(head.len()));
             if detect_format(&head[..known]).is_none() {
-                return Err(Failure::Permanent);
+                return Err(Failure::Permanent(Cause::Broken));
             }
             output.flush().map_err(|_| Failure::Transient)
         });
@@ -344,6 +410,67 @@ mod tests {
         sink.start_part();
         assert_eq!(sink.picture(b"#cut", &mut cut, &mut || false), Picture::Missing);
         assert!(failed(b"#cut"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The bytes of a picture, whole.
+    struct Data(Vec<u8>);
+
+    impl PictureBytes for Data {
+        fn write_to(
+            &mut self,
+            out: &mut dyn FnMut(&[u8]) -> io::Result<()>,
+            _should_abort: &mut dyn FnMut() -> bool,
+        ) -> io::Result<()> {
+            out(&self.0)
+        }
+    }
+
+    /// A 1-bit BMP of 200 x 200, half black.
+    fn picture() -> Data {
+        let mut file = Vec::new();
+        paperust_image::write_header(&mut file, 200, 200, 1).unwrap();
+        for y in 0..200 {
+            file.extend(std::iter::repeat_n(if y < 100 { 0 } else { 0xFF }, paperust_image::row_size(200, 1)));
+        }
+        Data(file)
+    }
+
+    #[test]
+    fn markers_keep_the_cause_and_a_larger_budget_tries_again() {
+        let dir = std::env::temp_dir().join(format!("paperust-page-markers-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let marker = |key: &[u8]| dir.join(format!("{:016x}.failed", fnv1a64(key)));
+        let small = MemoryBudget::new(100, 2048, 3072);
+        let shown = |picture: &Picture| matches!(picture, Picture::Shown(_));
+
+        // Over a small budget: the placeholder, with the budget it failed in.
+        let mut sink = PageImages::new(dir.clone(), (100, 100), small);
+        assert_eq!(sink.picture(b"#big", &mut picture(), &mut || false), Picture::Missing);
+        assert_eq!(fs::read_to_string(marker(b"#big")).unwrap(), "toolarge 100 2048x3072");
+        // The same budget does not try again: the marker answers, without the bytes.
+        let mut sink = PageImages::new(dir.clone(), (100, 100), small);
+        assert_eq!(sink.picture(b"#big", &mut Data(Vec::new()), &mut || false), Picture::Missing);
+        // A larger one does, and the marker goes.
+        let mut sink = PageImages::new(dir.clone(), (100, 100), MemoryBudget::DEFAULT);
+        assert!(shown(&sink.picture(b"#big", &mut picture(), &mut || false)));
+        assert!(!marker(b"#big").exists());
+
+        // A broken picture is not tried again, whatever the budget.
+        assert_eq!(sink.picture(b"#gif", &mut Data(b"GIF89a....".to_vec()), &mut || false), Picture::Missing);
+        assert_eq!(fs::read_to_string(marker(b"#gif")).unwrap(), "failed");
+        sink.start_part();
+        let mut sink = PageImages::new(dir.clone(), (100, 100), MemoryBudget::new(1 << 20, 8192, 8192));
+        assert_eq!(sink.picture(b"#gif", &mut picture(), &mut || false), Picture::Missing);
+
+        // A marker of an older firmware (one byte, no cause) is tried once more: a picture that
+        // converts now is shown, one that fails gets a marker with its cause.
+        fs::write(marker(b"#old"), [1]).unwrap();
+        assert!(shown(&sink.picture(b"#old", &mut picture(), &mut || false)));
+        fs::write(marker(b"#old-gif"), [1]).unwrap();
+        sink.start_part();
+        assert_eq!(sink.picture(b"#old-gif", &mut Data(b"GIF89a".to_vec()), &mut || false), Picture::Missing);
+        assert_eq!(fs::read_to_string(marker(b"#old-gif")).unwrap(), "failed");
         fs::remove_dir_all(&dir).unwrap();
     }
 }

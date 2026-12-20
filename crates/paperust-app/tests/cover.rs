@@ -270,3 +270,36 @@ fn a_request_to_stop_leaves_nothing_behind() {
     }
     assert!(matches!(book_thumbnail(&BookSource::file(&book), &work, SCREEN, &mut || false), CoverOutcome::Ready(_)));
 }
+
+/// A cover over the memory budget leaves no mark: a request with a larger budget (the card in
+/// an X4 Pro) makes it. A mark of an older firmware (empty) is searched past once more.
+#[test]
+fn covers_over_the_budget_and_old_marks_are_tried_again() {
+    let dir = fresh_dir("budget");
+    std::fs::write(dir.join("card/notes.txt"), "text").unwrap();
+    // A 1-bit picture of 3000 x 40: wider than the default budget's 2048.
+    let mut wide = Vec::new();
+    paperust_image::write_header(&mut wide, 3000, 40, 1).unwrap();
+    wide.resize(wide.len() + paperust_image::row_size(3000, 1) * 40, 0x0F);
+    std::fs::write(dir.join("card/notes.bmp"), wide).unwrap();
+    let notes = BookSource::file(dir.join("card/notes.txt"));
+    let work = dir.join("work");
+    assert_eq!(book_cover(&notes, &work, SCREEN, &mut || false), CoverOutcome::Unavailable);
+    assert!(!work.join(".cover.failed").exists(), "no mark for a picture over the budget");
+    let full = CoverRequest { images: MemoryBudget::new(1 << 20, 8192, 8192), ..SCREEN };
+    assert!(matches!(book_cover(&notes, &work, full, &mut || false), CoverOutcome::Ready(_)));
+
+    let png = image("png_rgb.png");
+    let work = dir.join("work-old");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join(".cover.failed"), b"").unwrap();
+    std::fs::write(dir.join("card/notes.png"), &png).unwrap();
+    std::fs::remove_file(dir.join("card/notes.bmp")).unwrap();
+    assert_eq!(cover_of(&notes, &work), converted(&png), "an old mark is tried once more");
+    std::fs::remove_file(dir.join("card/notes.png")).unwrap();
+    let work = dir.join("work-new");
+    assert_eq!(book_cover(&notes, &work, SCREEN, &mut || false), CoverOutcome::Unavailable);
+    assert_eq!(std::fs::read(work.join(".cover.failed")).unwrap(), b"failed");
+    std::fs::write(dir.join("card/notes.png"), &png).unwrap();
+    assert_eq!(book_cover(&notes, &work, SCREEN, &mut || false), CoverOutcome::Unavailable, "a new mark holds");
+}

@@ -9,9 +9,9 @@
 //!
 //! `sleep/frame.src` records what the frame was made from: the length and the modification time
 //! of the picture as the card gives them (on the device not a real time, only a mark that
-//! changes with the file) and the screen size, followed by `ok`, or by `failed` for a picture
-//! that could not be converted, which is then not tried again. Any difference (a new picture,
-//! another board) makes the frame again. The web server removes the frame and the record with
+//! changes with the file), the screen size and the memory budget of the conversion, followed by
+//! `ok`, or by `failed` for a picture that could not be converted, which is then not tried again.
+//! Any difference (a new picture, another board, a larger budget) makes the frame again. The web server removes the frame and the record with
 //! every new picture.
 
 use std::io::{BufReader, BufWriter};
@@ -49,7 +49,7 @@ pub fn frame(
     let image = folder.join(IMAGE_FILE);
     let frame = folder.join(FRAME_FILE);
     let stamp_path = folder.join(STAMP_FILE);
-    let stamp = stamp(storage, &image, width, height)?;
+    let stamp = stamp(storage, &image, width, height, &budget)?;
     let recorded = storage.read_durable_to_string(&stamp_path).unwrap_or_default();
     if recorded == record(&stamp, MADE) && fits(storage, &frame, width, height) {
         return Some(frame);
@@ -59,7 +59,8 @@ pub fn frame(
     }
     // A conversion cut short by a power loss leaves no record, so it is made again.
     let _ = storage.remove_durable(&stamp_path);
-    let converted = convert(storage, &image, &frame, (width, height), budget);
+    // A heap that could not give the buffers leaves no record: the next sleep tries again.
+    let converted = convert(storage, &image, &frame, (width, height), budget)?;
     let outcome = if converted { MADE } else { FAILED };
     // Without a record the next sleep converts again: a card that cannot take it is not worse.
     let _ = storage.write_durable(&stamp_path, record(&stamp, outcome).as_bytes());
@@ -75,14 +76,16 @@ fn record(stamp: &str, outcome: &str) -> String {
     format!("{stamp}\n{outcome}\n")
 }
 
-/// What identifies a picture and the screen it is converted for; `None` without a picture.
-fn stamp(storage: &dyn Storage, image: &Path, width: i32, height: i32) -> Option<String> {
+/// What identifies a picture, the screen it is converted for and the budget it is converted
+/// within; `None` without a picture.
+fn stamp(storage: &dyn Storage, image: &Path, width: i32, height: i32, budget: &MemoryBudget) -> Option<String> {
     let meta = storage.metadata(image).ok().filter(|meta| meta.is_file())?;
     let time = meta
         .modified
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
         .map_or("-".to_string(), |since| format!("{}.{:09}", since.as_secs(), since.subsec_nanos()));
-    Some(format!("{} {time} {width}x{height}", meta.len))
+    let MemoryBudget { bytes, max_width, max_height } = budget;
+    Some(format!("{} {time} {width}x{height} {bytes} {max_width}x{max_height}", meta.len))
 }
 
 /// Whether `path` is a complete frame within `width` × `height`.
@@ -92,20 +95,21 @@ fn fits(storage: &dyn Storage, path: &Path, width: i32, height: i32) -> bool {
 }
 
 /// Converts the picture into the frame, through a temporary file; a failed conversion leaves no
-/// frame.
+/// frame. `None` when the heap could not give the buffers within the budget.
 fn convert(
     storage: &dyn Storage,
     image: &Path,
     frame: &Path,
     (width, height): (i32, i32),
     budget: MemoryBudget,
-) -> bool {
+) -> Option<bool> {
     let part = frame.with_extension("part");
     // Black and white with dithering, as the covers: the sleep screen is a black-and-white frame.
     let config = ConvertConfig { budget, ..ConvertConfig::new(width, height, true) };
     let converted = (|| -> Result<(), paperust_image::ConvertError> {
         let (input, output) = streams(storage, image, &part)?;
-        let (input, mut output) = (BufReader::new(input), BufWriter::new(output));
+        let input = BufReader::with_capacity(crate::book::PICTURE_READ_BUFFER, input);
+        let mut output = BufWriter::new(output);
         convert_image(input, &mut output, &config, &mut || false)?;
         output.into_inner().map_err(|error| error.into_error())?.sync()?;
         Ok(())
@@ -115,12 +119,12 @@ fn convert(
         // record a power loss cut off, goes first. Without a frame the next sleep converts again.
         let _ = storage.remove_file(frame);
         if storage.rename(&part, frame).is_ok() {
-            return true;
+            return Some(true);
         }
     }
     let _ = storage.remove_file(&part);
     let _ = storage.remove_file(frame);
-    false
+    (!matches!(converted, Err(paperust_image::ConvertError::OutOfMemory))).then_some(false)
 }
 
 /// The picture and the frame being written, as the converter reads and writes them: `File`s, for
@@ -210,7 +214,7 @@ mod tests {
         assert_eq!(size(&made), (200, 150), "a small picture is not enlarged");
         let first = written(&made);
         let record = fs::read_to_string(root.join(SLEEP_DIR).join(STAMP_FILE)).unwrap();
-        assert!(record.ends_with(" 480x800\nok\n"), "{record}");
+        assert!(record.ends_with(" 480x800 122880 2048x3072\nok\n"), "{record}");
         // The same picture and screen: kept, also when it may not be converted now.
         assert_eq!(frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, false), Some(made.clone()));
         assert_eq!(written(&made), first);
@@ -251,6 +255,13 @@ mod tests {
         // A good picture in its place is converted.
         fs::copy(images().join("jpeg444.jpg"), &image).unwrap();
         assert!(frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, true).is_some());
+        // A picture over the budget fails within it, and is made within a larger one (the card
+        // in an X4 Pro).
+        fs::copy(images().join("jpeg_too_wide.jpg"), &image).unwrap();
+        assert_eq!(frame(&StdStorage, &root, 480, 800, MemoryBudget::DEFAULT, true), None);
+        assert!(fs::read_to_string(&record).unwrap().ends_with(" 122880 2048x3072\nfailed\n"));
+        let full = MemoryBudget::new(1 << 20, 8192, 8192);
+        assert!(frame(&StdStorage, &root, 480, 800, full, true).is_some());
         fs::remove_dir_all(&root).unwrap();
     }
 

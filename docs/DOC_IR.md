@@ -583,8 +583,12 @@ repeat never reaches a page. The cache counts only permanent failures towards gi
 part, and an archive of an EPUB book that cannot be opened is an error, not a broken picture. The sink of FB2 and EPUB is
 `PageImages` of paperust-app (`book/images.rs`, formerly `html/images.rs` of paperust-formats), over the `ImageCache` the HTML filler used: it
 converts to a 2-bit BMP that fits the page, caches it as `<hash>.bmp` in the book's folder (or
-marks it `.failed`: a picture that is broken, of another type than JPEG, PNG and BMP by its first
-bytes, or longer than `MAX_IMAGE_FILE_BYTES`, which the sink stops copying), gives up on the pictures of a part after failures one after another (until
+marks it `.failed` with the cause: `failed` for a picture that is broken, of another type than
+JPEG, PNG and BMP by its first bytes, or longer than `MAX_IMAGE_FILE_BYTES`, which the sink stops
+copying; `toolarge <bytes> <w>x<h>` for one over the board's memory budget, tried again under a
+larger budget; a marker of an older firmware, without a cause, is tried once more; a heap too
+fragmented for the buffers leaves none; `RenderConfig::cache_key` hashes `PICTURE_RULES`, so
+pages laid out under the old rules are laid out again), gives up on the pictures of a part after failures one after another (until
 `start_part`), and returns `Image { handle: ImageHandle(hash), width, height }`. The paginator
 places the picture (see `Image` above) and names its file with `Paginated::with_image_names`
 (`bmp_path` of the book's folder and the handle), so it knows nothing of files. `PictureBytes` of

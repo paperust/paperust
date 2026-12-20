@@ -19,9 +19,30 @@ use paperust_image::{
 pub const COVER_FILE: &str = "cover.bmp";
 pub const THUMBNAIL_FILE: &str = "thumb.bmp";
 /// Left by a book without a cover image next to it (text, Markdown, HTML), so the search is not
-/// repeated; by a cover that gives no thumbnail.
+/// repeated; by a cover that gives no thumbnail. Not left when a picture was over the memory
+/// budget or the heap could not give its buffers: those are tried again at the next request.
 const COVER_FAILED: &str = ".cover.failed";
 const THUMBNAIL_FAILED: &str = ".thumb.failed";
+/// What the markers hold. A marker of an older firmware is empty: it may stand for a cover that
+/// failed only for its size (progressive JPEG over 512 KiB), so it is tried once more.
+const MARKER_TEXT: &str = "failed";
+
+/// Whether the marker at `path` stops a new attempt; an older one is removed instead, so the
+/// attempt is made once more.
+fn marker_holds(path: &Path) -> bool {
+    match fs::read(path) {
+        Ok(text) if text == MARKER_TEXT.as_bytes() => true,
+        Ok(_) => {
+            let _ = fs::remove_file(path);
+            false
+        }
+        Err(_) => false,
+    }
+}
+
+fn write_marker(path: &Path) {
+    let _ = fs::write(path, MARKER_TEXT);
+}
 
 /// What became of a request for a cover or a thumbnail.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,19 +67,27 @@ pub struct CoverRequest {
     pub images: MemoryBudget,
 }
 
-/// Converts the image at `input` into the cover of `work_dir`.
-fn convert(work_dir: &Path, request: CoverRequest, input: &Path, should_abort: &mut dyn FnMut() -> bool) -> CoverStep {
+/// Converts the image at `input` into the cover of `work_dir`; `short` is set when the picture
+/// failed for want of memory (over the budget, or the heap), not for what it is.
+fn convert(
+    work_dir: &Path,
+    request: CoverRequest,
+    input: &Path,
+    should_abort: &mut dyn FnMut() -> bool,
+    short: &mut bool,
+) -> CoverStep {
     let cover = work_dir.join(COVER_FILE);
     let part = work_dir.join(format!("{COVER_FILE}.part"));
     let config =
         ConvertConfig { budget: request.images, ..ConvertConfig::new(request.max_width, request.max_height, true) };
     let converted = (|| -> Result<(), ConvertError> {
-        let input = BufReader::new(File::open(input)?);
+        let input = BufReader::with_capacity(crate::book::PICTURE_READ_BUFFER, File::open(input)?);
         let mut output = BufWriter::new(File::create(&part)?);
         convert_image(input, &mut output, &config, should_abort)?;
         output.into_inner().map_err(|error| error.into_error())?.sync_all()?;
         Ok(())
     })();
+    *short |= matches!(converted, Err(ConvertError::TooLarge | ConvertError::OutOfMemory));
     let valid = converted.is_ok() && cover_is_valid(&part, 0, 0);
     if !valid || fs::rename(&part, &cover).is_err() {
         let _ = fs::remove_file(&part);
@@ -105,10 +134,13 @@ fn search(
     work_dir: &Path,
     request: CoverRequest,
     should_abort: &mut dyn FnMut() -> bool,
-) -> CoverStep {
-    let mut convert =
-        |input: &Path, should_abort: &mut dyn FnMut() -> bool| convert(work_dir, request, input, should_abort);
-    find_cover(source, work_dir, &mut convert, should_abort, request.zip)
+) -> (CoverStep, bool) {
+    let mut short = false;
+    let mut convert = |input: &Path, should_abort: &mut dyn FnMut() -> bool| {
+        convert(work_dir, request, input, should_abort, &mut short)
+    };
+    let step = find_cover(source, work_dir, &mut convert, should_abort, request.zip);
+    (step, short)
 }
 
 /// `finish` of `Epub::generateCoverBmp`, and the end of the others: a cover made while a stop
@@ -152,7 +184,7 @@ fn epub_book_cover(
         return CoverOutcome::Ready(cover);
     }
     let _ = fs::remove_file(&cover);
-    let step = search(source, work_dir, request, should_abort);
+    let (step, _) = search(source, work_dir, request, should_abort);
     let step = finish(work_dir, should_abort, step);
     if let CoverStep::Done = step {
         // A new cover may give the thumbnail that failed before.
@@ -175,22 +207,21 @@ fn marked_book_cover(
         return CoverOutcome::Ready(cover);
     }
     let _ = fs::remove_file(&cover);
-    if marker.exists() {
+    if marker_holds(&marker) {
         return CoverOutcome::Unavailable;
     }
     if fs::create_dir_all(work_dir).is_err() {
         return CoverOutcome::Unavailable;
     }
-    let step = search(source, work_dir, request, should_abort);
+    let (step, short) = search(source, work_dir, request, should_abort);
     let step = finish(work_dir, should_abort, step);
     match step {
         CoverStep::Done => {
             let _ = fs::remove_file(&marker);
         }
-        CoverStep::NotFound => {
-            let _ = File::create(&marker);
-        }
-        CoverStep::Cancelled => {}
+        // A picture that wanted more memory is tried again at the next request.
+        CoverStep::NotFound if !short => write_marker(&marker),
+        CoverStep::NotFound | CoverStep::Cancelled => {}
     }
     outcome(work_dir, step)
 }
@@ -213,7 +244,7 @@ pub fn book_thumbnail(
         CoverOutcome::Ready(cover) => cover,
         other => return other,
     };
-    if marker.exists() {
+    if marker_holds(&marker) {
         return CoverOutcome::Unavailable;
     }
     if should_abort() {
@@ -247,6 +278,6 @@ pub fn book_thumbnail(
         return CoverOutcome::Ready(thumbnail);
     }
     let _ = fs::remove_file(&part);
-    let _ = File::create(&marker);
+    write_marker(&marker);
     CoverOutcome::Unavailable
 }

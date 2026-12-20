@@ -46,6 +46,12 @@ pub fn zip_limits(limits: &Limits) -> ZipLimits {
     ZipLimits { max_entries: limits.zip_entries, ..ZipLimits::DEFAULT }
 }
 
+/// The read buffer of a picture being converted: one sector. The progressive JPEG decoder reads
+/// at random through a window of 512 bytes, and a larger buffer would be filled anew at every
+/// jump (an 8 KiB one read a 2 MB cover 6.7 times over, this one 2.1 times: once to index its
+/// scans, once to decode them); the other decoders read in order and lose nothing by it.
+pub const PICTURE_READ_BUFFER: usize = 512;
+
 /// The memory budget of a picture conversion, by the board's `limits`.
 pub fn image_budget(limits: &Limits) -> MemoryBudget {
     let (max_width, max_height) = limits.image_max_size;
