@@ -26,6 +26,9 @@ impl Profile {
                 image_memory: 120 * 1024,
                 image_max_size: (2048, 3072),
                 search_hits: 100,
+                hyphen_files: 1,
+                hyphen_file_bytes: HYPHEN_FILE_BYTES_LITE,
+                hyphen_reserve: Some(HYPHEN_RESERVE),
             },
             Profile::Full => Limits {
                 sleep_image_block: None,
@@ -37,10 +40,22 @@ impl Profile {
                 image_memory: 1024 * 1024,
                 image_max_size: (8192, 8192),
                 search_hits: 500,
+                hyphen_files: 2,
+                hyphen_file_bytes: 1024 * 1024,
+                hyphen_reserve: None,
             },
         }
     }
 }
+
+/// The largest pattern file read on [`Profile::Lite`]: Dutch (64 KiB) is the largest of the
+/// files that paperust-hyphen ships, with room for patterns a little larger; Norwegian (155 KiB)
+/// and Hungarian (346 KiB) are not read.
+const HYPHEN_FILE_BYTES_LITE: usize = 96 * 1024;
+
+/// The free block that must be left beside a pattern file read on [`Profile::Lite`]: that of a
+/// note ([`NOTE_BLOCK`], the inflater of an EPUB file), which the layout goes on to need.
+const HYPHEN_RESERVE: usize = NOTE_BLOCK;
 
 /// The largest free block the conversion of the custom sleep image needs on [`Profile::Lite`]:
 /// its peak, measured with `just heap` at 2048 × 3072 (103 KiB for a progressive JPEG), with room
@@ -94,6 +109,15 @@ pub struct Limits {
     /// [`Profile::Full`]. The search stops at them, and goes on from there with the next ones
     /// in their place.
     pub search_hits: usize,
+    /// The pattern files of hyphenation from the card (G9) kept at once: 1 on
+    /// [`Profile::Lite`], let go when the book closes; the last 2 used on [`Profile::Full`].
+    pub hyphen_files: usize,
+    /// The largest pattern file read, in bytes: 96 KiB on [`Profile::Lite`], 1 MiB on
+    /// [`Profile::Full`]. A file is read whole and kept as it is.
+    pub hyphen_file_bytes: usize,
+    /// The free block that must be left beside a pattern file for it to be read; `None`: no
+    /// check ([`Profile::Full`]). 48 KiB on [`Profile::Lite`].
+    pub hyphen_reserve: Option<usize>,
 }
 
 #[cfg(test)]
@@ -109,7 +133,8 @@ mod tests {
     /// on; the X4 Pro keeps it. Pictures were converted within 2048 x 3072 everywhere (and
     /// progressive JPEG files within 512 KiB); the C3 keeps the size with the memory it took, the
     /// X4 Pro takes 8192 x 8192 within 1 MiB. A search keeps 100 matches on the C3, 500 on the
-    /// X4 Pro.
+    /// X4 Pro. The C3 keeps one pattern file of up to 96 KiB, read beside a free block of
+    /// 48 KiB; the X4 Pro the last two used, of up to 1 MiB.
     #[test]
     fn the_limits_of_each_board_are_the_values_it_had() {
         for board in Board::ALL {
@@ -128,7 +153,10 @@ mod tests {
                             book_with_radio: true,
                             image_memory: 1_048_576,
                             image_max_size: (8192, 8192),
-                            search_hits: 500
+                            search_hits: 500,
+                            hyphen_files: 2,
+                            hyphen_file_bytes: 1_048_576,
+                            hyphen_reserve: None,
                         }
                     );
                 }
@@ -145,7 +173,10 @@ mod tests {
                             book_with_radio: false,
                             image_memory: 122_880,
                             image_max_size: (2048, 3072),
-                            search_hits: 100
+                            search_hits: 100,
+                            hyphen_files: 1,
+                            hyphen_file_bytes: 98_304,
+                            hyphen_reserve: Some(49_152),
                         }
                     );
                 }
