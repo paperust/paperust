@@ -25,6 +25,7 @@ impl Profile {
                 book_with_radio: false,
                 image_memory: 120 * 1024,
                 image_max_size: (2048, 3072),
+                search_hits: 100,
             },
             Profile::Full => Limits {
                 sleep_image_block: None,
@@ -35,6 +36,7 @@ impl Profile {
                 book_with_radio: true,
                 image_memory: 1024 * 1024,
                 image_max_size: (8192, 8192),
+                search_hits: 500,
             },
         }
     }
@@ -86,6 +88,11 @@ pub struct Limits {
     /// The largest picture converted, in pixels: 2048 x 3072 on [`Profile::Lite`], as before;
     /// 8192 x 8192 on [`Profile::Full`], where the time a conversion takes is the limit.
     pub image_max_size: (u32, u32),
+    /// The matches of a search in the book (G4) kept at once, each with a short piece of the
+    /// text around it (128 bytes a match at most, all of them together): 100 on [`Profile::Lite`], where they stay in memory
+    /// while the book is read; 500 on [`Profile::Full`]. The search stops at them, and goes on
+    /// from there with the next ones in their place.
+    pub search_hits: usize,
 }
 
 #[cfg(test)]
@@ -100,7 +107,8 @@ mod tests {
     /// 16 KiB on the C3 and 32 KiB on the X4 Pro. The C3 closes the open book while the radio is
     /// on; the X4 Pro keeps it. Pictures were converted within 2048 x 3072 everywhere (and
     /// progressive JPEG files within 512 KiB); the C3 keeps the size with the memory it took, the
-    /// X4 Pro takes 8192 x 8192 within 1 MiB.
+    /// X4 Pro takes 8192 x 8192 within 1 MiB. A search keeps 100 matches on the C3, 500 on the
+    /// X4 Pro.
     #[test]
     fn the_limits_of_each_board_are_the_values_it_had() {
         for board in Board::ALL {
@@ -118,7 +126,8 @@ mod tests {
                             glyph_cache: 32_768,
                             book_with_radio: true,
                             image_memory: 1_048_576,
-                            image_max_size: (8192, 8192)
+                            image_max_size: (8192, 8192),
+                            search_hits: 500
                         }
                     );
                 }
@@ -134,7 +143,8 @@ mod tests {
                             glyph_cache: 16_384,
                             book_with_radio: false,
                             image_memory: 122_880,
-                            image_max_size: (2048, 3072)
+                            image_max_size: (2048, 3072),
+                            search_hits: 100
                         }
                     );
                 }

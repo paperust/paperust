@@ -17,6 +17,7 @@ paperust-app = { path = ".." }
 paperust-fonts = { git = "https://github.com/paperust/paperust-fonts" }
 paperust-formats = { git = "https://github.com/paperust/paperust-formats" }
 paperust-layout = { git = "https://github.com/paperust/paperust-layout" }
+paperust-text = { git = "https://github.com/paperust/paperust-text" }
 
 # Its own workspace: the fuzz build needs instrumentation flags the crate must not get.
 [workspace]
@@ -77,6 +78,13 @@ bench = false
 [[bin]]
 name = "book_pages"
 path = "fuzz_targets/book_pages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "search"
+path = "fuzz_targets/search.rs"
 test = false
 doc = false
 bench = false

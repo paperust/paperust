@@ -21,10 +21,8 @@ paperust-hal.workspace = true
 paperust-image.workspace = true
 paperust-layout.workspace = true
 paperust-platform.workspace = true
-paperust-ui.workspace = true
-
-[dev-dependencies]
 paperust-text.workspace = true
+paperust-ui.workspace = true
 
 [lints]
 workspace = true

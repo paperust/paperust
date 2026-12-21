@@ -1019,6 +1019,7 @@ dependencies = [
  "paperust-image",
  "paperust-layout",
  "paperust-platform",
+ "paperust-text",
  "paperust-ui",
 ]
 

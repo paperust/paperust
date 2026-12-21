@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
+use paperust_app::book::search::{BookSearch, Hits, SearchScan, Step};
 use paperust_app::book::{BookLimits, MAX_NOTE_PAGES, Place, RenderConfig};
 use paperust_fonts::{EpdFont, FontFamily};
 use paperust_formats::BookSource;
@@ -20,6 +21,17 @@ const MAX_BATCHES: usize = 20_000;
 const MAX_NOTES: usize = 8;
 /// The targets of links of a book looked for, as following them does.
 const MAX_LINKS: usize = 8;
+/// Matches of a search kept at once: few, so that the search goes on from where it stopped,
+/// with its source opened again, as "Next matches" does.
+const SEARCH_CAP: usize = 7;
+/// Batches of matches of one search: each opens the source again, which reads a book of one file
+/// from its start up to where the search stopped.
+const MAX_SEARCH_BATCHES: usize = 4;
+/// Events one search reads, in steps of [`SEARCH_STEP`]: about the text of the pages laid out
+/// ([`MAX_PAGES`]), as a seed of a hundred kilobytes can unpack to a book of many megabytes.
+const MAX_SEARCH_EVENTS: usize = 400_000;
+/// Events of a step of a search.
+const SEARCH_STEP: usize = 512;
 
 /// The four sizes of the reader face of the firmware (extra small, small, medium, large), each
 /// with bold and italic (bold stands in for bold-italic), as the reader measures with them: the
@@ -111,12 +123,71 @@ fn check_links(page: &Page, targets: &mut Vec<(u16, Option<u64>)>) {
     }
 }
 
+/// The longest word of the page (at most 64 bytes), to search the book for.
+fn longest_word(page: &Page) -> Option<Vec<u8>> {
+    page.elements
+        .iter()
+        .filter_map(|element| match element {
+            PageElement::Line { line, .. } => Some(line.words.iter()),
+            _ => None,
+        })
+        .flatten()
+        .map(|word| word.text.trim_ascii_end().strip_suffix(b"-").unwrap_or(&word.text).to_vec())
+        .filter(|word| word.len() <= 64)
+        .max_by_key(Vec::len)
+}
+
+/// Searches the book for `needle` as the reader does: in steps, the matches in batches of
+/// [`SEARCH_CAP`], the source opened again for each batch after where the last one stopped, for
+/// at most [`MAX_SEARCH_EVENTS`]. The matches come in reading order, each once, with pieces of
+/// text that hold them; the progress does not go back.
+fn search(source: &BookSource, config: &RenderConfig, work: &std::path::Path, needle: &[u8]) {
+    let Some(query) = paperust_text::search::Query::new(needle) else { return };
+    let mut search = BookSearch::new(&query);
+    let mut hits = Hits::default();
+    let (mut last, mut progress, mut steps) = (None, 0, 0);
+    for _ in 0..MAX_SEARCH_BATCHES {
+        let Ok(mut scan) = SearchScan::open(source, config, work, BookLimits::DEFAULT, search.resume()) else {
+            return;
+        };
+        let step = loop {
+            match search.step(&mut scan, SEARCH_STEP, &mut hits, SEARCH_CAP) {
+                Ok(Step::Going) => {}
+                Ok(step) => break step,
+                Err(_) => return,
+            }
+            let (done, total) = search.progress();
+            assert!(done >= progress || total == 0, "the progress went back: {done} after {progress}");
+            progress = done;
+            steps += 1;
+            if steps * SEARCH_STEP >= MAX_SEARCH_EVENTS {
+                return;
+            }
+        };
+        assert!(hits.len() <= SEARCH_CAP, "{} matches kept", hits.len());
+        for index in 0..hits.len() {
+            let hit = hits.get(index).expect("a match");
+            assert!(last.is_none_or(|last| last < hit.pos), "matches out of order: {:?} after {last:?}", hit.pos);
+            last = Some(hit.pos);
+            let (snippet, mark) = hits.snippet(hit);
+            assert!(mark.start < mark.end && mark.end <= snippet.len(), "{mark:?} of {snippet:?}");
+            assert!(paperust_text::search::find_all(&query, snippet[mark.clone()].as_bytes()).len() == 1, "{snippet:?}");
+        }
+        hits.clear();
+        if step == Step::Done {
+            assert!(search.is_done());
+            return;
+        }
+    }
+}
+
 /// Writes the input as a book file named `name`, opens it with `book::open_at` and lays it out to
 /// the end in batches of five pages, as the page cache does. A book laid out to its end has its
 /// chapters on its pages, or at its end. The first notes found are laid out alone beside it, as
 /// their popup does, within its pages. The links of the pages are over words of their lines, and
-/// the first targets of links within the book are looked for, as following them does. The working folder starts empty, so converted pictures of
-/// an earlier input are not found again.
+/// the first targets of links within the book are looked for, as following them does. The book is
+/// searched for the longest word of its first page, as the search of the reader does. The working
+/// folder starts empty, so converted pictures of an earlier input are not found again.
 pub fn read_book(name: &str, data: &[u8], show_images: bool) {
     let path = scratch(name);
     std::fs::write(&path, data).expect("scratch file");
@@ -134,10 +205,14 @@ pub fn read_book(name: &str, data: &[u8], show_images: bool) {
     let measure = FontMeasure::with_sizes(&families, 1, shaper).expect("four sizes");
     let (mut pages, mut batches) = (0usize, 0usize);
     let mut targets = Vec::new();
+    let mut needle = None;
     while parser.has_more_content() {
         let mut on_page = |page: Page| {
             pages += 1;
             check_links(&page, &mut targets);
+            if needle.is_none() {
+                needle = longest_word(&page);
+            }
         };
         if !parser.parse_pages(&measure, &mut on_page, 5, &mut || false) {
             return;
@@ -158,6 +233,9 @@ pub fn read_book(name: &str, data: &[u8], show_images: bool) {
         }
     }
     let _ = parser.progress();
+    if let Some(needle) = needle {
+        search(&source, &config, &work, &needle);
+    }
     for (spine, id) in targets {
         if let Ok(Place::At(pos)) =
             paperust_app::book::find_target(&source, &config, &work, BookLimits::DEFAULT, spine, id)

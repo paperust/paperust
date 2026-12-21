@@ -122,6 +122,7 @@ dependencies = [
  "paperust-image",
  "paperust-layout",
  "paperust-platform",
+ "paperust-text",
  "paperust-ui",
 ]
 
@@ -134,6 +135,7 @@ dependencies = [
  "paperust-fonts",
  "paperust-formats",
  "paperust-layout",
+ "paperust-text",
 ]
 
 [[package]]

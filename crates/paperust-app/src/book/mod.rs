@@ -8,6 +8,7 @@
 mod config;
 pub mod cover;
 mod images;
+pub mod search;
 
 use std::io;
 use std::path::Path;
