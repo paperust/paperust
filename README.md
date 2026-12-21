@@ -90,7 +90,12 @@ page.
   flow (not placed at the bottom of the page), end notes stay in it. Links in the book (EPUB,
   HTML, FB2, Markdown) are underlined and followed: a tap on the X4 Pro, "Links on this page" in
   the book menu on every board, with Back or "Return" to the page of the link; a link out of
-  the book shows its address. The place and the bookmarks are positions in the book's text, so they stay on the
+  the book shows its address. Search in the book ("Search in the book" in the book menu, the
+  query typed on a keyboard of Latin and Cyrillic letters or one of the last five): the whole
+  text in reading order without regard to case or diacritics (`ёлка` finds `Ёлка`, `cafe`
+  `CAFÉ`), across lines, pages and hyphenation, not in note bodies; the matches listed with
+  their text and page as the search goes, which a key stops; a match shown on its page with its
+  words underlined, "Next match", "Previous match" and "Return". The place and the bookmarks are positions in the book's text, so they stay on the
   same words when the font, the margins or the orientation change.
 - **Library:** home screen with the current book and its cover, a library rooted at a books
   folder, recent books, the 2048 game, English and Russian interface, on-screen keyboard.
@@ -172,7 +177,7 @@ Rust program could use have repositories of their own:
 | [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination of document events, and the `ContentParser` trait |
 | [paperust-hyphen](https://github.com/paperust/paperust-hyphen) | Hyphenation at explicit hyphens and by Liang patterns for seven languages |
 | [paperust-fonts](https://github.com/paperust/paperust-fonts) | The `.epdfont` font format, font families and a shaper |
-| [paperust-text](https://github.com/paperust/paperust-text) | UTF-8 decoding of untrusted text, NFC composition, Thai and Arabic shaping, bidi and line breaking, and language detection for hyphenation |
+| [paperust-text](https://github.com/paperust/paperust-text) | UTF-8 decoding of untrusted text, NFC composition, Thai and Arabic shaping, bidi and line breaking, search without case or diacritics, and language detection for hyphenation |
 | [paperust-epd](https://github.com/paperust/paperust-epd) | E-paper panel bus, panel probe and drivers: UC8279 and UC8179 (X4 Pro), UC8279 and UC8253 (X3), SSD1677 (X4) |
 | [paperust-drivers](https://github.com/paperust/paperust-drivers) | Drivers for the I2C chips of Xteink readers: GT911 touch, BQ27220 and CW2017 fuel gauges, BM8563 and DS3231 real-time clocks |
 | [paperust-image](https://github.com/paperust/paperust-image) | BMP, baseline and progressive JPEG and PNG decoding, with dithering and scaling row by row |
@@ -316,8 +321,9 @@ nix develop -c just remote-smoke            # tools/remote/example_test.py again
 - **Fuzzing.** The parsers, the paginator, the renderer, the web file manager and every parser
   of bytes from the network are fuzzed with `just fuzz` (`just fuzz-all SECONDS` runs every
   target, as the CI is to with a short budget): here the books of every format opened and laid
-  out to their end as the reader does, FB2 and EPUB also with their pictures, and the page cache
-  read from damaged files (`crates/paperust-app/fuzz`), the renderer (`crates/paperust-gfx/fuzz`),
+  out to their end and searched as the reader does, FB2 and EPUB also with their pictures, the
+  page cache read from damaged files, and the folded search against a plain one
+  (`crates/paperust-app/fuzz`), the renderer (`crates/paperust-gfx/fuzz`),
   the web file manager (`crates/paperust-web/fuzz`), the check of an update image and its
   signature (`crates/paperust-platform/fuzz`), and a frame uploaded in display mode and the input
   script of the remote API (`crates/paperust-remote/fuzz`); the events of the parsers, the HTTP

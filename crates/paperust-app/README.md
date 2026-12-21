@@ -16,7 +16,7 @@ of the paperust repository drive the same `Shell`.
 
 ## Features
 
-- **Shell** (`Shell`): home, library, reader, book menu, notes, settings, apps and network screens,
+- **Shell** (`Shell`): home, library, reader, book menu, notes, search, settings, apps and network screens,
   driven by buttons (`InputEvent` of paperust-platform), taps and swipes. Each screen is a
   module of `screens/` (the network and settings pages and the 2048 game have modules of their
   own) and implements one trait, `Screen`: it gets an `Event` (a button, Back, a tap, a swipe,
@@ -257,6 +257,21 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
   restart, sleep or new settings forget them): Back on a touch screen and the menu row "Return"
   go back. On a small heap the layout stops, as for a note. A page keeps each of its URLs once,
   within `MAX_PAGE_URL_BYTES` (4 KiB).
+- Search (G4): "Search in the book" in the book menu (`screens/search.rs`) takes a query on the
+  keyboard of paperust-ui in its search layout (Latin and Cyrillic letters, digits) or one of the
+  last `MAX_RECENT_QUERIES` (5, in memory only). `book::search` reads the events of a second
+  source of the book (`SearchScan`) in steps that stop for input, through the folded matcher of
+  paperust-text: runs joined into the text of the pages, every other event of the flow a space,
+  note bodies and markers left out. A match keeps where it starts (`SourcePos`), how far into
+  the book it is and a piece of text of at most 448 bytes (`Hits`); a search keeps
+  `Limits::search_hits` matches (100 on Lite, 500 on Full) within `TEXT_PER_HIT` (128) bytes of
+  text a match, and goes on after them from where it stopped, its source opened again. A match chosen shows the page that holds it
+  (`Reader::show_match`, laid out to first with the long work screen if needed), the page left
+  kept for "Return"; the words of the matches on that page get a bar under their letters
+  (`Reader::match_boxes`, from the words drawn, a match cut by the end of a line or of the page
+  followed onto the next words) until the page changes. "Search results", "Next match" and
+  "Previous match" are rows of the book menu while a search of the book is kept (`Ctx::search`).
+  On a small heap the layout stops first, as for a note.
 - Recent books: `MAX_RECENT` (20), a file of at most 64 KiB; bookmarks: `MAX_BOOKMARKS` (50) per
   book, labels of `MAX_BOOKMARK_LABEL_BYTES` (63), a file of at most 64 KiB; a position that does
   not parse, and in a file of the older form a page number above 1 000 000, is a damaged line.

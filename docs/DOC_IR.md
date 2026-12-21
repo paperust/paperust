@@ -1839,6 +1839,136 @@ record; the link is not listed and a tap on the picture turns the page), the his
 a restart, a QR code or any way to open an address out of the book, and links drawn in plain
 text.
 
+## Search in the book (G4)
+
+Built 2026-12-21. The reader searches the whole text of a book for a query, lists the matches
+and shows each on its page with its words underlined. No event, layout version, parser version
+or page record changed: a search reads the events the layout reads, from a second source.
+
+**The matcher** (paperust-text, `search`, general-purpose per D1). `fold` says what a code
+point is to a search: ignored (soft hyphen, zero-width characters and joiners, variation
+selectors, combining marks, controls), white space (every Unicode space, NBSP among them), or one
+to three code points compared in lower case without diacritics: Basic Latin, Latin-1 and Latin
+Extended-A by table (`ß` is `ss`, `æ` `ae`, `œ` `oe`, `ĳ` `ij`), the Romanian comma letters,
+Greek (accents, final sigma), Cyrillic (`ё` is `е`, `Ѐ` `е`, upper case of the Russian,
+Ukrainian, Belarusian and Serbian letters), the typographic apostrophes and hyphens, and the
+Latin ligatures `ﬀ` to `ﬆ` spelled out. Other scripts are compared as they are. A `Query` is
+folded once (runs of white space one space, none at either end), at most 64 units, cut at a
+character. The `Matcher` is a shift-and over the units of the query: a bit per unit in a `u64`,
+masks of ASCII in a table of 128 and the others in a sorted list, a run of white space one
+space; each code point costs the same whatever the text, and only `new` allocates. Each bit
+carries the position of the first code point of its partial match, a type of the caller's, so a
+match comes with the positions of its first and last code point; matches do not overlap.
+`push_optional` takes a code point as there or not (a hyphen at a line end, which may be the
+layout's). `find_all` searches a string. Tested against a plain search of the folded text on
+random strings of letters with case, diacritics, `ß`, ligatures, combining marks, soft hyphens
+and spaces, and by the `search` fuzz target.
+
+**The text a search reads** (paperust-app, `book::search`). `SearchScan` opens the book again
+without pictures (as `find_target` does); `BookSearch::step` reads at most a number of events and
+gives every character of a run to the matcher with its position (the run's position plus the
+byte offset in its text, as the paginator places words). A run joins the word before it only
+when glued (as the layout joins it); every other event of the flow is a space between words: a
+block, a line break, a page break, a picture, a chapter start, the start of the next file. So a
+query matches across lines, pages and the hyphenation of the layout, which the events do not
+have. The bodies of notes that the format leaves out of the flow (`NoteStart` to `NoteEnd`)
+are not searched, nor the markers a source makes for markup (`[Image: …]`, which the page shows
+as the picture). A match keeps where it starts (`SourcePos`, so the page that holds it is found
+in any layout, D5), how far into the book it is (the source's progress, in percent), and a piece
+of text cut from a window of the last 128 characters: 24 characters on either side, cut at a
+space, at most 448 bytes. The matches are kept in one string of text (`Hits`) within a budget
+of 128 bytes a match (12.5 KiB on Lite, 62.5 KiB on Full) and a number (`Limits::search_hits`:
+100 on Lite, 500 on Full); the search stops as full before the next match could pass either.
+It then goes on from where it stopped (`Resume`: the event, its count at that position, the
+offset within its run) with the source opened again, which skips the events read; a book of one
+file is read from its start up to there (as for a link's target).
+
+**Measured** on the host (release, Apple M-series), with the novels of `tools/heap/genbook.py`
+(`tests/search.rs`, `speed_of_a_search_against_the_layout`):
+
+| Book | Pages | Layout of the book | A search of all of it |
+| --- | --- | --- | --- |
+| `novel.epub` (40 documents) | 1245 | 152.4 ms | 32.8 ms (21 %) |
+| `novel.fb2` (one file) | 1250 | 116.2 ms | 17.3 ms (15 %) |
+| `novel.txt` | 1247 | 109.5 ms | 17.6 ms (16 %) |
+
+The time does not depend on the query (two matches, 162, none). G3 put the C3 at 30 to 50
+times the host: about one to one and a half seconds for the EPUB novel, half a second to a
+second for the FB2 and text (a check to make on a device). So a search always runs as long work
+with its message and progress ("Searching the book / 37%   Found 12"), in steps of 4096 events
+that stop when input waits; the matches found so far are listed then, and the search goes on
+from the list ("Search further").
+
+**The flow** (`screens/search.rs`, `search.rs`). "Search in the book", a row of the book menu
+after the bookmark row, opens the recent queries (the last five, in memory only) or the keyboard
+of paperust-ui in its search layout (`KeyboardLayout::Search`: Latin and Cyrillic letters of
+Russian, Ukrainian and Belarusian, digits, punctuation; `Key::Letter` carries a character, and
+Backspace takes a whole character). The search (`Ctx::search`, one, of the open book) is long
+work (`Work::Search`). On Lite (`Limits::note_block`) the layout stops first and its parser is
+freed (`Reader::release_layout`), and without a free block of 48 KiB a notice shows ("Not enough
+memory for the search"), as for a note and a link; the second source is open only while the
+search reads. The results list the matches with their pieces of text and, on the right, the page
+that holds each (`Reader::match_page`) or its percent while the pages do not reach it; the last
+row goes on: "Next matches" replaces the matches kept with the next ones, from the top of the
+list. A match chosen moves the place to it and saves it (`Reader::show_match`): a page laid out
+shows at once, one past the pages lays the book out to it behind the work screen ("Search /
+Laying out the book up to the match"), as a far link does; the page left is kept for "Return"
+(the four pages of G3). While a search of the book is kept, the book menu has "Search results"
+(on the match shown last), "Next match" and "Previous match" before "Return"; "Next match" past
+the matches kept goes on with the search first, and at the end says "No more matches". Closing
+the book, the radio on X3 and X4 (which closes it) and a restart forget the search.
+
+| Board | Typing | The search | Memory |
+| --- | --- | --- | --- |
+| X4 Pro (touch, Full) | taps on the keys | from the open layout; 500 matches at once | the second source beside the layout |
+| X3, X4 (buttons, Lite) | the buttons, as on the Wi-Fi keyboard | the layout stops first, goes on after; 100 matches at once | one parser at a time, a free block of 48 KiB |
+
+**Highlight.** The page of the match shown draws a bar 3 px thick, 2 px below the baseline, under
+the letters of every match of the query on it (`Reader::match_boxes`), until another page shows
+(also after "Return" or a turn and back). The page store keeps no positions of words, so the
+matches are found again in the words drawn: they are given to a matcher in the order of the
+page (`WordFeed`): two words of a line apart are a space, pieces of one word that touch are one
+word, the end of a line a space, but after a hyphen, which may be the layout's
+(`push_optional`). A match that the end of the page cuts is followed onto the first words of the
+next page, if it is laid out, to tell it from words that only begin the query; its words on
+this page get the bar. A word is measured to its matched letters (`text_width` of the prefix),
+so the bar sits under the letters of the match and not under the rest of the word or the
+punctuation; a right-to-left word gets the bar under all of it.
+
+**Cost** (against `main`, `5d6d71e`). Heap (`just heap`, the application's part): a search of
+the generated novel opened cold for "chapter 4", typed with the buttons, and its second match
+(the heading of chapter 40), which lays the book out to it: 157.3 KiB on the X3 (154.6 on the
+X4) as EPUB, 107.3 (106.5) as FB2, where the novel opened cold takes 154.2 (147.5) and 100.1
+(94.9), and a link followed to chapter 38 152.6 (149.7) and 101.1 (96.9): the peak is the
+layout of the book up to the match, the pages of more chapters, as on the X3 and X4 the layout
+stops for the search and two parsers are never open at once. The matches cost at most 12.5 KiB
+there, whatever the text. The other scenarios are within 2.2 KiB below and 4.1 above `main` (the
+peaks of cold layouts are sampled at another paragraph). Allocations (valgrind dhat, the simulator on the X3 with a fresh card each run): ten page
+turns of the novel make the 382 allocations and 12.9 MB of `main`, in EPUB and FB2; opening it
+and laying it out to its end 948,214 (`main` 948,290). A search of the whole novel laid out
+already, typed on the keyboard, and its match shown: 67,381 allocations and 5.7 MB as EPUB,
+65,346 and 2.8 MB as FB2 without the simulator's copies of the frames, all but about 430 of
+them (11 KB: the matcher, the matches, the screens) made by the second source reading the book,
+as the layout's source does (the NFC of its words). The C3 image is 21,344 bytes larger than `main` (5,029,776 against 5,008,432), the X4 Pro
+image 22,960 (5,009,872 against 4,986,912). The golden trace against `5d6d71e`: 686 of 1021 cases differ, every one
+from the row "Search in the book", which every book menu now has (the menu drawn differently,
+and walks of the menu by rows reach other rows): a build of this tree with that row taken out
+gives the trace of `main` in all 1021 cases. Appended: 18 cases of search on every board: a
+query typed with the buttons, the results, a match, "Next match", "Previous match", a page turn
+that takes the bar away, "Return" and a restart; the next matches past the cap and one of them
+laid out to on the C3; in `reference.epub` "ежиум" finding "ёжиум" in its second chapter, the
+recent query again and its second match, and a query found nowhere with Back to the menu. The
+book fuzz targets now search the book for the longest word of its first page in batches of
+seven matches, the source opened again for each; they and the new `search` target (the matcher
+against a plain search of the folded text) ran 60 s each without a finding. A first version of
+the targets timed out on a seed of 13 MB of XHTML whose search was opened again 40 times, each
+reading the file from its start: the targets now take four batches, and the cost of "Next
+matches" in a large book of one file is noted above.
+
+Not done: whole words and word starts, regular expressions, the recent queries kept across a
+restart, a match inside a note body or a picture's text, Greek on the keyboard (the search
+folds Greek), and an index of the text on the card (a search reads the book each time).
+
 ## Tests
 
 - **paperust-doc**: the type rules (order of positions, saturation) and a lending source behind
@@ -1887,6 +2017,24 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   without a free block; the pages of every book with and without links,
   the targets found per format. The book fuzz targets look up the targets of the first eight
   links found.
+- **Search** (G4; `search.rs` of paperust-text, `book/search.rs`, `reader/mod.rs`,
+  `shell/tests.rs` and `tests/search.rs` of paperust-app, `tests/keyboard.rs` of paperust-ui):
+  the folding of every script it folds (case, accents, `ё`, `ß`, ligatures, Greek final sigma,
+  apostrophes), what a search ignores (soft hyphens, zero-width characters, combining marks),
+  runs of white space and NBSP, a query cut at 64 units, overlapping candidates, the positions of
+  a match, a hyphen taken either way, and the matcher against a plain search of the folded text
+  on random strings; the text of the events (glued runs one word, every other event a space,
+  note bodies and markers left out), the pieces of text within their bound, the matches within
+  their number and their budget of text, the search going on after a cap where it stopped, in
+  and between runs, with every match once; in every format the matches across lines, pages and
+  the hyphenation of the layout, and none in a note body, and the words of the pages of every
+  test book found on their pages; the results, the bars under the letters of every match of a
+  page across lines, hyphens and pages, gone with a page turn, "Next match", "Previous match",
+  the next matches past the cap, a far match laid out to, "Return", the recent queries, the menu
+  after a search, and on the Lite profile the search stopping for input, the notice without a
+  free block and the search forgotten with the book; the search keyboard's keys in the interface
+  font. The book fuzz targets search each book for the longest word of its first page in
+  batches of seven matches; the `search` target checks the matcher.
 - **Zip archives** (B9; `zip.rs`, `html/source.rs` of paperust-formats, `browser.rs` and
   `shell/tests.rs` of paperust-app): an archive of 3001 entries finds every entry by its name and
   the first of two with one name; names with the same 32-bit hash ("costarring" and "liquid")

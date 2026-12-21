@@ -45,7 +45,11 @@ Library
       ├─ Go to... ──► (layout to the end) ──► Go to: 0 % … 100 % ──► Book
       ├─ Statistics ──► Reading statistics ──► Book menu
       ├─ Add / Remove bookmark ► Book (the same page)
-      ├─ Return ──► Book (the page the last link was followed from)      (after a link)
+      ├─ Search in the book ──► Search: recent queries / keyboard ──► "Searching the book" ──► Search results
+      │                          └─ Search results ──► Book (the match, underlined) / the next matches
+      ├─ Search results ──► Search results (on the match shown last)      (after a search of the book)
+      ├─ Next match / Previous match ──► Book (the match, underlined)    (after a search of the book)
+      ├─ Return ──► Book (the page the last link or match was left from) (after a link or a match)
       ├─ Notes on this page ──► Note (one note) / Notes list ──► Note     (a page with references)
       ├─ Links on this page ──► Links list ──► Book (the link's target) / Note / a notice
       ├─ * Bookmark 1 … N ──► Book (the bookmark's page)
@@ -94,6 +98,13 @@ stateDiagram-v2
     Note --> Book: Back, Power, tap above the sheet, tap on the last page
     Book --> Book: tap on a link, Back after a link
     BookMenu --> Book: Return
+    BookMenu --> Search: Search in the book, Search results
+    Search --> Search: a query, Back from the keyboard
+    Search --> Searching: a query confirmed, the next matches
+    Searching --> Search: the matches found, a key or a tap
+    Search --> Book: a match
+    BookMenu --> Book: Next match, Previous match
+    Search --> BookMenu: Back
     BookMenu --> LinksList: Links on this page
     LinksList --> Book: a link in the book
     LinksList --> Note: a link to a note
@@ -314,8 +325,10 @@ The position is saved to the card on every page turn.
 ### 4.3. Book menu (contents)
 
 The title is the file name. Rows: `Continue reading` (the current page number on the right), `Library`,
-`Settings`, `Go to...`, `Statistics`, `Add bookmark` (on a page with a bookmark, `Remove bookmark`; at 50 bookmarks,
-`Bookmarks are full`), `Return` (only after a link was followed, 4.3.2), `Notes on this page` (only on a page that
+`Settings`, `Go to...`, `Statistics` (on the X4 Pro then `Brightness` and `Warmth`), `Add bookmark` (on a page with
+a bookmark, `Remove bookmark`; at 50 bookmarks, `Bookmarks are full`), `Search in the book`, `Search results`,
+`Next match` and `Previous match` (only after a search of this book, while there is such a match, 4.3.3), `Return`
+(only after a link was followed or a match shown, 4.3.2), `Notes on this page` (only on a page that
 refers to notes), `Links on this page` (only on a page with links), then the bookmarks in book order (`* first words of the page`, the page
 number on the right), then the chapters with the number of their first page. A chapter without a
 title is `Section N`. The menu opens on the current chapter, placed in the middle of the screen;
@@ -343,7 +356,10 @@ remembers the new page. In a book without chapters only the page number remains.
 | `Power` on `Bookmarks are full` | nothing | — |
 | `Power` on a bookmark | → **Book**, the bookmark's page | half |
 | `Power` on `Notes on this page` | one note: → **Note**; more: → **Notes list** | fast; half |
-| `Power` on `Return` | → **Book**, the page the last link was followed from | half |
+| `Power` on `Search in the book` | → **Search**: the recent queries, or the keyboard if there are none | half |
+| `Power` on `Search results` | → **Search**, the results, on the match shown last | half |
+| `Power` on `Next match` / `Previous match` | → **Book**, the page of that match, underlined; past the matches kept, the search goes on first ("Searching the book"); at the end "No more matches" | half |
+| `Power` on `Return` | → **Book**, the page the last link was followed from or the last match chosen in the results was left from | half |
 | `Power` on `Links on this page` | → **Links list** | half |
 | `Back` | → **Book**, the same page | half |
 | `Tap` on a row | the same as `Power` on that row | half |
@@ -400,8 +416,45 @@ not followed: its address shows above "Link out of the book". Any key or a tap c
 The links list (the title `Links on this page`) has `Back`, then a row per link of the page by
 its words, on the right its number on the page or `web` for a link out of the book. `Power` or a
 tap on a link follows it; `Back`, or `Power` on `Back`, returns to the book menu. The row
-`Return` of the book menu goes back to the page the last link was followed from; on the X4 Pro
-`Back` in the book does the same while there is such a page.
+`Return` of the book menu goes back to the page the last link was followed from, or the last
+match chosen in the results of a search was left from (4.3.3): they share the four pages kept;
+on the X4 Pro `Back` in the book does the same while there is such a page.
+
+### 4.3.3. Search
+
+The search (G4) looks for a query in the whole text of the book in reading order, in every
+format, case and diacritics aside: `ёлка` finds `Ёлка` and `елка`, `cafe` finds `CAFÉ`, `strasse`
+finds `Straße`, `fin` the ligature `ﬁn`. A query matches across lines, pages and the
+hyphenation of the layout, through soft hyphens, no-break spaces and runs of white space; the
+spaces of the query stand for any white space. It looks in the text of the pages only, not in
+the bodies of notes that show in their sheet (4.3.1) nor in the placeholders of pictures. A
+query is at most 64 letters.
+
+The screen of the search opens on `New search` and the last five queries (kept in memory only:
+a restart forgets them), or on the keyboard of the search if there are none: the Latin letters,
+the Cyrillic letters of Russian, Ukrainian and Belarusian, digits and punctuation, `Backspace`,
+`Space` and `Confirm`; the buttons and taps work as on the keyboard of the Wi-Fi networks
+(4.4.1). `Confirm`, or a recent query, starts the search: "Searching the book" shows how far into
+the book it got and how many matches it found; a key or a tap stops it where it is and shows the
+matches found so far. On the X3 and X4 the layout of the book pauses for the search, as for a note;
+without the memory for it, "Not enough memory for the search" shows.
+
+The results (the title `Search: query`) list `New search` with the number of matches found so
+far on the right, then a row per match: the text around it, on the right its page, or how far into the book
+it is (`37%`) while the pages do not reach it. A search keeps up to 100 matches at once on the X3 and
+X4, 500 on the X4 Pro (fewer when their pieces of text are long); the last row, `Next matches`, replaces them with the next ones, from the
+top of the list (`Search further` goes on with a search a key stopped; `Nothing found` when
+there are none). `Power` or a tap on a match shows its page, laid out to it first ("Search / Laying out
+the book up to the match" with the progress) if the pages do not reach it,
+with the words of the matches on it underlined by a thick bar; the place moves and is saved,
+and the page left is kept to go back to with `Return` (4.3.2). The bar goes when the page
+turns. `Power` on `New search` opens the keyboard with the query; `Back` on the keyboard returns
+to the list, `Back` in a list to the book menu.
+
+While a search of the open book is kept (until the book closes, a restart, or the radio closes
+the book on the X3 and X4), the book menu has `Search results` and `Next match` / `Previous
+match`, which show the match after or before the one shown last; `Next match` past the matches
+kept goes on with the search.
 
 ### 4.4. Reading settings
 
@@ -577,6 +630,7 @@ The `/.paperust/` folder of earlier versions is moved to `/.config/paperust/` at
 | To the next chapter | `Down⏵` | the middle → the chapter's row |
 | Contents | `Power` | the middle of the screen or `Back` |
 | Read a note | `Power`, select `Notes on this page`, `Power` | tap the reference |
+| Search the book | `Power`, select `Search in the book`, `Power`, type, `Confirm`, the match, `Power` | the middle → `Search in the book`, tap the keys, `Confirm`, tap the match |
 | Follow a link and return | `Power`, select `Links on this page`, `Power`, the link, `Power`; then `Power`, `Return` | tap the link; then `Back` |
 | Return from the menu | `Power` on `Continue reading` | `Back` |
 | Leave the book | `Power`, select `Library`, `Power` | the middle → `Library` |
@@ -605,7 +659,9 @@ takes a second, which is how a script accumulates reading time). The simulator h
 
 ## 8. What is missing so far
 
-- no search;
+- the search keeps its recent queries in memory only, and finds whole matches only (no
+  regular expressions or word starts); the keyboard has no Greek letters, though the search
+  folds them;
 - notes only in a sheet over the page, not at the bottom of the page as printed books place
   them; references inside a note are not followed;
 - links are followed in the book only (an address out of the book is shown, not opened), and the

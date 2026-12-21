@@ -1403,7 +1403,7 @@ both images.
 | G1 | Footnotes (EPUB `noteref`, FB2 `type="note"`) in a popup or at the bottom of the page (done 2026-12-20 in a popup, also Markdown `[^1]`; the bottom of the page left out, see below) | D4, D5 |
 | G2 | Partial refresh of a region: menu cursor, clock, progress bar | A9, P4 |
 | G3 | Internal links and a map of link rectangles per page (done 2026-12-21: followed by a tap and from the book menu, with a way back; see below) | D4, D5 |
-| G4 | Search in the book and highlights | D5 |
+| G4 | Search in the book and highlights (done 2026-12-21: the whole text, without case or diacritics, matches underlined on their page; see below) | D5 |
 | G5 | Simple tables in place of `[Table omitted]` (`html/source.rs` of paperust-formats) | D4 |
 | G6 | Typographic scale: heading sizes, drop caps, small caps (done 2026-12-20 but drop caps, with the `font-size` and `line-height` of B6; see below) | B5, B6, B8 |
 | G7 | Kerning (done with B7) and better justification (Knuth-Plass on the S3) | B5, B8 |
@@ -1488,6 +1488,35 @@ peak (154.4 KiB on the X3 as EPUB, against 154.2 for the book opened cold); page
 36.3 KB larger, the X4 Pro image 38.4 KB. The golden trace differs in 95 of 998 cases, all
 on the one page of `features.md` with a link out of the book (now underlined with dots), three of
 them walking the book menu by rows, which now has "Links on this page"; 23 cases are appended.
+
+G4 was done on 2026-12-21 ([DOC_IR.md](DOC_IR.md), "Search in the book (G4)";
+[NAVIGATION.md](NAVIGATION.md) 4.3.3). The matcher is general-purpose and lives in
+paperust-text (`search`): a fold that compares Latin, Greek and Cyrillic without case or
+diacritics (`ё` is `е`, `ß` is `ss`, ligatures spelled out), ignores soft hyphens, zero-width
+characters and combining marks and takes any run of white space as one space, and a shift-and
+over a query of up to 64 units that takes a code point at a time with the caller's positions,
+allocation-free after `new`. paperust-app feeds it the events of the book from a second source,
+as the layout reads them: a glued run joins its word, every other event of the flow is a space,
+note bodies and markers are left out, so a query matches across lines, pages and hyphenation.
+A match keeps its `SourcePos` (its page in any layout), a percent and a piece of text of at most
+448 bytes; up to 100 matches on the C3 and 500 on the S3 are kept, within 128 bytes of text a
+match, and "Next matches" goes on from where the search stopped. The search runs as long work
+in steps that stop for input, with its progress; on the C3 the layout stops first and only one
+parser is open (a notice without a free block of 48 KiB). A whole search costs 15 to 21 % of
+the layout of the book (33 ms for a 1245-page EPUB novel on the host, against 152 ms of
+layout), so about one to one and a half seconds on the C3 by the factor of G3, and no index is
+kept. A match chosen moves the place there (a far one laid out to behind the work screen) with
+"Return" to the page left; the page draws a 3 px bar under the letters of every match on it,
+found again in the words drawn, until the page changes; the book menu gets "Search in the book",
+and while a search is kept "Search results", "Next match" and "Previous match". The queries
+are typed on the keyboard of paperust-ui in a new search layout (Latin and Cyrillic, by buttons
+or taps); the last five are kept in memory. No event, page record, `PARSER_VERSION` or
+`LAYOUT_VERSION` changed, so every page and saved place stays. A search of a large book opened
+cold on the C3, its match laid out to, peaks at the book's own layout peak (157.3 KiB on the X3
+as EPUB, against 154.2 for the book opened cold); page turns and a cold open allocate as on
+`main`; the C3 image is 21.3 KB larger, the X4 Pro image 23.0 KB. The golden trace differs in
+686 of 1021 cases, all from the new menu row (a build without it differs in none); 18 cases are
+appended.
 
 ## 7. Owner's decisions and open questions
 
