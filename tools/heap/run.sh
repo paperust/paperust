@@ -9,7 +9,8 @@
 # with a novel uploaded and downloaded, alone and with the novel read and its time synced from the
 # book's settings (the radio on, the reader kept as that left it: on X3 and X4 the book is
 # closed), the Calibre, LocalSend and IPP sessions and the mDNS advertiser of `paperust-net`
-# against the fake peers of their tests, and an upload session of `paperust-web`. Runs in the
+# against the fake peers of their tests, and an upload session of `paperust-web`; the novel with
+# tables, cold and warm, as EPUB and FB2. Runs in the
 # image of `tools/heap/Dockerfile` (`just heap`); the repository is at /work, the sibling
 # repositories at /paperust-* with their `[patch]` at /.cargo/config.toml, results go to /out.
 set -eu
@@ -31,6 +32,8 @@ python3 /work/tools/heap/genbook.py /tmp/novel-many.epub
 python3 /work/tools/heap/genbook.py /tmp/novel-notes.epub
 python3 /work/tools/heap/genbook.py /tmp/novel-links.epub
 python3 /work/tools/heap/genbook.py /tmp/novel-links.fb2
+python3 /work/tools/heap/genbook.py /tmp/novel-tables.epub
+python3 /work/tools/heap/genbook.py /tmp/novel-tables.fb2
 # The books with notes of the golden trace.
 PAPERUST_SIBLINGS=/ python3 -c "
 import sys; sys.path.insert(0, '/work/tools/golden'); import golden
@@ -103,6 +106,14 @@ for board in x3 x4; do
   # the matches kept.
   fresh /tmp/novel.epub
   run_sim "$board-search-cap-epub-cold" $board "power,power,power,up,power,$cap_keys,up,up,up,power,down"
+  # Tables (G5): the novel with tables, cold (its first pages, the first table on the third) and
+  # laid out to its end, through the table of 1500 rows in chapter 20, then pages turned.
+  fresh /tmp/novel-tables.epub
+  run_sim "$board-tables-epub-cold" $board "power,power,down,down,down,down"
+  run_sim "$board-tables-epub-warm" $board "power,power,idle,down,down,down"
+  fresh /tmp/novel-tables.fb2
+  run_sim "$board-tables-fb2-cold" $board "power,power,down,down,down,down"
+  run_sim "$board-tables-fb2-warm" $board "power,power,idle,down,down,down"
   # A family from the card of .epdfont version 1 (a regular and a bold face), as users have.
   fresh /tmp/novel.epub
   mkdir -p /tmp/card/.config/paperust/fonts/Card

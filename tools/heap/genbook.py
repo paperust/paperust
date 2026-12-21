@@ -8,7 +8,9 @@
 # document of their own at the end (G1); or, for a name ending in -links.epub, the novel's EPUB
 # with an id on every paragraph and a contents document first that links to every chapter and to
 # a paragraph deep in the 38th (G3); or, for -links.fb2, the novel's FB2 with the same ids and
-# contents.
+# contents; or, for -tables.epub and -tables.fb2, the novel with a table after every eighth
+# paragraph (a header row of four cells and 30 rows of one to ten words a cell) and, in chapter
+# 20, a table of 1500 rows of six cells, far past what the paginator keeps of one (G5).
 import random, zipfile, sys
 random.seed(7)
 words_en = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua".split()
@@ -16,6 +18,17 @@ words_ru = "лорем ипсум долор сит амет консектет�
 def para(n):
     ws = random.choice([words_en, words_ru])
     return " ".join(random.choice(ws) for _ in range(n)).capitalize() + "."
+def table(c, p, header):
+    """The table after paragraph p of chapter c, if any: rows of cells made by `header` (for the
+    header row) and as data cells."""
+    if p % 8 != 7:
+        return []
+    rows = [[header(name) for name in ("Name", "Value", "Notes", "More")]]
+    rows += [[para(random.randint(1, 10)) for _ in range(4)] for _ in range(30)]
+    if c == 20 and p == 7:
+        rows += [[f"r{r}c{k}" for k in range(6)] for r in range(1500)]
+    return rows
+tables = sys.argv[1].endswith("-tables.epub") or sys.argv[1].endswith("-tables.fb2")
 if sys.argv[1].endswith(".txt"):
     with open(sys.argv[1], "w", encoding="utf-8") as text:
         for c in range(1, 41):
@@ -43,6 +56,10 @@ if sys.argv[1].endswith(".fb2"):
                 words = para(random.randint(40, 120)).split(" ", 1)
                 pid = f' id="c{c}p{p}"' if linked else ""
                 text.write(f"<p{pid}><strong>{words[0]}</strong> {words[1]}</p>\n" if p % 5 == 0 else f"<p{pid}>{' '.join(words)}</p>\n")
+                rows = table(c, p, lambda name: ("th", name)) if tables else []
+                if rows:
+                    cell = lambda value: f"<{value[0]}>{value[1]}</{value[0]}>" if isinstance(value, tuple) else f"<td>{value}</td>"
+                    text.write("<table>" + "".join("<tr>" + "".join(map(cell, row)) + "</tr>" for row in rows) + "</table>\n")
             text.write("</section>\n")
         text.write("</body></FictionBook>\n")
     sys.exit()
@@ -61,7 +78,14 @@ if linked:
     spine.append('<itemref idref="contents"/>')
 for c in range(1, chapters + 1):
     pid = (lambda p: f' id="c{c}p{p}"') if linked else (lambda p: "")
-    body = "".join(f"<p{pid(p)}>{para(random.randint(40, 120))}</p>\n" for p in range(paragraphs))
+    body = ""
+    for p in range(paragraphs):
+        body += f"<p{pid(p)}>{para(random.randint(40, 120))}</p>\n"
+        rows = table(c, p, lambda name: name) if tables else []
+        if rows:
+            head = "".join(f"<th>{name}</th>" for name in rows[0])
+            data = "".join("<tr>" + "".join(f"<td>{value}</td>" for value in row) + "</tr>" for row in rows[1:])
+            body += f"<table><thead><tr>{head}</tr></thead><tbody>{data}</tbody></table>\n"
     if notes:
         body = body.replace("</p>", f'<a epub:type="noteref" href="notes.xhtml#n{c}"><sup>{c}</sup></a></p>', 1)
     name = f"ch{c:02}.xhtml"
