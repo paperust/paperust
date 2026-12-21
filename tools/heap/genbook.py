@@ -10,13 +10,18 @@
 # a paragraph deep in the 38th (G3); or, for -links.fb2, the novel's FB2 with the same ids and
 # contents; or, for -tables.epub and -tables.fb2, the novel with a table after every eighth
 # paragraph (a header row of four cells and 30 rows of one to ten words a cell) and, in chapter
-# 20, a table of 1500 rows of six cells, far past what the paginator keeps of one (G5).
+# 20, a table of 1500 rows of six cells, far past what the paginator keeps of one (G5); or, for
+# -nl.epub and -nl.fb2, the novel in Dutch words, its language nl, hyphenated by a pattern file
+# from the card (G9).
 import random, zipfile, sys
 random.seed(7)
 words_en = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua".split()
 words_ru = "лорем ипсум долор сит амет консектетур адиписцинг элит сед до эиусмод темпор инцидидунт ут лаборе эт долоре магна".split()
+words_nl = "verantwoordelijkheid samenwerking universiteit ziekenhuis waarschijnlijk tegenwoordig weersverwachting nauwkeurig ontwikkeling rechtvaardigheid de het een en van".split()
+dutch = "-nl." in sys.argv[1]
+language = "nl" if dutch else "ru"
 def para(n):
-    ws = random.choice([words_en, words_ru])
+    ws = words_nl if dutch else random.choice([words_en, words_ru])
     return " ".join(random.choice(ws) for _ in range(n)).capitalize() + "."
 def table(c, p, header):
     """The table after paragraph p of chapter c, if any: rows of cells made by `header` (for the
@@ -46,7 +51,7 @@ if sys.argv[1].endswith(".fb2"):
     linked = sys.argv[1].endswith("-links.fb2")
     with open(sys.argv[1], "w", encoding="utf-8") as text:
         text.write('<?xml version="1.0" encoding="utf-8"?>\n<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">'
-                   "<description><title-info><book-title>Measure</book-title><lang>ru</lang></title-info></description><body>\n")
+                   f"<description><title-info><book-title>Measure</book-title><lang>{language}</lang></title-info></description><body>\n")
         if linked:
             text.write("<section><title><p>Contents</p></title>" + '<p><a l:href="#c38p20">Deep in chapter 38</a></p>'
                        + "".join(f'<p><a l:href="#c{c}">Chapter {c}</a></p>' for c in range(1, 41)) + "</section>\n")
@@ -103,5 +108,5 @@ for p in range(1, 1801 if many else 1):
     out.writestr(zipfile.ZipInfo("OEBPS/" + name), bytes([137, 80, 78, 71]) + bytes(60), compress_type=zipfile.ZIP_STORED)
     items.append(f'<item id="f{p}" href="{name}" media-type="image/png"/>')
 out.writestr("OEBPS/toc.ncx", '<?xml version="1.0"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1"><head/><docTitle><text>Measure</text></docTitle><navMap>' + "".join(nav) + "</navMap></ncx>")
-out.writestr("OEBPS/content.opf", '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Measure</dc:title><dc:language>ru</dc:language><dc:identifier id="id">measure</dc:identifier></metadata><manifest>' + "".join(items) + '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="ncx">' + "".join(spine) + "</spine></package>")
+out.writestr("OEBPS/content.opf", '<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Measure</dc:title><dc:language>' + language + '</dc:language><dc:identifier id="id">measure</dc:identifier></metadata><manifest>' + "".join(items) + '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/></manifest><spine toc="ncx">' + "".join(spine) + "</spine></package>")
 out.close()
