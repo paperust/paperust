@@ -20,10 +20,24 @@ const CONFIRM_END: i32 = 9;
 /// codes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Key {
-    /// A character, the space included.
+    /// An ASCII character, the space included.
     Char(u8),
+    /// A letter beyond ASCII, of [`Layout::Search`].
+    Letter(char),
     Backspace,
     Confirm,
+}
+
+/// The characters of the keyboard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Layout {
+    /// Lower case, upper case, digits and symbols, as `KEYBOARD_GRID`: for network names and
+    /// passwords.
+    #[default]
+    Latin,
+    /// Latin and Cyrillic letters in lower case, digits and symbols: for a search, which does not
+    /// tell the cases apart.
+    Search,
 }
 
 /// The rows of characters of `KEYBOARD_GRID`, below its control row: lower case, upper case,
@@ -39,6 +53,44 @@ const GRID: [[u8; 10]; 9] = [
     *b"^&*()+ []\\",
     *b"/:;~?='\",<",
 ];
+
+/// The rows of [`Layout::Search`], below its control row: Latin, Cyrillic (Russian without `ё`,
+/// which a search takes as `е`, then `ё` and the letters of Ukrainian and Belarusian), digits and
+/// symbols.
+const SEARCH_GRID: [&str; 9] = [
+    "abcdefghij",
+    "klmnopqrst",
+    "uvwxyz'-.,",
+    "абвгдежзий",
+    "клмнопрсту",
+    "фхцчшщъыьэ",
+    "юяёіїєґў!?",
+    "1234567890",
+    ":;\"()&/@#%",
+];
+
+impl Layout {
+    /// The row and the column of the key of `character` (the space is in the control row);
+    /// `None` without such a key.
+    pub fn position(self, character: char) -> Option<(i32, i32)> {
+        if character == ' ' {
+            return Some((CONTROL_ROW, (SPACE_START + SPACE_END) / 2));
+        }
+        (0..9).find_map(|row| {
+            (0..10)
+                .find(|&column| grid_char(self, row, column) == Some(character))
+                .map(|column| (row as i32 + 1, column as i32))
+        })
+    }
+}
+
+/// The character of a key of a layout, by its row below the control row and its column.
+fn grid_char(layout: Layout, row: usize, column: usize) -> Option<char> {
+    match layout {
+        Layout::Latin => GRID.get(row)?.get(column).map(|byte| char::from(*byte)),
+        Layout::Search => SEARCH_GRID.get(row)?.chars().nth(column),
+    }
+}
 
 /// Rows after which a line separates the zones (`ZONE_SEPARATORS`).
 const ZONE_SEPARATORS: [i32; 3] = [0, 3, 6];
@@ -121,8 +173,13 @@ impl KeyboardState {
         }
     }
 
-    /// `getKeyboardChar`: the key under the cursor; `None` off the grid.
+    /// `getKeyboardChar`: the key under the cursor of [`Layout::Latin`]; `None` off the grid.
     pub fn key(&self) -> Option<Key> {
+        self.key_in(Layout::Latin)
+    }
+
+    /// The key under the cursor of a layout; `None` off the grid.
+    pub fn key_in(&self, layout: Layout) -> Option<Key> {
         if self.cursor_y == CONTROL_ROW {
             return if self.is_on_backspace() {
                 Some(Key::Backspace)
@@ -136,12 +193,13 @@ impl KeyboardState {
         }
         let row = usize::try_from(self.cursor_y - 1).ok()?;
         let column = usize::try_from(self.cursor_x).ok()?;
-        GRID.get(row)?.get(column).map(|c| Key::Char(*c))
+        let key = grid_char(layout, row, column)?;
+        Some(u8::try_from(key).ok().filter(u8::is_ascii).map_or(Key::Letter(key), Key::Char))
     }
 }
 
 /// `keyboard`: the grid from `y`, the key under the cursor in brackets.
-fn draw_keyboard(r: &mut Canvas, t: &Theme, y: i32, state: &KeyboardState) {
+fn draw_keyboard(r: &mut Canvas, t: &Theme, y: i32, state: &KeyboardState, layout: Layout) {
     let margin = t.metrics.margin_side;
     const BORDER_PADDING: i32 = 10;
     const KEY_SPACING_H: i32 = 2;
@@ -180,7 +238,9 @@ fn draw_keyboard(r: &mut Canvas, t: &Theme, y: i32, state: &KeyboardState) {
             }
         } else {
             for column in 0..KEYS_PER_ROW {
-                let key = [GRID[row as usize - 1][column as usize]];
+                let mut bytes = [0u8; 4];
+                let character = grid_char(layout, row as usize - 1, column as usize).unwrap_or(' ');
+                let key = character.encode_utf8(&mut bytes).as_bytes();
                 let key_x = start_x + column * (key_w + KEY_SPACING_H);
                 let char_w = r.text_width(font, key, Style::Regular);
                 let char_x = key_x + (key_w - char_w) / 2;
@@ -221,6 +281,8 @@ pub struct KeyboardView {
     input: Vec<u8>,
     pub keyboard: KeyboardState,
     pub password: bool,
+    /// The characters of the keys.
+    pub layout: Layout,
 }
 
 impl std::fmt::Debug for KeyboardView {
@@ -231,6 +293,7 @@ impl std::fmt::Debug for KeyboardView {
             .field("input_len", &self.input.len())
             .field("keyboard", &self.keyboard)
             .field("password", &self.password)
+            .field("layout", &self.layout)
             .finish()
     }
 }
@@ -258,8 +321,19 @@ impl KeyboardView {
         }
     }
 
+    /// The text of `bytes` (UTF-8) after the text typed, if all of it fits.
+    pub fn append_text(&mut self, bytes: &[u8]) {
+        if self.input.len() + bytes.len() <= Self::MAX_INPUT_LEN {
+            self.input.extend_from_slice(bytes);
+        }
+    }
+
+    /// Deletes the last character: a byte, or the bytes of a UTF-8 character that ends the text.
     pub fn backspace(&mut self) {
-        self.input.pop();
+        let len = self.input.len();
+        let char_len = (2..=4.min(len))
+            .find(|&n| std::str::from_utf8(&self.input[len - n..]).is_ok_and(|text| text.chars().count() == 1));
+        self.input.truncate(len - char_len.unwrap_or(1).min(len));
     }
 
     pub fn clear(&mut self) {
@@ -268,7 +342,11 @@ impl KeyboardView {
 
     /// `confirmKey`: presses the key under the cursor; true for Confirm.
     pub fn confirm_key(&mut self) -> bool {
-        match self.keyboard.key() {
+        match self.keyboard.key_in(self.layout) {
+            Some(Key::Letter(letter)) => {
+                self.append_text(letter.encode_utf8(&mut [0; 4]).as_bytes());
+                false
+            }
             Some(Key::Backspace) => {
                 self.backspace();
                 false
@@ -332,14 +410,18 @@ pub fn draw_keyboard_view(r: &mut Canvas, t: &Theme, v: &KeyboardView, labels: [
     } else {
         let mut shown: Vec<u8> = if v.password { vec![b'*'; v.input.len()] } else { v.input.clone() };
         shown.push(b'_');
-        // Cut from the left, a byte at a time as C++ does, until it fits.
+        // Cut from the left, a byte at a time as C++ does, until it fits; never inside a
+        // character.
         let max_w = input_w - 16;
         let mut start = 0;
         while start < shown.len() && r.text_width(t.metrics.ui_font, &shown[start..], Style::Regular) > max_w {
             start += 1;
+            while shown.get(start).is_some_and(|byte| byte & 0xC0 == 0x80) {
+                start += 1;
+            }
         }
         r.draw_text(t.metrics.ui_font, input_x + 8, input_y + 10, &shown[start..], t.ink_black(), Style::Regular);
     }
-    draw_keyboard(r, t, KeyboardView::KEYBOARD_Y, &v.keyboard);
+    draw_keyboard(r, t, KeyboardView::KEYBOARD_Y, &v.keyboard, v.layout);
     draw_button_bar(r, t, labels);
 }

@@ -1,6 +1,6 @@
 //! The keyboard's moves, keys and touch areas, with the cases of `ServiceViewsTouchTest.cpp`.
 
-use paperust_ui::{Key, KeyboardHit, KeyboardState, KeyboardView};
+use paperust_ui::{Key, KeyboardHit, KeyboardLayout, KeyboardState, KeyboardView};
 
 #[test]
 fn touch_areas_match_cpp() {
@@ -76,4 +76,59 @@ fn debug_never_shows_the_text() {
     let shown = format!("{view:?} {view:#?}");
     assert!(!shown.contains("zebra42") && !shown.contains("122, 101"), "{shown}");
     assert!(shown.contains("input_len: 7"), "{shown}");
+}
+
+#[test]
+fn the_search_layout_types_cyrillic_and_deletes_whole_characters() {
+    let mut view = KeyboardView::default();
+    view.layout = KeyboardLayout::Search;
+    assert_eq!(view.keyboard.key_in(KeyboardLayout::Search), Some(Key::Char(b'a')));
+    // The first Cyrillic row, its first key: а.
+    view.keyboard = KeyboardState { cursor_x: 0, cursor_y: 4 };
+    assert_eq!(view.keyboard.key_in(KeyboardLayout::Search), Some(Key::Letter('а')));
+    assert!(!view.confirm_key());
+    view.keyboard = KeyboardState { cursor_x: 2, cursor_y: 7 };
+    assert_eq!(view.keyboard.key_in(KeyboardLayout::Search), Some(Key::Letter('ё')));
+    assert!(!view.confirm_key());
+    view.keyboard = KeyboardState { cursor_x: 0, cursor_y: 1 };
+    assert!(!view.confirm_key());
+    assert_eq!(view.input(), "аёa".as_bytes());
+    view.backspace();
+    view.backspace();
+    assert_eq!(view.input(), "а".as_bytes(), "a two-byte letter goes at once");
+    view.backspace();
+    assert!(view.input().is_empty());
+    assert_eq!(KeyboardLayout::Search.position('ё'), Some((7, 2)));
+    assert_eq!(KeyboardLayout::Search.position(' '), Some((0, 4)));
+    assert_eq!(KeyboardLayout::Latin.position('ё'), None);
+    assert_eq!(KeyboardLayout::Latin.position('Z'), Some((6, 5)));
+    // Every key of the layout is a character; the Latin layout is as it was.
+    for row in 1..10 {
+        for column in 0..10 {
+            let state = KeyboardState { cursor_x: column, cursor_y: row };
+            assert!(matches!(state.key_in(KeyboardLayout::Search), Some(Key::Char(_) | Key::Letter(_))));
+            assert!(matches!(state.key(), Some(Key::Char(_))));
+        }
+    }
+    // A letter that does not fit is not typed in part.
+    let mut full = KeyboardView::default();
+    full.layout = KeyboardLayout::Search;
+    for _ in 0..63 {
+        full.append_char(b'a');
+    }
+    full.keyboard = KeyboardState { cursor_x: 0, cursor_y: 4 };
+    full.confirm_key();
+    assert_eq!(full.input().len(), 63);
+}
+
+#[test]
+fn a_broken_byte_at_the_end_goes_alone() {
+    let mut view = KeyboardView::default();
+    for byte in [b'a', 0xD0, 0xB1, 0xD0] {
+        view.append_char(byte);
+    }
+    view.backspace();
+    assert_eq!(view.input(), b"a\xD0\xB1");
+    view.backspace();
+    assert_eq!(view.input(), b"a");
 }
