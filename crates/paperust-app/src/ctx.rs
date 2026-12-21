@@ -83,6 +83,11 @@ pub(crate) struct Ctx {
     /// The largest block the platform's allocator can give now; `None` where a shortage is not
     /// a concern (a PC, PSRAM).
     pub(crate) largest_free_block: Option<Box<dyn Fn() -> usize>>,
+    /// The search in the open book (G4), until the book closes.
+    pub(crate) search: Option<Box<crate::search::Search>>,
+    /// The queries searched for last, the last first ([`crate::search::MAX_RECENT_QUERIES`]),
+    /// in memory only.
+    pub(crate) recent_queries: Vec<String>,
 }
 
 impl Ctx {
@@ -148,6 +153,8 @@ impl Ctx {
             theme: paperust_ui::Theme::light(),
             limits: Profile::Full.limits(),
             largest_free_block: None,
+            search: None,
+            recent_queries: Vec::new(),
         }
     }
 }
@@ -313,6 +320,7 @@ impl Ctx {
         }
         self.end_session();
         self.book = None;
+        self.search = None;
         self.browser.refresh();
     }
 

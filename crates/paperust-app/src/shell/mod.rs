@@ -455,6 +455,8 @@ impl Shell {
         reader.save_position();
         crate::ctx::note_progress(&mut self.ctx.session, &reader);
         self.parked = Some(reader.source().clone());
+        // The search goes with the book: the radio needs its memory.
+        self.ctx.search = None;
     }
 
     /// Opens the book closed for the radio again, once no screen on the stack uses the radio:

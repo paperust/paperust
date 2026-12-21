@@ -18,6 +18,7 @@ pub(crate) mod links;
 pub(crate) mod message;
 pub(crate) mod note;
 pub(crate) mod reading;
+pub(crate) mod search;
 pub(crate) mod settings;
 pub(crate) mod statistics;
 

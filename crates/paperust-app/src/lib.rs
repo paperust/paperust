@@ -23,6 +23,7 @@ mod page_store;
 pub use page_store::read_page_files as fuzz_page_files;
 mod reader;
 mod screens;
+mod search;
 pub mod secrets;
 mod settings;
 mod shell;

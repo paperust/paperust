@@ -37,6 +37,8 @@ pub(crate) enum Work {
     /// heap, or in a book of one file, which the search reads from its start; `scan` once it
     /// began.
     Link { target: paperust_layout::LinkTarget, scan: Option<Box<crate::book::TargetScan>> },
+    /// Search the open book ([`crate::screens::search`]), then show what follows.
+    Search(crate::screens::search::Then),
 }
 
 /// Why a book is being opened, which decides what follows.
@@ -53,6 +55,8 @@ pub(crate) enum Opening {
     Resume { wake: bool },
     /// At the target of a link that the pages did not reach ([`crate::reader::Follow::Far`]).
     Link,
+    /// At a match of a search that the pages did not reach.
+    Search,
 }
 
 impl Work {
@@ -62,24 +66,34 @@ impl Work {
             Work::Reopen(_) | Work::Open(_, Opening::Settings) => (Text::ApplyingSettings, Text::LayingOutAgain),
             Work::Resume { .. } | Work::Open(_, Opening::Resume { .. }) => (Text::OpeningBook, Text::BackToYourPage),
             Work::Open(_, Opening::Link) => (Text::FollowingLink, Text::LayingOutToLink),
+            Work::Open(_, Opening::Search) => (Text::Search, Text::LayingOutToMatch),
             Work::Open(..) => (Text::OpeningBook, Text::FindingThePlace),
             Work::LayOut(_) => (Text::GoTo, Text::LayingOutToEnd),
             Work::Note(_) => (Text::Note, Text::OpeningNote),
             Work::Link { .. } => (Text::FollowingLink, Text::FindingLinkTarget),
+            Work::Search(_) => (Text::SearchingBook, Text::Found),
         }
     }
 
-    /// How far the work got, as parts of a whole.
-    fn progress(&self) -> (u64, u64) {
+    /// How far the work got, as parts of a whole; a search, by the search of `ctx`.
+    fn progress(&self, ctx: &crate::ctx::Ctx) -> (u64, u64) {
         match self {
             Work::Reopen(_) | Work::Resume { .. } | Work::Note(_) | Work::Link { .. } => (0, 1),
             Work::Open(reader, _) | Work::LayOut(reader) => reader.layout_progress(),
+            Work::Search(_) => ctx.search.as_deref().map_or((0, 1), |search| search.book.progress()),
         }
     }
 
     /// The screens stay on the stack under the message: the book opens again under them.
     fn keeps_screens(&self) -> bool {
-        matches!(self, Work::Resume { .. } | Work::Open(_, Opening::Resume { .. }) | Work::Note(_) | Work::Link { .. })
+        matches!(
+            self,
+            Work::Resume { .. }
+                | Work::Open(_, Opening::Resume { .. })
+                | Work::Note(_)
+                | Work::Link { .. }
+                | Work::Search(_)
+        )
     }
 }
 
@@ -97,8 +111,18 @@ impl Shell {
     pub(super) fn show_work(&mut self, renderer: &mut Renderer, work: Work) -> Action {
         let (title, hint) = work.texts();
         let language = self.ctx.settings.language();
+        let progress = work.progress(&self.ctx);
+        let hint = match &work {
+            // How far the search got and what it found: "37%   Found 12".
+            Work::Search(_) => {
+                let found = self.ctx.search.as_deref().map_or(0, |search| search.before + search.hits.len());
+                let percent = progress.0.min(progress.1).saturating_mul(100) / progress.1.max(1);
+                format!("{percent}%   {} {found}", hint.get(language))
+            }
+            _ => hint.get(language).to_string(),
+        };
         let mut canvas = self.frame(renderer, Orientation::Portrait);
-        draw_working(&mut canvas, &self.ctx.theme, title.get(language), hint.get(language), work.progress());
+        draw_working(&mut canvas, &self.ctx.theme, title.get(language), &hint, progress);
         let alone = !work.keeps_screens();
         self.work = Some(work);
         if alone {
@@ -188,7 +212,7 @@ impl Shell {
                 self.show_alone(Box::new(Home));
                 self.redraw(renderer, RefreshMode::Full)
             }
-            Opening::Settings | Opening::Link => self.show_error(renderer, error, Return::Library),
+            Opening::Settings | Opening::Link | Opening::Search => self.show_error(renderer, error, Return::Library),
         }
     }
 
@@ -229,7 +253,7 @@ impl Shell {
                 mode = RefreshMode::Full;
             }
             Opening::Settings => reader.save_position(),
-            Opening::Link => {
+            Opening::Link | Opening::Search => {
                 reader.save_position();
                 self.ctx.session.on_activity(self.ctx.now_ms, false);
                 crate::ctx::note_progress(&mut self.ctx.session, &reader);
@@ -272,7 +296,7 @@ impl Shell {
         }
         let thousandths =
             |(done, total): (u64, u64)| done.min(total).saturating_mul(1000).checked_div(total).unwrap_or(0);
-        let shown = thousandths(work.progress());
+        let shown = thousandths(work.progress(&self.ctx));
         for _ in 0..PROGRESS_BATCHES {
             let step = match &mut work {
                 Work::Open(reader, _) => reader.open_step(),
@@ -281,10 +305,14 @@ impl Shell {
                     crate::screens::links::Search::Going => Ok(true),
                     crate::screens::links::Search::Done(transition) => return self.apply(renderer, transition),
                 },
+                Work::Search(then) => match crate::screens::search::search_step(&mut self.ctx, *then) {
+                    crate::screens::search::Searched::Going => Ok(true),
+                    crate::screens::search::Searched::Done(transition) => return self.apply(renderer, transition),
+                },
                 Work::Reopen(_) | Work::Resume { .. } | Work::Note(_) => Ok(false),
             };
             match step {
-                Ok(true) if thousandths(work.progress()) >= shown + PROGRESS_STEP => {
+                Ok(true) if thousandths(work.progress(&self.ctx)) >= shown + PROGRESS_STEP => {
                     return self.show_work(renderer, work);
                 }
                 Ok(true) => {}
@@ -315,6 +343,8 @@ impl Shell {
                 let transition = crate::screens::links::follow_now(&mut self.ctx, target);
                 self.apply(renderer, transition)
             }
+            // A search always ends with what it shows ([`crate::screens::search::search_step`]).
+            Work::Search(_) => self.redraw(renderer, RefreshMode::Half),
         }
     }
 

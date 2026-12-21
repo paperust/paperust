@@ -94,16 +94,17 @@ impl Shell {
     }
 }
 
-/// The rows of the book menu as the reader sees them, without a front light: the bookmarks
-/// follow the bookmark row, the chapters the bookmarks. With a front light, its brightness and
-/// warmth come before the bookmark row.
+/// The rows of the book menu as the reader sees them, without a front light: the search follows
+/// the bookmark row, the bookmarks the search (and the rows of a page after it), the chapters the
+/// bookmarks. With a front light, its brightness and warmth come before the bookmark row.
 const MENU_CONTINUE: usize = 0;
 const MENU_LIBRARY: usize = 1;
 const MENU_SETTINGS: usize = 2;
 const MENU_GO_TO: usize = 3;
 const MENU_STATISTICS: usize = 4;
 const MENU_BOOKMARK: usize = 5;
-const MENU_FIRST_BOOKMARK: usize = 6;
+const MENU_SEARCH: usize = 6;
+const MENU_FIRST_BOOKMARK: usize = 7;
 const MENU_BRIGHTNESS: usize = 5;
 /// First chapter row of a book without bookmarks.
 const FIRST_CHAPTER: usize = MENU_FIRST_BOOKMARK;
@@ -2509,7 +2510,7 @@ fn russian_is_chosen_without_a_new_layout() {
 }
 
 #[test]
-fn a_book_without_chapters_has_a_menu_of_six_rows() {
+fn a_book_without_chapters_has_a_menu_of_seven_rows() {
     let root = card("plainmenu");
     let mut renderer = renderer();
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
@@ -2520,7 +2521,7 @@ fn a_book_without_chapters_has_a_menu_of_six_rows() {
     for _ in 0..MENU_FIRST_BOOKMARK {
         press(&mut shell, &mut renderer, DOWN);
     }
-    assert_eq!(shell.menu_selection(), Some(MENU_CONTINUE), "six rows wrap around");
+    assert_eq!(shell.menu_selection(), Some(MENU_CONTINUE), "seven rows wrap around");
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -4173,9 +4174,9 @@ fn a_note_opens_over_the_page_from_the_menu_and_by_a_tap() {
     let page = renderer.framebuffer().clone();
     let place = shell.page_bounds();
 
-    // The menu: "Notes on this page" after the bookmark row, then the list of the two notes.
+    // The menu: "Notes on this page" after the search row, then the list of the two notes.
     press(&mut shell, &mut renderer, POWER);
-    tap_row(&mut shell, &mut renderer, MENU_BOOKMARK + 1);
+    tap_row(&mut shell, &mut renderer, MENU_SEARCH + 1);
     assert!(shell.top() == Kind::BookMenu);
     assert_eq!(shell.menu_selection(), Some(1));
     tap_row(&mut shell, &mut renderer, 2);
@@ -4243,7 +4244,7 @@ fn a_note_on_a_small_heap_stops_the_layout_and_needs_a_block() {
     assert!(shell.top() == Kind::Reader);
     let open_first = |shell: &mut Shell, renderer: &mut Renderer| {
         press(shell, renderer, POWER);
-        tap_row(shell, renderer, MENU_BOOKMARK + 1);
+        tap_row(shell, renderer, MENU_SEARCH + 1);
         // The message before the note: `settle` checks a fast frame comes first.
         tap_row(shell, renderer, 1)
     };
@@ -4419,7 +4420,7 @@ fn shown_panel(shell: &Shell, renderer: &Renderer, x: i32, y: i32) -> (i16, i16)
 }
 
 /// Links (G3) with buttons: the book menu lists the links of the page ("Links on this page",
-/// after the bookmark row) and follows the one chosen; then "Return" (before the links) goes
+/// after the search row) and follows the one chosen; then "Return" (before the links) goes
 /// back. The last four pages left are kept.
 #[test]
 fn the_menu_lists_the_links_and_returns() {
@@ -4433,7 +4434,7 @@ fn the_menu_lists_the_links_and_returns() {
 
     press(&mut shell, &mut renderer, POWER);
     assert!(shell.top() == Kind::BookMenu);
-    tap_row(&mut shell, &mut renderer, MENU_BOOKMARK + 1);
+    tap_row(&mut shell, &mut renderer, MENU_SEARCH + 1);
     assert!(shell.top_is::<LinksList>());
     assert_eq!(shell.menu_selection(), Some(1));
     // Back, then the five links by their words.
@@ -4442,21 +4443,21 @@ fn the_menu_lists_the_links_and_returns() {
     assert!(shell.ctx.book.as_deref_mut().unwrap().page_text().contains("Глава 2"));
     let chapter_2 = shell.page_bounds();
 
-    // Back is the menu on a board without touch; "Return" comes first after the bookmark row.
+    // Back is the menu on a board without touch; "Return" comes first after the search row.
     press(&mut shell, &mut renderer, Button::Back);
     assert!(shell.top() == Kind::BookMenu);
-    tap_row(&mut shell, &mut renderer, MENU_BOOKMARK + 1);
+    tap_row(&mut shell, &mut renderer, MENU_SEARCH + 1);
     assert!(shell.top() == Kind::Reader);
     assert_eq!(shell.page_bounds(), contents);
 
     // Five links followed, chapter after chapter: four pages to go back to.
     press(&mut shell, &mut renderer, POWER);
-    tap_row(&mut shell, &mut renderer, MENU_BOOKMARK + 1);
+    tap_row(&mut shell, &mut renderer, MENU_SEARCH + 1);
     press(&mut shell, &mut renderer, POWER);
     for chapter in 3..=6 {
         // The page of a chapter: its link to the next one, the only link.
         press(&mut shell, &mut renderer, POWER);
-        tap_row(&mut shell, &mut renderer, MENU_BOOKMARK + 2);
+        tap_row(&mut shell, &mut renderer, MENU_SEARCH + 2);
         assert!(shell.top_is::<LinksList>(), "chapter {chapter}");
         press(&mut shell, &mut renderer, POWER);
         assert!(shell.ctx.book.as_deref_mut().unwrap().page_text().contains(&format!("Глава {chapter}")));
@@ -4490,7 +4491,7 @@ fn a_link_on_a_small_heap_stops_the_layout_and_needs_a_block() {
     let contents = shell.page_bounds();
     let follow = |shell: &mut Shell, renderer: &mut Renderer, row: usize| {
         press(shell, renderer, POWER);
-        tap_row(shell, renderer, MENU_BOOKMARK + 1);
+        tap_row(shell, renderer, MENU_SEARCH + 1);
         // The message before the link: `settle` checks a fast frame comes first.
         tap_row(shell, renderer, row)
     };
@@ -4505,7 +4506,7 @@ fn a_link_on_a_small_heap_stops_the_layout_and_needs_a_block() {
     assert!(shell.ctx.book.as_deref().unwrap().is_complete());
     // Found before and laid out: at once, without the message, the layout left as it is.
     press(&mut shell, &mut renderer, POWER);
-    tap_row(&mut shell, &mut renderer, MENU_BOOKMARK + 1);
+    tap_row(&mut shell, &mut renderer, MENU_SEARCH + 1);
     let (x, y) = shown(&shell, &renderer).to_panel(200, row_y(&renderer, 2)).unwrap();
     let action = shell.handle(&mut renderer, InputEvent::Tap { x: x as i16, y: y as i16 }, clock());
     assert_eq!(action, Action::Refresh(RefreshMode::Half));
@@ -4519,4 +4520,324 @@ fn a_link_on_a_small_heap_stops_the_layout_and_needs_a_block() {
     assert!(matches!(shell.top_as::<Notice>().unwrap().title, Text::LinkNoMemory));
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Types `text` on the keyboard of a search by taps on its keys, then taps Confirm.
+fn type_search(shell: &mut Shell, renderer: &mut Renderer, text: &str) {
+    let margin = shell.ctx.theme.metrics.margin_side;
+    let width = shown(shell, renderer).screen_width();
+    let tap_key = |shell: &mut Shell, renderer: &mut Renderer, (row, column): (i32, i32)| {
+        let key = paperust_ui::KeyboardView::key_bounds(row, column, width, margin);
+        tap(shell, renderer, key.x + key.width / 2, key.y + key.height / 2)
+    };
+    for character in text.chars() {
+        let key = paperust_ui::KeyboardLayout::Search.position(character).unwrap();
+        assert_eq!(tap_key(shell, renderer, key), Action::Refresh(RefreshMode::Fast), "{character}");
+    }
+    tap_key(shell, renderer, (0, 8));
+}
+
+/// Chooses a row of the list on top with the buttons: Up to it (around the top), then Power.
+fn choose_row(shell: &mut Shell, renderer: &mut Renderer, row: usize) {
+    for _ in 0..1000 {
+        if shell.menu_selection() == Some(row) {
+            press(shell, renderer, POWER);
+            return;
+        }
+        press(shell, renderer, UP);
+    }
+    panic!("no row {row}");
+}
+
+/// The text of the page shown.
+fn page_text(shell: &mut Shell) -> String {
+    shell.ctx.book.as_deref_mut().unwrap().page_text()
+}
+
+/// The bars the page shown draws under the matches of a search.
+fn highlights(shell: &mut Shell) -> Vec<(i32, i32, i32)> {
+    shell.ctx.book.as_deref_mut().unwrap().highlights()
+}
+
+/// Search (G4) on the X4 Pro: a query typed by taps on the keyboard, the matches listed with
+/// their pieces of text, a match chosen shown on its page with its words underlined until the
+/// page turns; "Next match" and "Previous match" from the menu, and "Return" back to the page
+/// the search left. The query is kept among the recent ones.
+#[test]
+fn a_search_lists_its_matches_and_shows_them_underlined() {
+    use crate::screens::search::SearchScreen;
+    let root = links_card("search-touch");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    shell.set_touch_screen(true);
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    let contents = shell.page_bounds();
+
+    press(&mut shell, &mut renderer, POWER);
+    tap_row(&mut shell, &mut renderer, MENU_SEARCH);
+    assert!(shell.top_is::<SearchScreen>());
+    assert_eq!(shell.menu_selection(), None, "the keyboard: no recent query yet");
+    // "глава 5": Глава 5 and Глава 50 to 59, whatever their case.
+    type_search(&mut shell, &mut renderer, "глава 5");
+    assert!(shell.top_is::<SearchScreen>());
+    let search = shell.ctx.search.as_deref().unwrap();
+    assert_eq!((search.hits.len(), search.has_more()), (11, false));
+    let (snippet, mark) = search.hits.snippet(search.hits.get(0).unwrap());
+    assert_eq!(&snippet[mark], "Глава 5");
+    assert_eq!(shell.ctx.recent_queries, ["глава 5"]);
+    assert_eq!(shell.menu_selection(), Some(1), "on the first match");
+
+    // The first match: its page, underlined; the page left kept to go back to.
+    assert_eq!(tap_row(&mut shell, &mut renderer, 1), Action::Refresh(RefreshMode::Half));
+    assert!(shell.top() == Kind::Reader);
+    assert!(page_text(&mut shell).contains("Глава 5 "));
+    let underlined = highlights(&mut shell);
+    // "Глава 5" in the title, the two words with a space between: one bar for each.
+    assert_eq!(underlined.len(), 2, "{underlined:?}");
+    let chapter_5 = shell.page_bounds();
+    assert_eq!(shell.ctx.book.as_deref().unwrap().position_saved(), Some(chapter_5.0), "the place is saved");
+
+    // "Next match" from the menu, and back with "Previous match": underlined again.
+    choose_in_menu(&mut shell, &mut renderer, crate::screens::book_menu::BookAction::NextMatch);
+    assert!(page_text(&mut shell).contains("Глава 50"));
+    assert!(!highlights(&mut shell).is_empty());
+    choose_in_menu(&mut shell, &mut renderer, crate::screens::book_menu::BookAction::PreviousMatch);
+    assert_eq!(shell.page_bounds(), chapter_5);
+    assert_eq!(highlights(&mut shell), underlined, "the same page, underlined the same");
+
+    // A turn of the page takes the underline away, also back on the page.
+    press(&mut shell, &mut renderer, DOWN);
+    assert!(highlights(&mut shell).is_empty());
+    press(&mut shell, &mut renderer, UP);
+    assert_eq!(shell.page_bounds(), chapter_5);
+    assert!(highlights(&mut shell).is_empty());
+
+    // The results again, on the match shown; "Return" goes back to where the search began.
+    choose_in_menu(&mut shell, &mut renderer, crate::screens::book_menu::BookAction::SearchResults);
+    assert!(shell.top_is::<SearchScreen>());
+    assert_eq!(shell.menu_selection(), Some(1), "on the match shown last");
+    press(&mut shell, &mut renderer, POWER);
+    assert_eq!(shell.page_bounds(), chapter_5);
+    assert_eq!(highlights(&mut shell), underlined);
+    while shell.ctx.book.as_deref().unwrap().can_go_back() {
+        choose_in_menu(&mut shell, &mut renderer, crate::screens::book_menu::BookAction::Return);
+    }
+    assert_eq!(shell.page_bounds(), contents);
+
+    // A new search starts from the recent queries.
+    press(&mut shell, &mut renderer, POWER);
+    tap_row(&mut shell, &mut renderer, MENU_SEARCH);
+    assert_eq!(shell.menu_selection(), Some(1), "on the last query");
+    tap_row(&mut shell, &mut renderer, 1);
+    assert_eq!(shell.ctx.search.as_deref().unwrap().hits.len(), 11);
+    // Back to the menu under the search: it has the rows of the search now.
+    press(&mut shell, &mut renderer, Button::Back);
+    assert!(shell.top() == Kind::BookMenu);
+    assert_eq!(shell.menu_selection(), Some(MENU_SEARCH));
+    press(&mut shell, &mut renderer, DOWN);
+    press(&mut shell, &mut renderer, POWER);
+    assert!(shell.top_is::<SearchScreen>(), "the row after the search: its results");
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Search on the X3: the layout stops before the search reads the book and goes on after; the
+/// search keeps 100 matches and goes on with the next ones in their place, from the list and by
+/// "Next match"; input stops it where it is, with what it found; without a free block for it, a
+/// notice.
+#[test]
+fn a_search_on_a_small_heap_keeps_its_matches_and_stops_for_input() {
+    use crate::screens::message::Notice;
+    use crate::screens::search::SearchScreen;
+    let root = links_card("search-lite");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    shell.set_profile(Profile::Lite);
+    let block = Profile::Lite.limits().note_block.unwrap();
+    let free = Rc::new(std::cell::Cell::new(block));
+    let probe = Rc::clone(&free);
+    shell.set_largest_free_block(move || probe.get());
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    let contents = shell.page_bounds();
+
+    // A key waiting stops the search at its first step: the list, with a row to go on.
+    shell.ctx.recent_queries = vec!["лорем".to_string()];
+    press(&mut shell, &mut renderer, POWER);
+    tap_row(&mut shell, &mut renderer, MENU_SEARCH);
+    shell.set_input_waiting(true);
+    tap_row(&mut shell, &mut renderer, 1);
+    assert!(shell.top_is::<SearchScreen>());
+    let search = shell.ctx.search.as_deref().unwrap();
+    assert!(search.hits.is_empty() && search.has_more());
+    assert!(!shell.ctx.book.as_deref().unwrap().is_complete());
+    shell.set_input_waiting(false);
+
+    // Going on: 100 matches of the 721 (12 a chapter and one in the contents), then the next.
+    tap_row(&mut shell, &mut renderer, 1);
+    let search = shell.ctx.search.as_deref().unwrap();
+    assert_eq!((search.before, search.hits.len(), search.full), (0, 100, true));
+    assert!(search.hits.bytes() < 24 * 1024, "{} bytes for the matches", search.hits.bytes());
+    choose_row(&mut shell, &mut renderer, 101);
+    let search = shell.ctx.search.as_deref().unwrap();
+    assert_eq!((search.before, search.hits.len()), (100, 100));
+    assert_eq!(shell.menu_selection(), Some(1), "the next matches from the top");
+
+    // A match of the second hundred, far into the book: laid out to it with the work screen.
+    tap_row(&mut shell, &mut renderer, 1);
+    assert!(shell.top() == Kind::Reader);
+    assert!(page_text(&mut shell).contains("Лорем"));
+    assert!(!highlights(&mut shell).is_empty());
+    // "Next match" past the hundred kept goes on with the search.
+    {
+        let search = shell.ctx.search.as_deref_mut().unwrap();
+        search.current = Some(99);
+    }
+    choose_in_menu(&mut shell, &mut renderer, crate::screens::book_menu::BookAction::NextMatch);
+    let search = shell.ctx.search.as_deref().unwrap();
+    assert_eq!((search.before, search.current), (200, Some(0)));
+    assert!(!highlights(&mut shell).is_empty());
+    // The layout goes on after the search.
+    while shell.ctx.book.as_deref_mut().unwrap().idle().unwrap() {}
+    assert!(shell.ctx.book.as_deref().unwrap().is_complete());
+    choose_in_menu(&mut shell, &mut renderer, crate::screens::book_menu::BookAction::Return);
+    assert_eq!(shell.page_bounds(), contents);
+
+    // Without the block for the second source of the book: a notice.
+    free.set(block - 1);
+    press(&mut shell, &mut renderer, POWER);
+    tap_row(&mut shell, &mut renderer, MENU_SEARCH);
+    tap_row(&mut shell, &mut renderer, 1);
+    assert!(shell.top() == Kind::Notice);
+    assert!(matches!(shell.top_as::<Notice>().unwrap().title, Text::SearchNoMemory));
+    // Closing the book forgets the search.
+    free.set(block);
+    shell.ctx.close_book();
+    assert!(shell.ctx.search.is_none());
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The bars under the matches (G4) follow the words of a match wherever the layout puts them:
+/// a word for each bar, on both lines of a match the end of a line cuts, on both pieces of a
+/// word the layout hyphenates, and on the last words of a page whose match goes on on the next
+/// page, but not on the words that only begin the query. Every match of the book is shown, on
+/// its page, and the bars are counted against the matches of the page's words.
+#[test]
+fn the_bars_follow_matches_across_lines_hyphens_and_pages() {
+    use crate::book::search::{BookSearch, Hits, SearchScan, Step};
+    use paperust_text::search::{Folded, Query, SPACE, fold};
+    let root = card("search-bars");
+    for entry in std::fs::read_dir(&root).unwrap() {
+        std::fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    let filler = ["one", "two words", "three more words", "a few words more here", "and then some more words"];
+    let text: String = (0..150)
+        .map(|index| {
+            format!(
+                "{} the secret garden of the incomprehensibilities, a secret door {}.\n\n",
+                filler[index % filler.len()],
+                filler[(index * 3) % filler.len()]
+            )
+        })
+        .collect();
+    std::fs::write(root.join("bars.txt"), text).unwrap();
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    let reader = shell.ctx.book.as_deref_mut().unwrap();
+    while reader.idle().unwrap() {}
+
+    let letters = |word: &str| -> Vec<u32> {
+        word.chars()
+            .flat_map(|c| match fold(u32::from(c)) {
+                Folded::Units(units, len) => units[..usize::from(len)].to_vec(),
+                Folded::Ignored | Folded::Space => Vec::new(),
+            })
+            .filter(|unit| {
+                *unit != SPACE && *unit != u32::from(b'-') && char::from_u32(*unit).is_some_and(char::is_alphanumeric)
+            })
+            .collect()
+    };
+    let (mut across_lines, mut hyphenated, mut across_pages) = (0, 0, 0);
+    for needle in ["incomprehensibilities", "secret garden", "secret door"] {
+        let query = Query::new(needle.as_bytes()).unwrap();
+        let wanted = letters(needle);
+        let mut search = BookSearch::new(&query);
+        let mut hits = Hits::default();
+        let (source, config, work, limits) = reader.search_source();
+        let mut scan = SearchScan::open(source, config, work, limits, None).unwrap();
+        while search.step(&mut scan, 4096, &mut hits, usize::MAX).unwrap() == Step::Going {}
+        assert_eq!(hits.len(), 150, "{needle}");
+        for index in 0..hits.len() {
+            let pos = hits.get(index).unwrap().pos;
+            reader.show_match(pos, &query, false).unwrap();
+            let bars = reader.highlights();
+            // The matches of the words of the page, and of the next one for the last.
+            let page: Vec<String> = reader.page_text().split(' ').map(str::to_string).collect();
+            let shown = reader.page_index();
+            let next: Vec<String> = if reader.turn(true).unwrap() {
+                let words = reader.page_text().split(' ').map(str::to_string).collect();
+                reader.turn(false).unwrap();
+                words
+            } else {
+                Vec::new()
+            };
+            assert_eq!(reader.page_index(), shown);
+            let stream: Vec<(usize, u32)> = page
+                .iter()
+                .chain(&next)
+                .enumerate()
+                .flat_map(|(word, text)| letters(text).into_iter().map(move |unit| (word, unit)))
+                .collect();
+            let mut expected = 0;
+            for start in 0..stream.len() {
+                let window = stream.get(start..start + wanted.len());
+                if window.is_some_and(|window| window.iter().map(|(_, unit)| *unit).eq(wanted.iter().copied()))
+                    && stream[start].0 < page.len()
+                    && (start == 0 || stream[start - 1].0 != stream[start].0)
+                {
+                    let mut words: Vec<usize> =
+                        stream[start..start + wanted.len()].iter().map(|(word, _)| *word).collect();
+                    words.dedup();
+                    if words.iter().any(|word| *word >= page.len()) {
+                        across_pages += 1;
+                    }
+                    if words.len() > needle.split(' ').count() {
+                        hyphenated += 1;
+                    }
+                    expected += words.iter().filter(|word| **word < page.len()).count();
+                }
+            }
+            assert_eq!(bars.len(), expected, "{needle} at {pos:?}: {bars:?} on {page:?}");
+            assert!(!bars.is_empty() && bars.iter().all(|(_, _, width)| *width > 0), "{needle} at {pos:?}");
+            if needle == "secret garden" {
+                // Two bars a match: a line with an odd number of them has a match cut by its end.
+                let mut lines = std::collections::BTreeMap::new();
+                bars.iter().for_each(|(_, baseline, _)| *lines.entry(*baseline).or_insert(0) += 1);
+                across_lines += lines.values().filter(|count| *count % 2 == 1).count();
+            }
+        }
+    }
+    assert!(across_lines > 0 && hyphenated > 0 && across_pages > 0, "{across_lines} {hyphenated} {across_pages}");
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The interface font draws every key of the keyboard of a search.
+#[test]
+fn the_interface_font_has_every_key_of_the_search_keyboard() {
+    let (_, family) = builtin::families().iter().find(|(id, _)| *id == builtin::UI).unwrap();
+    for row in 1..10 {
+        for column in 0..10 {
+            let character = (0..2000u32)
+                .filter_map(char::from_u32)
+                .find(|c| paperust_ui::KeyboardLayout::Search.position(*c) == Some((row, column)))
+                .unwrap_or_else(|| panic!("no key at {row}, {column}"));
+            let glyph = family.glyph(u32::from(character), paperust_fonts::Style::Regular);
+            assert!(glyph.is_some(), "{character}");
+        }
+    }
 }

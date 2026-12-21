@@ -111,6 +111,20 @@ texts! {
     LinkNoMemory => "Not enough memory for the link", "Не хватает памяти для ссылки";
     LinkOutside => "Link out of the book", "Ссылка вне книги";
     LinkWeb => "web", "веб";
+    SearchRow => "Search in the book", "Поиск в книге";
+    SearchResults => "Search results", "Результаты поиска";
+    NextMatch => "Next match", "Следующее совпадение";
+    PreviousMatch => "Previous match", "Предыдущее совпадение";
+    Search => "Search", "Поиск";
+    NewSearch => "New search", "Новый поиск";
+    SearchFurther => "Search further", "Искать дальше";
+    NextMatches => "Next matches", "Следующие совпадения";
+    NothingFound => "Nothing found", "Ничего не найдено";
+    SearchingBook => "Searching the book", "Поиск по книге";
+    Found => "Found", "Найдено";
+    LayingOutToMatch => "Laying out the book up to the match", "Книга раскладывается до совпадения";
+    SearchNoMemory => "Not enough memory for the search", "Не хватает памяти для поиска";
+    NoMoreMatches => "No more matches", "Больше совпадений нет";
     // Reading settings.
     ReadingSettings => "Reading settings", "Настройки чтения";
     Back => "Back", "Назад";

@@ -1,5 +1,6 @@
 //! The menu of the open book: back to reading, to the library, to the reading settings, "Go
-//! to", the statistics, the front light on a board with one, a bookmark here, back to the page a
+//! to", the statistics, the front light on a board with one, a bookmark here, a search in the
+//! book, its results and the next and previous match while there is one, back to the page a
 //! link left if there is one, the notes of the page if it refers to any, its links if it has
 //! any, the bookmarks and the chapters of the table of contents.
 
@@ -16,6 +17,7 @@ use crate::reader::Reader;
 use crate::screens::go_to::GoTo;
 use crate::screens::links::{self, LinksList};
 use crate::screens::note::NotesList;
+use crate::screens::search;
 use crate::screens::settings::SettingsScreen;
 use crate::screens::statistics::Statistics;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
@@ -36,6 +38,14 @@ pub(crate) enum BookAction {
     Light(LightRow),
     /// Adds a bookmark on the page, or removes the one there.
     Bookmark,
+    /// A search in the book (G4).
+    Search,
+    /// The list of the matches of the search; a row only while there is one.
+    SearchResults,
+    /// The match after the one shown (the first without one); a row only while there is one.
+    NextMatch,
+    /// The match before the one shown; a row only while there is one.
+    PreviousMatch,
     /// Back to the page the last link followed left (G3); a row only while there is one.
     Return,
     /// The notes the page refers to (G1); a row only on a page with any.
@@ -50,15 +60,16 @@ pub(crate) enum BookAction {
 
 /// The rows before the bookmarks, which come before the chapters: without a front light, and
 /// with one, whose brightness and warmth come before the bookmark row.
-const HEAD: [BookAction; 6] = [
+const HEAD: [BookAction; 7] = [
     BookAction::Continue,
     BookAction::Library,
     BookAction::Settings,
     BookAction::GoTo,
     BookAction::Statistics,
     BookAction::Bookmark,
+    BookAction::Search,
 ];
-const HEAD_WITH_LIGHT: [BookAction; 8] = [
+const HEAD_WITH_LIGHT: [BookAction; 9] = [
     BookAction::Continue,
     BookAction::Library,
     BookAction::Settings,
@@ -67,25 +78,34 @@ const HEAD_WITH_LIGHT: [BookAction; 8] = [
     BookAction::Light(LightRow::Brightness),
     BookAction::Light(LightRow::Warmth),
     BookAction::Bookmark,
+    BookAction::Search,
 ];
 
 fn head(light: bool) -> &'static [BookAction] {
     if light { &HEAD_WITH_LIGHT } else { &HEAD }
 }
 
-/// The rows that come after the head only on some pages, in their order: back to the page a
-/// link left, the notes of the page, its links.
+/// The rows that come after the head only on some pages, in their order: the results of a
+/// search and its next and previous match, back to the page a link left, the notes of the page,
+/// its links.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Extra {
+    results: bool,
+    next: bool,
+    previous: bool,
     back: bool,
     notes: bool,
     links: bool,
 }
 
 impl Extra {
-    /// The extra rows of the page shown by `reader`.
-    fn of(reader: &Reader) -> Self {
+    /// The extra rows of the page shown by `reader`, with the search of `ctx`.
+    fn of(reader: &Reader, ctx: &Ctx) -> Self {
+        let search = ctx.search.as_deref().filter(|search| search.source == *reader.source());
         Self {
+            results: search.is_some(),
+            next: search.is_some_and(crate::search::Search::has_next),
+            previous: search.is_some_and(crate::search::Search::has_previous),
             back: reader.can_go_back(),
             notes: reader.page_notes().is_ok_and(|notes| !notes.is_empty()),
             links: reader.page_links().is_ok_and(|links| !links.is_empty()),
@@ -93,9 +113,16 @@ impl Extra {
     }
 
     fn actions(self) -> impl Iterator<Item = BookAction> {
-        [(self.back, BookAction::Return), (self.notes, BookAction::Notes), (self.links, BookAction::Links)]
-            .into_iter()
-            .filter_map(|(shown, action)| shown.then_some(action))
+        [
+            (self.results, BookAction::SearchResults),
+            (self.next, BookAction::NextMatch),
+            (self.previous, BookAction::PreviousMatch),
+            (self.back, BookAction::Return),
+            (self.notes, BookAction::Notes),
+            (self.links, BookAction::Links),
+        ]
+        .into_iter()
+        .filter_map(|(shown, action)| shown.then_some(action))
     }
 
     fn len(self) -> usize {
@@ -131,9 +158,12 @@ fn action_at(reader: Option<&Reader>, light: bool, extra: Extra, row: usize) -> 
 fn row_of(reader: &Reader, light: bool, extra: Extra, action: BookAction) -> usize {
     let head = head(light);
     match action {
-        BookAction::Return | BookAction::Notes | BookAction::Links => {
-            head.len() + extra.actions().position(|listed| listed == action).unwrap_or(0)
-        }
+        BookAction::SearchResults
+        | BookAction::NextMatch
+        | BookAction::PreviousMatch
+        | BookAction::Return
+        | BookAction::Notes
+        | BookAction::Links => head.len() + extra.actions().position(|listed| listed == action).unwrap_or(0),
         BookAction::GoToBookmark(index) => fixed(light, extra) + index,
         BookAction::Chapter(index) => fixed(light, extra) + reader.bookmarks().len() + index,
         action => head.iter().position(|listed| *listed == action).unwrap_or(0),
@@ -157,7 +187,7 @@ impl BookMenu {
     /// The menu of the open book, on the row of an action.
     pub(crate) fn on(ctx: &Ctx, action: BookAction) -> Self {
         let reader = ctx.book.as_deref();
-        let extra = reader.map(Extra::of).unwrap_or_default();
+        let extra = reader.map(|reader| Extra::of(reader, ctx)).unwrap_or_default();
         let row = reader.map_or(0, |reader| row_of(reader, ctx.has_front_light, extra, action));
         Self { list: ListState::at(row), extra }
     }
@@ -218,6 +248,10 @@ impl BookMenu {
                 };
             }
             BookAction::Return => return links::go_back(ctx),
+            BookAction::Search => return search::open(ctx),
+            BookAction::SearchResults => return search::results(ctx),
+            BookAction::NextMatch => return search::step_match(ctx, true),
+            BookAction::PreviousMatch => return search::step_match(ctx, false),
             BookAction::Light(row) => {
                 // Applied and kept at once, as the light controls of C++'s reader menu.
                 ctx.settings.step_light(row);
@@ -293,6 +327,10 @@ impl RowSource for MenuRows<'_> {
             } else {
                 Text::AddBookmark
             })),
+            BookAction::Search => label.write_str(t(Text::SearchRow)),
+            BookAction::SearchResults => label.write_str(t(Text::SearchResults)),
+            BookAction::NextMatch => label.write_str(t(Text::NextMatch)),
+            BookAction::PreviousMatch => label.write_str(t(Text::PreviousMatch)),
             BookAction::Return => label.write_str(t(Text::ReturnFromLink)),
             BookAction::Notes => label.write_str(t(Text::NotesOnPage)),
             BookAction::Links => label.write_str(t(Text::LinksOnPage)),
@@ -367,9 +405,20 @@ impl Screen for BookMenu {
         Ok(Drawn::Frame)
     }
 
-    /// Back from a screen over the menu, on the row that opened it.
-    fn resume(&mut self, _: &mut Ctx) {
-        self.list = ListState::at(self.list.selected);
+    /// Back from a screen over the menu, on the row that opened it. The rows of the page are
+    /// those of now: a search started over the menu adds its rows.
+    fn resume(&mut self, ctx: &mut Ctx) {
+        let mut row = self.list.selected;
+        if let Some(reader) = ctx.book.as_deref() {
+            let extra = Extra::of(reader, ctx);
+            if extra != self.extra {
+                if let Some(action) = action_at(Some(reader), ctx.has_front_light, self.extra, row) {
+                    row = row_of(reader, ctx.has_front_light, extra, action);
+                }
+                self.extra = extra;
+            }
+        }
+        self.list = ListState::at(row);
     }
 
     #[cfg(test)]
@@ -382,28 +431,37 @@ impl Screen for BookMenu {
 mod tests {
     use super::*;
 
-    /// The rows before the bookmarks keep their places; the light shifts the bookmark row.
+    /// The rows before the bookmarks keep their places; the light shifts the bookmark row and the
+    /// search after it.
     #[test]
     fn the_rows_before_the_bookmarks_keep_their_places() {
         let none = Extra::default();
         assert_eq!(action_at(None, false, none, 3), Some(BookAction::GoTo));
         assert_eq!(action_at(None, false, none, 5), Some(BookAction::Bookmark));
+        assert_eq!(action_at(None, false, none, 6), Some(BookAction::Search));
         assert_eq!(action_at(None, true, none, 5), Some(BookAction::Light(LightRow::Brightness)));
         assert_eq!(action_at(None, true, none, 6), Some(BookAction::Light(LightRow::Warmth)));
         assert_eq!(action_at(None, true, none, 7), Some(BookAction::Bookmark));
-        assert_eq!(action_at(None, true, none, 8), None, "no bookmarks or chapters without a book");
-        // The notes of a page that refers to any follow the bookmark row.
+        assert_eq!(action_at(None, true, none, 8), Some(BookAction::Search));
+        assert_eq!(action_at(None, true, none, 9), None, "no bookmarks or chapters without a book");
+        // The notes of a page that refers to any follow the search row.
         let notes = Extra { notes: true, ..none };
-        assert_eq!(action_at(None, false, notes, 6), Some(BookAction::Notes));
-        assert_eq!(action_at(None, true, notes, 8), Some(BookAction::Notes));
-        assert_eq!(action_at(None, true, notes, 9), None);
-        // "Return" first, then the notes, then the links.
-        let all = Extra { back: true, notes: true, links: true };
-        assert_eq!(action_at(None, false, all, 6), Some(BookAction::Return));
-        assert_eq!(action_at(None, false, all, 7), Some(BookAction::Notes));
-        assert_eq!(action_at(None, false, all, 8), Some(BookAction::Links));
-        assert_eq!(action_at(None, false, all, 9), None);
+        assert_eq!(action_at(None, false, notes, 7), Some(BookAction::Notes));
+        assert_eq!(action_at(None, true, notes, 9), Some(BookAction::Notes));
+        assert_eq!(action_at(None, true, notes, 10), None);
+        // The search's rows first, then "Return", the notes and the links.
+        let all = Extra { results: true, next: true, previous: true, back: true, notes: true, links: true };
+        assert_eq!(action_at(None, false, all, 7), Some(BookAction::SearchResults));
+        assert_eq!(action_at(None, false, all, 8), Some(BookAction::NextMatch));
+        assert_eq!(action_at(None, false, all, 9), Some(BookAction::PreviousMatch));
+        assert_eq!(action_at(None, false, all, 10), Some(BookAction::Return));
+        assert_eq!(action_at(None, false, all, 11), Some(BookAction::Notes));
+        assert_eq!(action_at(None, false, all, 12), Some(BookAction::Links));
+        assert_eq!(action_at(None, false, all, 13), None);
         let links = Extra { links: true, ..none };
-        assert_eq!(action_at(None, true, links, 8), Some(BookAction::Links));
+        assert_eq!(action_at(None, true, links, 9), Some(BookAction::Links));
+        let first = Extra { results: true, next: true, ..none };
+        assert_eq!(action_at(None, false, first, 8), Some(BookAction::NextMatch));
+        assert_eq!(action_at(None, false, first, 9), None, "no previous match before the first");
     }
 }

@@ -136,7 +136,7 @@ pub(crate) fn go_back(ctx: &mut Ctx) -> Transition {
 }
 
 /// The reader moved to another page: activity, the place saved, the page shown.
-fn moved(ctx: &mut Ctx) -> Transition {
+pub(crate) fn moved(ctx: &mut Ctx) -> Transition {
     let Some(reader) = ctx.book.as_deref_mut() else { return Transition::Stay };
     ctx.session.on_activity(ctx.now_ms, false);
     note_progress(&mut ctx.session, reader);
