@@ -451,7 +451,8 @@ From them:
 Built 2026-12-18 (stage 3, step 3, slices a and b). The page cache of the app is one
 append-only file, `pages.bin`, of parts: the pages of one file of the source
 (`SourcePos::spine`), so one part for a plain book and one per EPUB document (spine item).
-Format 5 (`page_store::FORMAT_VERSION`; format 5 came with the sizes of G6):
+Format 7 (`page_store::FORMAT_VERSION`; format 5 came with the sizes of G6, 6 with the
+references to notes of G1, 7 with the links of G3):
 
 - a 1024-byte header: the key (magic `PRPG`, format, book format, `LAYOUT_VERSION`,
   `PARSER_VERSION`, a 64-bit key of the layout settings and the font from
@@ -466,8 +467,10 @@ Format 5 (`page_store::FORMAT_VERSION`; format 5 came with the sizes of G6):
     word as a 4-byte span (x in 11 bits with the size step in 4 and the right-to-left flag;
     font style, baseline and a length of 12 bits), and one arena of the word texts and the
     paths. A page is read with one allocation into a `PageBuf` and drawn from its bytes
-    (`PageView`), where format 2 allocated every word; a page longer than 32 KiB (a dozen times
-    the longest page of the test books) is damage;
+    (`PageView`), where format 2 allocated every word; then, only on a page that has them, the
+    references to notes of its words (format 6) and its links (format 7, see "Links: parser
+    version 5 (G3)"); a page longer than 32 KiB (a dozen times the longest page of the test
+    books) is damage;
   - a part end, once the part is laid out to its end: its spine, the count of its anchors, its
     first page, its count of pages, the offset of the part end before it, then the index (per
     page the offset of its record and its start, 10 bytes) and the anchors the table of
@@ -1695,6 +1698,127 @@ Not done: notes at the bottom of the page (above), references inside a note (sho
 the popup, not followed), links of other kinds (G3), and notes longer than eight pages of the
 sheet (cut).
 
+## Links: parser version 5 (G3)
+
+Built 2026-12-21. The words of a link are marked on their page, a thin line is drawn under them,
+and the reader follows a link to its target and back.
+
+**Events** (paperust-doc, additive). `LinkStart(Link)` and `LinkEnd` come around the words of a
+link: `Link::Internal { spine, id }` (an id of a file of the book; an empty id is the file's
+start) or `Link::External(url)`. Links do not nest, and a link never cuts a word: it ends after
+the word it ends in, and a word two links cut goes on glued into the second. `Target(id)` stands
+where an element with an id starts (and an HTML `<a name>`, and every Markdown heading by the
+anchor GitHub gives it), whether or not anything links to it. The id of a target is named as a
+note is, `NoteId { spine, id: FNV-1a }`. `NoteEvents` (a note read alone) drops all three.
+
+**What a link is** (paperust-formats, behind `CssRules::links`, bit 10):
+
+| Format | In the book | Out of the book |
+| --- | --- | --- |
+| EPUB, HTML | `<a href>` to `#id`, `other.xhtml#id`, `other.xhtml` (a document of the spine; `%XX` and `.` segments resolved as for notes) | a URL with a scheme, or a file the book does not hold |
+| FB2 | `<a l:href="#id">` without `type="note"` | `http:`, `mailto:`… |
+| Markdown | `[text](#anchor)` | any other URL |
+
+A link that is a reference to a note (G1) stays one: its `NoteRef` comes before its `LinkEnd`,
+and the reader opens the note. URLs and ids are cut at 256 bytes (`MAX_RUN_BYTES`).
+
+**Layout** (paperust-layout). The words of a link get the flag `LINK` (the first `LINK_START`),
+the line marks the runs of its words with their target, and the page keeps them in
+`Page::links` (`PageLink { line, first, last, target }`; `LinkTarget::{Internal(NoteId),
+Start(spine), External(Arc<str>)}`), one list per page beside the notes. A link over two lines
+is two runs. `LAYOUT_VERSION` stays 5: a page with its links taken off is the page of parser
+version 4, but for the glue of a word two links cut.
+
+**Storage** (paperust-app). The page records of `pages.bin` (format 7) end, after the optional
+table of references to notes (whose count may now be 0 when links follow), with an optional
+table of links: a count and, per run, its first and last word among the words of the page, a
+kind (an id, the start of a file, out of the book), the spine or the length of the URL and the
+id's hash (15 bytes), then the URLs. A page without links has none, so its record is that of
+format 6. The boxes of a link are measured when the page is drawn, from the words of its runs.
+
+**Finding a target: a scan, not an index.** A target is found by reading the events of its file
+from a second source of the book (`book::find_target`, as `note_pages` does): the position of
+the first word, picture or marker after the `Target`, the note of a `NoteStart` of that id, or
+missing; the page is then the one holding that position (`PageStore::page_holding`). The reader
+keeps the last 16 places found (`MAX_LINK_PLACES`). Measured on the host (release) with the
+generated novels of `tools/heap/genbook.py` (40 chapters, 1600 ids):
+
+| Book | Scan of the whole book | A target deep in its file | The start of a file | Layout of the book | Index (16 bytes an id) |
+| --- | --- | --- | --- | --- | --- |
+| `novel-links.epub` (40 documents) | 19.8 ms | 0.52 ms | 0.24 ms | 129.5 ms (1248 pages) | 25.6 KB |
+| `novel-links.fb2` (one file) | 7.6 ms | 7.1 ms | — | 114 ms (1253 pages) | 26.2 KB |
+
+The scan costs at most about 6 % of the layout of the book, and a target past the pages laid
+out needs the layout anyway; an index would cost 26 KB of card and a write per batch for every
+book, with or without links, and a second file to keep in step with `pages.bin`. So no index; an
+FB2 book, one file, is the slow case (on the C3 perhaps ten times the host's time: a check to
+make on a device).
+
+**Following** (paperust-app, `screens/links.rs`, `Reader::follow_link`). A target on a page
+laid out shows at once; one past them lays the book out to it with the long work screen
+("Following the link / Laying out the book up to the link", as a jump in "Go to"); a note opens
+its popup; a missing target shows "Link not found", a link out of the book its address
+("Link out of the book"), never opened. On the X3 and X4 (`Limits::note_block`) a message comes
+first ("Following the link / Finding where the link leads"), the layout stops and its parser is
+freed, and without a free block of 48 KiB a notice shows ("Not enough memory for the link"). A
+jump moves and saves the place, so the place is the target's after a restart. The page left is
+kept to go back to, up to `MAX_HISTORY` (4), the oldest dropped, in memory only: closing the
+book or a restart forgets it.
+
+| Board | Follows a link | Goes back |
+| --- | --- | --- |
+| X4 Pro (touch) | a tap on its words or 12 px beside them, anywhere in the height of its line (a reference to a note wins; never on the side margins); the book menu, as below | Back in the book while there is a page to go back to (else the menu, as before); the menu row "Return" |
+| X3, X4 (buttons) | the book menu: "Links on this page", a row after the bookmark row (and the notes) only on a page with links; a list: `Back`, then the links by their words, their number or `web` on the right | the menu row "Return", before the notes, while there is a page to go back to |
+
+Links are underlined at draw time, 2 px below the words: a solid line for a link in the book, a
+dotted one (2 on, 2 off) for a link out of it; plain text has no links. The links of the table of
+contents and the chapter rows of the menu are as before.
+
+**Switch and versions**: `CssRules::links` (on in `VERSION_5` = `CURRENT`, off in `NONE` to
+`VERSION_4`, which give the events of parser version 4 byte for byte: their digest tables stay in
+the tests). `PARSER_VERSION` went from 4 to 5 and the page store from format 6 to 7, so every
+cached book is laid out again once; `LAYOUT_VERSION` stays 5.
+
+**What changed** (`tests/links.rs` of paperust-app: every FB2, HTML, EPUB and Markdown book of
+the corpus laid out with parser version 4 and 5, the links taken off): the text, the lines and
+the page starts, so every place saved before (D5), are those of version 4 in every book; one page
+of one book differs (a random Markdown text with `[link](url)[link](url)`: the word the two
+links cut is two glued pieces now, and the words after it on the line move by a pixel). 37 books
+hold links: the generated books of links (FB2 340 runs, EPUB 159, Markdown 270), the FB2 book of
+notes (150 plain links to its notes), `notes.epub` (80 links back from its notes), and Markdown
+texts with URLs (`features.md` and its archives, `glued styles`, 28 random texts). The links of
+the book of links of each format lead where they point, a missing one is missing and the
+external ones are external, read by `find_target` as the reader does.
+
+**Cost** (against `main`, `bf34668`). Heap (`just heap`, the application's part): a link
+followed from the contents of the generated novel opened cold, deep into its 38th chapter, which
+lays the book out to it, and "Return": 154.4 KiB on the X3 (152.2 on the X4) as EPUB, 102.8
+(96.8) as FB2, where the novel opened cold alone takes 154.2 (147.5) and its FB2 100.1 (94.9):
+the peak of a jump is the book's own layout, as on the X3 and X4 the layout stops and its parser
+is freed before the target is looked for, so two parsers are never open at once. The other
+scenarios are within 2.1 KiB below and 2.9 KiB above `main` (the peaks are sampled). Allocations
+(valgrind dhat, the simulator on the X3 with a fresh card each run): ten page turns of the novel
+make the 382 allocations and 12.9 MB of `main`, byte for byte, in EPUB and FB2; opening it cold
+and laying it out to its end 948,290 allocations as on `main` (a first version collected every
+word of every line as a possible link: 13 % more, fixed in paperust-layout before the merge).
+The jump deep into the novel cold is the layout of the book up to the target, 896,800
+allocations (all of it, from the start, 948,290); found again from the cache of the reader, a
+target needs no scan. The C3 image is 29,264 bytes larger than `main` (4,972,160), the X4 Pro
+image 29,792 (4,948,560). The golden trace against `bf34668`: 95 of 998 cases differ, all on the
+second page of `features.md`, whose link out of the book is underlined with dots now (one frame
+per board and settings); three of them walk the book menu of that page by rows, which has
+"Links on this page" now, and take another path (18 frames become 17 twice, 48 become 49).
+Appended: 23 cases of a card of two books with links (EPUB and FB2): from the book menu on every
+board in two settings a near link and back, the notices of a link out of the book and of a
+missing one, a far link laid out to with the work screen (the message first on the X3 and X4)
+and "Return", an FB2 link to a note; a restart after a jump (the place is the target's, no
+"Return"); taps and Back on the X4 Pro. The book fuzz targets now look up the targets of the
+first eight links of a book, as the reader does; they and the fuzz targets of paperust-formats
+ran 60 s each without a finding.
+
+Not done: links inside a note (the popup shows them as text), the history kept across a
+restart, a QR code or any way to open an address out of the book, and links drawn in plain text.
+
 ## Tests
 
 - **paperust-doc**: the type rules (order of positions, saturation) and a lending source behind
@@ -1730,6 +1854,16 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   of a tap, a note cut after eight pages, and on the Lite profile the message first, the layout
   going on after and the notice without a free block; the pages of every book with and without notes, the
   places of version 3 kept. The book fuzz targets lay out the first eight notes found alone.
+- **Links** (G3; `html/source.rs`, `fb2/mod.rs`, `markdown/` and `tests/events.rs` of
+  paperust-formats, the paginator tests of paperust-layout, `page_store.rs`, `shell/tests.rs`
+  and `tests/links.rs` of paperust-app): the links and targets of each format (cross-document,
+  start of a document, missing, external, adjacent links cutting a word, links inside notes left
+  out); the events of parser version 4 kept with `CssRules::VERSION_4`; links run by run on their
+  lines; links through the page record and its damage; a tap following a link and Back
+  returning, the menu's list and "Return" (four pages kept), and on the Lite profile the message
+  first and the notice without a free block; the pages of every book with and without links,
+  the targets found per format. The book fuzz targets look up the targets of the first eight
+  links found.
 - **Zip archives** (B9; `zip.rs`, `html/source.rs` of paperust-formats, `browser.rs` and
   `shell/tests.rs` of paperust-app): an archive of 3001 entries finds every entry by its name and
   the first of two with one name; names with the same 32-bit hash ("costarring" and "liquid")

@@ -1402,7 +1402,7 @@ both images.
 | --- | --- | --- |
 | G1 | Footnotes (EPUB `noteref`, FB2 `type="note"`) in a popup or at the bottom of the page (done 2026-12-20 in a popup, also Markdown `[^1]`; the bottom of the page left out, see below) | D4, D5 |
 | G2 | Partial refresh of a region: menu cursor, clock, progress bar | A9, P4 |
-| G3 | Internal links and a map of link rectangles per page | D4, D5 |
+| G3 | Internal links and a map of link rectangles per page (done 2026-12-21: followed by a tap and from the book menu, with a way back; see below) | D4, D5 |
 | G4 | Search in the book and highlights | D5 |
 | G5 | Simple tables in place of `[Table omitted]` (`html/source.rs` of paperust-formats) | D4 |
 | G6 | Typographic scale: heading sizes, drop caps, small caps (done 2026-12-20 but drop caps, with the `font-size` and `line-height` of B6; see below) | B5, B6, B8 |
@@ -1461,6 +1461,30 @@ trace differs in 45 of 973 cases, all the book menu of `long.epub`, whose raised
 references now. Notes at the bottom of the page were left out: the paginator would have to
 reserve room at the foot of a page for bodies it has not read yet, and every page of a book
 with notes would change.
+
+G3 was done on 2026-12-21 ([DOC_IR.md](DOC_IR.md), "Links: parser version 5 (G3)";
+[NAVIGATION.md](NAVIGATION.md) 4.3.2). The events got `LinkStart(Link)`/`LinkEnd` around the
+words of a link and `Target(id)` where an id stands (additive in paperust-doc); parser version 5
+(`CssRules::links`) reads EPUB and HTML links to an id, a document or an id in it, FB2 links
+that are not notes and Markdown links to a heading, and marks links out of the book. The
+paginator keeps the links of a page as runs of words with their targets (a link over two lines
+is two runs), the page store (format 7) after the references to notes; the rectangles are
+measured when the page is drawn, which also draws a thin line under each link (dotted for one
+out of the book). A target is found by a scan of the events of its file from a second source,
+the last 16 kept: the scan costs at most about 6 % of the layout of the book (19.8 ms for the
+whole of a 1248-page EPUB novel on the host, against 129.5 ms of layout), and a target past the
+pages laid out needs the layout anyway, so no index on the card (26 KB per book). A tap on the
+X4 Pro or "Links on this page" in the book menu follows a link; a far target lays the book out
+to it behind the work screen, on the C3 with the layout stopped first (a message; a notice
+without a free block of 48 KiB). Back on the X4 Pro and the menu row "Return" go back, up to
+four pages, kept in memory only; a jump saves the place. Links out of the book show their
+address. `PARSER_VERSION` 5, `LAYOUT_VERSION` stays 5. No text, line or page start moves in any
+book of the corpus (one page of two adjacent links differs by a pixel), so every saved place
+stays. The heap of a cold jump deep into a large EPUB book on the C3 is the book's own layout
+peak (154.4 KiB on the X3 as EPUB, against 154.2 for the book opened cold); page turns and a cold open allocate as on `main`; the C3 image is
+29.3 KB larger, the X4 Pro image 29.8 KB. The golden trace differs in 95 of 998 cases, all
+on the one page of `features.md` with a link out of the book (now underlined with dots), three of
+them walking the book menu by rows, which now has "Links on this page"; 23 cases are appended.
 
 ## 7. Owner's decisions and open questions
 

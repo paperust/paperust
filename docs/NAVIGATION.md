@@ -45,11 +45,14 @@ Library
       ├─ Go to... ──► (layout to the end) ──► Go to: 0 % … 100 % ──► Book
       ├─ Statistics ──► Reading statistics ──► Book menu
       ├─ Add / Remove bookmark ► Book (the same page)
+      ├─ Return ──► Book (the page the last link was followed from)      (after a link)
       ├─ Notes on this page ──► Note (one note) / Notes list ──► Note     (a page with references)
+      ├─ Links on this page ──► Links list ──► Book (the link's target) / Note / a notice
       ├─ * Bookmark 1 … N ──► Book (the bookmark's page)
       └─ Chapter 1 … Chapter N ─► Book (the first page of the chapter)
 
 Book ── tap on a reference (X4 Pro) ──► Note (a sheet over the page) ── Back, Power ──► Book (the same page)
+Book ── tap on a link (X4 Pro) ──► Book (the link's target) ── Back ──► Book (the page of the link)
 
 Outside the tree:
 • "Cannot read": an error message, from any screen; it leaves to the Library.
@@ -89,6 +92,14 @@ stateDiagram-v2
     NotesList --> Note: a note
     NotesList --> BookMenu: Back
     Note --> Book: Back, Power, tap above the sheet, tap on the last page
+    Book --> Book: tap on a link, Back after a link
+    BookMenu --> Book: Return
+    BookMenu --> LinksList: Links on this page
+    LinksList --> Book: a link in the book
+    LinksList --> Note: a link to a note
+    LinksList --> LinkNotice: a link out of the book or to nothing
+    LinkNotice --> LinksList: any key, tap
+    LinksList --> BookMenu: Back
     GoTo --> Book: percent
     Settings --> BookMenu: Back without changes
     Settings --> Applying: Back with changes
@@ -279,8 +290,9 @@ remapped, as in C++.
 | `Down⏵` | the start of the next chapter | half |
 | `Up⏵` | the start of the current chapter; if already there, of the previous one | half |
 | `Power` | → **Book menu** | half |
-| `Back` | → **Book menu** | half |
+| `Back` | after a link was followed (X4 Pro): back to the page of the link; otherwise → **Book menu** | half |
 | `Tap` on a reference to a note (12 px beside its word, anywhere on its line; the nearest; not on the side margins) | → **Note** | fast |
+| `Tap` on a link (on its words or 12 px beside them, anywhere in the height of its line; the nearest; not on the side margins; a reference to a note wins) | → **Book**, the page of the link's target (see 4.3.2) | half |
 | `Tap` in the left third | the previous page | as for `Up` |
 | `Tap` in the right third | the next page | as for `Down` |
 | `Tap` in the middle third | → **Book menu** | half |
@@ -303,7 +315,8 @@ The position is saved to the card on every page turn.
 
 The title is the file name. Rows: `Continue reading` (the current page number on the right), `Library`,
 `Settings`, `Go to...`, `Statistics`, `Add bookmark` (on a page with a bookmark, `Remove bookmark`; at 50 bookmarks,
-`Bookmarks are full`), `Notes on this page` (only on a page that refers to notes), then the bookmarks in book order (`* first words of the page`, the page
+`Bookmarks are full`), `Return` (only after a link was followed, 4.3.2), `Notes on this page` (only on a page that
+refers to notes), `Links on this page` (only on a page with links), then the bookmarks in book order (`* first words of the page`, the page
 number on the right), then the chapters with the number of their first page. A chapter without a
 title is `Section N`. The menu opens on the current chapter, placed in the middle of the screen;
 if there are no chapters or the page is before the first chapter, on `Continue reading`. While
@@ -330,6 +343,8 @@ remembers the new page. In a book without chapters only the page number remains.
 | `Power` on `Bookmarks are full` | nothing | — |
 | `Power` on a bookmark | → **Book**, the bookmark's page | half |
 | `Power` on `Notes on this page` | one note: → **Note**; more: → **Notes list** | fast; half |
+| `Power` on `Return` | → **Book**, the page the last link was followed from | half |
+| `Power` on `Links on this page` | → **Links list** | half |
 | `Back` | → **Book**, the same page | half |
 | `Tap` on a row | the same as `Power` on that row | half |
 | `Tap` outside the rows | nothing | — |
@@ -362,6 +377,28 @@ enough memory for the note" shows instead.
 The notes list (the title `Notes on this page`) has `Back`, then a row per reference of the page,
 `Note 1`, `Note *`, by the reference's word. `Power` or a tap on a note opens it; `Back`, or
 `Power` on `Back`, returns to the book menu.
+
+### 4.3.2. Links
+
+A link (G3: EPUB and HTML `<a href>` to an id, to another document or to an id in it; FB2
+`<a l:href="#id">` that is not a note; Markdown `[text](#anchor)` to a heading or an anchor) is
+drawn with a thin line under its words, a dotted one for a link out of the book (`http:`,
+`mailto:`…). Plain text has no links. Following a link in the book moves the place, and saves
+it, to the page of its target (the start of the document for a link to a document); a link to
+a note opens the note (4.3.1). The page left is kept to go back to: up to four pages, the
+oldest dropped, in memory only (closing the book, a restart or a sleep forgets them; the place
+saved is the target's). A target past the pages laid out so far shows "Following the link /
+Laying out the book up to the link" with the progress while the book is laid out to it. On the
+X3 and X4 "Following the link / Finding where the link leads" shows first (the layout of the
+book pauses, as for a note); without the memory for it, "Not enough memory for the link"
+shows. A link whose target is not in the book shows "Link not found"; a link out of the book is
+not followed: its address shows above "Link out of the book". Any key or a tap closes a notice.
+
+The links list (the title `Links on this page`) has `Back`, then a row per link of the page by
+its words, on the right its number on the page or `web` for a link out of the book. `Power` or a
+tap on a link follows it; `Back`, or `Power` on `Back`, returns to the book menu. The row
+`Return` of the book menu goes back to the page the last link was followed from; on the X4 Pro
+`Back` in the book does the same while there is such a page.
 
 ### 4.4. Reading settings
 
@@ -537,6 +574,7 @@ The `/.paperust/` folder of earlier versions is moved to `/.config/paperust/` at
 | To the next chapter | `Down⏵` | the middle → the chapter's row |
 | Contents | `Power` | the middle of the screen or `Back` |
 | Read a note | `Power`, select `Notes on this page`, `Power` | tap the reference |
+| Follow a link and return | `Power`, select `Links on this page`, `Power`, the link, `Power`; then `Power`, `Return` | tap the link; then `Back` |
 | Return from the menu | `Power` on `Continue reading` | `Back` |
 | Leave the book | `Power`, select `Library`, `Power` | the middle → `Library` |
 | Change the font | `Power` → `Settings` → `Font size` → the first row | the same with taps |
@@ -567,3 +605,5 @@ takes a second, which is how a script accumulates reading time). The simulator h
 - no search;
 - notes only in a sheet over the page, not at the bottom of the page as printed books place
   them; references inside a note are not followed;
+- links are followed in the book only (an address out of the book is shown, not opened), and the
+  way back from a link is not kept across a restart;
