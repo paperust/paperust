@@ -24,12 +24,12 @@ use paperust_formats::BookSource;
 use paperust_gfx::{Canvas, FontId, Orientation, Renderer};
 use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
-use paperust_layout::{ContentParser, FontMeasure, LineWord, MAX_SIZES, Section, TextMeasure, Typesetting};
+use paperust_layout::{ContentParser, FontMeasure, LineWord, LinkTarget, MAX_SIZES, Section, TextMeasure, Typesetting};
 use paperust_platform::Color;
 use paperust_ui::{Status, StatusBar, Theme};
 
 use crate::Plane;
-use crate::book::{Book, BookLimits, RenderConfig, Resume};
+use crate::book::{Book, BookLimits, Place, RenderConfig, Resume};
 use crate::error::{AppError, WorkFile};
 use crate::fonts::ReaderFont;
 use crate::library::{
@@ -37,7 +37,7 @@ use crate::library::{
     bookmark_label, insert_bookmark,
 };
 use crate::note_index::{self, NoteIndex};
-use crate::page_store::{Element, PageBuf, PageStore, PageView};
+use crate::page_store::{Element, LinkRun, PageBuf, PageStore, PageView, Target};
 use crate::settings::Settings;
 use crate::strings::{Language, Text};
 
@@ -67,6 +67,51 @@ const SHEET_FOOTER: i32 = 30;
 /// How far beside the word of a reference to a note a tap still finds it, in pixels; above and
 /// below, half the gap between its line and the next.
 const TAP_SLOP_X: i32 = 12;
+
+/// The places a reader goes back to after following links ([`Reader::go_back`]): the last ones.
+pub const MAX_HISTORY: usize = 4;
+/// The places of the targets of links found, kept so that a link followed again (back and forth
+/// between a text and its contents) is not looked for again.
+const MAX_LINK_PLACES: usize = 16;
+/// How far below the baseline the line under a link is drawn, in pixels.
+const UNDERLINE_GAP: i32 = 2;
+
+/// A link on the page shown: where it leads, its words, and the box of the words of each line
+/// it is on, on the screen, as high as their line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PageLink {
+    pub target: LinkTarget,
+    pub label: String,
+    pub boxes: Vec<(i32, i32, i32, i32)>,
+}
+
+/// What following a link did ([`Reader::follow_link`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Follow {
+    /// The page of the target shows; the page before is the last to go back to.
+    Moved,
+    /// The pages do not reach the target yet: [`Reader::open_step`] lays the book out to it, as
+    /// it does for a book being opened ([`Reader::is_opening`]); the page before is the last to
+    /// go back to.
+    Far,
+    /// The target is a note: its popup shows it.
+    Note(NoteId),
+    /// The book has no such target.
+    Missing,
+    /// The link leads out of the book: its URL.
+    External(String),
+}
+
+/// A run of the words of a link on a line of a page, on the screen.
+struct LinkBox<'a> {
+    run: LinkRun<'a>,
+    label: String,
+    /// Left, top of the line, width, and the baseline of the line.
+    x: i32,
+    y: i32,
+    width: i32,
+    baseline: i32,
+}
 
 /// A reference to a note on the page shown: its note, the word that refers to it, and the box
 /// of the word on the screen, as high as its line.
@@ -132,6 +177,12 @@ pub struct Reader {
     opening: Option<Opening>,
     /// The line under the page.
     status: StatusBar,
+    /// The starts of the pages the links followed left, the last one last: the places to go
+    /// back to. In memory only, with the reader: lost when the book closes or opens again.
+    history: Vec<SourcePos>,
+    /// The places of the targets of links found ([`MAX_LINK_PLACES`]): the file and the hash
+    /// of the id (`None`: the start of the file).
+    link_places: Vec<((u16, Option<u64>), Place)>,
 }
 
 /// What opening a book still has to do: find its place, which can mean laying out much of it.
@@ -242,6 +293,8 @@ impl Reader {
             pictures: None,
             opening: None,
             status: StatusBar::new(source.name()),
+            history: Vec::new(),
+            link_places: Vec::new(),
         };
         let mut opening = Opening { target: None, legacy: None, long: false };
         match saved {
@@ -568,6 +621,165 @@ impl Reader {
             .map(|(.., note)| note)
     }
 
+    /// The links of the page shown, in the order of the page, with the boxes of their words on
+    /// the screen: one per line, a link over several lines once.
+    pub fn page_links(&self) -> Result<Vec<PageLink>, AppError> {
+        let mut buf = PageBuf::default();
+        self.load(self.current, &mut buf)?;
+        let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
+        let measure = fonts.measure(self.config.typesetting.shaper());
+        let height = measure.line_height();
+        let mut links: Vec<PageLink> = Vec::new();
+        let mut last_word = None;
+        for link in self.link_boxes(buf.view(), MARGIN_TOP, &fonts, &measure, true) {
+            let target = link.run.target.to_link_target();
+            let rect = (link.x, link.y, link.width, height);
+            match links.last_mut() {
+                // The same link goes on from the line before.
+                Some(last) if last_word.is_some_and(|word| word + 1 == link.run.first) && last.target == target => {
+                    last.label.push(' ');
+                    last.label.push_str(&link.label);
+                    last.boxes.push(rect);
+                }
+                _ => links.push(PageLink { target, label: link.label, boxes: vec![rect] }),
+            }
+            last_word = Some(link.run.last);
+        }
+        Ok(links)
+    }
+
+    /// The runs of the words of the links of a page whose top is at `origin` on the screen, with
+    /// their boxes, and with their words if `labels`.
+    fn link_boxes<'a>(
+        &self,
+        view: PageView<'a>,
+        origin: i32,
+        fonts: &SizedFonts,
+        measure: &FontMeasure,
+        labels: bool,
+    ) -> Vec<LinkBox<'a>> {
+        let mut runs = view.links().peekable();
+        if runs.peek().is_none() {
+            return Vec::new();
+        }
+        let ascender = |step: i8| i32::from(fonts.font(step).1.regular.ascender());
+        let mut boxes = Vec::new();
+        let mut index = 0u16;
+        for element in view.elements() {
+            let Element::Line { words, x, y } = element else { continue };
+            let baseline = words.clone().map(|word| ascender(word.size)).max().unwrap_or(0);
+            let end = index + words.clone().count() as u16;
+            while let Some(run) = runs.next_if(|run| run.first < end) {
+                let (mut left, mut right, mut label) = (i32::MAX, i32::MIN, String::new());
+                for word in
+                    words.clone().skip(usize::from(run.first - index)).take(usize::from(run.last - run.first) + 1)
+                {
+                    let sized: &dyn TextMeasure = measure.at_step(word.size).unwrap_or(measure);
+                    let word_x = self.margin_side + i32::from(x) + i32::from(word.x);
+                    left = left.min(word_x);
+                    right = right.max(word_x + sized.text_width(word.text, word.style).max(1));
+                    if labels {
+                        if !label.is_empty() {
+                            label.push(' ');
+                        }
+                        label.push_str(&String::from_utf8_lossy(word.text));
+                    }
+                }
+                if left < right {
+                    let top = origin + i32::from(y);
+                    boxes.push(LinkBox { run, label, x: left, y: top, width: right - left, baseline: top + baseline });
+                }
+            }
+            index = end;
+        }
+        boxes
+    }
+
+    /// The link a tap at `(x, y)` on a page `screen_width` wide is on: the nearest whose words
+    /// are within [`TAP_SLOP_X`] beside the tap and whose line, with half the gap to the lines
+    /// around it, is under it. A tap on the side margins turns the page whatever is near.
+    pub fn link_at(&self, x: i32, y: i32, screen_width: i32) -> Option<LinkTarget> {
+        if x < self.margin_side || x >= screen_width - self.margin_side {
+            return None;
+        }
+        let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
+        let height = fonts.measure(self.config.typesetting.shaper()).line_height();
+        let pitch = (height as f32 * self.config.line_compression) as i32;
+        let half_gap = (pitch - height).max(0) / 2;
+        let distance = |from: i32, low: i32, high: i32| if from < low { low - from } else { (from - high).max(0) };
+        self.page_links()
+            .ok()?
+            .into_iter()
+            .flat_map(|link| link.boxes.into_iter().map(move |rect| (rect, link.target.clone())))
+            .filter_map(|((left, top, width, line), target)| {
+                let line = line.min(pitch.max(1));
+                let dx = distance(x, left, left + width);
+                let dy = distance(y, top - half_gap, top + line + half_gap);
+                (dx <= TAP_SLOP_X && dy == 0).then(|| (dx, (y - top - line / 2).abs(), target))
+            })
+            .min_by_key(|&(dx, dy, _)| (dx, dy))
+            .map(|(.., target)| target)
+    }
+
+    /// Follows a link of the book: to the page of its target, the page shown kept to go back to
+    /// ([`Reader::go_back`]). The target is looked for in the events of its file
+    /// ([`crate::book::find_target`]) and kept for the next time. The place of the reader moves
+    /// (the caller saves it).
+    pub fn follow_link(&mut self, target: &LinkTarget) -> Result<Follow, AppError> {
+        let key = match target {
+            LinkTarget::External(url) => return Ok(Follow::External(url.to_string())),
+            LinkTarget::Internal(note) => (note.spine, Some(note.id)),
+            LinkTarget::Start(spine) => (*spine, None),
+        };
+        let place = match self.link_places.iter().find(|(known, _)| *known == key) {
+            Some((_, place)) => *place,
+            None => {
+                let place =
+                    crate::book::find_target(&self.source, &self.config, self.files.dir(), self.limits, key.0, key.1)
+                        .map_err(AppError::BookGone)?;
+                if self.link_places.len() >= MAX_LINK_PLACES {
+                    self.link_places.remove(0);
+                }
+                self.link_places.push((key, place));
+                place
+            }
+        };
+        let pos = match place {
+            Place::At(pos) => pos,
+            Place::Note(note) => return Ok(Follow::Note(note)),
+            Place::Missing => return Ok(Follow::Missing),
+        };
+        let here = self.position().map_err(cache_error)?;
+        if self.history.len() >= MAX_HISTORY {
+            self.history.remove(0);
+        }
+        self.history.push(here);
+        if !self.reaches(pos).map_err(cache_error)? {
+            self.opening = Some(Opening { target: Some(pos), legacy: None, long: true });
+            return Ok(Follow::Far);
+        }
+        self.current = self.store.page_holding(pos).map_err(cache_error)?.unwrap_or(self.current);
+        self.extend_to_lookahead()?;
+        Ok(Follow::Moved)
+    }
+
+    /// Whether a link was followed from a page to go back to.
+    pub fn can_go_back(&self) -> bool {
+        !self.history.is_empty()
+    }
+
+    /// Goes back to the page the last link followed left. Returns `Ok(false)` without one.
+    pub fn go_back(&mut self) -> Result<bool, AppError> {
+        let Some(pos) = self.history.pop() else { return Ok(false) };
+        // The page was laid out: the pages reach it.
+        while !self.reaches(pos).map_err(cache_error)? {
+            self.extend_step(BATCH_PAGES)?;
+        }
+        self.current = self.store.page_holding(pos).map_err(cache_error)?.unwrap_or(self.current);
+        self.extend_to_lookahead()?;
+        Ok(true)
+    }
+
     /// Stops the layout to free its memory, for a note to open on a small heap: the parser and
     /// the index of the notes go; the next step of the layout opens the parser again, at the
     /// start of the last part laid out to its end ([`PageStore::resume`]).
@@ -879,6 +1091,15 @@ impl Reader {
         (self.store.start(self.current).expect("the page is stored"), self.store.start(self.current + 1).ok())
     }
 
+    /// The place saved on the card, if it is a position.
+    #[cfg(test)]
+    pub fn position_saved(&self) -> Option<SourcePos> {
+        match self.files.position()? {
+            SavedPosition::At(pos) => Some(pos),
+            SavedPosition::Legacy(_) => None,
+        }
+    }
+
     /// Where the layout goes on after the parts of the page file that ended.
     #[cfg(test)]
     pub fn store_resume(&self) -> Option<(u16, u32, usize)> {
@@ -992,6 +1213,19 @@ impl Reader {
         let shaper = self.config.typesetting.shaper();
         let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
         let ascender = |step: i8| i32::from(fonts.font(step).1.regular.ascender());
+        // The words of links get a thin line under them, dotted for a link out of the book; the
+        // layout does not change.
+        for link in self.link_boxes(view, origin, &fonts, &fonts.measure(shaper), false) {
+            let y = link.baseline + UNDERLINE_GAP;
+            match link.run.target {
+                Target::External(_) => {
+                    for dot in (0..link.width).step_by(4) {
+                        canvas.fill_rect(link.x + dot, y, 2.min(link.width - dot), 1, Color::Black);
+                    }
+                }
+                Target::Internal(_) | Target::Start(_) => canvas.fill_rect(link.x, y, link.width, 1, Color::Black),
+            }
+        }
         for element in view.elements() {
             match element {
                 Element::Line { words, x, y } => {

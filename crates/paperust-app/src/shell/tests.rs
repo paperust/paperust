@@ -4264,3 +4264,217 @@ fn a_note_on_a_small_heap_stops_the_layout_and_needs_a_block() {
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// A card with one FB2 book of 60 chapters whose first page links to the second chapter, to the
+/// fiftieth (far past the pages laid out when it opens), out of the book, to nothing, and to a
+/// note; every chapter links to the next.
+fn links_card(name: &str) -> PathBuf {
+    let root = card(name);
+    for entry in std::fs::read_dir(&root).unwrap() {
+        std::fs::remove_file(entry.unwrap().path()).unwrap();
+    }
+    let paragraph = "<p>Лорем ипсум долор сит амет, консектетур адиписцинг элит. Lorem ipsum dolor amet.</p>";
+    let chapters: String = (1..=60)
+        .map(|chapter| {
+            format!(
+                "<section id=\"s{chapter}\"><title><p>Глава {chapter}</p></title><p><a l:href=\"#s{}\">Дальше</a></p>{}\
+                 </section>",
+                chapter + 1,
+                paragraph.repeat(12)
+            )
+        })
+        .collect();
+    let fb2 = format!(
+        "<?xml version=\"1.0\"?><FictionBook xmlns:l=\"http://www.w3.org/1999/xlink\"><description><title-info>\
+         <lang>ru</lang></title-info></description><body><section id=\"top\"><title><p>Оглавление</p></title>\
+         <p><a l:href=\"#s2\">Близко</a></p><p><a l:href=\"#s50\">Далеко</a></p>\
+         <p><a l:href=\"https://example.org/книга\">Сайт</a></p><p><a l:href=\"#nowhere\">Никуда</a></p>\
+         <p><a l:href=\"#n1\">Сноска</a></p></section>{chapters}</body><body name=\"notes\"><section id=\"n1\">\
+         <title><p>1</p></title><p>Первая сноска.</p></section></body></FictionBook>"
+    );
+    std::fs::write(root.join("links.fb2"), fb2).unwrap();
+    root
+}
+
+/// The middle of the first box of the link of the page shown whose words are `label`.
+fn link_point(shell: &Shell, label: &str) -> (i32, i32) {
+    let links = shell.ctx.book.as_deref().unwrap().page_links().unwrap();
+    let link = links.iter().find(|link| link.label == label).unwrap_or_else(|| panic!("{label} in {links:?}"));
+    let (x, y, width, height) = link.boxes[0];
+    (x + width / 2, y + height / 2)
+}
+
+/// Links (G3) on the X4 Pro: a tap on a link follows it, to a page laid out or, as long work
+/// with its message, to one the pages did not reach; Back returns to the page left, and opens
+/// the menu again once there is none. A link out of the book shows its URL, a link to nothing a
+/// notice, a link to a note its popup. Following and returning saves the place.
+#[test]
+fn a_tap_follows_a_link_and_back_returns() {
+    use crate::screens::links::LinkNotice;
+    use crate::screens::message::Notice;
+    use crate::screens::note::NotePopup;
+    let root = links_card("links-touch");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    shell.set_touch_screen(true);
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    assert!(shell.top() == Kind::Reader);
+    let contents = shell.page_bounds();
+
+    // Near: laid out already, the page shows at once.
+    let (x, y) = link_point(&shell, "Близко");
+    assert_eq!(tap(&mut shell, &mut renderer, x, y), Action::Refresh(RefreshMode::Half));
+    assert!(shell.top() == Kind::Reader);
+    assert!(shell.ctx.book.as_deref_mut().unwrap().page_text().contains("Глава 2"));
+    let saved = shell.ctx.book.as_deref().unwrap().position_saved();
+    assert_eq!(Some(shell.page_bounds().0), saved, "the place is saved");
+    press(&mut shell, &mut renderer, Button::Back);
+    assert!(shell.top() == Kind::Reader);
+    assert_eq!(shell.page_bounds(), contents);
+    assert_eq!(shell.ctx.book.as_deref().unwrap().position_saved(), Some(contents.0));
+
+    // Far: the pages do not reach it; a message, the layout to it, then its page.
+    let known = shell.ctx.book.as_deref().unwrap().pages_known();
+    let (x, y) = link_point(&shell, "Далеко");
+    let (px, py) = shown_panel(&shell, &renderer, x, y);
+    let first = shell.handle(&mut renderer, InputEvent::Tap { x: px, y: py }, clock());
+    assert_eq!(first, Action::Refresh(RefreshMode::Fast), "the message first");
+    assert!(shell.top() == Kind::Working);
+    settle(&mut shell, &mut renderer, first);
+    assert!(shell.top() == Kind::Reader);
+    let reader = shell.ctx.book.as_deref_mut().unwrap();
+    assert!(reader.page_text().contains("Глава 50"), "{}", reader.page_text());
+    assert!(reader.pages_known() > known + 50, "laid out to it");
+    press(&mut shell, &mut renderer, Button::Back);
+    assert_eq!(shell.page_bounds(), contents);
+
+    // Out of the book, to nothing, to a note.
+    let (x, y) = link_point(&shell, "Сайт");
+    tap(&mut shell, &mut renderer, x, y);
+    assert_eq!(shell.top_as::<LinkNotice>().unwrap().url, "https://example.org/книга");
+    press(&mut shell, &mut renderer, Button::Back);
+    let (x, y) = link_point(&shell, "Никуда");
+    tap(&mut shell, &mut renderer, x, y);
+    assert!(matches!(shell.top_as::<Notice>().unwrap().title, Text::LinkNotFound));
+    press(&mut shell, &mut renderer, Button::Back);
+    let (x, y) = link_point(&shell, "Сноска");
+    tap(&mut shell, &mut renderer, x, y);
+    assert!(shell.top_is::<NotePopup>());
+    press(&mut shell, &mut renderer, Button::Back);
+    assert!(shell.top() == Kind::Reader);
+    assert_eq!(shell.page_bounds(), contents, "none of them moved the reader");
+    assert!(!shell.ctx.book.as_deref().unwrap().can_go_back());
+    // Without a page to return to, Back opens the menu.
+    press(&mut shell, &mut renderer, Button::Back);
+    assert!(shell.top() == Kind::BookMenu);
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The row of `action` in the book menu chosen, as after going to it with Up and Down.
+fn choose_in_menu(shell: &mut Shell, renderer: &mut Renderer, action: crate::screens::book_menu::BookAction) {
+    let menu = crate::screens::book_menu::BookMenu::on(&shell.ctx, action);
+    shell.apply(renderer, Transition::Push(Box::new(menu), RefreshMode::Half));
+    press(shell, renderer, POWER);
+}
+
+/// The point of the panel of a point of the screen.
+fn shown_panel(shell: &Shell, renderer: &Renderer, x: i32, y: i32) -> (i16, i16) {
+    let (x, y) = shown(shell, renderer).to_panel(x, y).unwrap();
+    (x as i16, y as i16)
+}
+
+/// Links (G3) with buttons: the book menu lists the links of the page ("Links on this page",
+/// after the bookmark row) and follows the one chosen; then "Return" (before the links) goes
+/// back. The last four pages left are kept.
+#[test]
+fn the_menu_lists_the_links_and_returns() {
+    use crate::screens::links::LinksList;
+    let root = links_card("links-menu");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    let contents = shell.page_bounds();
+
+    press(&mut shell, &mut renderer, POWER);
+    assert!(shell.top() == Kind::BookMenu);
+    tap_row(&mut shell, &mut renderer, MENU_BOOKMARK + 1);
+    assert!(shell.top_is::<LinksList>());
+    assert_eq!(shell.menu_selection(), Some(1));
+    // Back, then the five links by their words.
+    press(&mut shell, &mut renderer, POWER);
+    assert!(shell.top() == Kind::Reader);
+    assert!(shell.ctx.book.as_deref_mut().unwrap().page_text().contains("Глава 2"));
+    let chapter_2 = shell.page_bounds();
+
+    // Back is the menu on a board without touch; "Return" comes first after the bookmark row.
+    press(&mut shell, &mut renderer, Button::Back);
+    assert!(shell.top() == Kind::BookMenu);
+    tap_row(&mut shell, &mut renderer, MENU_BOOKMARK + 1);
+    assert!(shell.top() == Kind::Reader);
+    assert_eq!(shell.page_bounds(), contents);
+
+    // Five links followed, chapter after chapter: four pages to go back to.
+    press(&mut shell, &mut renderer, POWER);
+    tap_row(&mut shell, &mut renderer, MENU_BOOKMARK + 1);
+    press(&mut shell, &mut renderer, POWER);
+    for chapter in 3..=6 {
+        // The page of a chapter: its link to the next one, the only link.
+        press(&mut shell, &mut renderer, POWER);
+        tap_row(&mut shell, &mut renderer, MENU_BOOKMARK + 2);
+        assert!(shell.top_is::<LinksList>(), "chapter {chapter}");
+        press(&mut shell, &mut renderer, POWER);
+        assert!(shell.ctx.book.as_deref_mut().unwrap().page_text().contains(&format!("Глава {chapter}")));
+    }
+    let mut back = 0;
+    while shell.ctx.book.as_deref().unwrap().can_go_back() {
+        choose_in_menu(&mut shell, &mut renderer, crate::screens::book_menu::BookAction::Return);
+        back += 1;
+    }
+    assert_eq!(back, crate::reader::MAX_HISTORY);
+    assert_eq!(shell.page_bounds(), chapter_2, "the oldest page left is gone");
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// On a small heap a message comes before a link is followed, the layout of the book stops to
+/// free its memory and goes on after; without a block for it, a notice.
+#[test]
+fn a_link_on_a_small_heap_stops_the_layout_and_needs_a_block() {
+    use crate::screens::message::Notice;
+    let root = links_card("links-lite");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    shell.set_profile(Profile::Lite);
+    let block = Profile::Lite.limits().note_block.unwrap();
+    let free = Rc::new(std::cell::Cell::new(block));
+    let probe = Rc::clone(&free);
+    shell.set_largest_free_block(move || probe.get());
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    let contents = shell.page_bounds();
+    let follow = |shell: &mut Shell, renderer: &mut Renderer, row: usize| {
+        press(shell, renderer, POWER);
+        tap_row(shell, renderer, MENU_BOOKMARK + 1);
+        // The message before the link: `settle` checks a fast frame comes first.
+        tap_row(shell, renderer, row)
+    };
+    follow(&mut shell, &mut renderer, 2);
+    assert!(shell.top() == Kind::Reader);
+    assert!(shell.ctx.book.as_deref_mut().unwrap().page_text().contains("Глава 50"));
+    // The menu opens on the chapter, far down the list: up to "Return".
+    choose_in_menu(&mut shell, &mut renderer, crate::screens::book_menu::BookAction::Return);
+    assert_eq!(shell.page_bounds(), contents);
+    // The layout goes on.
+    while shell.ctx.book.as_deref_mut().unwrap().idle().unwrap() {}
+    assert!(shell.ctx.book.as_deref().unwrap().is_complete());
+
+    free.set(block - 1);
+    follow(&mut shell, &mut renderer, 1);
+    assert!(shell.top() == Kind::Notice);
+    assert!(matches!(shell.top_as::<Notice>().unwrap().title, Text::LinkNoMemory));
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}

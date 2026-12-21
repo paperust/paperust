@@ -37,8 +37,7 @@ use crate::strings::Text;
 use crate::transfer::{CalibreStatus, LocalSendStatus, NetEvent, NetRequest, PrinterStatus, Service};
 use crate::{Action, Plane};
 
-use opening::Opening;
-pub(crate) use opening::Work;
+pub(crate) use opening::{Opening, Work};
 use power::{Activity, Power};
 
 /// A half refresh replaces the fast one after this many page turns, to clear ghosting.

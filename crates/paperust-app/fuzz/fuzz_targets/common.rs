@@ -3,10 +3,10 @@
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-use paperust_app::book::{BookLimits, MAX_NOTE_PAGES, RenderConfig};
+use paperust_app::book::{BookLimits, MAX_NOTE_PAGES, Place, RenderConfig};
 use paperust_fonts::{EpdFont, FontFamily};
 use paperust_formats::BookSource;
-use paperust_layout::{BlockStyle, ContentParser as _, FontMeasure, Typesetting};
+use paperust_layout::{BlockStyle, ContentParser as _, FontMeasure, LinkTarget, Page, PageElement, Typesetting};
 
 /// Pages read from one input. A seed of a hundred kilobytes can unpack to a hundred megabytes of
 /// text, a legitimate book of many thousand pages. The costliest page (words of 200 letters,
@@ -18,6 +18,8 @@ const MAX_BATCHES: usize = 20_000;
 /// Notes of one input laid out alone, as their popup does: the first ones found, half from
 /// where the layout found their bodies, half from the start of their files.
 const MAX_NOTES: usize = 8;
+/// The targets of links of a book looked for, as following them does.
+const MAX_LINKS: usize = 8;
 
 /// The four sizes of the reader face of the firmware (extra small, small, medium, large), each
 /// with bold and italic (bold stands in for bold-italic), as the reader measures with them: the
@@ -91,10 +93,29 @@ fn scratch(name: &str) -> PathBuf {
     dir.join(name)
 }
 
+/// The links of a page are over words of its lines; the targets of the first links within the
+/// book go to `targets`.
+fn check_links(page: &Page, targets: &mut Vec<(u16, Option<u64>)>) {
+    for link in &page.links {
+        let Some(PageElement::Line { line, .. }) = page.elements.get(usize::from(link.line)) else {
+            panic!("a link off a line: {link:?}");
+        };
+        assert!(link.first <= link.last && usize::from(link.last) < line.words.len(), "{link:?}");
+        match &link.target {
+            LinkTarget::Internal(note) if targets.len() < MAX_LINKS => targets.push((note.spine, Some(note.id))),
+            LinkTarget::Start(spine) if targets.len() < MAX_LINKS => targets.push((*spine, None)),
+            // Within `paperust_doc::MAX_RUN_BYTES`.
+            LinkTarget::External(url) => assert!(url.len() <= 256, "a URL of {} bytes", url.len()),
+            _ => {}
+        }
+    }
+}
+
 /// Writes the input as a book file named `name`, opens it with `book::open_at` and lays it out to
 /// the end in batches of five pages, as the page cache does. A book laid out to its end has its
 /// chapters on its pages, or at its end. The first notes found are laid out alone beside it, as
-/// their popup does, within its pages. The working folder starts empty, so converted pictures of
+/// their popup does, within its pages. The links of the pages are over words of their lines, and
+/// the first targets of links within the book are looked for, as following them does. The working folder starts empty, so converted pictures of
 /// an earlier input are not found again.
 pub fn read_book(name: &str, data: &[u8], show_images: bool) {
     let path = scratch(name);
@@ -112,8 +133,13 @@ pub fn read_book(name: &str, data: &[u8], show_images: bool) {
     let shaper = Typesetting::default().shaper();
     let measure = FontMeasure::with_sizes(&families, 1, shaper).expect("four sizes");
     let (mut pages, mut batches) = (0usize, 0usize);
+    let mut targets = Vec::new();
     while parser.has_more_content() {
-        if !parser.parse_pages(&measure, &mut |_| pages += 1, 5, &mut || false) {
+        let mut on_page = |page: Page| {
+            pages += 1;
+            check_links(&page, &mut targets);
+        };
+        if !parser.parse_pages(&measure, &mut on_page, 5, &mut || false) {
             return;
         }
         notes.extend(parser.take_notes().into_iter().take(MAX_NOTES.saturating_sub(notes.len())));
@@ -132,6 +158,13 @@ pub fn read_book(name: &str, data: &[u8], show_images: bool) {
         }
     }
     let _ = parser.progress();
+    for (spine, id) in targets {
+        if let Ok(Place::At(pos)) =
+            paperust_app::book::find_target(&source, &config, &work, BookLimits::DEFAULT, spine, id)
+        {
+            assert_eq!(pos.spine, spine, "a target in another file");
+        }
+    }
     for (n, (note, pos)) in notes.into_iter().enumerate() {
         let at = (n % 2 == 0).then_some(pos.byte);
         if let Ok((note_pages, cut)) =

@@ -14,6 +14,7 @@ pub(crate) mod go_to;
 pub(crate) mod home;
 pub(crate) mod import_question;
 pub(crate) mod library;
+pub(crate) mod links;
 pub(crate) mod message;
 pub(crate) mod note;
 pub(crate) mod reading;

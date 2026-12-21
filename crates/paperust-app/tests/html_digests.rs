@@ -213,9 +213,9 @@ fn html_and_epub_pages_keep_their_digests() {
 }
 
 /// Digests of the batches of every book, in every layout and batch size, as the reader lays
-/// them out with the four sizes of the reader font (layout version 5, parser version 4;
+/// them out with the four sizes of the reader font (layout version 5, parser version 5;
 /// `tests/scale.rs` shows what changed from layout version 4, `tests/notes.rs` what the notes of
-/// parser version 4 changed).
+/// parser version 4 changed, `tests/links.rs` what the links of parser version 5 changed).
 const DIGESTS: &[(&str, u64)] = &[
     ("images.epub", 0xd1ad7273cd3f5633),
     ("reference.epub", 0x34a349d74aea82ce),
@@ -380,7 +380,8 @@ const DIGESTS: &[(&str, u64)] = &[
     ("random book 4.epub", 0x4ad89eb31a3faf8f),
     ("random book 5.epub", 0xbbf42dc03086b575),
     ("css.epub", 0xc87d6c1eaa048dcb),
-    ("notes.epub", 0xbbe35f74d27ce837),
+    ("notes.epub", 0x34aea2a92476f2ed),
+    ("links.epub", 0xe14c4209453ef124),
     ("generated.html.zip:every-element.html", 0x15b3934fc98fda31),
     ("generated.html.zip:pictures.html", 0x27b000aa21b01de5),
     ("generated.html.zip:paragraph-5000.html", 0xe6dd0d16f19ab0d4),
@@ -555,6 +556,7 @@ const VERSION_4_DIGESTS: &[(&str, u64)] = &[
     ("random book 5.epub", 0xc0870e6047e2720a),
     ("css.epub", 0xe03a00253c0b9c39),
     ("notes.epub", 0x12017f24b408ad67),
+    ("links.epub", 0xfefbbffce5b5b576),
     ("generated.html.zip:every-element.html", 0x740789dae9c10530),
     ("generated.html.zip:pictures.html", 0x0b8ec1a612b23ae5),
     ("generated.html.zip:paragraph-5000.html", 0x23e0a044c4398f4a),
@@ -727,6 +729,7 @@ const VERSION_3_DIGESTS: &[(&str, u64)] = &[
     ("random book 5.epub", 0xf7f9cded99b0cb92),
     ("css.epub", 0xa415125e7298c93f),
     ("notes.epub", 0x1546613ab6b6366d),
+    ("links.epub", 0x3a3e5f88445fe22d),
     ("generated.html.zip:every-element.html", 0xb5e559172366b924),
     ("generated.html.zip:pictures.html", 0x72b5bdc347644bc9),
     ("generated.html.zip:paragraph-5000.html", 0x3190095f7bad8b80),

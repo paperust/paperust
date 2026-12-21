@@ -1,8 +1,9 @@
 //! The page of the open book. A short Up or Down press turns the page, holding Up or Down jumps
 //! to the previous or next chapter, a short Power press or Back opens the book menu. On a touch
-//! screen a tap on a reference to a note opens the note ([`note`]), a tap elsewhere on the left
-//! third turns back, on the right third forward, in the middle opens the menu; a swipe to the
-//! left turns forward, to the right back.
+//! screen a tap on a reference to a note opens the note ([`note`]), a tap on a link follows it
+//! ([`links`]), a tap elsewhere on the left third turns back, on the right third forward, in the
+//! middle opens the menu; a swipe to the left turns forward, to the right back; Back returns to
+//! the page a link left, while there is one, instead of opening the menu.
 
 use paperust_gfx::{Canvas, Orientation, View};
 use paperust_hal::RefreshMode;
@@ -11,8 +12,8 @@ use paperust_platform::{Button, InputEvent};
 use crate::ctx::{Ctx, note_progress};
 use crate::error::AppError;
 use crate::screens::book_menu::{BookAction, BookMenu};
-use crate::screens::note;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
+use crate::screens::{links, note};
 
 /// The page of [`Ctx::book`], at the bottom of the stack while the book is open.
 #[derive(Debug)]
@@ -62,11 +63,17 @@ impl Screen for Reading {
             Event::Button(InputEvent::LongPress(Button::Down)) => Reading::turn(ctx, true, true),
             Event::Button(InputEvent::LongPress(Button::Up)) => Reading::turn(ctx, false, true),
             _ if event.is_short(Button::Power) => Reading::open_menu(ctx),
+            Event::Back if ctx.has_touch && ctx.book.as_deref().is_some_and(|reader| reader.can_go_back()) => {
+                links::go_back(ctx)
+            }
             Event::Back => Reading::open_menu(ctx),
             Event::Tap { x, y } => {
-                // A reference to a note opens it.
+                // A reference to a note opens it, a link is followed.
                 if let Some(note) = ctx.book.as_deref().and_then(|reader| reader.note_at(x, y, view.screen_width())) {
                     return note::open(ctx, note);
+                }
+                if let Some(target) = ctx.book.as_deref().and_then(|reader| reader.link_at(x, y, view.screen_width())) {
+                    return links::follow(ctx, target);
                 }
                 let third = view.screen_width() / 3;
                 if x < third {

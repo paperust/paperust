@@ -587,9 +587,9 @@ fn fb2_pages_keep_their_digests() {
 }
 
 /// Digests of the batches of every book, in every layout and batch size, with every typesetting
-/// rule on, measured with the four sizes of the reader font (layout version 5, parser version 4;
+/// rule on, measured with the four sizes of the reader font (layout version 5, parser version 5;
 /// `tests/scale.rs` shows what changed from layout version 4, `tests/notes.rs` what the notes of
-/// parser version 4 changed).
+/// parser version 4 changed, `tests/links.rs` what the links of parser version 5 changed).
 const DIGESTS: &[(&str, u64)] = &[
     ("images.fb2", 0x1840a4e213934f3d),
     ("images.fb2.zip:images.fb2", 0x1840a4e213934f3d),
@@ -680,7 +680,8 @@ const DIGESTS: &[(&str, u64)] = &[
     ("random 37", 0x3bd28a17a4a8213a),
     ("random 38", 0xff4050f76cb805ae),
     ("random 39", 0x4080ba47d7e9b7de),
-    ("notes", 0x3e135da3ea10499d),
+    ("notes", 0x43b84e4519032a23),
+    ("links", 0x9d42951991e72b45),
     ("generated.fb2.zip:every-element.fb2", 0xe3658f6676337ffc),
     ("generated.fb2.zip:pictures.fb2", 0xb4e03902dce140e0),
     ("generated.fb2.zip:paragraph-5000.fb2", 0x6e3cc6c95b694290),
@@ -689,7 +690,8 @@ const DIGESTS: &[(&str, u64)] = &[
 ];
 
 /// The digests of layout version 4 (`Typesetting::VERSION_4`): those of the reader before the
-/// heading sizes (`tests/typesetting.rs` shows what changed from version 3).
+/// heading sizes (`tests/typesetting.rs` shows what changed from version 3), with the links of
+/// parser version 5 (`tests/links.rs`).
 const VERSION_4_DIGESTS: &[(&str, u64)] = &[
     ("images.fb2", 0xbbb4a4f952aa272a),
     ("images.fb2.zip:images.fb2", 0xbbb4a4f952aa272a),
@@ -780,15 +782,17 @@ const VERSION_4_DIGESTS: &[(&str, u64)] = &[
     ("random 37", 0xc9a2830b0779a3b9),
     ("random 38", 0x12a6d5c1f713892c),
     ("random 39", 0xc049cd96e35e6ed0),
-    ("notes", 0x33fb978385139c92),
+    ("notes", 0x9c226083d1f2565c),
+    ("links", 0x2f673fb51603c4ef),
     ("generated.fb2.zip:every-element.fb2", 0xb7930a88d1617c71),
     ("generated.fb2.zip:pictures.fb2", 0xbf399f9f5794943e),
     ("generated.fb2.zip:paragraph-5000.fb2", 0x6e3cc6c95b694290),
     ("generated.fb2.zip:cp1251.fb2", 0x52655a415a25d695),
     ("generated.fb2.zip:truncated.fb2", 0xf2d6e7e3089a8d45),
 ];
-/// The digests of layout version 3 (`Typesetting::VERSION_3`), unchanged since then: the
-/// kerned reader faces leave the pages of version 3 alone.
+/// The digests of layout version 3 (`Typesetting::VERSION_3`), unchanged since then but for the
+/// links of parser version 5 (`tests/links.rs`): the kerned reader faces leave the pages of
+/// version 3 alone.
 const VERSION_3_DIGESTS: &[(&str, u64)] = &[
     ("images.fb2", 0xbc9a09cab7c50224),
     ("images.fb2.zip:images.fb2", 0xbc9a09cab7c50224),
@@ -879,7 +883,8 @@ const VERSION_3_DIGESTS: &[(&str, u64)] = &[
     ("random 37", 0xb30fbaf174e78f9b),
     ("random 38", 0xfe964111d86481f4),
     ("random 39", 0xbc188d589ef8299f),
-    ("notes", 0x797335c9d299bcce),
+    ("notes", 0x6b5edd4e64f35a90),
+    ("links", 0x54580b95b9b93d79),
     ("generated.fb2.zip:every-element.fb2", 0x379894aca5c06297),
     ("generated.fb2.zip:pictures.fb2", 0xe79b3b18ec4ec350),
     ("generated.fb2.zip:paragraph-5000.fb2", 0x2ee54d71a3166ca2),

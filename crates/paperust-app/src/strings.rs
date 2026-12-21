@@ -102,6 +102,15 @@ texts! {
     NoteNotFound => "Note not found", "Сноска не найдена";
     NoteNoMemory => "Not enough memory for the note", "Не хватает памяти для сноски";
     OpeningNote => "Opening the note", "Открытие сноски";
+    LinksOnPage => "Links on this page", "Ссылки на странице";
+    ReturnFromLink => "Return", "Вернуться";
+    FollowingLink => "Following the link", "Переход по ссылке";
+    FindingLinkTarget => "Finding where the link leads", "Поиск места, куда ведёт ссылка";
+    LayingOutToLink => "Laying out the book up to the link", "Книга раскладывается до ссылки";
+    LinkNotFound => "Link not found", "Ссылка не найдена";
+    LinkNoMemory => "Not enough memory for the link", "Не хватает памяти для ссылки";
+    LinkOutside => "Link out of the book", "Ссылка вне книги";
+    LinkWeb => "web", "веб";
     // Reading settings.
     ReadingSettings => "Reading settings", "Настройки чтения";
     Back => "Back", "Назад";

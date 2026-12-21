@@ -1,6 +1,7 @@
 //! Opening a book and the long work a message on the screen announces: finding the place in a
 //! book being opened, laying it out again after the settings changed, laying it out to its end
-//! for "Go to", opening the book closed for the radio again. The work runs in batches through
+//! for "Go to", opening the book closed for the radio again, following a link to a part of the
+//! book not laid out yet. The work runs in batches through
 //! [`Shell::settle`], with its progress on the screen now and then.
 
 use paperust_gfx::{Orientation, Renderer};
@@ -32,6 +33,8 @@ pub(crate) enum Work {
     /// Open the popup of a note over the page of the book, on a small heap
     /// ([`crate::screens::note::open`]).
     Note(paperust_doc::NoteId),
+    /// Find the target of a link of the book, on a small heap ([`crate::screens::links::follow`]).
+    Link(paperust_layout::LinkTarget),
 }
 
 /// Why a book is being opened, which decides what follows.
@@ -46,6 +49,8 @@ pub(crate) enum Opening {
     /// Again, after the radio it was closed for went off, under the screens that were over it;
     /// `wake`: at a start after sleep.
     Resume { wake: bool },
+    /// At the target of a link that the pages did not reach ([`crate::reader::Follow::Far`]).
+    Link,
 }
 
 impl Work {
@@ -54,23 +59,25 @@ impl Work {
         match self {
             Work::Reopen(_) | Work::Open(_, Opening::Settings) => (Text::ApplyingSettings, Text::LayingOutAgain),
             Work::Resume { .. } | Work::Open(_, Opening::Resume { .. }) => (Text::OpeningBook, Text::BackToYourPage),
+            Work::Open(_, Opening::Link) => (Text::FollowingLink, Text::LayingOutToLink),
             Work::Open(..) => (Text::OpeningBook, Text::FindingThePlace),
             Work::LayOut(_) => (Text::GoTo, Text::LayingOutToEnd),
             Work::Note(_) => (Text::Note, Text::OpeningNote),
+            Work::Link(_) => (Text::FollowingLink, Text::FindingLinkTarget),
         }
     }
 
     /// How far the work got, as parts of a whole.
     fn progress(&self) -> (u64, u64) {
         match self {
-            Work::Reopen(_) | Work::Resume { .. } | Work::Note(_) => (0, 1),
+            Work::Reopen(_) | Work::Resume { .. } | Work::Note(_) | Work::Link(_) => (0, 1),
             Work::Open(reader, _) | Work::LayOut(reader) => reader.layout_progress(),
         }
     }
 
     /// The screens stay on the stack under the message: the book opens again under them.
     fn keeps_screens(&self) -> bool {
-        matches!(self, Work::Resume { .. } | Work::Open(_, Opening::Resume { .. }) | Work::Note(_))
+        matches!(self, Work::Resume { .. } | Work::Open(_, Opening::Resume { .. }) | Work::Note(_) | Work::Link(_))
     }
 }
 
@@ -179,7 +186,7 @@ impl Shell {
                 self.show_alone(Box::new(Home));
                 self.redraw(renderer, RefreshMode::Full)
             }
-            Opening::Settings => self.show_error(renderer, error, Return::Library),
+            Opening::Settings | Opening::Link => self.show_error(renderer, error, Return::Library),
         }
     }
 
@@ -220,6 +227,11 @@ impl Shell {
                 mode = RefreshMode::Full;
             }
             Opening::Settings => reader.save_position(),
+            Opening::Link => {
+                reader.save_position();
+                self.ctx.session.on_activity(self.ctx.now_ms, false);
+                crate::ctx::note_progress(&mut self.ctx.session, &reader);
+            }
             Opening::Resume { wake } => {
                 if !self.ctx.session.is_active() {
                     self.ctx.session.begin(reader.source(), self.ctx.now_ms);
@@ -263,7 +275,7 @@ impl Shell {
             let step = match &mut work {
                 Work::Open(reader, _) => reader.open_step(),
                 Work::LayOut(reader) => reader.lay_out_step(),
-                Work::Reopen(_) | Work::Resume { .. } | Work::Note(_) => Ok(false),
+                Work::Reopen(_) | Work::Resume { .. } | Work::Note(_) | Work::Link(_) => Ok(false),
             };
             match step {
                 Ok(true) if thousandths(work.progress()) >= shown + PROGRESS_STEP => {
@@ -291,6 +303,10 @@ impl Shell {
             Work::Reopen(_) | Work::Resume { .. } => self.go_home(renderer),
             Work::Note(note) => {
                 let transition = crate::screens::note::open_now(&mut self.ctx, note);
+                self.apply(renderer, transition)
+            }
+            Work::Link(target) => {
+                let transition = crate::screens::links::follow_now(&mut self.ctx, target);
                 self.apply(renderer, transition)
             }
         }

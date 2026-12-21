@@ -12,7 +12,7 @@ mod images;
 use std::io;
 use std::path::Path;
 
-use paperust_doc::{ImageSink, NoteEvents, NoteId, SourcePos};
+use paperust_doc::{Event, ImageSink, NoteEvents, NoteId, SourcePos};
 use paperust_formats::{BookEvents, BookSource, Chapters, EpubBook, OpenBook, ZipLimits};
 use paperust_image::MemoryBudget;
 use paperust_layout::{
@@ -207,6 +207,68 @@ fn note_pages_from(
         pages.clear();
     }
     Ok((pages, cut))
+}
+
+/// Where a link of a book leads in its source ([`find_target`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    /// The position of the first word or picture at or after the target: the page that holds
+    /// it ([`crate::page_store::PageStore::page_holding`]) shows the target. The position of the
+    /// last event of its file if no word or picture comes after it: its last page.
+    At(SourcePos),
+    /// The target is a note, out of the flow: its popup shows it.
+    Note(NoteId),
+    /// The file of the book has no element of that id, or the book no such file (or nothing of
+    /// it).
+    Missing,
+}
+
+/// Where the target of a link is in the book at `source`: the element whose id hashes to `id`
+/// in the file `spine` ([`paperust_doc::Event::Target`]), or the start of the file without an
+/// id. The events of that file are read from its start with `config`'s rules of style sheets,
+/// beside the reader's source (an EPUB book from the start of the file, other books from their
+/// start), without pictures, until the target and the first word or picture after it.
+pub fn find_target(
+    source: &BookSource,
+    config: &RenderConfig,
+    work_dir: &Path,
+    limits: BookLimits,
+    spine: u16,
+    id: Option<u64>,
+) -> io::Result<Place> {
+    let OpenBook { mut events, .. } = paperust_formats::open_again(source, work_dir, None, limits.zip)?;
+    events.set_css_rules(config.css);
+    // A source of one file, or one that cannot start at a file, is read from its start.
+    let _ = events.seek_part(spine);
+    let (mut found, mut last) = (id.is_none(), None);
+    while let Some(located) = events.next_event()? {
+        let pos = located.pos;
+        if pos.spine < spine {
+            continue;
+        }
+        if pos.spine > spine {
+            break;
+        }
+        last = Some(pos);
+        match (found, located.event) {
+            (false, Event::Target(target)) if Some(NoteId::hash(target.as_bytes())) == id => found = true,
+            (false, Event::NoteStart(note)) if Some(NoteId::hash(note.as_bytes())) == id => {
+                return Ok(Place::Note(NoteId::new(spine, note)));
+            }
+            (true, Event::Run { text, .. }) => {
+                // The first word of the run: after its spaces.
+                let Some(offset) = text.iter().position(|byte| !byte.is_ascii_whitespace()) else { continue };
+                let offset = u32::try_from(offset).unwrap_or(u32::MAX);
+                return Ok(Place::At(SourcePos::new(spine, pos.byte.saturating_add(offset))));
+            }
+            (true, Event::Marker { .. } | Event::Image(_)) => return Ok(Place::At(pos)),
+            _ => {}
+        }
+    }
+    Ok(match last {
+        Some(last) if found => Place::At(last),
+        _ => Place::Missing,
+    })
 }
 
 /// The rule of long blocks of a format, for the paginator.

@@ -61,6 +61,8 @@ fn pages(book: &Book, css: CssRules, work: &Path) -> (Vec<Page>, usize) {
     for page in &mut pages {
         references += page.notes.len();
         page.notes.clear();
+        // The links of parser version 5 change no line (`tests/links.rs`).
+        page.links.clear();
     }
     (pages, references)
 }
@@ -112,7 +114,7 @@ fn notes_change_only_the_pages_of_books_with_note_bodies() {
     for book in &books {
         let (old, none) = pages(book, CssRules::VERSION_3, &work);
         assert_eq!(none, 0, "{}: references without notes", book.name);
-        let (new, references) = pages(book, CssRules::CURRENT, &work);
+        let (new, references) = pages(book, CssRules::VERSION_4, &work);
         if references > 0 {
             referred.push((book.name.clone(), references));
         }
