@@ -1876,12 +1876,25 @@ are not searched, nor the markers a source makes for markup (`[Image: …]`, whi
 as the picture). A match keeps where it starts (`SourcePos`, so the page that holds it is found
 in any layout, D5), how far into the book it is (the source's progress, in percent), and a piece
 of text cut from a window of the last 128 characters: 24 characters on either side, cut at a
-space, at most 448 bytes. The matches are kept in one string of text (`Hits`) within a budget
-of 128 bytes a match (12.5 KiB on Lite, 62.5 KiB on Full) and a number (`Limits::search_hits`:
-100 on Lite, 500 on Full); the search stops as full before the next match could pass either.
-It then goes on from where it stopped (`Resume`: the event, its count at that position, the
-offset within its run) with the source opened again, which skips the events read; a book of one
-file is read from its start up to there (as for a link's target).
+space, at most 448 bytes. The matches of a batch are kept in one string of text and one list
+(`Hits::with_limits`): at most a number of them (`Limits::search_hits`: 100 on Lite, 500 on
+Full) within a budget of 128 bytes of text a match; the search stops as full before the next
+match could pass either. Both are reserved at once with the first match of a batch, so they
+never grow past it (no doubling of a vector), and given back to what the matches take when the
+batch ends: 12,800 bytes of text and 2,400 of matches (24 bytes each) on Lite, 64,000 and 12,000
+on Full, at most. The search state (`BookSearch`) is 3.2 KB besides: a window of the last 128
+characters with their places, and the matcher, whose positions are the numbers of the
+characters (`Matcher<u64>`, 1.6 KB; the reader's highlight uses the same type, so the firmware
+has one matcher). The search goes on from where it stopped with the same source, across steps,
+input and batches (the rest of a run a batch filled within is kept, at most 256 bytes), or, on
+Lite once the source was closed, with the source opened again (`Resume`: the event, its count at
+that position, the offset within its run), which skips the events read, its progress followed
+from where it was and never back (the bar on the screen does not drop to the start of the
+file and climb again); a book of one file is read from its start up to there (as for a link's target;
+seeking a plain text file to the byte is not done: its positions are offsets in the decoded
+text, which differ from the file's in a single-byte encoding, and the paragraph open there is
+not known). A step passes `should_abort` to `next_event_or_abort`, as the search of a link's
+target does.
 
 **Measured** on the host (release, Apple M-series), with the novels of `tools/heap/genbook.py`
 (`tests/search.rs`, `speed_of_a_search_against_the_layout`):
@@ -1906,10 +1919,16 @@ Russian, Ukrainian and Belarusian, digits, punctuation; `Key::Letter` carries a 
 Backspace takes a whole character). The search (`Ctx::search`, one, of the open book) is long
 work (`Work::Search`). On Lite (`Limits::note_block`) the layout stops first and its parser is
 freed (`Reader::release_layout`), and without a free block of 48 KiB a notice shows ("Not enough
-memory for the search"), as for a note and a link; the second source is open only while the
-search reads. The results list the matches with their pieces of text and, on the right, the page
-that holds each (`Reader::match_page`) or its percent while the pages do not reach it; the last
-row goes on: "Next matches" replaces the matches kept with the next ones, from the top of the
+memory for the search"), as for a note and a link. There the second source stays open only
+while the screen of the search is on top (`Screen::keeps_search_source`; the layout's idle work
+waits meanwhile): it is closed before a match shows, and before any other screen comes on top
+(`Shell::release_search_source`), so the layout never reads the book beside it. On Full it stays
+open until the search ends or another replaces it. The results list the matches with their
+pieces of text (from about a third of a row before the match, after an ellipsis, so the match
+shows on screens 480 and 528 pixels wide; a long row is hidden to the edge of the screen behind
+the page number) and, on the
+right, the page that holds each (`Reader::match_page`) or its percent while the pages do not
+reach it; the last row goes on: "Next matches" replaces the matches kept with the next ones, from the top of the
 list. A match chosen moves the place to it and saves it (`Reader::show_match`): a page laid out
 shows at once, one past the pages lays the book out to it behind the work screen ("Search /
 Laying out the book up to the match"), as a far link does; the page left is kept for "Return"
@@ -1920,50 +1939,75 @@ the book, the radio on X3 and X4 (which closes it) and a restart forget the sear
 
 | Board | Typing | The search | Memory |
 | --- | --- | --- | --- |
-| X4 Pro (touch, Full) | taps on the keys | from the open layout; 500 matches at once | the second source beside the layout |
-| X3, X4 (buttons, Lite) | the buttons, as on the Wi-Fi keyboard | the layout stops first, goes on after; 100 matches at once | one parser at a time, a free block of 48 KiB |
+| X4 Pro (touch, Full) | taps on the keys | from the open layout; 500 matches at once | the second source beside the layout, kept across batches; 76,000 bytes for the matches at most |
+| X3, X4 (buttons, Lite) | the buttons, as on the Wi-Fi keyboard | the layout stops first, goes on after; 100 matches at once | one parser at a time, a free block of 48 KiB; 15,200 bytes for the matches at most |
 
 **Highlight.** The page of the match shown draws a bar 3 px thick, 2 px below the baseline, under
 the letters of every match of the query on it (`Reader::match_boxes`), until another page shows
 (also after "Return" or a turn and back). The page store keeps no positions of words, so the
 matches are found again in the words drawn: they are given to a matcher in the order of the
 page (`WordFeed`): two words of a line apart are a space, pieces of one word that touch are one
-word, the end of a line a space, but after a hyphen, which may be the layout's
-(`push_optional`). A match that the end of the page cuts is followed onto the first words of the
+word, the end of a line a space, but after a hyphen. A hyphen that ends a word is held to the
+next word: at the end of a line it may be the layout's and is taken either way
+(`push_optional`), but a match of the hyphen alone is none, so the query `-` does not underline
+the hyphens of the layout; within a line it is a hyphen. The bars are made once for a page and
+the number of pages laid out, and drawn from there for every plane. A match that the end of the
+page cuts is followed onto the first words of the
 next page, if it is laid out, to tell it from words that only begin the query; its words on
 this page get the bar. A word is measured to its matched letters (`text_width` of the prefix),
 so the bar sits under the letters of the match and not under the rest of the word or the
 punctuation; a right-to-left word gets the bar under all of it.
 
+**The page of a match.** A page that starts with the second piece of a word cut by the layout
+starts at the word, so the store's page for a match is not always the page that shows it.
+`Reader::match_page` takes the page before when the match starts in the first piece of the word
+that page ends with (`book::search::starts_in_first_piece`): the offset of the match from the
+start of the page is within the piece, and the query reads on as the piece and the first word of
+the page do, with or without the hyphen. So a match at the word or inside its first piece is on
+the page before, one in the second piece on this page, and a word that only ends with a hyphen
+of its own before the page (`pre-` of "pre- and post-war") does not take the next word's
+matches.
+
 **Cost** (against `main`, `5d6d71e`). Heap (`just heap`, the application's part): a search of
 the generated novel opened cold for "chapter 4", typed with the buttons, and its second match
-(the heading of chapter 40), which lays the book out to it: 157.3 KiB on the X3 (154.6 on the
-X4) as EPUB, 107.3 (106.5) as FB2, where the novel opened cold takes 154.2 (147.5) and 100.1
+(the heading of chapter 40), which lays the book out to it: 160.1 KiB on the X3 (154.3 on the
+X4) as EPUB, 106.7 (107.0) as FB2, where the novel opened cold takes 154.2 (147.5) and 100.1
 (94.9), and a link followed to chapter 38 152.6 (149.7) and 101.1 (96.9): the peak is the
-layout of the book up to the match, the pages of more chapters, as on the X3 and X4 the layout
-stops for the search and two parsers are never open at once. The matches cost at most 12.5 KiB
-there, whatever the text. The other scenarios are within 2.2 KiB below and 4.1 above `main` (the
-peaks of cold layouts are sampled at another paragraph). Allocations (valgrind dhat, the simulator on the X3 with a fresh card each run): ten page
-turns of the novel make the 382 allocations and 12.9 MB of `main`, in EPUB and FB2; opening it
-and laying it out to its end 948,214 (`main` 948,290). A search of the whole novel laid out
-already, typed on the keyboard, and its match shown: 67,381 allocations and 5.7 MB as EPUB,
-65,346 and 2.8 MB as FB2 without the simulator's copies of the frames, all but about 430 of
-them (11 KB: the matcher, the matches, the screens) made by the second source reading the book,
-as the layout's source does (the NFC of its words). The C3 image is 21,344 bytes larger than `main` (5,029,776 against 5,008,432), the X4 Pro
-image 22,960 (5,009,872 against 4,986,912). The golden trace against `5d6d71e`: 686 of 1021 cases differ, every one
-from the row "Search in the book", which every book menu now has (the menu drawn differently,
-and walks of the menu by rows reach other rows): a build of this tree with that row taken out
-gives the trace of `main` in all 1021 cases. Appended: 18 cases of search on every board: a
-query typed with the buttons, the results, a match, "Next match", "Previous match", a page turn
-that takes the bar away, "Return" and a restart; the next matches past the cap and one of them
-laid out to on the C3; in `reference.epub` "ежиум" finding "ёжиум" in its second chapter, the
-recent query again and its second match, and a query found nowhere with Back to the menu. The
-book fuzz targets now search the book for the longest word of its first page in batches of
-seven matches, the source opened again for each; they and the new `search` target (the matcher
-against a plain search of the folded text) ran 60 s each without a finding. A first version of
-the targets timed out on a seed of 13 MB of XHTML whose search was opened again 40 times, each
-reading the file from its start: the targets now take four batches, and the cost of "Next
-matches" in a large book of one file is noted above.
+layout of the book up to the match, as on the X3 and X4 the layout stops for the search and two
+parsers are never open at once. A search that fills the 100 matches kept ("magna aliqua", 183
+in the novel) and its last match, laid out to in chapter 25 with the matches kept: 165.0 KiB
+(163.7), the most of all the searches, the layout's peak with the matches beside it; within the
+15,200 bytes they may reserve. The other scenarios are within 2.2 KiB below and 4.1 above
+`main` (the peaks of cold layouts are sampled at another paragraph). Allocations (valgrind dhat,
+the simulator on the X3 with a fresh card each run): ten page turns of the novel make the 382
+allocations and 12.9 MB of `main`, in EPUB and FB2; opening it and laying it out to its end
+948,214 (`main` 948,290). A search of the whole novel laid out already, typed on the keyboard,
+and its match shown: 67,382 allocations and 5.7 MB as EPUB, 65,347 and 2.8 MB as FB2 without
+the simulator's copies of the frames, all but about 440 of them (26 KB: the matches' bounds
+reserved with the first, the search state, the screens) made by the second source reading the
+book, as the layout's source does (the NFC of its words). The C3 image is 25,344 bytes larger
+than `main` (5,033,776 against 5,008,432), the X4 Pro image 26,448 (5,013,360 against
+4,986,912); against `main` built again with the same libraries (5,009,744 and 4,988,544),
+24,032 and 24,816. Its symbols grow by 22.8 KB on the C3 (22.4 on the S3): the application 16.4
+KB (the search screen and steps, the highlight in `draw_on`, `match_page`, the matches' text),
+paperust-text 3.6 KB (`fold` and one `Matcher<u64>`, the only position type in the firmware),
+and 2.3 KB of the shell inlined into `Core::step`. The golden trace against `5d6d71e`: 686 of
+1021 cases differ, every one from the row "Search in the book", which every book menu now has
+(the menu drawn differently, and walks of the menu by rows reach other rows): a build of this
+tree with that row taken out gives the trace of `main` in all 1021 cases. A list row whose
+label runs under its note on the right (a long chapter title with its page) is now hidden up to
+the edge of the screen behind the note, which changes 46 of those cases again. Appended: 18
+cases of search on every board: a query typed with the buttons, the results, a match, "Next
+match", "Previous match", a page turn that takes the bar away, "Return" and a restart; the next
+matches past the cap and one of them laid out to on the C3; in `reference.epub` "ежиум" finding
+"ёжиум" in its second chapter, the recent query again and its second match, and a query found
+nowhere with Back to the menu. The book fuzz targets now search the book for the longest word
+of its first page in batches of seven matches, with the same source and with the source opened
+again for two of them; they and the new `search` target (the matcher against a plain search of
+the folded text) ran 60 s each without a finding. A first version of the targets timed out on a
+seed of 13 MB of XHTML whose search was opened again 40 times, each reading the file from its
+start; the source kept across batches has no such cost, which remains for "Next matches" on
+the C3 in a large book of one file.
 
 Not done: whole words and word starts, regular expressions, the recent queries kept across a
 restart, a match inside a note body or a picture's text, Greek on the keyboard (the search
@@ -2025,14 +2069,19 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   a match, a hyphen taken either way, and the matcher against a plain search of the folded text
   on random strings; the text of the events (glued runs one word, every other event a space,
   note bodies and markers left out), the pieces of text within their bound, the matches within
-  their number and their budget of text, the search going on after a cap where it stopped, in
-  and between runs, with every match once; in every format the matches across lines, pages and
+  their number and their budget of text, both reserved once with the first match and given back
+  at the end of a batch, the search going on after a cap where it stopped, in and between runs,
+  with the same source and with the source opened again, with every match once; the page of a
+  match in the first piece of a word cut at a page end, and not of a word that only ends with a
+  hyphen; a hyphen at a line end taken either way but never as a match of its own; in every format the matches across lines, pages and
   the hyphenation of the layout, and none in a note body, and the words of the pages of every
   test book found on their pages; the results, the bars under the letters of every match of a
   page across lines, hyphens and pages, gone with a page turn, "Next match", "Previous match",
   the next matches past the cap, a far match laid out to, "Return", the recent queries, the menu
   after a search, and on the Lite profile the search stopping for input, the notice without a
-  free block and the search forgotten with the book; the search keyboard's keys in the interface
+  free block, the second source kept under the screen of the search while the layout waits and
+  closed before a match shows, and the search forgotten with the book; a row of the results from
+  a few words before its match; the search keyboard's keys and the ellipsis in the interface
   font. The book fuzz targets search each book for the longest word of its first page in
   batches of seven matches; the `search` target checks the matcher.
 - **Zip archives** (B9; `zip.rs`, `html/source.rs` of paperust-formats, `browser.rs` and

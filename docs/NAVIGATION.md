@@ -428,7 +428,8 @@ finds `Straße`, `fin` the ligature `ﬁn`. A query matches across lines, pages 
 hyphenation of the layout, through soft hyphens, no-break spaces and runs of white space; the
 spaces of the query stand for any white space. It looks in the text of the pages only, not in
 the bodies of notes that show in their sheet (4.3.1) nor in the placeholders of pictures. A
-query is at most 64 letters.
+query is at most 64 bytes, the limit of the keyboard: 64 Latin letters, 32 Cyrillic ones; white
+space at either end is dropped.
 
 The screen of the search opens on `New search` and the last five queries (kept in memory only:
 a restart forgets them), or on the keyboard of the search if there are none: the Latin letters,
@@ -440,8 +441,9 @@ matches found so far. On the X3 and X4 the layout of the book pauses for the sea
 without the memory for it, "Not enough memory for the search" shows.
 
 The results (the title `Search: query`) list `New search` with the number of matches found so
-far on the right, then a row per match: the text around it, on the right its page, or how far into the book
-it is (`37%`) while the pages do not reach it. A search keeps up to 100 matches at once on the X3 and
+far on the right, then a row per match: the text around it (from a few words before the match,
+after `…`, so that the match shows on the narrow screen), on the right its page, or how far into
+the book it is (`37%`) while the pages do not reach it. A search keeps up to 100 matches at once on the X3 and
 X4, 500 on the X4 Pro (fewer when their pieces of text are long); the last row, `Next matches`, replaces them with the next ones, from the
 top of the list (`Search further` goes on with a search a key stopped; `Nothing found` when
 there are none). `Power` or a tap on a match shows its page, laid out to it first ("Search / Laying out

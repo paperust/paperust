@@ -1500,23 +1500,28 @@ as the layout reads them: a glued run joins its word, every other event of the f
 note bodies and markers are left out, so a query matches across lines, pages and hyphenation.
 A match keeps its `SourcePos` (its page in any layout), a percent and a piece of text of at most
 448 bytes; up to 100 matches on the C3 and 500 on the S3 are kept, within 128 bytes of text a
-match, and "Next matches" goes on from where the search stopped. The search runs as long work
-in steps that stop for input, with its progress; on the C3 the layout stops first and only one
-parser is open (a notice without a free block of 48 KiB). A whole search costs 15 to 21 % of
+match, both bounds reserved with the first match of a batch (15,200 bytes on the C3, 76,000 on
+the S3) and given back at its end, and "Next matches" goes on from where the search stopped
+with the same source. The search runs as long work in steps that stop for input, with its
+progress; on the C3 the layout stops first and only one parser is open (a notice without a free
+block of 48 KiB), the second source kept only while the screen of the search is on top. A whole search costs 15 to 21 % of
 the layout of the book (33 ms for a 1245-page EPUB novel on the host, against 152 ms of
 layout), so about one to one and a half seconds on the C3 by the factor of G3, and no index is
 kept. A match chosen moves the place there (a far one laid out to behind the work screen) with
 "Return" to the page left; the page draws a 3 px bar under the letters of every match on it,
-found again in the words drawn, until the page changes; the book menu gets "Search in the book",
+found again in the words drawn and made once for every plane, until the page changes (a match
+in the first piece of a word cut at a page end shows on the page before); the book menu gets "Search in the book",
 and while a search is kept "Search results", "Next match" and "Previous match". The queries
 are typed on the keyboard of paperust-ui in a new search layout (Latin and Cyrillic, by buttons
 or taps); the last five are kept in memory. No event, page record, `PARSER_VERSION` or
 `LAYOUT_VERSION` changed, so every page and saved place stays. A search of a large book opened
-cold on the C3, its match laid out to, peaks at the book's own layout peak (157.3 KiB on the X3
-as EPUB, against 154.2 for the book opened cold); page turns and a cold open allocate as on
-`main`; the C3 image is 21.3 KB larger, the X4 Pro image 23.0 KB. The golden trace differs in
-686 of 1021 cases, all from the new menu row (a build without it differs in none); 18 cases are
-appended.
+cold on the C3, its match laid out to, peaks near the book's own layout peak (160.1 KiB on the
+X3 as EPUB, against 154.2 for the book opened cold), and 165.0 KiB with the 100 matches kept
+beside the layout to the last of them; page turns and a cold open allocate as on `main`; the C3
+image is 25.3 KB larger, the X4 Pro image 26.4 KB (22.8 KB of symbols: 16.4 the application, 3.6
+paperust-text). The golden trace differs in 686 of 1021 cases, all from the new menu row (a
+build without it differs in none), 46 of them also from list rows hidden to the screen edge
+behind their page numbers; 18 cases are appended.
 
 ## 7. Owner's decisions and open questions
 
