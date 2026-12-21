@@ -702,6 +702,8 @@ impl Reader {
         // What the layout got for its languages that are not built in goes into `cache.txt`
         // with the pages.
         let lookups = self.patterns.0.with(HyphenPatterns::take_lookups).unwrap_or_default();
+        // A batch done: a pattern file loaded for it did not exhaust the memory.
+        self.patterns.0.with(HyphenPatterns::settle);
         let hyphen_changed = self.files.add_hyphen_lookups(&lookups);
         let more = parser.has_more_content();
         // The parts laid out to their end get their index, with their anchors.
@@ -1244,6 +1246,7 @@ impl Reader {
             patterns: &self.patterns.0,
         };
         let (pages, cut) = crate::book::note_pages(&book, &config, note, at, &measure).map_err(AppError::BookGone)?;
+        self.patterns.0.with(HyphenPatterns::settle);
         self.check_font()?;
         let pages = pages.iter().map(PageBuf::from_page).collect::<Result<_, _>>().map_err(AppError::CacheCorrupt)?;
         Ok(NotePages { pages, cut })
@@ -1610,6 +1613,15 @@ impl Reader {
 
     /// An error once a read of the font's file failed (a family from the card read in place,
     /// the card removed): pages measured or drawn since may lack glyphs.
+    /// Whether a pattern file that the pages of the book were laid out with (or without) changed
+    /// on the card since: then the book is to be opened again, which lays it out again.
+    pub fn patterns_changed(&self) -> bool {
+        self.config.hyphenation
+            && self.files.hyphen().is_some_and(|recorded| {
+                !self.patterns.0.with(|patterns| patterns.still_holds(recorded)).unwrap_or(true)
+            })
+    }
+
     fn check_font(&self) -> Result<(), AppError> {
         if self.family.read_failed() { Err(AppError::FontLost) } else { Ok(()) }
     }

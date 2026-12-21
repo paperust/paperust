@@ -139,7 +139,8 @@ fn books_in_languages_from_the_card_hyphenate_with_the_same_words() {
     for (language, prose) in PROSE {
         let source = BookSource::file(book(&root, language, prose));
         let without = pages(&source, &config(), &work, &CardPatterns::none(), 0);
-        let patterns = CardPatterns::in_folder(Rc::new(StdStorage), &root, &Profile::Lite.limits());
+        // The X4 Pro: Dutch (64 KiB) is past what the C3 reads.
+        let patterns = CardPatterns::in_folder(Rc::new(StdStorage), &root, &Profile::Full.limits());
         let with = pages(&source, &config(), &work, &patterns, 0);
         assert_eq!(patterns.take_lookups(), [format!("{language}={language}")], "{language}: the file was used");
         let ((plain, plain_pieces), (hyphenated, pieces)) = (words(&without), words(&with));

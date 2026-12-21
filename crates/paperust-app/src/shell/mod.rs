@@ -492,6 +492,24 @@ impl Shell {
         Some(self.show_work(renderer, Work::Resume { source, wake }))
     }
 
+    /// After the transfer screens (`transfer`: one was on the stack and is gone), on a board that
+    /// keeps the book open meanwhile: when a pattern file of the book was added, changed or
+    /// removed over the network, the book opens again on its place and is laid out again.
+    fn reopen_for_patterns(&mut self, renderer: &mut Renderer, transfer: bool) -> Option<Action> {
+        if !transfer
+            || self.nav.holds(Kind::Transfer)
+            || !self.ctx.book.as_ref().is_some_and(|book| book.patterns_changed())
+        {
+            return None;
+        }
+        let reader = self.ctx.book.take()?;
+        reader.save_position();
+        let source = reader.source().clone();
+        drop(reader);
+        self.leave_settings();
+        Some(self.show_work(renderer, Work::Reopen(source)))
+    }
+
     /// No book, open or being opened: the family from the card closes its files before any
     /// other screen, the web server's among them, runs.
     fn release_card_font(&mut self, renderer: &mut Renderer) {
@@ -516,16 +534,24 @@ impl Shell {
                 self.redraw(renderer, mode)
             }
             Transition::Pop => {
+                let transfer = self.nav.holds(Kind::Transfer);
                 self.nav.pop();
                 if let Some(action) = self.resume_parked(renderer, false) {
+                    return action;
+                }
+                if let Some(action) = self.reopen_for_patterns(renderer, transfer) {
                     return action;
                 }
                 self.nav.top_mut().resume(&mut self.ctx);
                 self.redraw(renderer, RefreshMode::Half)
             }
             Transition::PopToRoot => {
+                let transfer = self.nav.holds(Kind::Transfer);
                 self.nav.pop_to_root();
                 if let Some(action) = self.resume_parked(renderer, false) {
+                    return action;
+                }
+                if let Some(action) = self.reopen_for_patterns(renderer, transfer) {
                     return action;
                 }
                 self.redraw(renderer, RefreshMode::Half)

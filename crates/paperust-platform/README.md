@@ -49,8 +49,9 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
   (4096 on `Lite`, 10,000 on `Full`), and `glyph_cache`, the budget of the glyph cache of a font
   family read from the card in place (16 KiB on `Lite`, 32 KiB on `Full`), and the hyphenation
   pattern files from the card: `hyphen_files` kept at once (1 on `Lite`, 2 on `Full`),
-  `hyphen_file_bytes`, the largest read (96 KiB on `Lite`, 1 MiB on `Full`), and
-  `hyphen_reserve`, the free block left beside one (48 KiB on `Lite`, no check on `Full`). The libraries of their
+  `hyphen_file_bytes`, the largest read (32 KiB on `Lite`, 1 MiB on `Full`), and
+  `hyphen_reserve`, the free block left beside one (96 KiB on `Lite`, measured with `just heap`;
+  no check on `Full`). The libraries of their
   own repositories keep their own limits or take them as parameters.
 - `Framebuffer`: one bit per pixel in the panel's native layout, most significant bit first, rows
   padded to whole bytes, a cleared bit black; `set`, `get`, `clear`, `invert` and `to_pgm`.

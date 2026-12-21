@@ -6,50 +6,89 @@
 //! card, then none (only explicit hyphens break). The paginator asks for a file only for a tag
 //! that names no built-in language ([`paperust_layout::Paginator::with_pattern_files`]); the tag
 //! is normalised by paperust-hyphen (`pt-BR` and `por` are `pt`), and the Norwegian forms stand
-//! in for each other (`nb`, `nn`, `no`). A file is read whole, after its size is checked against
-//! the board's limit and, on [`Profile::Lite`](paperust_platform::Profile), the largest free
-//! block, and checked before use; a missing, too large or invalid file gives no hyphenation and
-//! a line in the log, never an error. The files read are kept: one on [`Profile::Lite`]
-//! (released when the book closes), the last two used on [`Profile::Full`].
+//! in for each other (`nb`, `nn`, `no`). Only a language of 2 to 8 ASCII lower-case letters
+//! ([`is_valid_tag`]) is looked up, used in a path or written to `cache.txt`: a tag from a book
+//! such as `../x`, `a b` or `pl=x` names no file. A file is read whole, after its size is
+//! checked against the board's limit and, on [`Profile::Lite`](paperust_platform::Profile), the
+//! largest free block, and checked before use; a missing, too large or invalid file gives no
+//! hyphenation and a line in the log, never an error. The files read are kept: one on
+//! [`Profile::Lite`] (released when the book closes), the last two used on [`Profile::Full`].
+//!
+//! On [`Profile::Lite`] a file is loaded with a marker on the card (`hyphen-loading.txt` in the
+//! reader's folder) that stays until the layout that loaded it has finished a batch
+//! ([`HyphenPatterns::settle`]): if the memory runs out meanwhile and the reader restarts, the
+//! marker names the file, which is then not loaded again until it changes, so that the last book,
+//! opened again at the start, cannot fail the same way at every start.
 //!
 //! The page cache of a book records which file each language it asked for found ([`PatternId`]:
-//! its name, size and the hash of its contents, in `cache.txt`), whether it was used or not, and
-//! pages are laid out again when that file changes, is added or is removed; the file is read
-//! through a small buffer to hash it when such a book opens. A file that could not be used
-//! (damaged, too large, no memory for it) counts by what it is too: the pages laid out without it
-//! hold until it changes, so that a file that never loads does not lay the book out at each
-//! opening.
+//! its name, size, time and a hash of its whole contents, in `cache.txt`), whether it was used or
+//! not, and pages are laid out again when that file changes, is added or is removed. A file of
+//! the same size and time counts as the same; otherwise it is hashed through a small buffer. A
+//! file that could not be used (damaged, too large, no memory for it) counts by what it is too:
+//! the pages laid out without it hold until it changes, so that a file that never loads does not
+//! lay the book out at each opening.
+//!
+//! A file replaced while its book is laid out (the web server of the X4 Pro, which keeps the book
+//! open) is read again at the next language event: the pages laid out before keep the old
+//! patterns while `cache.txt` names the new file. Leaving the transfer screen checks the files of
+//! the open book and opens it again when they changed ([`HyphenPatterns::still_holds`]); only a
+//! change that this misses (a replacement while the radio runs and the reader is in the book)
+//! leaves pages of both files until the next change of the settings or the files.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
 use paperust_hal::storage::{Kind, Storage};
 use paperust_hyphen::file::{Checksum, HEADER_LEN};
-use paperust_hyphen::{PatternError, PatternFile, is_built_in, normalize_language, pattern_tags};
+use paperust_hyphen::{PatternError, PatternFile, is_built_in, is_valid_tag, normalize_language, pattern_tags};
 use paperust_platform::Limits;
 
 /// The folder of the pattern files, in the reader's folder on the card.
 pub const HYPHEN_DIR: &str = "hyphen";
 /// The extension of a pattern file.
 pub const EXTENSION: &str = "hyph";
+/// The marker of a file being loaded on [`Profile::Lite`](paperust_platform::Profile), in the
+/// reader's folder.
+const LOADING_MARKER: &str = "hyphen-loading.txt";
+/// The checksum field of the header, left out of the hash that names a file: the hash covers
+/// every other byte, the minimum letters and the tag among them.
+const CHECKSUM_FIELD: std::ops::Range<usize> = 20..24;
+/// The largest file hashed to name it: a larger one is named by its size and time alone.
+const MAX_HASHED_BYTES: u64 = 4 << 20;
 
-/// What names a pattern file for the page cache: its name, its size and the hash of its
-/// contents after the header (the checksum of the format, which a valid file states in its
-/// header).
+/// What names a pattern file for the page cache: its name, its size, its modification time in
+/// seconds (0 when the card does not say) and a hash of its contents with the checksum field of
+/// the header left out (0 for a file not read).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PatternId {
-    /// The tag of the file's name (`pl` for `pl.hyph`).
+    /// The tag of the file's name (`pl` for `pl.hyph`), a valid tag.
     pub name: String,
-    pub len: u32,
-    pub checksum: u32,
+    pub len: u64,
+    pub modified: u64,
+    pub hash: u32,
 }
 
 impl PatternId {
-    /// As `cache.txt` keeps it: `name:len:checksum`.
+    /// As `cache.txt` keeps it: `name:len:modified:hash`.
     fn key(&self) -> String {
-        format!("{}:{}:{:08x}", self.name, self.len, self.checksum)
+        format!("{}:{}:{}:{:08x}", self.name, self.len, self.modified, self.hash)
+    }
+
+    /// The identity `key` gave, if it is one.
+    fn from_key(key: &str) -> Option<Self> {
+        let mut parts = key.split(':');
+        let name = parts.next().filter(|name| is_valid_tag(name))?.to_string();
+        let len = parts.next()?.parse().ok()?;
+        let modified = parts.next()?.parse().ok()?;
+        let hash = u32::from_str_radix(parts.next()?, 16).ok()?;
+        parts.next().is_none().then_some(Self { name, len, modified, hash })
+    }
+
+    fn state(&self) -> FileState {
+        (self.len, self.modified)
     }
 }
 
@@ -57,51 +96,61 @@ impl PatternId {
 /// one, and whether its patterns were used.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lookup {
-    /// The language, normalised.
+    /// The language, normalised: a valid tag.
     pub language: String,
     pub file: Option<PatternId>,
     pub used: bool,
 }
 
-/// The lookups of a book as `cache.txt` keeps them, separated by spaces: `pl=pl:16459:0a1b2c3d`
-/// for a file used, `pl=-pl:16459:0a1b2c3d` for one that could not be, `cs=` for none.
-pub fn lookups_key(lookups: &[Lookup]) -> String {
-    let entries: Vec<String> = lookups
-        .iter()
-        .map(|lookup| {
-            let mark = if lookup.used || lookup.file.is_none() { "" } else { "-" };
-            format!("{}={mark}{}", lookup.language, lookup.file.as_ref().map(PatternId::key).unwrap_or_default())
-        })
-        .collect();
-    entries.join(" ")
+impl Lookup {
+    /// As `cache.txt` keeps it: `pl=pl:16459:1766300000:0a1b2c3d` for a file used,
+    /// `pl=-pl:…` for one that could not be, `cs=` for none. `None` for a language that is not
+    /// a valid tag, which is never written.
+    pub fn key(&self) -> Option<String> {
+        if !is_valid_tag(&self.language) || self.file.as_ref().is_some_and(|id| !is_valid_tag(&id.name)) {
+            return None;
+        }
+        let mark = if self.used || self.file.is_none() { "" } else { "-" };
+        Some(format!("{}={mark}{}", self.language, self.file.as_ref().map(PatternId::key).unwrap_or_default()))
+    }
 }
 
 /// The most lookups a book keeps: a book names one language, an FB2 book may name two.
 const MAX_LOOKUPS: usize = 4;
 
-/// The size and modification time of a file, to tell that it changed.
-type FileState = (u64, Option<std::time::SystemTime>);
+/// The size and modification time (seconds) of a file, to tell that it changed.
+type FileState = (u64, u64);
 
 /// A file that did not give patterns, as it was then: it is not read again until it changes.
 #[derive(Debug, Clone, PartialEq)]
 struct Failed {
     language: String,
-    /// The file tried first, `None` if there was none.
-    file: Option<FileState>,
+    /// The file tried first, with what names it (hashed once), `None` if there was none.
+    file: Option<PatternId>,
 }
 
 /// A file read and kept.
 struct Loaded {
     language: String,
     id: PatternId,
-    state: FileState,
     file: Arc<PatternFile>,
+}
+
+/// The hash that names a file: of its bytes, the checksum field of the header left out.
+fn contents_hash(bytes: &[u8]) -> u32 {
+    let mut hash = Checksum::new();
+    let field = CHECKSUM_FIELD.start.min(bytes.len())..CHECKSUM_FIELD.end.min(bytes.len());
+    hash.update(&bytes[..field.start]);
+    hash.update(&[0; 4][..field.len()]);
+    hash.update(&bytes[field.end..]);
+    hash.value()
 }
 
 /// The pattern files of the card read so far, and what the open book asked for.
 pub struct HyphenPatterns {
     storage: Rc<dyn Storage>,
     dir: PathBuf,
+    marker: PathBuf,
     /// The files kept, the last used last.
     loaded: Vec<Loaded>,
     failed: Vec<Failed>,
@@ -109,10 +158,12 @@ pub struct HyphenPatterns {
     lookups: Vec<Lookup>,
     keep: usize,
     max_bytes: usize,
-    /// The free block a file of `n` bytes needs on top of its own: `None` where memory is no
-    /// concern.
+    /// The free block a file needs on top of its own: `None` where memory is no concern, and
+    /// no marker is kept then either.
     reserve: Option<usize>,
     largest_free_block: Option<Rc<dyn Fn() -> usize>>,
+    /// A marker of a file loaded is on the card, to go once its layout has gone on.
+    marker_pending: bool,
 }
 
 impl std::fmt::Debug for HyphenPatterns {
@@ -128,6 +179,7 @@ impl HyphenPatterns {
         let mut patterns = Self {
             storage,
             dir: data_root.join(HYPHEN_DIR),
+            marker: data_root.join(LOADING_MARKER),
             loaded: Vec::new(),
             failed: Vec::new(),
             lookups: Vec::new(),
@@ -135,31 +187,36 @@ impl HyphenPatterns {
             max_bytes: 0,
             reserve: None,
             largest_free_block: None,
+            marker_pending: false,
         };
         patterns.set_limits(limits);
         patterns
     }
 
+    /// The limits of the board; the files kept past the new count go, the oldest first.
     pub fn set_limits(&mut self, limits: &Limits) {
         self.keep = limits.hyphen_files.max(1);
         self.max_bytes = limits.hyphen_file_bytes;
         self.reserve = limits.hyphen_reserve;
-        self.loaded.truncate(self.keep);
+        let excess = self.loaded.len().saturating_sub(self.keep);
+        self.loaded.drain(..excess);
     }
 
     pub fn set_largest_free_block(&mut self, probe: Option<Rc<dyn Fn() -> usize>>) {
         self.largest_free_block = probe;
     }
 
+    /// The path of the file of `tag`, a valid tag.
     fn path(&self, tag: &str) -> PathBuf {
+        debug_assert!(is_valid_tag(tag));
         self.dir.join(format!("{tag}.{EXTENSION}"))
     }
 
     /// The patterns for the book tag `tag`: those of the file kept or read for its language,
-    /// or none (a built-in language has none here).
+    /// or none (a built-in language and a tag that is not valid have none here).
     pub fn find(&mut self, tag: &str) -> Option<Arc<PatternFile>> {
         let language = normalize_language(tag);
-        if language.is_empty() || is_built_in(&language) {
+        if !is_valid_tag(&language) || is_built_in(&language) {
             return None;
         }
         let found = self.find_language(&language);
@@ -178,15 +235,34 @@ impl HyphenPatterns {
     fn present(&self, language: &str) -> Option<(String, FileState)> {
         pattern_tags(language).find_map(|tag| {
             let meta = self.storage.metadata(&self.path(tag)).ok().filter(|meta| meta.kind == Kind::File)?;
-            Some((tag.to_string(), (meta.len, meta.modified)))
+            let modified =
+                meta.modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map_or(0, |time| time.as_secs());
+            Some((tag.to_string(), (meta.len, modified)))
         })
     }
 
     /// The file kept for `language`, if it is still the one on the card.
     fn kept(&self, language: &str, present: Option<&(String, FileState)>) -> Option<usize> {
         let index = self.loaded.iter().position(|loaded| loaded.language == language)?;
-        let loaded = &self.loaded[index];
-        present.is_some_and(|(name, state)| *name == loaded.id.name && *state == loaded.state).then_some(index)
+        let id = &self.loaded[index].id;
+        present.is_some_and(|(name, state)| *name == id.name && *state == id.state()).then_some(index)
+    }
+
+    /// The failure recorded for `language`, if the card still has what failed.
+    fn failure(&self, language: &str, present: Option<&(String, FileState)>) -> Option<&Failed> {
+        self.failed.iter().find(|failed| {
+            failed.language == language
+                && match (&failed.file, present) {
+                    (None, None) => true,
+                    (Some(id), Some((name, state))) => id.name == *name && id.state() == *state,
+                    _ => false,
+                }
+        })
+    }
+
+    fn fail(&mut self, language: &str, file: Option<PatternId>) {
+        self.failed.retain(|failed| failed.language != language);
+        self.failed.push(Failed { language: language.to_string(), file });
     }
 
     fn find_language(&mut self, language: &str) -> Option<(PatternId, Arc<PatternFile>)> {
@@ -199,85 +275,141 @@ impl HyphenPatterns {
         }
         // Changed or gone since it was read.
         self.loaded.retain(|loaded| loaded.language != language);
-        let state = present.as_ref().map(|(_, state)| *state);
-        if self.failed.iter().any(|failed| failed.language == language && failed.file == state) {
+        if self.failure(language, present.as_ref()).is_some() {
             return None;
         }
-        let Some((name, (len, _))) = present else {
+        let Some((name, state)) = present else {
             log::info!("hyphenation: no pattern file for {language} in {}", self.dir.display());
-            self.failed.retain(|failed| failed.language != language);
-            self.failed.push(Failed { language: language.to_string(), file: None });
+            self.fail(language, None);
             return None;
         };
         let candidates: Vec<String> = pattern_tags(language).map(str::to_string).collect();
-        match self.read(&name, len, &candidates) {
+        match self.read(language, &name, state, &candidates) {
             Ok(file) => {
                 let file = Arc::new(file);
-                let header = file.header();
-                let id = PatternId { name, len: header.len, checksum: header.checksum };
+                let id = PatternId { name, len: state.0, modified: state.1, hash: contents_hash(file.as_bytes()) };
                 self.failed.retain(|failed| failed.language != language);
                 log::info!("hyphenation: {language} from {} ({} bytes)", self.path(&id.name).display(), id.len);
-                self.loaded.push(Loaded {
-                    language: language.to_string(),
-                    id: id.clone(),
-                    state: state.unwrap_or((len, None)),
-                    file: Arc::clone(&file),
-                });
+                self.loaded.push(Loaded { language: language.to_string(), id: id.clone(), file: Arc::clone(&file) });
                 Some((id, file))
             }
             Err(error) => {
                 log::warn!("hyphenation: {}: {error}; {language} is not hyphenated", self.path(&name).display());
-                self.failed.retain(|failed| failed.language != language);
-                self.failed.push(Failed { language: language.to_string(), file: state });
+                let id = self.identify(&name, state);
+                self.fail(language, Some(id));
                 None
             }
         }
     }
 
-    /// Reads the file `name` of `len` bytes, whose tag must be one of `tags`.
-    fn read(&mut self, name: &str, len: u64, tags: &[String]) -> Result<PatternFile, PatternError> {
+    /// The line of the loading marker for the file `name` of `language` in the state `state`.
+    fn marker_line(language: &str, name: &str, state: FileState) -> String {
+        format!("{language} {name} {} {}", state.0, state.1)
+    }
+
+    /// Reads the file `name` of `language` in the state `state`, whose tag must be one of `tags`.
+    fn read(
+        &mut self,
+        language: &str,
+        name: &str,
+        state: FileState,
+        tags: &[String],
+    ) -> Result<PatternFile, PatternError> {
+        let len = state.0;
         let bytes = usize::try_from(len).ok().filter(|bytes| *bytes <= self.max_bytes).ok_or(PatternError::TooLarge)?;
-        // The file used longest ago goes first, to make room.
+        let marked = self.reserve.is_some();
+        if marked {
+            if let (Some(reserve), Some(probe)) = (self.reserve, &self.largest_free_block)
+                && probe() < bytes.saturating_add(reserve)
+            {
+                return Err(PatternError::OutOfMemory);
+            }
+            // A load that a restart cut short (the memory ran out) is not tried again.
+            let line = Self::marker_line(language, name, state);
+            if self.storage.read_durable_to_string(&self.marker).is_ok_and(|marker| marker.trim_end() == line) {
+                log::warn!("hyphenation: the reader stopped while {language} was loaded");
+                return Err(PatternError::OutOfMemory);
+            }
+        }
+        // The file used longest ago goes, to make room, once this one is to be read.
         while self.loaded.len() >= self.keep {
             self.loaded.remove(0);
         }
-        if let (Some(reserve), Some(probe)) = (self.reserve, &self.largest_free_block)
-            && probe() < bytes.saturating_add(reserve)
-        {
-            return Err(PatternError::OutOfMemory);
+        if marked {
+            let line = Self::marker_line(language, name, state);
+            let _ = self.storage.write_durable(&self.marker, format!("{line}\n").as_bytes());
+            self.marker_pending = true;
         }
-        let mut file = self.storage.open(&self.path(name)).map_err(|error| PatternError::Io(error.kind()))?;
-        let patterns = PatternFile::read(&mut file, len, self.max_bytes)?;
-        if !tags.iter().any(|tag| tag == patterns.tag()) {
-            return Err(PatternError::Malformed("the tag of the file is not its name"));
+        let read = (|| {
+            let mut file = self.storage.open(&self.path(name)).map_err(|error| PatternError::Io(error.kind()))?;
+            let patterns = PatternFile::read(&mut file, len, self.max_bytes)?;
+            if !tags.iter().any(|tag| tag == patterns.tag()) {
+                return Err(PatternError::Malformed("the tag of the file is not its name"));
+            }
+            Ok(patterns)
+        })();
+        if read.is_err() {
+            self.settle();
         }
-        Ok(patterns)
+        read
     }
 
-    /// The file of the language `language` on the card now, hashed through a small buffer: what
-    /// a page cache made with a [`PatternId`] is checked against. A file kept is that file.
+    /// The layout that loaded a file has gone on (a batch done, or the book closed): the marker
+    /// of the load goes.
+    pub fn settle(&mut self) {
+        if std::mem::take(&mut self.marker_pending) {
+            let _ = self.storage.remove_durable(&self.marker);
+        }
+    }
+
+    /// What names the file `name` in the state `state`: hashed through a small buffer, unless it
+    /// is larger than any file read (named then by its size and time alone, hash 0).
+    fn identify(&self, name: &str, state: FileState) -> PatternId {
+        let hash = if state.0 <= MAX_HASHED_BYTES { self.hash(name).unwrap_or(0) } else { 0 };
+        PatternId { name: name.to_string(), len: state.0, modified: state.1, hash }
+    }
+
+    /// The file of the language `language` on the card now: what a page cache made with a
+    /// [`PatternId`] is checked against. A file kept, or one that failed and has not changed,
+    /// is not read again.
     pub fn current(&self, language: &str) -> Option<PatternId> {
         let present = self.present(language);
         if let Some(index) = self.kept(language, present.as_ref()) {
             return Some(self.loaded[index].id.clone());
         }
-        let (name, (len, _)) = present?;
-        let len = u32::try_from(len).unwrap_or(u32::MAX);
-        let checksum = self.hash(&name).unwrap_or(0);
-        Some(PatternId { name, len, checksum })
+        if let Some(Failed { file: Some(id), .. }) = self.failure(language, present.as_ref()) {
+            return Some(id.clone());
+        }
+        let (name, state) = present?;
+        Some(self.identify(&name, state))
     }
 
-    /// The checksum of the bytes after the header of the file `name`.
+    /// The hash ([`contents_hash`]) of the file `name`, read through a small buffer.
     fn hash(&self, name: &str) -> Option<u32> {
         let mut file = self.storage.open(&self.path(name)).ok()?;
         let mut buffer = [0; 512];
         let mut header = [0; HEADER_LEN];
-        std::io::Read::read_exact(&mut file, &mut header).ok()?;
-        let mut checksum = Checksum::new();
+        let mut filled = 0;
+        while filled < HEADER_LEN {
+            match std::io::Read::read(&mut file, &mut header[filled..]) {
+                Ok(0) => break,
+                Ok(read) => filled += read,
+                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(_) => return None,
+            }
+        }
+        let mut hash = Checksum::new();
+        let head = &mut header[..filled];
+        for at in CHECKSUM_FIELD {
+            if let Some(byte) = head.get_mut(at) {
+                *byte = 0;
+            }
+        }
+        hash.update(head);
         loop {
             match std::io::Read::read(&mut file, &mut buffer) {
-                Ok(0) => return Some(checksum.value()),
-                Ok(read) => checksum.update(&buffer[..read]),
+                Ok(0) => return Some(hash.value()),
+                Ok(read) => hash.update(&buffer[..read]),
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {}
                 Err(_) => return None,
             }
@@ -296,18 +428,28 @@ impl HyphenPatterns {
         any
     }
 
-    /// Whether the lookups a page cache recorded ([`lookups_key`]) hold now: every language
-    /// finds the same file as then, or none as then, and a file that could not be used then
-    /// still cannot (it is read to tell, and kept if it can be used now).
-    pub fn still_holds(&mut self, recorded: &str) -> bool {
+    /// Whether the lookups a page cache recorded (entries of [`Lookup::key`]) hold now: every language
+    /// finds the same file as then, or none as then. A file of the same size and time is the
+    /// same; one that changed is hashed. A file that could not be used then counts by what it
+    /// is: unchanged, the pages laid out without it hold. An entry that does not read (a
+    /// language or a name that is not a valid tag) does not hold.
+    pub fn still_holds(&self, recorded: &str) -> bool {
         recorded.split(' ').filter(|entry| !entry.is_empty()).all(|entry| {
-            let (language, file) = entry.split_once('=').unwrap_or((entry, ""));
-            let (unused, file) = match file.strip_prefix('-') {
-                Some(file) => (true, file),
-                None => (false, file),
-            };
-            self.current(language).map(|id| id.key()).unwrap_or_default() == file
-                && !(unused && self.find_language(language).is_some())
+            let Some((language, file)) = entry.split_once('=') else { return false };
+            if !is_valid_tag(language) {
+                return false;
+            }
+            let file = file.strip_prefix('-').unwrap_or(file);
+            let present = self.present(language);
+            if file.is_empty() {
+                return present.is_none();
+            }
+            let (Some(id), Some((name, state))) = (PatternId::from_key(file), present) else { return false };
+            if name != id.name {
+                return false;
+            }
+            state == id.state()
+                || self.current(language).is_some_and(|now| now.len == id.len && now.hash == id.hash && now.hash != 0)
         })
     }
 
@@ -318,6 +460,7 @@ impl HyphenPatterns {
 
     /// The book closed: on a board that keeps one file, it is let go.
     pub fn book_closed(&mut self) {
+        self.settle();
         if self.keep <= 1 {
             self.loaded.clear();
         }
@@ -392,6 +535,7 @@ mod tests {
     use super::*;
     use paperust_hal::storage::StdStorage;
     use paperust_platform::Profile;
+    use std::time::{Duration, SystemTime};
 
     /// A pattern file shipped by paperust-hyphen.
     fn shipped(tag: &str) -> Vec<u8> {
@@ -410,6 +554,19 @@ mod tests {
         root
     }
 
+    /// Writes `bytes` as the pattern file `file` of `root` with the time `secs`.
+    fn write_at(root: &Path, file: &str, bytes: &[u8], secs: u64) {
+        let path = root.join(HYPHEN_DIR).join(file);
+        std::fs::write(&path, bytes).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(secs)).unwrap();
+    }
+
+    /// The lookups as `cache.txt` keeps them ([`Lookup::key`]), separated by spaces.
+    fn lookups_key(lookups: &[Lookup]) -> String {
+        lookups.iter().filter_map(Lookup::key).collect::<Vec<_>>().join(" ")
+    }
+
     fn patterns(root: &Path, profile: Profile) -> HyphenPatterns {
         HyphenPatterns::new(Rc::new(StdStorage), root, &profile.limits())
     }
@@ -421,8 +578,9 @@ mod tests {
         for tag in ["pl", "pl-PL", "POL", "pl_pl"] {
             assert_eq!(patterns.find(tag).map(|file| file.tag().to_string()).as_deref(), Some("pl"), "{tag}");
         }
-        let id =
-            PatternId { name: "pl".into(), len: shipped("pl").len() as u32, checksum: patterns.loaded[0].id.checksum };
+        let id = patterns.loaded[0].id.clone();
+        assert_eq!((id.name.as_str(), id.len), ("pl", shipped("pl").len() as u64));
+        assert_eq!(id.hash, contents_hash(&shipped("pl")));
         assert_eq!(patterns.take_lookups(), [Lookup { language: "pl".into(), file: Some(id.clone()), used: true }]);
         assert_eq!(patterns.current("pl"), Some(id.clone()));
         assert!(patterns.still_holds(&format!("pl={}", id.key())));
@@ -435,6 +593,27 @@ mod tests {
         assert_eq!(patterns.take_lookups(), [Lookup { language: "cs".into(), file: None, used: false }]);
         assert!(patterns.still_holds("cs="));
         assert!(patterns.any_file());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn tags_that_are_no_language_name_no_file_and_are_never_recorded() {
+        let root = folder("hostile", &[("pl.hyph", shipped("pl"))]);
+        std::fs::write(root.join("x.hyph"), shipped("pl")).unwrap();
+        let mut patterns = patterns(&root, Profile::Full);
+        for tag in ["../x", "a b", "pl\nfoo=1", "pl=x", "x", "p.l", "../hyphen/pl"] {
+            assert!(patterns.find(tag).is_none(), "{tag:?}");
+        }
+        assert!(patterns.take_lookups().is_empty(), "nothing to write to cache.txt");
+        let hostile = Lookup { language: "pl\nfoo=1".into(), file: None, used: false };
+        assert_eq!(hostile.key(), None);
+        let id = PatternId { name: "../x".into(), len: 1, modified: 0, hash: 1 };
+        assert_eq!(Lookup { language: "pl".into(), file: Some(id), used: true }.key(), None);
+        assert_eq!(lookups_key(&[hostile, Lookup { language: "cs".into(), file: None, used: false }]), "cs=");
+        // A cache.txt with such entries does not hold, and names no file.
+        for recorded in ["../x=", "a b=", "pl=../x:1:2:00000000", "pl=pl:1", "pl", "pl=pl:x:2:00000000"] {
+            assert!(!patterns.still_holds(recorded), "{recorded:?}");
+        }
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -456,42 +635,71 @@ mod tests {
     }
 
     #[test]
-    fn a_damaged_or_too_large_file_gives_no_patterns_until_it_changes() {
-        let mut damaged = shipped("pl");
-        let last = damaged.len() - 1;
-        damaged[last] ^= 1;
-        let root = folder("damaged", &[("pl.hyph", damaged.clone()), ("nl.hyph", shipped("nl"))]);
-        let mut patterns = patterns(&root, Profile::Lite);
-        assert!(patterns.find("pl").is_none(), "the checksum does not match");
-        let recorded = lookups_key(&patterns.take_lookups());
-        assert!(recorded.starts_with("pl=-pl:"), "{recorded}");
-        // The same damaged file: the pages laid out without it hold.
-        assert!(patterns.still_holds(&recorded));
-        // Mended (on the next start), with the same header: it is read to tell.
-        std::fs::write(root.join(HYPHEN_DIR).join("pl.hyph"), shipped("pl")).unwrap();
-        let mut patterns = super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Lite.limits());
-        assert!(!patterns.still_holds(&recorded), "the file was mended");
-        assert!(patterns.find("pl").is_some());
-
-        // Dutch is within the 96 KiB of the C3, but not within a smaller limit.
-        assert!(patterns.find("nl").is_some());
-        let limits = Limits { hyphen_file_bytes: 32 * 1024, ..Profile::Lite.limits() };
-        let mut small = HyphenPatterns::new(Rc::new(StdStorage), &root, &limits);
-        assert!(small.find("nl").is_none());
-        assert!(lookups_key(&small.take_lookups()).starts_with("nl=-nl:"));
+    fn the_name_of_a_file_covers_its_whole_contents_but_the_checksum() {
+        let pl = shipped("pl");
+        let mut minima = pl.clone();
+        minima[6] += 1;
+        assert_ne!(contents_hash(&minima), contents_hash(&pl), "the minimum letters count");
+        let mut sum = pl.clone();
+        sum[CHECKSUM_FIELD].copy_from_slice(&[1, 2, 3, 4]);
+        assert_eq!(contents_hash(&sum), contents_hash(&pl), "the checksum field does not");
+        // Streamed through the buffer as from memory.
+        let root = folder("hash", &[]);
+        write_at(&root, "pl.hyph", &minima, 1_000);
+        let patterns = patterns(&root, Profile::Full);
+        assert_eq!(patterns.hash("pl"), Some(contents_hash(&minima)));
+        // Pages of the file before hold no more: same size, other minima, another time.
+        let before = PatternId { name: "pl".into(), len: pl.len() as u64, modified: 1_000, hash: contents_hash(&pl) };
+        write_at(&root, "pl.hyph", &minima, 2_000);
+        assert!(!patterns.still_holds(&format!("pl={}", before.key())));
+        // The same contents at another time hold, by their hash.
+        write_at(&root, "pl.hyph", &pl, 3_000);
+        assert!(patterns.still_holds(&format!("pl={}", before.key())));
         std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
-    fn a_file_needs_a_free_block_on_the_lite_profile() {
-        let root = folder("memory", &[("pl.hyph", shipped("pl"))]);
+    fn a_damaged_or_too_large_file_gives_no_patterns_until_it_changes() {
+        let mut damaged = shipped("pl");
+        let last = damaged.len() - 1;
+        damaged[last] ^= 1;
+        let root = folder("damaged", &[("nl.hyph", shipped("nl"))]);
+        write_at(&root, "pl.hyph", &damaged, 1_000);
+        let mut patterns = patterns(&root, Profile::Lite);
+        assert!(patterns.find("pl").is_none(), "the checksum does not match");
+        let recorded = lookups_key(&patterns.take_lookups());
+        assert!(recorded.starts_with("pl=-pl:"), "{recorded}");
+        // The same damaged file: the pages laid out without it hold, without reading it.
+        assert!(patterns.still_holds(&recorded));
+        let failed = patterns.failed.iter().find(|failed| failed.language == "pl").unwrap();
+        assert_eq!(failed.file.as_ref().map(|id| id.hash), Some(contents_hash(&damaged)), "hashed once");
+        // Mended (on the next start): another time, other contents.
+        write_at(&root, "pl.hyph", &shipped("pl"), 2_000);
+        let mut patterns = super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Lite.limits());
+        assert!(!patterns.still_holds(&recorded), "the file was mended");
+        assert!(patterns.find("pl").is_some());
+
+        // Dutch (64 KiB) is past the 32 KiB of the C3, within the 1 MiB of the X4 Pro.
+        assert!(patterns.find("nl").is_none());
+        assert!(lookups_key(&patterns.take_lookups()).contains("nl=-nl:"));
+        assert!(super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Full.limits()).find("nl").is_some());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_file_needs_a_free_block_on_the_lite_profile_and_keeps_the_last_until_then() {
+        let root = folder("memory", &[("pl.hyph", shipped("pl")), ("pt.hyph", shipped("pt"))]);
         let len = shipped("pl").len();
-        let free = Rc::new(std::cell::Cell::new(len + 48 * 1024 - 1));
+        let reserve = Profile::Lite.limits().hyphen_reserve.unwrap();
+        let free = Rc::new(std::cell::Cell::new(usize::MAX));
         let probe = Rc::clone(&free);
         let mut patterns = patterns(&root, Profile::Lite);
         patterns.set_largest_free_block(Some(Rc::new(move || probe.get())));
+        assert!(patterns.find("pt").is_some());
+        free.set(len + reserve - 1);
         assert!(patterns.find("pl").is_none(), "one byte short of the file and the reserve");
-        free.set(len + 48 * 1024);
+        assert_eq!(patterns.loaded.len(), 1, "the file kept stays when the next is refused");
+        free.set(len + reserve);
         // The failure is remembered until the file changes.
         assert!(patterns.find("pl").is_none());
         let mut patterns = super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Lite.limits());
@@ -506,6 +714,36 @@ mod tests {
     }
 
     #[test]
+    fn a_load_cut_short_by_a_restart_is_not_tried_again_until_the_file_changes() {
+        let root = folder("marker", &[]);
+        write_at(&root, "pl.hyph", &shipped("pl"), 1_000);
+        let marker = root.join(LOADING_MARKER);
+        let mut patterns = patterns(&root, Profile::Lite);
+        assert!(patterns.find("pl").is_some());
+        assert!(marker.exists(), "marked while its layout goes on");
+        patterns.settle();
+        assert!(!marker.exists(), "a batch done");
+        patterns.book_closed();
+        // Loaded again, and the reader stops before a batch is done.
+        assert!(patterns.find("pl").is_some());
+        drop(patterns);
+        let mut patterns = super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Lite.limits());
+        assert!(patterns.find("pl").is_none(), "not loaded after the restart");
+        assert!(lookups_key(&patterns.take_lookups()).starts_with("pl=-pl:"));
+        assert!(marker.exists(), "kept for the starts after");
+        write_at(&root, "pl.hyph", &shipped("pl"), 2_000);
+        let mut patterns = super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Lite.limits());
+        assert!(patterns.find("pl").is_some(), "a file put there again is tried");
+        // The X4 Pro keeps no marker.
+        patterns.book_closed();
+        assert!(!marker.exists());
+        let mut full = super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Full.limits());
+        assert!(full.find("pl").is_some());
+        assert!(!marker.exists());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn the_lite_profile_keeps_one_file_and_the_full_profile_the_last_two() {
         let files = [("pl.hyph", shipped("pl")), ("nl.hyph", shipped("nl")), ("pt.hyph", shipped("pt"))];
         let root = folder("kept", &files);
@@ -514,9 +752,9 @@ mod tests {
         };
         let mut lite = patterns(&root, Profile::Lite);
         lite.find("pl");
-        lite.find("nl");
-        assert_eq!(kept(&lite), ["nl"]);
-        assert_eq!(lite.bytes_kept(), shipped("nl").len());
+        lite.find("pt");
+        assert_eq!(kept(&lite), ["pt"]);
+        assert_eq!(lite.bytes_kept(), shipped("pt").len());
         lite.book_closed();
         assert!(kept(&lite).is_empty(), "let go with the book");
 
@@ -528,6 +766,8 @@ mod tests {
         assert_eq!(kept(&full), ["pl", "pt"], "the one used longest ago goes");
         full.book_closed();
         assert_eq!(kept(&full), ["pl", "pt"], "kept for the next book");
+        full.set_limits(&Profile::Lite.limits());
+        assert_eq!(kept(&full), ["pt"], "fewer kept: the newest stays");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -554,9 +794,9 @@ mod tests {
     #[test]
     fn no_folder_no_files() {
         let root = std::env::temp_dir().join(format!("paperust-hyphen-{}-none", std::process::id()));
-        let mut patterns = patterns(&root, Profile::Lite);
+        let patterns = patterns(&root, Profile::Lite);
         assert!(!patterns.any_file());
         assert_eq!(patterns.current("pl"), None);
-        assert!(patterns.still_holds("pl=") && !patterns.still_holds("pl=pl:1:00000000"));
+        assert!(patterns.still_holds("pl=") && !patterns.still_holds("pl=pl:1:0:00000000"));
     }
 }

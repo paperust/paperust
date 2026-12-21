@@ -199,6 +199,11 @@ impl BookFiles {
         read_value(&*self.storage, &self.meta_path(), "hyphen")
     }
 
+    /// The pattern files of the pages so far, as `cache.txt` is to say ([`BookFiles::set_hyphen`]).
+    pub fn hyphen(&self) -> Option<&str> {
+        self.hyphen.as_deref()
+    }
+
     /// The pattern files of the pages from now on: those of the cached pages, or none for pages
     /// made anew ([`BookFiles::write_cache_state`] writes them).
     pub fn set_hyphen(&mut self, hyphen: Option<String>) {
@@ -213,8 +218,10 @@ impl BookFiles {
         }
         let known = self.hyphen.take().unwrap_or_default();
         let mut entries: Vec<String> = known.split(' ').filter(|entry| !entry.is_empty()).map(str::to_string).collect();
+        // Only lookups of valid tags are written: nothing of a book's own tag that is not one
+        // reaches `cache.txt`.
         for lookup in lookups {
-            let entry = crate::hyphen::lookups_key(std::slice::from_ref(lookup));
+            let Some(entry) = lookup.key() else { continue };
             let language = format!("{}=", lookup.language);
             match entries.iter_mut().find(|known| known.starts_with(&language)) {
                 Some(known) => *known = entry,

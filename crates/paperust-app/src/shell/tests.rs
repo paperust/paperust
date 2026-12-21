@@ -1461,11 +1461,38 @@ fn a_pattern_file_on_the_card_hyphenates_its_language_and_its_changes_lay_the_bo
     let middle = damaged.len() / 2;
     damaged[middle] ^= 1;
     std::fs::write(&pattern_file, &damaged).unwrap();
+    // Of the same size: another time tells it (the card keeps seconds at best).
+    std::fs::File::options()
+        .write(true)
+        .open(&pattern_file)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(10))
+        .unwrap();
     let (at_start, total) = reopen(&mut renderer);
     assert!(at_start < plain && total == plain, "{at_start} then {total} pages");
     assert!(hyphen_line().unwrap().starts_with("pl=-pl:"));
     assert_eq!(reopen(&mut renderer), (plain, plain), "the pages are kept");
 
+    // On the X4 Pro the book stays open under the transfer screens: a file mended over the
+    // network lays it out again once they are left.
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    while shell.idle() {}
+    assert!(shell.reading_position().is_some(), "the book is open");
+    let transfer = Transfer::new(Rc::clone(&shell.ctx.storage), &shell.ctx.sd_root, &shell.ctx.data_root, Service::Web);
+    shell.apply(&mut renderer, Transition::Push(Box::new(transfer), RefreshMode::Half));
+    assert!(shell.top() == Kind::Transfer);
+    std::fs::write(&pattern_file, &shipped).unwrap();
+    press(&mut shell, &mut renderer, Button::Back);
+    while shell.idle() {}
+    assert!(shell.reading_position().is_some(), "open again");
+    assert!(hyphen_line().unwrap().starts_with("pl=pl:"), "laid out again with the file");
+    assert_eq!(shell.reading_position().unwrap().1, hyphenated);
+    // Left again with nothing changed: the book stays as it is.
+    let transfer = Transfer::new(Rc::clone(&shell.ctx.storage), &shell.ctx.sd_root, &shell.ctx.data_root, Service::Web);
+    shell.apply(&mut renderer, Transition::Push(Box::new(transfer), RefreshMode::Half));
+    assert!(!shell.ctx.book.as_ref().unwrap().patterns_changed());
+    drop(shell);
     drop(renderer);
     std::fs::remove_dir_all(&root).unwrap();
 }
