@@ -3,7 +3,8 @@
 # a novel opened cold and warm as EPUB, as an EPUB of 2000 files, as plain text, as Markdown and
 # as FB2, pictures in EPUB and FB2, the reference FB2, the popup of a note in FB2 and EPUB, a link
 # followed far into a novel not laid out yet and back in EPUB and FB2, a search of the novel not
-# laid out yet in EPUB and FB2 and its match in the last chapter, the novel in a font family from the card,
+# laid out yet in EPUB and FB2 and its match in the last chapter, a search that fills the most
+# matches kept and its last match laid out to, the novel in a font family from the card,
 # the custom sleep image; the pictures and the sleep image also on the X4 Pro), its web server
 # with a novel uploaded and downloaded, alone and with the novel read and its time synced from the
 # book's settings (the radio on, the reader kept as that left it: on X3 and X4 the book is
@@ -34,9 +35,12 @@ python3 /work/tools/heap/genbook.py /tmp/novel-links.fb2
 PAPERUST_SIBLINGS=/ python3 -c "
 import sys; sys.path.insert(0, '/work/tools/golden'); import golden
 open('/tmp/notes.epub', 'wb').write(golden.notes_epub()); open('/tmp/notes.fb2', 'w').write(golden.notes_fb2())"
-# The presses that type "chapter 4" on the keyboard of a search and confirm it.
+# The presses that type "chapter 4" on the keyboard of a search and confirm it, and "magna aliqua"
+# (183 matches in the novel, the 100th in chapter 25).
 search_keys=$(PAPERUST_SIBLINGS=/ python3 -c "
 import sys; sys.path.insert(0, '/work/tools/golden'); import golden; print(golden.search_keys('chapter 4'))")
+cap_keys=$(PAPERUST_SIBLINGS=/ python3 -c "
+import sys; sys.path.insert(0, '/work/tools/golden'); import golden; print(golden.search_keys('magna aliqua'))")
 mkdir -p /tmp/pictures
 python3 /work/tools/heap/genimage.py /tmp/pictures
 fresh() { rm -rf /tmp/card /tmp/frames; mkdir -p /tmp/card /tmp/frames; [ $# -eq 0 ] || cp "$@" /tmp/card/; }
@@ -94,6 +98,11 @@ for board in x3 x4; do
   run_sim "$board-search-epub-cold" $board "power,power,power,up,power,$search_keys,down,power,down"
   fresh /tmp/novel.fb2
   run_sim "$board-search-fb2-cold" $board "power,power,power,up,power,$search_keys,down,power,down"
+  # The most matches kept (100 on the C3) and the last of them, from the bottom of the list (up
+  # from the first match, past "New search" and "Next matches"), laid out to in chapter 25 with
+  # the matches kept.
+  fresh /tmp/novel.epub
+  run_sim "$board-search-cap-epub-cold" $board "power,power,power,up,power,$cap_keys,up,up,up,power,down"
   # A family from the card of .epdfont version 1 (a regular and a bold face), as users have.
   fresh /tmp/novel.epub
   mkdir -p /tmp/card/.config/paperust/fonts/Card
