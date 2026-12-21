@@ -5,7 +5,10 @@
 # ending in -many.epub, an EPUB of 2000 files: 200 chapters of about 5 KB and 1800 small pictures
 # that no chapter shows, for the index of a large archive; or, for a name ending in -notes.epub,
 # the novel's EPUB with a reference to a note at the start of each chapter and the 40 notes in a
-# document of their own at the end (G1).
+# document of their own at the end (G1); or, for a name ending in -links.epub, the novel's EPUB
+# with an id on every paragraph and a contents document first that links to every chapter and to
+# a paragraph deep in the 38th (G3); or, for -links.fb2, the novel's FB2 with the same ids and
+# contents.
 import random, zipfile, sys
 random.seed(7)
 words_en = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua".split()
@@ -27,14 +30,19 @@ if sys.argv[1].endswith(".md"):
                 text.write(f"**{words[0]}** {words[1]}\n\n" if p % 5 == 0 else f"{' '.join(words)}\n\n")
     sys.exit()
 if sys.argv[1].endswith(".fb2"):
+    linked = sys.argv[1].endswith("-links.fb2")
     with open(sys.argv[1], "w", encoding="utf-8") as text:
-        text.write('<?xml version="1.0" encoding="utf-8"?>\n<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+        text.write('<?xml version="1.0" encoding="utf-8"?>\n<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" xmlns:l="http://www.w3.org/1999/xlink">'
                    "<description><title-info><book-title>Measure</book-title><lang>ru</lang></title-info></description><body>\n")
+        if linked:
+            text.write("<section><title><p>Contents</p></title>" + '<p><a l:href="#c38p20">Deep in chapter 38</a></p>'
+                       + "".join(f'<p><a l:href="#c{c}">Chapter {c}</a></p>' for c in range(1, 41)) + "</section>\n")
         for c in range(1, 41):
-            text.write(f"<section><title><p>Chapter {c}</p></title>\n")
+            text.write(f'<section id="c{c}"><title><p>Chapter {c}</p></title>\n' if linked else f"<section><title><p>Chapter {c}</p></title>\n")
             for p in range(40):
                 words = para(random.randint(40, 120)).split(" ", 1)
-                text.write(f"<p><strong>{words[0]}</strong> {words[1]}</p>\n" if p % 5 == 0 else f"<p>{' '.join(words)}</p>\n")
+                pid = f' id="c{c}p{p}"' if linked else ""
+                text.write(f"<p{pid}><strong>{words[0]}</strong> {words[1]}</p>\n" if p % 5 == 0 else f"<p{pid}>{' '.join(words)}</p>\n")
             text.write("</section>\n")
         text.write("</body></FictionBook>\n")
     sys.exit()
@@ -43,10 +51,17 @@ out.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", compress_type=
 out.writestr("META-INF/container.xml", '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>')
 many = sys.argv[1].endswith("-many.epub")
 notes = sys.argv[1].endswith("-notes.epub")
+linked = sys.argv[1].endswith("-links.epub")
 chapters, paragraphs = (200, 8) if many else (40, 40)
 items, spine, nav = [], [], []
+if linked:
+    links = '<p><a href="ch38.xhtml#c38p20">Deep in chapter 38</a></p>' + "".join(f'<p><a href="ch{c:02}.xhtml">Chapter {c}</a></p>' for c in range(1, chapters + 1))
+    out.writestr("OEBPS/contents.xhtml", f'<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Contents</title></head><body><h1>Contents</h1>\n{links}</body></html>')
+    items.append('<item id="contents" href="contents.xhtml" media-type="application/xhtml+xml"/>')
+    spine.append('<itemref idref="contents"/>')
 for c in range(1, chapters + 1):
-    body = "".join(f"<p>{para(random.randint(40, 120))}</p>\n" for _ in range(paragraphs))
+    pid = (lambda p: f' id="c{c}p{p}"') if linked else (lambda p: "")
+    body = "".join(f"<p{pid(p)}>{para(random.randint(40, 120))}</p>\n" for p in range(paragraphs))
     if notes:
         body = body.replace("</p>", f'<a epub:type="noteref" href="notes.xhtml#n{c}"><sup>{c}</sup></a></p>', 1)
     name = f"ch{c:02}.xhtml"

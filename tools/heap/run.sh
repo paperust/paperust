@@ -1,7 +1,8 @@
 #!/bin/bash
 # Peak heap of the reader under valgrind massif: the simulator on the X3 and X4 profiles (home,
 # a novel opened cold and warm as EPUB, as an EPUB of 2000 files, as plain text, as Markdown and
-# as FB2, pictures in EPUB and FB2, the reference FB2, the popup of a note in FB2 and EPUB, the novel in a font family from the card,
+# as FB2, pictures in EPUB and FB2, the reference FB2, the popup of a note in FB2 and EPUB, a link
+# followed far into a novel not laid out yet and back in EPUB and FB2, the novel in a font family from the card,
 # the custom sleep image; the pictures and the sleep image also on the X4 Pro), its web server
 # with a novel uploaded and downloaded, alone and with the novel read and its time synced from the
 # book's settings (the radio on, the reader kept as that left it: on X3 and X4 the book is
@@ -26,6 +27,8 @@ python3 /work/tools/heap/genbook.py /tmp/novel.md
 python3 /work/tools/heap/genbook.py /tmp/novel.fb2
 python3 /work/tools/heap/genbook.py /tmp/novel-many.epub
 python3 /work/tools/heap/genbook.py /tmp/novel-notes.epub
+python3 /work/tools/heap/genbook.py /tmp/novel-links.epub
+python3 /work/tools/heap/genbook.py /tmp/novel-links.fb2
 # The books with notes of the golden trace.
 PAPERUST_SIBLINGS=/ python3 -c "
 import sys; sys.path.insert(0, '/work/tools/golden'); import golden
@@ -70,6 +73,15 @@ for board in x3 x4; do
   # layout stops for it and goes on after).
   fresh /tmp/novel-notes.epub
   run_sim "$board-novel-with-notes-cold" $board "power,power,power,up,power,back,idle,down,down,down"
+  # Links (G3), cold: from the contents of the novel, "Links on this page" (six rows below the
+  # first in EPUB, whose contents are no chapter; above the chapter row of the contents in FB2),
+  # the link to a paragraph deep in the 38th chapter, which lays the book out to it (on the C3 the
+  # layout stops while the target is looked for, the whole file of an FB2 book), and "Return"
+  # (above the rows of the chapters before) back to the contents.
+  fresh /tmp/novel-links.epub
+  run_sim "$board-links-epub-cold" $board "power,power,power$(printf ',down%.0s' $(seq 6)),power,power,power$(printf ',up%.0s' $(seq 38)),power,down"
+  fresh /tmp/novel-links.fb2
+  run_sim "$board-links-fb2-cold" $board "power,power,power,up,power,power,power$(printf ',up%.0s' $(seq 39)),power,down"
   # A family from the card of .epdfont version 1 (a regular and a bold face), as users have.
   fresh /tmp/novel.epub
   mkdir -p /tmp/card/.config/paperust/fonts/Card

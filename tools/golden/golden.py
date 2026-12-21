@@ -326,6 +326,81 @@ def make_notes_card(root, settings):
             f.write(settings)
 
 
+def links_epub():
+    """An EPUB book with links (G3): a contents document that links to the start of a chapter, to
+    a section deep in a chapter far past the pages laid out at first, out of the book and to an id
+    nowhere; chapters that link back to the contents at their start and after that section."""
+    import io
+    import zipfile
+
+    rng = random.Random(23)
+    words = "лорем ипсум долор сит амет consectetur adipiscing elit sed do eiusmod tempor".split()
+
+    def para(n):
+        return " ".join(rng.choice(words) for _ in range(n)).capitalize() + "."
+
+    back = '<p><a href="contents.xhtml">К оглавлению</a></p>'
+    contents = ('<h1>Оглавление</h1><p><a href="c1.xhtml">Глава 1</a></p><p><a href="c9.xhtml#s3">Глава 9, раздел 3</a></p>'
+                '<p><a href="https://example.org/книга">Сайт книги</a></p><p><a href="c2.xhtml#nowhere">Никуда</a></p>')
+    docs = [("contents", contents)]
+    for c in range(1, 11):
+        body = [f"<h1>Глава {c}</h1>", back]
+        for s in range(1, 5):
+            body.append(f'<h2 id="s{s}">Раздел {s}</h2>' + (back if s == 3 else ""))
+            body.extend(f"<p>{para(rng.randint(40, 90))}</p>" for _ in range(6))
+        docs.append((f"c{c}", "".join(body)))
+    manifest = "".join(f'<item id="{n}" href="{n}.xhtml" media-type="application/xhtml+xml"/>' for n, _ in docs)
+    manifest += '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>'
+    spine = "".join(f'<itemref idref="{n}"/>' for n, _ in docs)
+    nav = "".join(f'<li><a href="{n}.xhtml">{"Оглавление" if n == "contents" else "Глава " + n[1:]}</a></li>' for n, _ in docs)
+    opf = ('<package><metadata><dc:title>Ссылки</dc:title><dc:language>ru</dc:language></metadata><manifest>'
+           f'{manifest}</manifest><spine>{spine}</spine></package>')
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip")
+        z.writestr("META-INF/container.xml", '<container><rootfiles><rootfile full-path="OPS/content.opf"/></rootfiles></container>')
+        z.writestr("OPS/content.opf", opf)
+        z.writestr("OPS/nav.xhtml", f'<html><body><nav epub:type="toc"><ol>{nav}</ol></nav></body></html>')
+        for name, body in docs:
+            z.writestr(f"OPS/{name}.xhtml", '<?xml version="1.0" encoding="utf-8"?><html xmlns:epub='
+                       f'"http://www.idpf.org/2007/ops"><head><title>{name}</title></head><body>{body}</body></html>')
+    return out.getvalue()
+
+
+def links_fb2():
+    """An FB2 book with links (G3): a contents section that links to the sections, one far past the
+    pages laid out at first, and to a note by a plain link; sections that link back."""
+    rng = random.Random(29)
+    words = "лорем ипсум долор сит амет consectetur adipiscing elit sed do eiusmod tempor".split()
+
+    def para(n):
+        return " ".join(rng.choice(words) for _ in range(n)).capitalize() + "."
+
+    contents = ('<section id="top"><title><p>Оглавление</p></title><p><a l:href="#c2">Глава 2</a></p>'
+                '<p><a l:href="#c12">Глава 12</a></p><p><a l:href="#n1">Примечание</a></p></section>')
+    sections = "".join(f'<section id="c{c}"><title><p>Глава {c}</p></title><p><a l:href="#top">К оглавлению</a></p>'
+                       + "".join(f"<p>{para(rng.randint(40, 90))}</p>" for _ in range(12)) + "</section>" for c in range(1, 13))
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0" '
+            'xmlns:l="http://www.w3.org/1999/xlink"><description><title-info><book-title>Ссылки</book-title>'
+            f'<lang>ru</lang></title-info></description><body>{contents}{sections}</body>'
+            f'<body name="notes"><section id="n1"><title><p>1</p></title><p>{para(20)}</p></section></body></FictionBook>')
+
+
+def make_links_card(root, settings):
+    """A card of two books with links, EPUB and FB2 (G3)."""
+    books = os.path.join(root, "books")
+    os.makedirs(books, exist_ok=True)
+    with open(os.path.join(books, "links.epub"), "wb") as f:
+        f.write(links_epub())
+    with open(os.path.join(books, "links.fb2"), "w") as f:
+        f.write(links_fb2())
+    if settings:
+        data = os.path.join(root, ".config/paperust")
+        os.makedirs(data, exist_ok=True)
+        with open(os.path.join(data, "settings.txt"), "w") as f:
+            f.write(settings)
+
+
 def make_card(root, settings):
     os.makedirs(os.path.join(root, "books"), exist_ok=True)
     for name in [
@@ -434,7 +509,8 @@ def run(sim, board, settings, script, plugged, card="all", pre=None):
     with tempfile.TemporaryDirectory(prefix="golden-") as tmp:
         sd = os.path.join(tmp, "sd")
         out = os.path.join(tmp, "out")
-        {"fb2": make_fb2_card, "epub": make_epub_card, "many": make_many_card, "notes": make_notes_card}.get(card, make_card)(sd, SETTINGS[settings])
+        {"fb2": make_fb2_card, "epub": make_epub_card, "many": make_many_card, "notes": make_notes_card,
+         "links": make_links_card}.get(card, make_card)(sd, SETTINGS[settings])
         if pre:
             # The saved state of main's firmware on the card, then the firmware under test.
             subprocess.run([MAIN_SIM, "--board", board, "--sd", sd, "--out", out + "-pre", "--script", pre],
@@ -577,6 +653,27 @@ def main():
     for settings in ["default", "dark"]:
         cases.append(("x4pro", settings, "power,down,power,tap:72:587,tap:240:100,down,tap:410:416,tap:240:600,swipe-right,back,down", False, "notes"))
         cases.append(("x4pro", settings, "power,down,power,down,tap:410:416," + ",".join(["tap:240:600"] * 8) + ",down", False, "notes"))
+    # G3, links: from the book menu ("Links on this page", above the first chapter row; "Return"
+    # above it once a link was followed) on every board: a link to a chapter laid out and back, a
+    # link out of the book and one to nothing (their notices), a link far past the pages laid out
+    # (long work, with a message first on the C3) and back, an FB2 link to a note; the place a
+    # link leads to stays across a restart, its way back does not. On the X4 Pro a tap follows a
+    # link and Back returns. The menu opens on the row of the current chapter: `ups` from there
+    # to "Return".
+    def ups(n):
+        return ",".join(["up"] * n)
+
+    for board in BOARDS:
+        for settings in ["default", "dark"]:
+            cases.append((board, settings, f"power,power,power,up,power,power,power,{ups(3)},power,down,power,up,power,"
+                          "down,down,power,back,down,power,back,back,back,down", False, "links"))
+            cases.append((board, settings, f"power,power,power,up,power,down,power,power,{ups(11)},power,down", False, "links"))
+            cases.append((board, settings, f"power,down,power,power,up,power,down,power,power,{ups(14)},power,power,up,power,"
+                          "down,down,power,back,down", False, "links"))
+        cases.append((board, "default", "power,power,power,up,power,power,restart,down,power,back", False, "links"))
+    for settings in ["default", "dark"]:
+        cases.append(("x4pro", settings, "power,power,tap:60:80,back,tap:120:122,back,tap:100:163,tap:240:400,tap:60:206,"
+                      "back,back,back", False, "links"))
     if only is not None:
         cases = cases[:only]
     with open(outfile, "w") as f:
