@@ -178,7 +178,7 @@ fn skipped_and_replaced_elements() {
          <img src=\"pic.png\"/>\
          <p>after</p></body>",
     );
-    assert_eq!(lines, ["before", "_[Table omitted]_", "_[Image: A & B]_", "_[Image]_", "after"]);
+    assert_eq!(lines, ["before", "cell", "_[Image: A & B]_", "_[Image]_", "after"]);
 }
 
 #[test]

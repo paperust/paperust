@@ -1,8 +1,8 @@
 //! Links (G3, parser version 5): what they change in the pages of every book of the corpus, and
 //! where the links of each format lead.
 //!
-//! The pages of parser version 4 ([`CssRules::VERSION_4`], no links) and of the reader's are laid
-//! out for every FB2, HTML, EPUB and Markdown book of the tests, with the links taken off the
+//! The pages of parser version 4 ([`CssRules::VERSION_4`], no links) and of version 5 (links,
+//! no tables) are laid out for every FB2, HTML, EPUB and Markdown book of the tests, with the links taken off the
 //! pages. They must be the same but for the words two links cut ([`CHANGED`]): the text, the
 //! lines and the page starts, the places the reader saved (D5), stay. The links each book holds
 //! are counted in [`LINKED`]. The targets of the links of the book of links of each format are
@@ -100,7 +100,7 @@ fn links_change_no_text_line_or_page_start() {
     for book in &books(&dir) {
         let old = pages(&source(book), CssRules::VERSION_4, &work);
         assert!(old.iter().all(|page| page.links.is_empty()), "{}: links without links", book.name);
-        let mut new = pages(&source(book), CssRules::CURRENT, &work);
+        let mut new = pages(&source(book), CssRules::VERSION_5, &work);
         let (mut runs, mut external) = (0, 0);
         for page in &mut new {
             runs += page.links.len();

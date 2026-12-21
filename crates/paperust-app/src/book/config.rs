@@ -167,11 +167,12 @@ mod tests {
     /// The key is part of files on the card: it must not change between builds or platforms
     /// unless [`LAYOUT_VERSION`] or the settings do. It changed with layout version 4 (bidi, CJK
     /// breaks, fine metrics), so the page caches of version 3 on the cards are laid out again,
-    /// and with [`PICTURE_RULES`] 1 for books whose pictures are shown.
+    /// with [`PICTURE_RULES`] 1 for books whose pictures are shown, and with the tables of layout
+    /// version 6 (the typesetting rules it keys on).
     #[test]
     fn the_cache_key_is_stable() {
         assert_eq!(config().cache_key(), STABLE_KEY);
     }
 
-    const STABLE_KEY: u64 = 0xb639_ba20_ba41_fd9a;
+    const STABLE_KEY: u64 = 0xcd26_bb5a_eae2_d0eb;
 }
