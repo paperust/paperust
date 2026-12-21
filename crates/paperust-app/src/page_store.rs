@@ -42,7 +42,8 @@
 //!     empty one); the count is 0 (and no URLs follow) only when the table of the page follows.
 //!     A page with a table ([`paperust_layout::PageCell`]) ends with its boxes: a u16 count, then
 //!     for each the i16 x, the i16 y, the u16 width and the u16 height of the box and a u8 of
-//!     flags (bit 0: open at the top, [`PageCell::open_top`]), nine bytes each; then the lines
+//!     flags (bit 0: open at the top, [`PageCell::open_top`]; bit 1: open at the bottom), nine
+//!     bytes each; then the lines
 //!     that repeat words of the table ([`Page::repeats`]): a u16 count and the u16 index of each
 //!     among the elements of the page, going up. A page without notes, links or a table ends with
 //!     its arena;
@@ -139,8 +140,9 @@ const NOTE_LEN: usize = 12;
 const LINK_LEN: usize = 15;
 /// The box of a cell of a table: its place, its size and its flags.
 const CELL_LEN: usize = 9;
-/// The flag of a box open at the top.
+/// The flags of a box open at the top and at the bottom.
 const CELL_OPEN_TOP: u8 = 1;
+const CELL_OPEN_BOTTOM: u8 = 2;
 /// The bytes of the URLs of a page, each URL kept once: a page of a list of references stays
 /// well within [`MAX_PAGE_LEN`]. A URL past them is kept as an empty one (the link still leads
 /// out of the book, its address unknown).
@@ -936,7 +938,8 @@ fn emit(page: &Page, put: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result
         for cell in &page.cells {
             let ([x, y], [w, h]) =
                 ([cell.x, cell.y].map(i16::to_le_bytes), [cell.width, cell.height].map(u16::to_le_bytes));
-            let flags = if cell.open_top { CELL_OPEN_TOP } else { 0 };
+            let flags =
+                if cell.open_top { CELL_OPEN_TOP } else { 0 } | if cell.open_bottom { CELL_OPEN_BOTTOM } else { 0 };
             put(&[x[0], x[1], y[0], y[1], w[0], w[1], h[0], h[1], flags])?;
         }
         put(&count(page.repeats.len())?.to_le_bytes())?;
@@ -1084,7 +1087,7 @@ pub fn read_page_files(dir: &Path, data: &[u8]) {
             }];
             // Every other page with a table.
             let (cells, repeats) = match spine % 2 {
-                0 => (vec![PageCell { x: 1, y: 2, width: 30, height: 40, open_top: true }], vec![0]),
+                0 => (vec![PageCell { x: 1, y: 2, width: 30, height: 40, open_top: true, open_bottom: true }], vec![0]),
                 _ => (Vec::new(), Vec::new()),
             };
             let page = Page { elements, start: SourcePos { spine, byte: 9 }, notes, links, cells, repeats };
@@ -1220,7 +1223,7 @@ impl PageBuf {
             let count = u16_at(bytes, cells_at).ok_or_else(truncated)?;
             repeats_at = cells_at + 2 + CELL_LEN * usize::from(count);
             let cells = bytes.get(cells_at + 2..repeats_at).ok_or_else(truncated)?;
-            if cells.as_chunks::<CELL_LEN>().0.iter().any(|cell| cell[8] & !CELL_OPEN_TOP != 0) {
+            if cells.as_chunks::<CELL_LEN>().0.iter().any(|cell| cell[8] & !(CELL_OPEN_TOP | CELL_OPEN_BOTTOM) != 0) {
                 return Err(invalid());
             }
             let repeats = usize::from(u16_at(bytes, repeats_at).ok_or_else(truncated)?);
@@ -1428,6 +1431,7 @@ impl<'a> PageView<'a> {
                 width: u16::from_le_bytes([w0, w1]),
                 height: u16::from_le_bytes([h0, h1]),
                 open_top: flags & CELL_OPEN_TOP != 0,
+                open_bottom: flags & CELL_OPEN_BOTTOM != 0,
             }
         })
     }
@@ -1680,8 +1684,8 @@ mod tests {
             // last line a repeated one.
             cells: match seed % 2 {
                 0 => vec![
-                    PageCell { x: -1, y: 2, width: 40 + seed, height: 30, open_top: false },
-                    PageCell { x: 38, y: 2, width: 20, height: 700, open_top: true },
+                    PageCell { x: -1, y: 2, width: 40 + seed, height: 30, open_top: false, open_bottom: true },
+                    PageCell { x: 38, y: 2, width: 20, height: 700, open_top: true, open_bottom: false },
                 ],
                 _ => Vec::new(),
             },
@@ -2158,8 +2162,8 @@ mod tests {
             notes: Vec::new(),
             links: Vec::new(),
             cells: vec![
-                PageCell { x: -2, y: 3, width: 0x0104, height: 5, open_top: false },
-                PageCell { x: 6, y: 7, width: 8, height: 9, open_top: true },
+                PageCell { x: -2, y: 3, width: 0x0104, height: 5, open_top: false, open_bottom: true },
+                PageCell { x: 6, y: 7, width: 8, height: 9, open_top: true, open_bottom: false },
             ],
             repeats: vec![1],
         };
@@ -2172,7 +2176,7 @@ mod tests {
             // No notes, no links.
             0, 0, 0, 0, //
             // Two boxes, then one repeated line: the second.
-            2, 0, 0xfe, 0xff, 3, 0, 4, 1, 5, 0, 0, 6, 0, 7, 0, 8, 0, 9, 0, 1, //
+            2, 0, 0xfe, 0xff, 3, 0, 4, 1, 5, 0, 2, 6, 0, 7, 0, 8, 0, 9, 0, 1, //
             1, 0, 1, 0,
         ];
         assert_eq!(record[8..], payload);
@@ -2188,7 +2192,7 @@ mod tests {
         };
         let cells = payload.len() - 4 - 2 * CELL_LEN - 2;
         assert!(damaged(cells - 2, 1), "a link that is not there");
-        assert!(damaged(cells + 2 + CELL_LEN - 1, 2), "a flag unknown");
+        assert!(damaged(cells + 2 + CELL_LEN - 1, 4), "a flag unknown");
         assert!(damaged(payload.len() - 2, 2), "a repeated line past the elements");
         assert!(damaged(payload.len() - 4, 2), "repeated lines cut short");
         assert!(damaged(cells, 3), "boxes cut short");

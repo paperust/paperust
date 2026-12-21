@@ -1625,7 +1625,8 @@ impl Reader {
             }
         }
         // The cells of a table get a thin frame each; the rules of cells next to each other
-        // fall on the same pixels, and a box that goes on one above it has no top rule.
+        // fall on the same pixels, and a box that goes on one above it has no top rule, nor the
+        // box above a bottom rule.
         for cell in view.cells() {
             let (x, y) = (self.margin_side + i32::from(cell.x), origin + i32::from(cell.y));
             let (width, height) = (i32::from(cell.width), i32::from(cell.height));
@@ -1635,7 +1636,9 @@ impl Reader {
             if !cell.open_top {
                 canvas.fill_rect(x, y, width, 1, Color::Black);
             }
-            canvas.fill_rect(x, y + height - 1, width, 1, Color::Black);
+            if !cell.open_bottom {
+                canvas.fill_rect(x, y + height - 1, width, 1, Color::Black);
+            }
             canvas.fill_rect(x, y, 1, height, Color::Black);
             canvas.fill_rect(x + width - 1, y, 1, height, Color::Black);
         }
