@@ -175,10 +175,12 @@ impl ListState {
             let text_y = y + ROW_PADDING / 2;
             renderer.draw_text(ui, MARGIN, text_y, &row.label, ink_black, Style::Regular);
             if !row.note.is_empty() {
-                // The note sits at the right edge on a cleared patch, over a long label.
+                // The note sits at the right edge on a cleared patch, over a long label, which
+                // the patch hides up to the edge of the screen past the selection.
                 let note_width = renderer.text_width(ui, &row.note, Style::Regular);
                 let note_x = width - MARGIN - note_width;
                 renderer.fill_rect(note_x - 8, y, note_width + 8 + MARGIN / 2, row_height, paper);
+                renderer.fill_rect(width - MARGIN / 2, y, MARGIN / 2, row_height, theme.paper);
                 renderer.draw_text(ui, note_x, text_y, &row.note, ink_black, Style::Regular);
             }
             y += row_height;
