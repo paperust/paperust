@@ -4,9 +4,11 @@
 //!
 //! A search belongs to its book, in memory only: closing the book (also for the radio on the X3
 //! and X4), a restart or sleep forgets it. It keeps at most [`paperust_platform::Limits::search_hits`]
-//! matches at once, within [`TEXT_PER_HIT`] bytes of text each (12.5 KiB on the C3); past them
-//! it stops, and goes on with the next ones in their place. Its
-//! second source of the book is open only while it reads, as long work.
+//! matches at once, within [`TEXT_PER_HIT`] bytes of text each, both reserved with the first
+//! match of a batch (12,800 bytes of text and 2,400 of matches on the C3); past them it stops,
+//! and goes on with the next ones in their place. Its second source of the book stays open
+//! across batches and stops for input; on a small heap only while the screen of the search is on
+//! top, so the layout never reads the book beside it ([`crate::shell::Shell`]).
 
 use paperust_formats::BookSource;
 use paperust_text::search::Query;
@@ -23,7 +25,7 @@ pub(crate) struct Search {
     pub(crate) text: String,
     pub(crate) query: Query,
     pub(crate) book: BookSearch,
-    /// The events of the book while the search reads them.
+    /// The events of the book, while the search reads them and between its steps.
     pub(crate) scan: Option<Box<SearchScan>>,
     /// The matches kept.
     pub(crate) hits: Hits,
@@ -40,7 +42,7 @@ impl Search {
     /// with [`TEXT_PER_HIT`] bytes of their text each.
     pub(crate) fn new(source: BookSource, text: String, query: Query, cap: usize) -> Self {
         let book = BookSearch::new(&query);
-        let hits = Hits::with_budget(cap.saturating_mul(TEXT_PER_HIT));
+        let hits = Hits::with_limits(cap, cap.saturating_mul(TEXT_PER_HIT));
         Self { source, text, query, book, scan: None, hits, before: 0, current: None, full: false }
     }
 
@@ -62,8 +64,10 @@ impl Search {
     }
 }
 
-/// Puts `text` first among the recent queries, once, keeping [`MAX_RECENT_QUERIES`].
+/// Puts `text` first among the recent queries, once, without white space at either end,
+/// keeping [`MAX_RECENT_QUERIES`].
 pub(crate) fn remember_query(recent: &mut Vec<String>, text: &str) {
+    let text = text.trim();
     recent.retain(|known| known != text);
     recent.insert(0, text.to_string());
     recent.truncate(MAX_RECENT_QUERIES);
@@ -76,7 +80,7 @@ mod tests {
     #[test]
     fn recent_queries_are_kept_once_the_last_first() {
         let mut recent = Vec::new();
-        for text in ["a", "b", "a", "c", "d", "e", "f"] {
+        for text in ["a", "b", " a ", "c", "d", "e", "f"] {
             remember_query(&mut recent, text);
         }
         assert_eq!(recent, ["f", "e", "d", "c", "a"]);

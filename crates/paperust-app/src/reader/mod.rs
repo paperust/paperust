@@ -83,12 +83,34 @@ const MATCH_BAR: i32 = 3;
 const MATCH_LOOKAHEAD_WORDS: usize = 64;
 
 /// The matches of a search highlighted on a page (G4): the query, where the match shown starts,
-/// and its page once the pages reach it. It goes when another page shows.
+/// and its page once the pages reach it; the bars of the page, made once for every plane drawn
+/// ([`Bars`]). It goes when another page shows.
 #[derive(Debug)]
 struct Highlight {
     query: Query,
     pos: SourcePos,
     page: Option<usize>,
+    bars: Option<Bars>,
+}
+
+/// The bars of a page under the matches of a search: the page and the number of pages they were
+/// made with (the next page, laid out later, can finish a match), and the left, the baseline and
+/// the width of each.
+#[derive(Debug)]
+struct Bars {
+    made: (usize, usize),
+    boxes: Vec<(i32, i32, i32)>,
+}
+
+/// The position of a character for the matcher of a page: the number of its word, and its offset
+/// in the word.
+fn word_at(index: u32, offset: u32) -> u64 {
+    u64::from(index) << 32 | u64::from(offset)
+}
+
+/// [`word_at`], back.
+fn word_and_offset(at: u64) -> (u32, u32) {
+    ((at >> 32) as u32, at as u32)
 }
 
 /// A word of a page as a search sees it: its number among the words, its line, where it starts
@@ -103,40 +125,61 @@ struct SeenWord<'a> {
 
 /// Gives the words of pages to a matcher as the text they show ([`Reader::match_boxes`]): two
 /// words of a line apart from each other are two words, the pieces of one word touch; the end
-/// of a line is a space, but after a hyphen, which may be the layout's and is taken either way.
+/// of a line is a space, but after a hyphen. A hyphen that ends a word is held to the next one:
+/// at the end of a line it may be the layout's and is taken either way, but never as a match
+/// of its own; within a line it is a hyphen.
 #[derive(Default)]
 struct WordFeed {
-    /// The line of the last word, its right edge, and whether it ended with a hyphen.
-    last: Option<(usize, i32, bool)>,
+    /// The line of the last word and its right edge.
+    last: Option<(usize, i32)>,
+    /// Where the hyphen the last word ended with is, held.
+    hyphen: Option<u64>,
 }
 
 impl WordFeed {
     /// The matches the word ends are added to `found`, as the numbers of their first and last
-    /// words and the offsets of their first and last characters in them.
-    fn word(&mut self, matcher: &mut Matcher<(u32, u32)>, word: &SeenWord, found: &mut Vec<Found<(u32, u32)>>) {
-        let start = (word.index, 0);
+    /// words and the offsets of their first and last characters in them ([`word_at`]).
+    fn word(&mut self, matcher: &mut Matcher<u64>, word: &SeenWord, found: &mut Vec<Found<u64>>) {
+        let start = word_at(word.index, 0);
+        let line_end = self.last.is_some_and(|(line, _)| line != word.line);
+        let hyphen = self.hyphen.take();
+        match (hyphen, line_end) {
+            (Some(at), true) => Self::line_end_hyphen(matcher, at, found),
+            (Some(at), false) => found.extend(matcher.push(u32::from(b'-'), at)),
+            (None, _) => {}
+        }
         match self.last {
-            Some((line, _, hyphen)) if line != word.line => {
-                if !hyphen {
+            Some(_) if line_end => {
+                if hyphen.is_none() {
                     found.extend(matcher.space(start));
                 }
             }
             // One pixel apart is still one word, measured twice and rounded.
-            Some((_, right, _)) if word.x > right + 1 => found.extend(matcher.space(start)),
+            Some((_, right)) if word.x > right + 1 => found.extend(matcher.space(start)),
             _ => {}
         }
-        let hyphen = word.text.len() > 1 && word.text.ends_with(b"-");
-        let body = if hyphen { &word.text[..word.text.len() - 1] } else { word.text };
+        let ends_with_hyphen = word.text.len() > 1 && word.text.ends_with(b"-");
+        let body = if ends_with_hyphen { &word.text[..word.text.len() - 1] } else { word.text };
         let mut codepoints = paperust_text::Codepoints::new(body);
         let mut offset = 0;
         while let Some(cp) = codepoints.next() {
-            found.extend(matcher.push(cp, (word.index, offset as u32)));
+            found.extend(matcher.push(cp, word_at(word.index, offset as u32)));
             offset = body.len() - codepoints.rest().len();
         }
-        if hyphen {
-            found.extend(matcher.push_optional(u32::from(b'-'), (word.index, body.len() as u32)));
+        self.hyphen = ends_with_hyphen.then(|| word_at(word.index, body.len() as u32));
+        self.last = Some((word.line, word.right));
+    }
+
+    /// No word follows: a hyphen held ends a line.
+    fn end(&mut self, matcher: &mut Matcher<u64>, found: &mut Vec<Found<u64>>) {
+        if let Some(at) = self.hyphen.take() {
+            Self::line_end_hyphen(matcher, at, found);
         }
-        self.last = Some((word.line, word.right, hyphen));
+    }
+
+    /// A hyphen at the end of a line, taken either way: a match of the hyphen alone is none.
+    fn line_end_hyphen(matcher: &mut Matcher<u64>, at: u64, found: &mut Vec<Found<u64>>) {
+        found.extend(matcher.push_optional(u32::from(b'-'), at).filter(|found| found.first != at));
     }
 }
 
@@ -431,7 +474,7 @@ impl Reader {
             }
             self.current = match self.highlight.as_deref() {
                 // Laid out to a match of a search: the page that shows it.
-                Some(highlight) if highlight.pos == target => self.match_page(target),
+                Some(highlight) if highlight.pos == target => self.match_page(target, &highlight.query),
                 _ => self.store.page_holding(target).map_err(cache_error)?,
             }
             .unwrap_or(0);
@@ -534,27 +577,44 @@ impl Reader {
         (&self.source, &self.config, self.files.dir(), self.limits)
     }
 
-    /// The page that shows a match of a search at `pos`, if the pages laid out reach it: the
-    /// page that holds it, or the page before when that one ends with the first piece of the
-    /// word at `pos` (a page that starts with the end of a word starts at the word).
-    pub fn match_page(&self, pos: SourcePos) -> Option<usize> {
+    /// The page that shows a match of `query` at `pos`, if the pages laid out reach it: the
+    /// page that holds it, or the page before when the match starts in the first piece of the
+    /// word that page ends with, cut by the layout (a page that starts with the end of a word
+    /// starts at the word; [`crate::book::search::starts_in_first_piece`]).
+    pub fn match_page(&self, pos: SourcePos, query: &Query) -> Option<usize> {
         if !self.complete_or_reaches(pos) {
             return None;
         }
         let page = self.store.page_holding(pos).ok().flatten()?;
-        if page == 0 || self.store.start(page).ok() != Some(pos) {
+        let Some(start) = page.checked_sub(1).and_then(|_| self.store.start(page).ok()) else { return Some(page) };
+        let offset = pos.byte.wrapping_sub(start.byte) as usize;
+        // A piece of a word is within a run.
+        if start.spine != pos.spine || offset >= paperust_doc::MAX_RUN_BYTES {
             return Some(page);
         }
+        // The word the page before ends with, if the layout may have cut it: one page in memory
+        // at a time, and the next only when the match can be in the piece.
         let mut buf = PageBuf::default();
         if self.load(page - 1, &mut buf).is_err() {
             return Some(page);
         }
         let last = buf.view().elements().filter_map(|element| match element {
-            Element::Line { words, .. } => words.last(),
+            Element::Line { words, .. } => words.last().map(|word| word.text),
             Element::Image { .. } => None,
         });
-        let cut = last.last().is_some_and(|word| word.text.len() > 1 && word.text.ends_with(b"-"));
-        Some(if cut { page - 1 } else { page })
+        let Some(last) = last.last().filter(|last| last.len() > offset + 1 && last.ends_with(b"-")).map(<[u8]>::to_vec)
+        else {
+            return Some(page);
+        };
+        if self.load(page, &mut buf).is_err() {
+            return Some(page);
+        }
+        let first = buf.view().elements().find_map(|element| match element {
+            Element::Line { mut words, .. } => words.next().map(|word| word.text),
+            Element::Image { .. } => None,
+        });
+        let Some(first) = first else { return Some(page) };
+        Some(if crate::book::search::starts_in_first_piece(&last, first, offset, query) { page - 1 } else { page })
     }
 
     /// Lays out one batch of up to `batch_pages` pages. Returns whether there is more to lay out.
@@ -935,32 +995,55 @@ impl Reader {
     /// to ([`Reader::go_back`]) unless the match is on it. The place moves (the caller saves it).
     pub fn show_match(&mut self, pos: SourcePos, query: &Query, keep: bool) -> Result<Follow, AppError> {
         let reaches = self.reaches(pos).map_err(cache_error)?;
-        let page = if reaches { self.match_page(pos) } else { None };
-        self.highlight = Some(Box::new(Highlight { query: query.clone(), pos, page }));
+        let page = if reaches { self.match_page(pos, query) } else { None };
+        self.highlight = Some(Box::new(Highlight { query: query.clone(), pos, page, bars: None }));
         if keep && page != Some(self.current) {
             self.remember_page()?;
         }
         self.move_to(pos, reaches, page)
     }
 
-    /// The query whose matches the page shown highlights, if it is the page of the match shown;
-    /// the highlight goes once another page shows.
-    fn highlighted(&mut self) -> Option<Query> {
-        let (pos, page) = self.highlight.as_deref().map(|highlight| (highlight.pos, highlight.page))?;
-        let page = match page {
-            None => self.match_page(pos),
+    /// Whether the page shown highlights the matches of the search, as the page of the match
+    /// shown; the highlight goes once another page shows.
+    fn highlighted(&mut self) -> bool {
+        let Some(highlight) = self.highlight.as_deref() else { return false };
+        let page = match highlight.page {
+            None => self.match_page(highlight.pos, &highlight.query),
             page => page,
         };
-        let highlight = self.highlight.as_deref_mut()?;
-        highlight.page = page;
         match page {
-            Some(page) if page == self.current => Some(highlight.query.clone()),
+            Some(page) if page == self.current => {
+                if let Some(highlight) = self.highlight.as_deref_mut() {
+                    highlight.page = Some(page);
+                }
+                true
+            }
             Some(_) => {
                 self.highlight = None;
-                None
+                false
             }
-            None => None,
+            None => false,
         }
+    }
+
+    /// The bars under the matches on the page shown, `view`: made once for the page and the
+    /// pages laid out, for every plane drawn; none without the highlight.
+    fn highlight_bars(&mut self, view: PageView) -> &[(i32, i32, i32)] {
+        if !self.highlighted() {
+            return &[];
+        }
+        let key = (self.current, self.store.len());
+        let made = self.highlight.as_deref().and_then(|highlight| highlight.bars.as_ref()).map(|bars| bars.made);
+        if made != Some(key) {
+            let boxes = match self.highlight.as_deref() {
+                Some(highlight) => self.match_boxes(view, &highlight.query, MARGIN_TOP),
+                None => Vec::new(),
+            };
+            if let Some(highlight) = self.highlight.as_deref_mut() {
+                highlight.bars = Some(Bars { made: key, boxes });
+            }
+        }
+        self.highlight.as_deref().and_then(|highlight| highlight.bars.as_ref()).map_or(&[], |bars| &bars.boxes)
     }
 
     /// [`Reader::reaches`] for a caller that cannot fail: a failed read does not reach.
@@ -972,12 +1055,9 @@ impl Reader {
     /// the width of each; none without the highlight.
     #[cfg(test)]
     pub fn highlights(&mut self) -> Vec<(i32, i32, i32)> {
-        let Some(query) = self.highlighted() else {
-            return Vec::new();
-        };
         let mut buf = PageBuf::default();
         self.load(self.current, &mut buf).unwrap();
-        self.match_boxes(buf.view(), &query, MARGIN_TOP)
+        self.highlight_bars(buf.view()).to_vec()
     }
 
     /// The pieces of the words of the page `view`, whose top is at `origin` on the screen, that
@@ -1010,7 +1090,7 @@ impl Reader {
                 words.push((word, baseline, seen));
             }
         }
-        let mut matcher = Matcher::new(query);
+        let mut matcher = Matcher::<u64>::new(query);
         let (mut feed, mut found) = (WordFeed::default(), Vec::new());
         for (_, _, seen) in &words {
             feed.word(&mut matcher, seen, &mut found);
@@ -1039,8 +1119,10 @@ impl Reader {
                 }
             }
         }
+        feed.end(&mut matcher, &mut found);
         let mut boxes = Vec::new();
-        for Found { first, last } in found.into_iter().filter(|found| found.first.0 < count) {
+        let found = found.into_iter().map(|Found { first, last }| (word_and_offset(first), word_and_offset(last)));
+        for (first, last) in found.filter(|(first, _)| first.0 < count) {
             for (index, (word, baseline, seen)) in
                 words.iter().enumerate().take(last.0.min(count - 1) as usize + 1).skip(first.0 as usize)
             {
@@ -1498,10 +1580,8 @@ impl Reader {
         self.pictures = None;
         self.draw_elements(canvas, buf.view(), MARGIN_TOP, with_pictures);
         // The matches of a search on the page of the match shown: a bar under their letters.
-        if let Some(query) = self.highlighted() {
-            for (x, baseline, width) in self.match_boxes(buf.view(), &query, MARGIN_TOP) {
-                canvas.fill_rect(x, baseline + UNDERLINE_GAP, width, MATCH_BAR, Color::Black);
-            }
+        for &(x, baseline, width) in self.highlight_bars(buf.view()) {
+            canvas.fill_rect(x, baseline + UNDERLINE_GAP, width, MATCH_BAR, Color::Black);
         }
 
         let status_y = canvas.screen_height() - MARGIN_BOTTOM + 4;
@@ -1628,4 +1708,38 @@ impl<'a> SizedFonts<'a> {
 /// A failure of the page cache.
 fn cache_error(error: std::io::Error) -> AppError {
     AppError::Io(WorkFile::Cache, error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The matches of `query` in lines of words, each word with its line and whether a gap comes
+    /// before it on that line: the first and last words of each match.
+    fn matches(query: &str, words: &[(usize, &str)]) -> Vec<(u32, u32)> {
+        let query = Query::new(query.as_bytes()).unwrap();
+        let mut matcher = Matcher::<u64>::new(&query);
+        let (mut feed, mut found) = (WordFeed::default(), Vec::new());
+        let mut x = 0;
+        for (index, (line, text)) in words.iter().enumerate() {
+            x += 20;
+            let word = SeenWord { index: index as u32, line: *line, x, right: x + 10, text: text.as_bytes() };
+            feed.word(&mut matcher, &word, &mut found);
+        }
+        feed.end(&mut matcher, &mut found);
+        found.iter().map(|found| (word_and_offset(found.first).0, word_and_offset(found.last).0)).collect()
+    }
+
+    #[test]
+    fn a_hyphen_at_the_end_of_a_line_is_taken_either_way_but_not_alone() {
+        // "exam-" ends a line, "ple" starts the next.
+        assert_eq!(matches("example", &[(0, "an"), (0, "exam-"), (1, "ple")]), [(1, 2)]);
+        assert_eq!(matches("exam-ple", &[(0, "an"), (0, "exam-"), (1, "ple")]), [(1, 2)]);
+        // A hyphen query does not underline every hyphen the layout put at a line end.
+        assert!(matches("-", &[(0, "exam-"), (1, "ple"), (1, "end-")]).is_empty());
+        // Within a line a hyphen is one, and not a way to join two words.
+        assert_eq!(matches("-", &[(0, "pre-"), (0, "and"), (0, "post")]), [(0, 0)]);
+        assert!(matches("preand", &[(0, "pre-"), (0, "and")]).is_empty());
+        assert_eq!(matches("pre- and", &[(0, "pre-"), (0, "and")]), [(0, 1)]);
+    }
 }

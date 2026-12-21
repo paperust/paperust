@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use common::READER_SMALL;
 use corpus::Book;
-use paperust_app::book::search::{BookSearch, Hits, SearchScan, Step};
+use paperust_app::book::search::{BookSearch, Hits, SearchScan, Step, starts_in_first_piece};
 use paperust_app::book::{BookLimits, RenderConfig};
 use paperust_doc::SourcePos;
 use paperust_formats::{BookSource, CssRules};
@@ -69,7 +69,7 @@ fn search(book: &BookSource, needle: &str, work: &Path) -> std::io::Result<Vec<(
     let mut search = BookSearch::new(&query);
     let mut hits = Hits::default();
     let mut scan = SearchScan::open(book, &config(), work, BookLimits::DEFAULT, None)?;
-    while search.step(&mut scan, 4096, &mut hits, usize::MAX)? == Step::Going {}
+    while search.step(&mut scan, 4096, &mut hits, &mut || false)? == Step::Going {}
     assert!(search.is_done());
     Ok((0..hits.len())
         .map(|index| {
@@ -79,16 +79,21 @@ fn search(book: &BookSource, needle: &str, work: &Path) -> std::io::Result<Vec<(
         .collect())
 }
 
-/// The page that shows the match at `pos`, as the reader finds it: the last that starts at or
-/// before it, or the page before when that one ends with the first piece of the word at `pos`
-/// (a page that starts with the end of a word starts at the word).
-fn page_holding(pages: &[Page], pos: SourcePos) -> usize {
+/// The page that shows the match of `query` at `pos`, as the reader finds it: the last that
+/// starts at or before it, or the page before when the match starts in the first piece of the
+/// word cut at its end (a page that starts with the end of a word starts at the word).
+fn page_holding(pages: &[Page], pos: SourcePos, query: &Query) -> usize {
     let page = pages.partition_point(|page| page.start <= pos).saturating_sub(1);
-    let cut = |page: &Page| {
-        let last = page.lines().last().and_then(|(line, ..)| line.words.last());
-        last.is_some_and(|word| word.text.len() > 1 && word.text.ends_with(b"-"))
-    };
-    if page > 0 && pages[page].start == pos && cut(&pages[page - 1]) { page - 1 } else { page }
+    let last = |page: &Page| page.lines().last().and_then(|(line, ..)| line.words.last()).map(|word| word.text.clone());
+    let first =
+        |page: &Page| page.lines().next().and_then(|(line, ..)| line.words.first()).map(|word| word.text.clone());
+    let start = pages[page].start;
+    if page == 0 || start.spine != pos.spine {
+        return page;
+    }
+    let (Some(last), Some(first)) = (last(&pages[page - 1]), first(&pages[page])) else { return page };
+    let offset = (pos.byte - start.byte) as usize;
+    if starts_in_first_piece(&last, &first, offset, query) { page - 1 } else { page }
 }
 
 /// The folded letters of a text, without white space and hyphens: what a page and a query are
@@ -215,8 +220,9 @@ fn every_format_finds_across_lines_pages_and_hyphens() {
         ] {
             let found = search(&book, needle, &work).unwrap();
             assert_eq!(found.len(), expected, "{format}: {needle:?}");
+            let query = Query::new(needle.as_bytes()).unwrap();
             for (pos, snippet) in &found {
-                let page = page_holding(&pages, *pos);
+                let page = page_holding(&pages, *pos, &query);
                 assert!(shows(&pages, page, needle), "{format}: {needle:?} at {pos:?} is not on page {page}");
                 assert!(contains(&letters(snippet.as_bytes()), &letters(needle.as_bytes())), "{snippet}");
             }
@@ -337,7 +343,8 @@ fn words_of_the_pages_of_every_book_are_found_on_them() {
                     break;
                 }
             };
-            let holding: Vec<usize> = found.iter().map(|(pos, _)| page_holding(&pages, *pos)).collect();
+            let query = Query::new(needle.as_bytes()).unwrap();
+            let holding: Vec<usize> = found.iter().map(|(pos, _)| page_holding(&pages, *pos, &query)).collect();
             assert!(
                 holding.iter().any(|page| page.abs_diff(index) <= 1),
                 "{}: {needle:?} of page {index} found on {holding:?}",

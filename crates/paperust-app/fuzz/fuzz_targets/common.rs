@@ -24,9 +24,11 @@ const MAX_LINKS: usize = 8;
 /// Matches of a search kept at once: few, so that the search goes on from where it stopped,
 /// with its source opened again, as "Next matches" does.
 const SEARCH_CAP: usize = 7;
-/// Batches of matches of one search: each opens the source again, which reads a book of one file
-/// from its start up to where the search stopped.
-const MAX_SEARCH_BATCHES: usize = 4;
+/// Batches of matches of one search.
+const MAX_SEARCH_BATCHES: usize = 40;
+/// Batches that open the source again, as on a small heap, which reads a book of one file from
+/// its start up to where the search stopped; the others go on with the same source.
+const MAX_SEARCH_REOPENS: usize = 2;
 /// Events one search reads, in steps of [`SEARCH_STEP`]: about the text of the pages laid out
 /// ([`MAX_PAGES`]), as a seed of a hundred kilobytes can unpack to a book of many megabytes.
 const MAX_SEARCH_EVENTS: usize = 400_000;
@@ -138,20 +140,24 @@ fn longest_word(page: &Page) -> Option<Vec<u8>> {
 }
 
 /// Searches the book for `needle` as the reader does: in steps, the matches in batches of
-/// [`SEARCH_CAP`], the source opened again for each batch after where the last one stopped, for
-/// at most [`MAX_SEARCH_EVENTS`]. The matches come in reading order, each once, with pieces of
+/// [`SEARCH_CAP`], the source kept across batches or opened again after where the last one
+/// stopped ([`MAX_SEARCH_REOPENS`]), for at most [`MAX_SEARCH_EVENTS`]. The matches come in reading order, each once, with pieces of
 /// text that hold them; the progress does not go back.
 fn search(source: &BookSource, config: &RenderConfig, work: &std::path::Path, needle: &[u8]) {
     let Some(query) = paperust_text::search::Query::new(needle) else { return };
     let mut search = BookSearch::new(&query);
-    let mut hits = Hits::default();
+    let mut hits = Hits::with_limits(SEARCH_CAP, SEARCH_CAP * paperust_app::book::search::TEXT_PER_HIT);
     let (mut last, mut progress, mut steps) = (None, 0, 0);
-    for _ in 0..MAX_SEARCH_BATCHES {
-        let Ok(mut scan) = SearchScan::open(source, config, work, BookLimits::DEFAULT, search.resume()) else {
-            return;
-        };
+    let Ok(mut scan) = SearchScan::open(source, config, work, BookLimits::DEFAULT, None) else { return };
+    for batch in 0..MAX_SEARCH_BATCHES {
+        if batch % 2 == 1 && batch / 2 < MAX_SEARCH_REOPENS {
+            let Ok(again) = SearchScan::open(source, config, work, BookLimits::DEFAULT, search.resume()) else {
+                return;
+            };
+            scan = again;
+        }
         let step = loop {
-            match search.step(&mut scan, SEARCH_STEP, &mut hits, SEARCH_CAP) {
+            match search.step(&mut scan, SEARCH_STEP, &mut hits, &mut || false) {
                 Ok(Step::Going) => {}
                 Ok(step) => break step,
                 Err(_) => return,

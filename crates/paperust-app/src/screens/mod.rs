@@ -64,6 +64,12 @@ pub(crate) trait Screen: Any {
     /// middle again, home reads its book again.
     fn resume(&mut self, _ctx: &mut Ctx) {}
 
+    /// On a small heap, the second source of a search stays open under this screen: the screen
+    /// of the search ([`crate::search::Search::scan`]).
+    fn keeps_search_source(&self) -> bool {
+        false
+    }
+
     /// Gets ready for the device to sleep: saves what it keeps. False keeps the device awake
     /// with the screen asking what to do; its answer then ends in [`Transition::Sleep`].
     fn prepare_sleep(&mut self, _ctx: &mut Ctx) -> bool {

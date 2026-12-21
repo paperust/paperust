@@ -89,9 +89,10 @@ pub struct Limits {
     /// 8192 x 8192 on [`Profile::Full`], where the time a conversion takes is the limit.
     pub image_max_size: (u32, u32),
     /// The matches of a search in the book (G4) kept at once, each with a short piece of the
-    /// text around it (128 bytes a match at most, all of them together): 100 on [`Profile::Lite`], where they stay in memory
-    /// while the book is read; 500 on [`Profile::Full`]. The search stops at them, and goes on
-    /// from there with the next ones in their place.
+    /// text around it within 128 bytes a match: 100 on [`Profile::Lite`] (12,800 bytes of text
+    /// and 2,400 of matches, reserved with the first and kept while the book is read); 500 on
+    /// [`Profile::Full`]. The search stops at them, and goes on from there with the next ones
+    /// in their place.
     pub search_hits: usize,
 }
 

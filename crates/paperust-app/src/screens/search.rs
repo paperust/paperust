@@ -105,6 +105,7 @@ fn keyboard(ctx: &Ctx, text: &str) -> Box<KeyboardView> {
 
 /// Starts a search of `text` in the open book, as long work; nothing for a query of nothing.
 fn start(ctx: &mut Ctx, text: &str) -> bool {
+    let text = text.trim();
     let Some(query) = Query::new(text.as_bytes()) else { return false };
     let Some(source) = ctx.book.as_deref().map(|reader| reader.source().clone()) else { return false };
     remember_query(&mut ctx.recent_queries, text);
@@ -112,20 +113,25 @@ fn start(ctx: &mut Ctx, text: &str) -> bool {
     true
 }
 
-/// A step of the search: its source opened first (on a small heap the layout stopped before),
-/// then events read until the search stops at the most matches it keeps or the end of the book.
-/// When input waits, it stops where it is: the screen under the message shows again, the list
-/// of the matches found so far, which can go on.
+/// A step of the search: its source opened first unless it is open still (on a small heap the
+/// layout stopped before), then events read until the search stops at the most matches it keeps
+/// or the end of the book. When input waits, it stops where it is: the screen under the message
+/// shows again, the list of the matches found so far, which can go on with the same source.
 pub(crate) fn search_step(ctx: &mut Ctx, then: Then) -> Searched {
     let stopped = Searched::Done(Transition::Redraw(RefreshMode::Half));
     let block = ctx.limits.note_block;
-    let cap = ctx.limits.search_hits;
     let input = ctx.input_waiting;
     let Some(search) = search_of(ctx) else { return stopped };
     if input {
         search.book.flush(&mut search.hits);
-        search.scan = None;
         return stopped;
+    }
+    if search.full {
+        // The next matches, in the place of those kept.
+        search.before += search.hits.len();
+        search.hits.clear();
+        search.current = None;
+        search.full = false;
     }
     if search.scan.is_none() {
         if !search.has_more() {
@@ -146,13 +152,6 @@ pub(crate) fn search_step(ctx: &mut Ctx, then: Then) -> Searched {
         let (source, config, dir, limits) = reader.search_source();
         let (source, config, dir) = (source.clone(), config.clone(), dir.to_path_buf());
         let Some(search) = search_of(ctx) else { return stopped };
-        if search.full {
-            // The next matches, in the place of those kept.
-            search.before += search.hits.len();
-            search.hits.clear();
-            search.current = None;
-            search.full = false;
-        }
         return match SearchScan::open(&source, &config, &dir, limits, search.book.resume()) {
             Ok(scan) => {
                 search.scan = Some(Box::new(scan));
@@ -162,13 +161,16 @@ pub(crate) fn search_step(ctx: &mut Ctx, then: Then) -> Searched {
         };
     }
     let Some(scan) = search.scan.as_deref_mut() else { return stopped };
-    match search.book.step(scan, SEARCH_BUDGET, &mut search.hits, cap) {
+    match search.book.step(scan, SEARCH_BUDGET, &mut search.hits, &mut || false) {
         Ok(Step::Going) => Searched::Going,
         Ok(step) => {
             search.full = step == Step::Full;
-            search.scan = None;
+            if step == Step::Done {
+                search.scan = None;
+            }
             finish(ctx, then)
         }
+        Err(error) if error.kind() == std::io::ErrorKind::Interrupted => Searched::Going,
         Err(error) => {
             search.scan = None;
             Searched::Done(Transition::Error(AppError::BookGone(error)))
@@ -198,9 +200,14 @@ fn finish(ctx: &mut Ctx, then: Then) -> Searched {
 /// Shows the match `index` of those kept: its page, with the matches on it underlined; the page
 /// shown kept to go back to with `keep`.
 fn show_hit(ctx: &mut Ctx, index: usize, keep: bool) -> Transition {
+    let small_heap = ctx.limits.note_block.is_some();
     let Some(search) = search_of(ctx) else { return Transition::Stay };
     let Some(pos) = search.hits.get(index).map(|hit| hit.pos) else { return Transition::Stay };
     search.current = Some(index);
+    if small_heap {
+        // The page may need the layout, which never reads the book beside the search.
+        search.scan = None;
+    }
     let query = search.query.clone();
     let Some(reader) = ctx.book.as_deref_mut() else { return Transition::Stay };
     match reader.show_match(pos, &query, keep) {
@@ -259,6 +266,33 @@ struct HitRows<'a> {
     new: &'a str,
     nothing: &'a str,
     further: &'a str,
+    /// The characters of a piece of text shown before its match, so that the match shows on a
+    /// narrow screen ([`lead_chars`]).
+    lead: usize,
+}
+
+/// The characters of the text before a match that a row of the list shows on a screen `width`
+/// pixels wide: about a third of the row (12 on the X4 and the X4 Pro, 13 on the X3), all of the
+/// context on a screen of 1000 pixels or more.
+fn lead_chars(width: i32) -> usize {
+    usize::try_from(width / 40).unwrap_or(0)
+}
+
+/// The piece of text `text` from at most `lead` characters before its match at `mark`, from a
+/// word if one starts there, after an ellipsis when it is cut.
+fn near_match(text: &str, mark: usize, lead: usize, label: &mut String) {
+    let before = text.get(..mark).unwrap_or_default();
+    let Some((cut, _)) = before.char_indices().rev().nth(lead.saturating_sub(1)).filter(|_| lead > 0) else {
+        label.push_str(text);
+        return;
+    };
+    let cut = if cut == 0 { 0 } else { before[cut..].find(' ').map_or(cut, |space| cut + space + 1) };
+    if cut == 0 {
+        label.push_str(text);
+        return;
+    }
+    label.push('\u{2026}');
+    label.push_str(&text[cut..]);
 }
 
 impl HitRows<'_> {
@@ -288,9 +322,9 @@ impl RowSource for HitRows<'_> {
         }
         match hits.get(index - 1) {
             Some(hit) => {
-                let (text, _) = hits.snippet(hit);
-                row.label.push_str(text);
-                let _ = match self.reader.match_page(hit.pos) {
+                let (text, mark) = hits.snippet(hit);
+                near_match(text, mark.start, self.lead, &mut row.label);
+                let _ = match self.reader.match_page(hit.pos, &self.search.query) {
                     Some(page) => write!(row.note, "{}", page + 1),
                     None => write!(row.note, "{}%", hit.percent),
                 };
@@ -438,7 +472,9 @@ impl Screen for SearchScreen {
                     return Ok(Drawn::Frame);
                 };
                 let further = if search.full { t(Text::NextMatches) } else { t(Text::SearchFurther) };
-                let rows = HitRows { search, reader, new: t(Text::NewSearch), nothing: t(Text::NothingFound), further };
+                let lead = lead_chars(canvas.screen_width());
+                let rows =
+                    HitRows { search, reader, new: t(Text::NewSearch), nothing: t(Text::NothingFound), further, lead };
                 let title = format!("{}: {}", t(Text::Search), search.text);
                 // The rows past the end after the matches went for the next ones.
                 if self.list.selected >= rows.len() {
@@ -454,11 +490,37 @@ impl Screen for SearchScreen {
         self.list = ListState::at(self.list.selected);
     }
 
+    fn keeps_search_source(&self) -> bool {
+        true
+    }
+
     #[cfg(test)]
     fn selected_row(&self) -> Option<usize> {
         match self.mode {
             Mode::Keyboard(_) => None,
             _ => Some(self.list.selected),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn label(text: &str, mark: usize, lead: usize) -> String {
+        let mut label = String::new();
+        near_match(text, mark, lead, &mut label);
+        label
+    }
+
+    #[test]
+    fn a_row_starts_near_its_match_on_a_narrow_screen() {
+        let text = "the quick brown fox jumps over the lazy dog";
+        let mark = text.find("lazy").unwrap();
+        assert_eq!(label(text, mark, 12), "\u{2026}over the lazy dog", "from a word, at most 12 before");
+        assert_eq!(label(text, mark, 40), text, "all of it fits");
+        assert_eq!(label(text, 4, 12), text);
+        assert_eq!(label("ааааааааааааааааааж", 36, 5), "\u{2026}аааааж", "within a word, at a character");
+        assert_eq!(lead_chars(480), 12);
     }
 }

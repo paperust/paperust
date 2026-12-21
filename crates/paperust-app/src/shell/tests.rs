@@ -4678,14 +4678,21 @@ fn a_search_on_a_small_heap_keeps_its_matches_and_stops_for_input() {
     tap_row(&mut shell, &mut renderer, 1);
     let search = shell.ctx.search.as_deref().unwrap();
     assert_eq!((search.before, search.hits.len(), search.full), (0, 100, true));
-    assert!(search.hits.bytes() < 24 * 1024, "{} bytes for the matches", search.hits.bytes());
+    // Reserved with the first match, the rest given back at the end of the batch.
+    let reserved = 100 * crate::book::search::TEXT_PER_HIT + 100 * std::mem::size_of::<crate::book::search::Hit>();
+    assert!(search.hits.bytes() <= reserved, "{} bytes for the matches", search.hits.bytes());
+    // The second source stays open under the screen of the search, and the layout waits.
+    assert!(search.scan.is_some());
+    assert!(!shell.idle());
     choose_row(&mut shell, &mut renderer, 101);
     let search = shell.ctx.search.as_deref().unwrap();
     assert_eq!((search.before, search.hits.len()), (100, 100));
     assert_eq!(shell.menu_selection(), Some(1), "the next matches from the top");
 
-    // A match of the second hundred, far into the book: laid out to it with the work screen.
+    // A match of the second hundred, far into the book: laid out to it with the work screen,
+    // the second source closed first.
     tap_row(&mut shell, &mut renderer, 1);
+    assert!(shell.ctx.search.as_deref().unwrap().scan.is_none());
     assert!(shell.top() == Kind::Reader);
     assert!(page_text(&mut shell).contains("Лорем"));
     assert!(!highlights(&mut shell).is_empty());
@@ -4769,7 +4776,7 @@ fn the_bars_follow_matches_across_lines_hyphens_and_pages() {
         let mut hits = Hits::default();
         let (source, config, work, limits) = reader.search_source();
         let mut scan = SearchScan::open(source, config, work, limits, None).unwrap();
-        while search.step(&mut scan, 4096, &mut hits, usize::MAX).unwrap() == Step::Going {}
+        while search.step(&mut scan, 4096, &mut hits, &mut || false).unwrap() == Step::Going {}
         assert_eq!(hits.len(), 150, "{needle}");
         for index in 0..hits.len() {
             let pos = hits.get(index).unwrap().pos;
@@ -4840,4 +4847,6 @@ fn the_interface_font_has_every_key_of_the_search_keyboard() {
             assert!(glyph.is_some(), "{character}");
         }
     }
+    // The ellipsis before a piece of text cut to show its match.
+    assert!(family.glyph(0x2026, paperust_fonts::Style::Regular).is_some());
 }

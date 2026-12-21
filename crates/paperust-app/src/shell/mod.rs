@@ -268,6 +268,12 @@ impl Shell {
     /// [`Self::idle`], stopping the home-screen thumbnail when `should_yield` tells that input
     /// waits; the thumbnail is made at a later idle time then.
     pub fn idle_or_yield(&mut self, should_yield: &mut dyn FnMut() -> bool) -> bool {
+        // On a small heap the layout waits while the source of a search is open.
+        if self.ctx.limits.note_block.is_some()
+            && self.ctx.search.as_deref().is_some_and(|search| search.scan.is_some())
+        {
+            return false;
+        }
         let Some(reader) = self.ctx.book.as_deref_mut() else { return false };
         if reader.idle().unwrap_or(false) {
             // Laying out keeps the device awake, as indexing does in C++.
@@ -440,7 +446,19 @@ impl Shell {
         let action = self.carry_out(renderer, transition);
         self.park_for_radio();
         self.release_card_font(renderer);
+        self.release_search_source();
         action
+    }
+
+    /// On a small heap the second source of a search stays open only under the screen of the
+    /// search: it goes before any other screen can have the layout read the book beside it.
+    fn release_search_source(&mut self) {
+        if self.ctx.limits.note_block.is_some()
+            && !self.nav.top().keeps_search_source()
+            && let Some(search) = self.ctx.search.as_deref_mut()
+        {
+            search.scan = None;
+        }
     }
 
     /// Closes the open book before the radio goes on, on a board that does not keep it then

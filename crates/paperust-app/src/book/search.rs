@@ -17,8 +17,11 @@
 //!
 //! The search goes in steps of a number of events ([`BookSearch::step`]), so that its caller can
 //! show how far it got and stop for input. Its state is kept apart from the source it reads
-//! ([`SearchScan`]), which can be dropped between steps and opened again: it skips the events
-//! read before ([`Resume`]).
+//! ([`SearchScan`]), which goes on across steps and batches of matches, or can be dropped
+//! between them and opened again: it skips the events read before ([`Resume`]).
+//!
+//! The matches of a batch take at most [`Hits::with_limits`]: a number of them and a budget of
+//! bytes of text, both reserved with the first match and given back when the batch ends.
 
 use std::io;
 use std::ops::Range;
@@ -40,7 +43,7 @@ const WINDOW: usize = 128;
 /// a match costs in memory, whatever the text.
 pub const MAX_SNIPPET_BYTES: usize = 4 * (2 * SNIPPET_CONTEXT + 64);
 /// The bytes of the pieces of text a search may keep for each match it keeps
-/// ([`Hits::with_budget`]): a piece of Latin text takes about 80, of Cyrillic about 150, so a
+/// ([`Hits::with_limits`]): a piece of Latin text takes about 80, of Cyrillic about 150, so a
 /// search keeps fewer matches of a text of more bytes a character rather than more memory.
 pub const TEXT_PER_HIT: usize = 128;
 
@@ -60,6 +63,17 @@ pub struct SearchScan {
     skip: Option<Resume>,
     /// Events at the position of the last one, while skipping.
     seen: Resume,
+    /// The rest of a run that the matches filled a batch within, read first by the next batch.
+    carry: Option<Carry>,
+}
+
+/// The rest of a run, from the offset of its text `from` ([`SearchScan::carry`]).
+#[derive(Debug)]
+struct Carry {
+    pos: SourcePos,
+    text: Vec<u8>,
+    from: usize,
+    percent: u8,
 }
 
 impl SearchScan {
@@ -79,7 +93,7 @@ impl SearchScan {
             // A source of one file, or one that cannot start at a file, is read from its start.
             let _ = events.seek_part(resume.pos.spine);
         }
-        Ok(Self { events, skip: resume, seen: Resume::default() })
+        Ok(Self { events, skip: resume, seen: Resume::default(), carry: None })
     }
 }
 
@@ -95,27 +109,35 @@ pub struct Hit {
     mark: (u16, u16),
 }
 
-/// The matches of a search, with their pieces of text in one string of at most a budget of
-/// bytes.
+/// The matches of a batch of a search, at most a number of them, with their pieces of text in
+/// one string of at most a budget of bytes.
 #[derive(Debug)]
 pub struct Hits {
     text: String,
     hits: Vec<Hit>,
+    cap: usize,
     budget: usize,
 }
 
 impl Default for Hits {
-    /// Matches without a budget for their text.
+    /// Matches without bounds, nothing reserved.
     fn default() -> Self {
-        Self::with_budget(usize::MAX)
+        Self::with_limits(usize::MAX, usize::MAX)
     }
 }
 
 impl Hits {
-    /// Matches whose pieces of text take at most `budget` bytes: a search stops as full
-    /// ([`Step::Full`]) before the next match could pass them.
-    pub fn with_budget(budget: usize) -> Self {
-        Self { text: String::new(), hits: Vec::new(), budget }
+    /// At most `cap` matches whose pieces of text take at most `budget` bytes: a search stops
+    /// as full ([`Step::Full`]) before the next match could pass either. Bounded, both are
+    /// reserved at once with the first match of a batch, so they never grow past it, and given
+    /// back to what the matches take when the batch ends ([`Hits::shrink`]).
+    pub fn with_limits(cap: usize, budget: usize) -> Self {
+        Self { text: String::new(), hits: Vec::new(), cap: cap.max(1), budget }
+    }
+
+    /// The most matches kept at once.
+    pub fn cap(&self) -> usize {
+        self.cap
     }
 
     pub fn len(&self) -> usize {
@@ -144,24 +166,59 @@ impl Hits {
         self.hits.clear();
     }
 
+    /// Gives back the memory the matches of a batch do not take, as the batch ends.
+    pub fn shrink(&mut self) {
+        self.text.shrink_to_fit();
+        self.hits.shrink_to_fit();
+    }
+
     /// The bytes the matches take, for tests of their bound.
     pub fn bytes(&self) -> usize {
         self.text.capacity() + self.hits.capacity() * std::mem::size_of::<Hit>()
     }
+
+    /// Adds a match: the first of a batch reserves the bounds.
+    fn push(&mut self, hit: Hit) {
+        if self.hits.is_empty() && self.cap != usize::MAX && self.budget != usize::MAX {
+            self.hits.reserve_exact(self.cap);
+            self.text.reserve_exact(self.budget);
+        }
+        self.hits.push(hit);
+    }
 }
 
-/// A character of the text with its place: the order of the characters, then the source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct Tag {
-    index: u64,
-    pos: SourcePos,
+/// Whether a match of `query` that starts `offset` bytes into the word a page starts with, where
+/// the page starts, starts on the page before: in `piece`, the last word of that page, cut by the
+/// layout with a hyphen, the match reading on into `rest`, the first word of the page. A page
+/// that starts with the end of a word starts at the word; a word that ends with a hyphen of its
+/// own before a page break (`pre-` of "pre- and post-war") is not cut, which the query, not
+/// reading on into the next word, tells.
+pub fn starts_in_first_piece(piece: &[u8], rest: &[u8], offset: usize, query: &Query) -> bool {
+    let Some(body) = piece.strip_suffix(b"-").filter(|body| !body.is_empty()) else { return false };
+    let Some(tail) = body.get(offset..).filter(|tail| !tail.is_empty()) else { return false };
+    let units = |text: &[u8]| -> Vec<u32> {
+        Codepoints::new(text)
+            .flat_map(|cp| match fold(cp) {
+                Folded::Units(units, len) => units.into_iter().take(usize::from(len)).collect(),
+                Folded::Space => vec![paperust_text::search::SPACE],
+                Folded::Ignored => Vec::new(),
+            })
+            .collect()
+    };
+    let (tail, rest, wanted) = (units(tail), units(rest), query.units());
+    // The word read on as the layout cut it, or with its hyphen, which may be the word's.
+    let hyphen = [u32::from(b'-')];
+    let alike = |text: &mut dyn Iterator<Item = &u32>| text.zip(wanted).all(|(unit, wanted)| unit == wanted);
+    alike(&mut tail.iter().chain(&rest)) || alike(&mut tail.iter().chain(&hyphen).chain(&rest))
 }
 
-/// A match whose piece of text waits for the characters after it.
+/// A match whose piece of text waits for the characters after it: the numbers of its first and
+/// last characters in the text, and where it starts.
 #[derive(Debug, Clone, Copy)]
 struct Pending {
-    first: Tag,
-    last: Tag,
+    first: u64,
+    last: u64,
+    pos: SourcePos,
     percent: u8,
 }
 
@@ -180,9 +237,11 @@ pub enum Step {
 /// A search of a book: what it looks for and where it got, apart from the source it reads.
 #[derive(Debug)]
 pub struct BookSearch {
-    matcher: Matcher<Tag>,
-    /// The last [`WINDOW`] characters of the text, white space as one space.
+    /// The matcher, given the number of each character in the text as its position.
+    matcher: Matcher<u64>,
+    /// The last [`WINDOW`] characters of the text, white space as one space, and where each is.
     window: [char; WINDOW],
+    places: [SourcePos; WINDOW],
     /// The characters of the text so far.
     count: u64,
     pending: Vec<Pending>,
@@ -203,6 +262,7 @@ impl BookSearch {
         Self {
             matcher: Matcher::new(query),
             window: [' '; WINDOW],
+            places: [SourcePos::default(); WINDOW],
             count: 0,
             pending: Vec::new(),
             last: Resume::default(),
@@ -229,25 +289,52 @@ impl BookSearch {
         if self.done { (1, 1) } else { self.progress }
     }
 
-    /// Reads at most `budget` events of `scan`, adding the matches found to `hits` up to `cap`
-    /// of them. A match whose text after it is not read yet is added once it is, at the end of
-    /// the book, or by [`BookSearch::flush`]. After [`Step::Full`] the search goes on only with
-    /// the source opened again ([`BookSearch::resume`]): it may have stopped within an event.
-    pub fn step(&mut self, scan: &mut SearchScan, budget: usize, hits: &mut Hits, cap: usize) -> io::Result<Step> {
+    /// Reads at most `budget` events of `scan`, adding the matches found to `hits` up to their
+    /// limits ([`Hits::with_limits`]). A match whose text after it is not read yet is added once
+    /// it is, at the end of the book, or by [`BookSearch::flush`]. After [`Step::Full`] the
+    /// search goes on with the same source, or with the source opened again
+    /// ([`BookSearch::resume`]). When `should_abort` says stop, an error of kind
+    /// [`io::ErrorKind::Interrupted`]: the search goes on at the next step.
+    pub fn step(
+        &mut self,
+        scan: &mut SearchScan,
+        budget: usize,
+        hits: &mut Hits,
+        should_abort: &mut dyn FnMut() -> bool,
+    ) -> io::Result<Step> {
         if self.done {
             return Ok(Step::Done);
         }
+        // The rest of the run a batch filled within, first.
+        if let Some(mut carry) = scan.carry.take() {
+            let text = std::mem::take(&mut carry.text);
+            let full = self.run(&text, carry.from, carry.pos, carry.percent, hits);
+            carry.text = text;
+            if let Some(offset) = full {
+                self.last.offset = offset as u32;
+                carry.from = offset;
+                scan.carry = Some(carry);
+                return Ok(self.full(hits));
+            }
+            self.last.offset = 0;
+        }
         for _ in 0..budget {
-            if self.is_full(hits, cap) {
-                self.flush(hits);
-                return Ok(Step::Full);
+            if self.is_full(hits) {
+                return Ok(self.full(hits));
             }
             let progress = scan.events.progress();
-            let Some(located) = scan.events.next_event()? else {
+            let Some(located) = scan.events.next_event_or_abort(should_abort)? else {
                 self.done = true;
                 self.flush(hits);
+                hits.shrink();
                 return Ok(Step::Done);
             };
+            // How far it got, also while a source opened again skips what was read before: from
+            // where it was, never back.
+            let (done, total) = (progress.done, progress.total.max(1));
+            if u128::from(done) * u128::from(self.progress.1) >= u128::from(self.progress.0) * u128::from(total) {
+                self.progress = (done, total);
+            }
             let pos = located.pos;
             // The count of events at this position, which a source opened again skips to.
             let count = if pos == scan.seen.pos { scan.seen.count.saturating_add(1) } else { 1 };
@@ -265,7 +352,6 @@ impl BookSearch {
                 scan.skip = None;
             }
             self.last = scan.seen;
-            self.progress = (progress.done, progress.total.max(1));
             let percent = (progress.done.min(progress.total).saturating_mul(100) / progress.total.max(1)) as u8;
             if self.spine.is_some_and(|spine| spine != pos.spine) {
                 self.gap(pos, hits);
@@ -279,20 +365,13 @@ impl BookSearch {
                     if self.word_open && !glue && from == 0 {
                         self.gap(pos, hits);
                     }
-                    let mut codepoints = Codepoints::new(text.get(from..).unwrap_or_default());
-                    let mut offset = from;
-                    while let Some(cp) = codepoints.next() {
-                        let at = SourcePos::new(pos.spine, pos.byte.saturating_add(offset as u32));
-                        self.push(cp, at, percent, hits);
-                        offset = text.len() - codepoints.rest().len();
-                        if offset < text.len() && self.is_full(hits, cap) {
-                            // Full within the run: the rest of it is read when the search goes on.
-                            self.last.offset = offset as u32;
-                            self.flush(hits);
-                            return Ok(Step::Full);
-                        }
+                    if let Some(offset) = self.run(text, from, pos, percent, hits) {
+                        // Full within the run: the rest of it goes on the next batch.
+                        self.last.offset = offset as u32;
+                        let rest = text.to_vec();
+                        scan.carry = Some(Carry { pos, text: rest, from: offset, percent });
+                        return Ok(self.full(hits));
                     }
-                    self.word_open = !text.is_empty();
                 }
                 Event::BlockStart(_)
                 | Event::BlockEnd
@@ -309,11 +388,37 @@ impl BookSearch {
         Ok(Step::Going)
     }
 
-    /// The matches kept and waiting reach `cap`, or one more could pass the budget of their text.
-    fn is_full(&self, hits: &Hits, cap: usize) -> bool {
+    /// The characters of a run at `pos` from the offset `from` of its text: the offset where
+    /// the matches filled the batch, before the end of the run.
+    fn run(&mut self, text: &[u8], from: usize, pos: SourcePos, percent: u8, hits: &mut Hits) -> Option<usize> {
+        let mut codepoints = Codepoints::new(text.get(from..).unwrap_or_default());
+        let mut offset = from;
+        while let Some(cp) = codepoints.next() {
+            let at = SourcePos::new(pos.spine, pos.byte.saturating_add(offset as u32));
+            self.push(cp, at, percent, hits);
+            offset = text.len() - codepoints.rest().len();
+            if offset < text.len() && self.is_full(hits) {
+                return Some(offset);
+            }
+        }
+        self.word_open = !text.is_empty();
+        None
+    }
+
+    /// The batch is full: its matches with what is read after them, the rest of its memory
+    /// given back.
+    fn full(&mut self, hits: &mut Hits) -> Step {
+        self.flush(hits);
+        hits.shrink();
+        Step::Full
+    }
+
+    /// The matches kept and waiting reach the cap, or one more could pass the budget of their
+    /// text.
+    fn is_full(&self, hits: &Hits) -> bool {
         let kept = hits.len() + self.pending.len();
         let text = hits.text.len().saturating_add((self.pending.len() + 1) * MAX_SNIPPET_BYTES);
-        kept >= cap.max(1) || (kept > 0 && text > hits.budget)
+        kept >= hits.cap || (kept > 0 && text > hits.budget)
     }
 
     /// A character of the text at `at`.
@@ -324,12 +429,16 @@ impl BookSearch {
             Folded::Space => Some(' '),
             Folded::Units(..) => Some(char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER)),
         };
-        let tag = Tag { index: self.count, pos: at };
-        if let Some(Found { first, last }) = self.matcher.push(cp, tag) {
-            self.pending.push(Pending { first, last, percent });
-        }
+        // A match starts at a character shown, whose place is in the window from here on.
+        let slot = (self.count % WINDOW as u64) as usize;
         if let Some(shown) = shown {
-            self.window[(self.count % WINDOW as u64) as usize] = shown;
+            (self.window[slot], self.places[slot]) = (shown, at);
+        }
+        if let Some(Found { first, last }) = self.matcher.push(cp, self.count) {
+            let pos = self.places[(first % WINDOW as u64) as usize];
+            self.pending.push(Pending { first, last, pos, percent });
+        }
+        if shown.is_some() {
             self.count += 1;
         }
         self.finish_ready(hits);
@@ -338,13 +447,14 @@ impl BookSearch {
     /// The space between two words that the text has no character for.
     fn gap(&mut self, at: SourcePos, hits: &mut Hits) {
         self.word_open = false;
-        let tag = Tag { index: self.count, pos: at };
-        if let Some(Found { first, last }) = self.matcher.space(tag) {
+        if let Some(Found { first, last }) = self.matcher.space(self.count) {
             // A query never ends with a space; kept for safety.
-            self.pending.push(Pending { first, last, percent: 0 });
+            let pos = self.places[(first % WINDOW as u64) as usize];
+            self.pending.push(Pending { first, last, pos, percent: 0 });
         }
         if self.last_char().is_some_and(|last| last != ' ') {
-            self.window[(self.count % WINDOW as u64) as usize] = ' ';
+            let slot = (self.count % WINDOW as u64) as usize;
+            (self.window[slot], self.places[slot]) = (' ', at);
             self.count += 1;
         }
         self.finish_ready(hits);
@@ -358,7 +468,7 @@ impl BookSearch {
     /// Adds the matches whose context after them is read.
     fn finish_ready(&mut self, hits: &mut Hits) {
         while let Some(pending) = self.pending.first().copied() {
-            if self.count <= pending.last.index + SNIPPET_CONTEXT as u64 {
+            if self.count <= pending.last + SNIPPET_CONTEXT as u64 {
                 break;
             }
             self.pending.remove(0);
@@ -377,8 +487,8 @@ impl BookSearch {
     /// Adds a match with its piece of text, cut at a space on either side if one is near.
     fn finish(&self, pending: Pending, hits: &mut Hits) {
         let oldest = self.count.saturating_sub(WINDOW as u64);
-        let first = pending.first.index.max(oldest);
-        let last = (pending.last.index + 1).min(self.count).max(first);
+        let first = pending.first.max(oldest);
+        let last = (pending.last + 1).min(self.count).max(first);
         let char_at = |index: u64| self.window[(index % WINDOW as u64) as usize];
         let mut start = first.saturating_sub(SNIPPET_CONTEXT as u64).max(oldest);
         let mut end = (last + SNIPPET_CONTEXT as u64).min(self.count);
@@ -422,7 +532,7 @@ impl BookSearch {
         }
         mark.0 = mark.0.min(mark.1);
         let snippet = (begin as u32, hits.text.len() as u32);
-        hits.hits.push(Hit { pos: pending.first.pos, percent: pending.percent, snippet, mark });
+        hits.push(Hit { pos: pending.pos, percent: pending.percent, snippet, mark });
     }
 }
 
@@ -461,7 +571,7 @@ mod tests {
     }
 
     fn scan(events: Vec<(SourcePos, Event<'static>)>, skip: Option<Resume>) -> SearchScan {
-        SearchScan { events: Box::new(Script { events, next: 0 }), skip, seen: Resume::default() }
+        SearchScan { events: Box::new(Script { events, next: 0 }), skip, seen: Resume::default(), carry: None }
     }
 
     fn book() -> Vec<(SourcePos, Event<'static>)> {
@@ -484,9 +594,9 @@ mod tests {
     fn search(needle: &str, budget: usize, cap: usize) -> (Hits, BookSearch) {
         let query = Query::new(needle.as_bytes()).unwrap();
         let mut search = BookSearch::new(&query);
-        let mut hits = Hits::default();
+        let mut hits = Hits::with_limits(cap, usize::MAX);
         let mut source = scan(book(), None);
-        while search.step(&mut source, budget, &mut hits, cap).unwrap() == Step::Going {}
+        while search.step(&mut source, budget, &mut hits, &mut || false).unwrap() == Step::Going {}
         (hits, search)
     }
 
@@ -526,9 +636,9 @@ mod tests {
     fn stops_at_the_cap_and_goes_on_from_where_it_was() {
         let query = Query::new(b"brown").unwrap();
         let mut search = BookSearch::new(&query);
-        let mut hits = Hits::default();
+        let mut hits = Hits::with_limits(2, usize::MAX);
         let mut source = scan(book(), None);
-        while search.step(&mut source, 1, &mut hits, 2).unwrap() == Step::Going {}
+        while search.step(&mut source, 1, &mut hits, &mut || false).unwrap() == Step::Going {}
         assert_eq!(hits.len(), 2);
         let first: Vec<u32> = (0..2).map(|index| hits.get(index).unwrap().pos.byte).collect();
         assert_eq!(first, [10, 60]);
@@ -536,7 +646,7 @@ mod tests {
         let resume = search.resume();
         hits.clear();
         let mut source = scan(book(), resume);
-        while search.step(&mut source, 3, &mut hits, 2).unwrap() == Step::Going {}
+        while search.step(&mut source, 3, &mut hits, &mut || false).unwrap() == Step::Going {}
         assert!(search.is_done());
         assert_eq!(hits.len(), 1);
         assert_eq!(hits.get(0).unwrap().pos.byte, 74);
@@ -550,7 +660,7 @@ mod tests {
         let mut search = BookSearch::new(&query);
         let mut hits = Hits::default();
         let mut source = scan(events, None);
-        while search.step(&mut source, 10, &mut hits, 1000).unwrap() == Step::Going {}
+        while search.step(&mut source, 10, &mut hits, &mut || false).unwrap() == Step::Going {}
         assert_eq!(hits.len(), 133);
         for index in 0..hits.len() {
             let (text, mark) = hits.snippet(hits.get(index).unwrap());
@@ -565,11 +675,11 @@ mod tests {
         let query = Query::new("ж".as_bytes()).unwrap();
         let mut search = BookSearch::new(&query);
         let budget = 3 * MAX_SNIPPET_BYTES;
-        let (mut hits, mut found, mut batches) = (Hits::with_budget(budget), 0, 0);
+        let (mut hits, mut found, mut batches) = (Hits::with_limits(1000, budget), 0, 0);
         loop {
             let mut source = scan(vec![run(0, words, false)], search.resume());
             let step = loop {
-                match search.step(&mut source, 7, &mut hits, 1000).unwrap() {
+                match search.step(&mut source, 7, &mut hits, &mut || false).unwrap() {
                     Step::Going => {}
                     step => break step,
                 }
@@ -586,5 +696,72 @@ mod tests {
         // Every match once, in batches the budget makes.
         assert_eq!(found, 300);
         assert!(batches > 3, "{batches} batches");
+    }
+
+    /// Searches the words for "ж" in batches of `cap` matches within `budget` bytes, the source
+    /// kept across batches: the bytes the matches took at most, and every match.
+    fn batches(words: &'static str, cap: usize, budget: usize) -> (usize, Vec<u32>) {
+        let query = Query::new("ж".as_bytes()).unwrap();
+        let mut search = BookSearch::new(&query);
+        let mut hits = Hits::with_limits(cap, budget);
+        let mut source = scan(vec![run(0, words, false), at(600, Event::BlockEnd)], None);
+        let (mut most, mut found) = (0, Vec::new());
+        loop {
+            let step = search.step(&mut source, 3, &mut hits, &mut || false).unwrap();
+            most = most.max(hits.bytes());
+            if step == Step::Going {
+                continue;
+            }
+            found.extend((0..hits.len()).map(|index| hits.get(index).unwrap().pos.byte));
+            hits.clear();
+            if step == Step::Done {
+                return (most, found);
+            }
+        }
+    }
+
+    #[test]
+    fn goes_on_with_the_same_source_within_a_run() {
+        let words: &'static str = Box::leak("ж ".repeat(120).into_boxed_str());
+        let (_, found) = batches(words, 7, usize::MAX);
+        // Each "ж " is three bytes; every match once, in order.
+        assert_eq!(found, (0..120).map(|index| index * 3).collect::<Vec<u32>>());
+    }
+
+    #[test]
+    fn the_matches_reserve_their_bounds_once_and_give_back_the_rest() {
+        let words: &'static str = Box::leak("ж ".repeat(120).into_boxed_str());
+        let budget = 7 * TEXT_PER_HIT;
+        let (most, found) = batches(words, 7, budget);
+        assert_eq!(found.len(), 120);
+        assert!(most <= budget + 7 * std::mem::size_of::<Hit>(), "{most} bytes");
+        // The first match reserves both bounds, and the matches stay within them.
+        let mut hits = Hits::with_limits(7, budget);
+        hits.push(Hit { pos: SourcePos::START, percent: 0, snippet: (0, 0), mark: (0, 0) });
+        assert_eq!(hits.bytes(), budget + 7 * std::mem::size_of::<Hit>());
+        // A batch that ends with fewer matches keeps only what they take.
+        let mut hits = Hits::with_limits(7, budget);
+        let query = Query::new("ж".as_bytes()).unwrap();
+        let mut search = BookSearch::new(&query);
+        let mut source = scan(vec![run(0, "ж ж", false)], None);
+        while search.step(&mut source, 10, &mut hits, &mut || false).unwrap() == Step::Going {}
+        assert_eq!(hits.len(), 2);
+        assert!(hits.bytes() < 64, "{} bytes after the batch", hits.bytes());
+    }
+
+    #[test]
+    fn a_match_starts_in_the_first_piece_of_a_word_cut_at_the_end_of_a_page() {
+        let query = |text: &str| Query::new(text.as_bytes()).unwrap();
+        // "exam-" ends the page before, "ple" starts this one, which starts at the word.
+        assert!(starts_in_first_piece(b"exam-", b"ple", 0, &query("example")));
+        assert!(starts_in_first_piece(b"exam-", b"ple", 1, &query("xam")), "inside the first piece");
+        assert!(starts_in_first_piece(b"exam-", b"ple", 2, &query("ample")));
+        assert!(!starts_in_first_piece(b"exam-", b"ple", 4, &query("ple")), "in the second piece");
+        assert!(starts_in_first_piece(b"Self-", b"contained", 0, &query("self-contained")), "a hyphen of its own");
+        // A word of its own that ends with a hyphen, the page then starting with the next word.
+        assert!(!starts_in_first_piece(b"pre-", b"and", 0, &query("and")));
+        assert!(!starts_in_first_piece(b"pre-", b"prefix", 0, &query("prefix")));
+        assert!(!starts_in_first_piece(b"-", b"and", 0, &query("and")));
+        assert!(!starts_in_first_piece(b"word", b"and", 0, &query("and")), "no hyphen");
     }
 }

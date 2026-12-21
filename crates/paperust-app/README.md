@@ -265,8 +265,11 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
   note bodies and markers left out. A match keeps where it starts (`SourcePos`), how far into
   the book it is and a piece of text of at most 448 bytes (`Hits`); a search keeps
   `Limits::search_hits` matches (100 on Lite, 500 on Full) within `TEXT_PER_HIT` (128) bytes of
-  text a match, and goes on after them from where it stopped, its source opened again. A match chosen shows the page that holds it
-  (`Reader::show_match`, laid out to first with the long work screen if needed), the page left
+  text a match, both reserved with the first match of a batch and given back at its end, and goes
+  on after them from where it stopped with the same source (on a small heap only while the screen
+  of the search is on top; else opened again). A match chosen shows the page that holds it
+  (`Reader::show_match`, laid out to first with the long work screen if needed; the page before
+  for a match in the first piece of a word cut at its end), the page left
   kept for "Return"; the words of the matches on that page get a bar under their letters
   (`Reader::match_boxes`, from the words drawn, a match cut by the end of a line or of the page
   followed onto the next words) until the page changes. "Search results", "Next match" and
