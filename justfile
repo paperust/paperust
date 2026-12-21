@@ -64,7 +64,8 @@ fuzz_targets := "bmp epdfont shape http firmware remote_rle remote_script book_t
 # remote API) in crates/paperust-remote/fuzz, and book_txt, book_markdown, book_fb2, book_html
 # and book_epub (a book file opened by `book::open_at` and laid out by the paginator to its end,
 # then its first notes alone, as their popup does, the first targets of its links, and a search
-# for the longest word of its first page, in batches),
+# for the longest word of its first page, in batches; hyphenated by the pattern files of
+# paperust-hyphen where its language has one),
 # book_fb2_images and book_epub_images (the same with the pictures converted), book_pages
 # (the page cache read from damaged files) and search (a query and a text through the folded
 # search of paperust-text, against a plain search of the folded text) in
@@ -83,9 +84,10 @@ fuzz seconds="300" *targets=fuzz_targets:
         http) dir=crates/paperust-web/fuzz; seeds="" ;;
         firmware) dir=crates/paperust-platform/fuzz; seeds="seeds/$target" ;;
         remote_*) dir=crates/paperust-remote/fuzz; seeds="seeds/$target" ;;
-        # The test books of paperust-formats, the hostile ones among them, and its books of
-        # tables (fuzz/seeds) seed the book targets.
-        book_*) dir=crates/paperust-app/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books {{siblings}}/paperust-formats/testdata/books/hostile {{siblings}}/paperust-formats/fuzz/seeds" ;;
+        # The test books of paperust-formats, the hostile ones among them, its books of tables
+        # (fuzz/seeds) and books in languages of the pattern files (seeds/languages) seed the
+        # book targets.
+        book_*) dir=crates/paperust-app/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books {{siblings}}/paperust-formats/testdata/books/hostile {{siblings}}/paperust-formats/fuzz/seeds seeds/languages" ;;
         # The plain test books seed the search: their first byte is the length of the query.
         search) dir=crates/paperust-app/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books" ;;
         # The plain test books, in several scripts, seed the shaper.

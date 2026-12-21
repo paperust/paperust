@@ -135,7 +135,9 @@ dependencies = [
  "paperust-app",
  "paperust-fonts",
  "paperust-formats",
+ "paperust-hal",
  "paperust-layout",
+ "paperust-platform",
  "paperust-text",
 ]
 

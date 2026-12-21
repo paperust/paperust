@@ -1,10 +1,11 @@
 //! Shared by the fuzz targets: a book file opened as the reader opens it and laid out to its end.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use paperust_app::book::search::{BookSearch, Hits, SearchScan, Step};
-use paperust_app::book::{BookLimits, MAX_NOTE_PAGES, Place, RenderConfig};
+use paperust_app::book::{BookLimits, CardPatterns, MAX_NOTE_PAGES, Place, RenderConfig};
 use paperust_fonts::{EpdFont, FontFamily};
 use paperust_formats::BookSource;
 use paperust_layout::{BlockStyle, ContentParser as _, FontMeasure, LinkTarget, Page, PageElement, Typesetting};
@@ -100,6 +101,27 @@ fn config(show_images: bool) -> RenderConfig {
     }
 }
 
+/// The pattern files that paperust-hyphen ships in the folder of a card, read within the limits
+/// of the C3: books in Polish, Dutch, Portuguese and the other languages of the files are
+/// hyphenated by them, as on the reader.
+fn card_patterns() -> CardPatterns {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    let root = ROOT.get_or_init(|| {
+        let root = scratch("card");
+        let dir = root.join(paperust_app::HYPHEN_DIR);
+        std::fs::create_dir_all(&dir).expect("pattern folder");
+        let shipped = std::path::Path::new(env!("PAPERUST_HYPHEN_DIR")).join("patterns");
+        for entry in std::fs::read_dir(&shipped).expect("the pattern files of paperust-hyphen") {
+            let path = entry.expect("a pattern file").path();
+            if path.extension().is_some_and(|extension| extension == paperust_app::HYPHEN_EXTENSION) {
+                std::fs::copy(&path, dir.join(path.file_name().expect("a name"))).expect("pattern file copied");
+            }
+        }
+        root
+    });
+    CardPatterns::in_folder(Rc::new(paperust_hal::storage::StdStorage), root, &paperust_platform::Profile::Lite.limits())
+}
+
 /// A file of this process under the temporary folder; the same path for every input.
 fn scratch(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("paperust-app-fuzz-{}", std::process::id()));
@@ -193,7 +215,8 @@ fn search(source: &BookSource, config: &RenderConfig, work: &std::path::Path, ne
 /// their popup does, within its pages. The links of the pages are over words of their lines, and
 /// the first targets of links within the book are looked for, as following them does. The book is
 /// searched for the longest word of its first page, as the search of the reader does. The working
-/// folder starts empty, so converted pictures of an earlier input are not found again.
+/// folder starts empty, so converted pictures of an earlier input are not found again. A book in
+/// a language of a pattern file of paperust-hyphen is hyphenated by it ([`card_patterns`]).
 pub fn read_book(name: &str, data: &[u8], show_images: bool) {
     let path = scratch(name);
     std::fs::write(&path, data).expect("scratch file");
@@ -202,9 +225,11 @@ pub fn read_book(name: &str, data: &[u8], show_images: bool) {
     std::fs::create_dir_all(&work).expect("work folder");
     let source = BookSource::file(&path);
     let config = config(show_images);
-    let Ok(mut parser) = paperust_app::book::open_at(&source, config.clone(), &work, None, BookLimits::DEFAULT) else {
+    let Ok(parser) = paperust_app::book::open_at(&source, config.clone(), &work, None, BookLimits::DEFAULT) else {
         return;
     };
+    let patterns = card_patterns();
+    let mut parser = parser.with_card_patterns(&patterns);
     let mut notes = Vec::new();
     let families: Vec<&FontFamily> = sizes().iter().collect();
     let shaper = Typesetting::default().shaper();
@@ -249,7 +274,6 @@ pub fn read_book(name: &str, data: &[u8], show_images: bool) {
             assert_eq!(pos.spine, spine, "a target in another file");
         }
     }
-    let patterns = paperust_app::book::CardPatterns::none();
     let book = paperust_app::book::NoteSource { source: &source, work_dir: &work, limits: BookLimits::DEFAULT, patterns: &patterns };
     for (n, (note, pos)) in notes.into_iter().enumerate() {
         let at = (n % 2 == 0).then_some(pos.byte);

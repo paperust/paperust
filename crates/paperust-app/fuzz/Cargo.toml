@@ -11,6 +11,8 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 paperust-app = { path = ".." }
+paperust-hal = { path = "../../paperust-hal" }
+paperust-platform = { path = "../../paperust-platform" }
 # The parsers of paperust-formats are fuzzed there on their events; these targets lay their
 # events out as the reader does. A tag or rev is pinned when they are published (see
 # ../../../Cargo.toml).
