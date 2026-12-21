@@ -2,7 +2,8 @@
 # Peak heap of the reader under valgrind massif: the simulator on the X3 and X4 profiles (home,
 # a novel opened cold and warm as EPUB, as an EPUB of 2000 files, as plain text, as Markdown and
 # as FB2, pictures in EPUB and FB2, the reference FB2, the popup of a note in FB2 and EPUB, a link
-# followed far into a novel not laid out yet and back in EPUB and FB2, the novel in a font family from the card,
+# followed far into a novel not laid out yet and back in EPUB and FB2, a search of the novel not
+# laid out yet in EPUB and FB2 and its match in the last chapter, the novel in a font family from the card,
 # the custom sleep image; the pictures and the sleep image also on the X4 Pro), its web server
 # with a novel uploaded and downloaded, alone and with the novel read and its time synced from the
 # book's settings (the radio on, the reader kept as that left it: on X3 and X4 the book is
@@ -33,6 +34,9 @@ python3 /work/tools/heap/genbook.py /tmp/novel-links.fb2
 PAPERUST_SIBLINGS=/ python3 -c "
 import sys; sys.path.insert(0, '/work/tools/golden'); import golden
 open('/tmp/notes.epub', 'wb').write(golden.notes_epub()); open('/tmp/notes.fb2', 'w').write(golden.notes_fb2())"
+# The presses that type "chapter 4" on the keyboard of a search and confirm it.
+search_keys=$(PAPERUST_SIBLINGS=/ python3 -c "
+import sys; sys.path.insert(0, '/work/tools/golden'); import golden; print(golden.search_keys('chapter 4'))")
 mkdir -p /tmp/pictures
 python3 /work/tools/heap/genimage.py /tmp/pictures
 fresh() { rm -rf /tmp/card /tmp/frames; mkdir -p /tmp/card /tmp/frames; [ $# -eq 0 ] || cp "$@" /tmp/card/; }
@@ -73,15 +77,23 @@ for board in x3 x4; do
   # layout stops for it and goes on after).
   fresh /tmp/novel-notes.epub
   run_sim "$board-novel-with-notes-cold" $board "power,power,power,up,power,back,idle,down,down,down"
-  # Links (G3), cold: from the contents of the novel, "Links on this page" (six rows below the
+  # Links (G3), cold: from the contents of the novel, "Links on this page" (seven rows below the
   # first in EPUB, whose contents are no chapter; above the chapter row of the contents in FB2),
   # the link to a paragraph deep in the 38th chapter, which lays the book out to it (on the C3 the
   # layout stops while the target is looked for, the whole file of an FB2 book), and "Return"
   # (above the rows of the chapters before) back to the contents.
   fresh /tmp/novel-links.epub
-  run_sim "$board-links-epub-cold" $board "power,power,power$(printf ',down%.0s' $(seq 6)),power,power,power$(printf ',up%.0s' $(seq 38)),power,down"
+  run_sim "$board-links-epub-cold" $board "power,power,power$(printf ',down%.0s' $(seq 7)),power,power,power$(printf ',up%.0s' $(seq 38)),power,down"
   fresh /tmp/novel-links.fb2
   run_sim "$board-links-fb2-cold" $board "power,power,power,up,power,power,power$(printf ',up%.0s' $(seq 39)),power,down"
+  # Search (G4), cold: from the first chapter's row of the book menu, "Search in the book" (the
+  # row above), "chapter 4" typed on the keyboard with the buttons, its second match (the
+  # heading of chapter 40), which lays the book out to it; on the C3 the layout stops for the
+  # search, which reads the whole book from a second source.
+  fresh /tmp/novel.epub
+  run_sim "$board-search-epub-cold" $board "power,power,power,up,power,$search_keys,down,power,down"
+  fresh /tmp/novel.fb2
+  run_sim "$board-search-fb2-cold" $board "power,power,power,up,power,$search_keys,down,power,down"
   # A family from the card of .epdfont version 1 (a regular and a bold face), as users have.
   fresh /tmp/novel.epub
   mkdir -p /tmp/card/.config/paperust/fonts/Card
@@ -134,10 +146,11 @@ serve_sim() { # name board script: after the script the simulator serves the car
 }
 fresh /tmp/novel.epub
 serve_sim web x3 ""
-# Three pages of the novel turned, the book menu (on the first chapter), its settings, "Sync
-# time" (18 rows below the first), "Join Network", the open network: the radio is on. The novel is
-# laid out to its end first, or (cold) only its first pages are, the rest left for idle time.
-sync_time="down,down,down,power,up,up,up,up,power$(printf ',down%.0s' $(seq 18)),power,power,down,power"
+# Three pages of the novel turned, the book menu (on the first chapter), its settings (five rows
+# above), "Sync time" (18 rows below the first), "Join Network", the open network: the radio is
+# on. The novel is laid out to its end first, or (cold) only its first pages are, the rest left
+# for idle time.
+sync_time="down,down,down,power,up,up,up,up,up,power$(printf ',down%.0s' $(seq 18)),power,power,down,power"
 for board in x3 x4; do
   fresh /tmp/novel.epub
   serve_sim "$board-book-radio" $board "power,power,idle,$sync_time"

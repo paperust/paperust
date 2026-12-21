@@ -505,6 +505,38 @@ MAIN_SIM = os.environ.get("GOLDEN_PRE_SIM", os.path.join(REPO, "out", "golden", 
 FATLOCK = os.path.join(REPO, "tools", "fatlock", "run.sh")
 
 
+def search_keys(text):
+    """The presses that type `text` on the keyboard of a search (G4) and confirm it: the rows
+    with long presses, the keys of a row with Left and Right, as the cursor of the keyboard moves."""
+    rows = ["abcdefghij", "klmnopqrst", "uvwxyz'-.,", "абвгдежзий", "клмнопрсту", "фхцчшщъыьэ",
+            "юяёіїєґў!?", "1234567890", ":;\"()&/@#%"]
+    row, col, keys = 1, 0, []
+
+    def to(target_row, target_col):
+        nonlocal row, col
+        while row != target_row:
+            keys.append("down-hold" if target_row > row else "up-hold")
+            row += 1 if target_row > row else -1
+            if row == 0:
+                col = 1 if col <= 2 else 4 if col <= 6 else 8
+        while col != target_col:
+            keys.append("right" if target_col > col else "left")
+            if row == 0:
+                col = {1: 4, 4: 8, 8: 8}[col] if target_col > col else {8: 4, 4: 1, 1: 1}[col]
+            else:
+                col += 1 if target_col > col else -1
+        keys.append("power")
+
+    for char in text:
+        if char == " ":
+            to(0, 4)
+        else:
+            at = next(r for r, keys_row in enumerate(rows) if char in keys_row)
+            to(at + 1, rows[at].index(char))
+    to(0, 8)
+    return ",".join(keys)
+
+
 def run(sim, board, settings, script, plugged, card="all", pre=None):
     with tempfile.TemporaryDirectory(prefix="golden-") as tmp:
         sd = os.path.join(tmp, "sd")
@@ -674,6 +706,33 @@ def main():
     for settings in ["default", "dark"]:
         cases.append(("x4pro", settings, "power,power,tap:60:80,back,tap:120:122,back,tap:100:163,tap:240:400,tap:60:206,"
                       "back,back,back", False, "links"))
+    # G4, search: from the book menu ("Search in the book", after "Add bookmark"; two rows lower
+    # on the X4 Pro, after the light) on every board, a query typed with the buttons on the
+    # keyboard of the search, the results, a match shown with its words underlined, "Next match"
+    # and "Previous match", a page turn that takes the underline away, "Return" to the page the
+    # search left and a restart. In long.txt (no chapters: the menu opens on its first row) the
+    # matches pass the cap (100 on the C3, 500 on the X4 Pro): "Next matches" goes on, and a match
+    # of the second hundred is laid out to on the C3. In reference.epub the menu opens on its
+    # first chapter, the row after the head.
+    for board in BOARDS:
+        head = 9 if board == "x4pro" else 7
+        search = head - 1
+        for settings in ["default", "dark"]:
+            # long.txt: results, a match, next, previous, a turn, Return, a restart.
+            txt = "down,down,down,down,down,power,down,down"
+            cases.append((board, settings, f"{txt},{menu(0, search)},{search_keys('amet')},power,"
+                          f"{menu(0, head + 1)},{menu(0, head + 2)},down,up,{menu(0, head + 2)},restart,down", False))
+            # The next matches past the cap, a match of them, back to the results and Return.
+            cases.append((board, settings, f"{txt},{menu(0, search)},{search_keys('ipsum')},up,up,power,power,"
+                          f"{menu(0, head)},back,{menu(0, head + 2)},back", False))
+        # reference.epub, whose first match is in its second chapter, on whose row the menu opens
+        # after the rows of the search: the recent query again and its second match ("ежиум"
+        # finds "ёжиум"); a query of Cyrillic and Latin words found nowhere, Back from its results
+        # to the menu, which has the rows of the search now.
+        epub = "down,down,down,down,down,down,power,down"
+        cases.append((board, "default", f"{epub},{menu(head, search)},{search_keys('ежиум')},power,"
+                      f"{menu(head + 4, search)},power,down,power,back,back,back", False))
+        cases.append((board, "land", f"{epub},{menu(head, search)},{search_keys('ёж and')},back,back,back,down", False))
     if only is not None:
         cases = cases[:only]
     with open(outfile, "w") as f:
