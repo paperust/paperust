@@ -188,8 +188,8 @@ fn tables_change_only_the_pages_of_books_with_tables_and_keep_their_text() {
 /// before).
 const CHANGED: &[(&str, usize, usize, usize, usize, bool)] = &[
     ("every element", 80, 80, 40, 0, true),
-    ("tables", 1, 27, 344, 58, false),
-    ("huge table", 1, 220, 3741, 61, false),
+    ("tables", 1, 32, 357, 44, false),
+    ("huge table", 1, 218, 3737, 41, false),
     ("generated.fb2.zip:every-element.fb2", 80, 80, 40, 0, true),
     ("every element.html", 46, 46, 30, 0, true),
     ("headings.html", 54, 56, 12, 0, true),
@@ -219,8 +219,8 @@ const CHANGED: &[(&str, usize, usize, usize, usize, bool)] = &[
     ("random 25.html", 8, 9, 5, 0, true),
     ("random 27.html", 24, 24, 8, 0, true),
     ("random 28.html", 22, 22, 4, 0, true),
-    ("tables.html", 1, 26, 343, 61, false),
-    ("huge table.html", 1, 219, 3741, 61, false),
+    ("tables.html", 1, 25, 339, 38, false),
+    ("huge table.html", 1, 218, 3737, 41, false),
     ("every element.epub", 46, 46, 30, 0, true),
     ("headings.epub", 54, 56, 12, 0, true),
     ("random 0.epub", 31, 31, 5, 0, true),
@@ -249,8 +249,8 @@ const CHANGED: &[(&str, usize, usize, usize, usize, bool)] = &[
     ("random 25.epub", 8, 9, 5, 0, true),
     ("random 27.epub", 24, 24, 8, 0, true),
     ("random 28.epub", 22, 22, 4, 0, true),
-    ("tables.epub", 1, 26, 343, 61, false),
-    ("huge table.epub", 1, 219, 3741, 61, false),
+    ("tables.epub", 1, 32, 353, 44, false),
+    ("huge table.epub", 1, 224, 3747, 48, false),
     ("many.epub", 320, 320, 42, 0, true),
     ("many without toc.epub", 320, 320, 42, 0, true),
     ("too much css.epub", 104, 104, 30, 0, true),
@@ -260,7 +260,7 @@ const CHANGED: &[(&str, usize, usize, usize, usize, bool)] = &[
     ("random book 3.epub", 97, 97, 7, 0, true),
     ("random book 4.epub", 61, 61, 4, 0, true),
     ("random book 5.epub", 28, 28, 8, 0, true),
-    ("table notes.epub", 2, 30, 445, 70, false),
+    ("table notes.epub", 2, 35, 454, 57, false),
     ("generated.html.zip:every-element.html", 46, 46, 30, 0, true),
 ];
 
