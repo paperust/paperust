@@ -83,8 +83,9 @@ fuzz seconds="300" *targets=fuzz_targets:
         http) dir=crates/paperust-web/fuzz; seeds="" ;;
         firmware) dir=crates/paperust-platform/fuzz; seeds="seeds/$target" ;;
         remote_*) dir=crates/paperust-remote/fuzz; seeds="seeds/$target" ;;
-        # The test books of paperust-formats, the hostile ones among them, seed the book targets.
-        book_*) dir=crates/paperust-app/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books {{siblings}}/paperust-formats/testdata/books/hostile" ;;
+        # The test books of paperust-formats, the hostile ones among them, and its books of
+        # tables (fuzz/seeds) seed the book targets.
+        book_*) dir=crates/paperust-app/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books {{siblings}}/paperust-formats/testdata/books/hostile {{siblings}}/paperust-formats/fuzz/seeds" ;;
         # The plain test books seed the search: their first byte is the length of the query.
         search) dir=crates/paperust-app/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books" ;;
         # The plain test books, in several scripts, seed the shaper.
