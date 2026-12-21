@@ -163,6 +163,7 @@ const CHANGED: &[(&str, usize, usize, usize)] = &[
     ("too much css.epub", 104, 104, 4),
     ("random book 0.epub", 151, 150, 8),
     ("notes.epub", 32, 27, 22),
+    ("table notes.epub", 3, 2, 2),
     ("footnotes", 30, 21, 30),
 ];
 

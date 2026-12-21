@@ -39,7 +39,13 @@
 //!     spine and a zero u64; 2 out of the book: the u16 index of its URL and a zero u64), 15
 //!     bytes each; then the URLs of the page, each once: a u16 count, the u16 end of each in their
 //!     bytes, and the bytes, UTF-8, at most [`MAX_PAGE_URL_BYTES`] (a URL past them is kept as an
-//!     empty one). A page without either ends with its arena;
+//!     empty one); the count is 0 (and no URLs follow) only when the table of the page follows.
+//!     A page with a table ([`paperust_layout::PageCell`]) ends with its boxes: a u16 count, then
+//!     for each the i16 x, the i16 y, the u16 width and the u16 height of the box and a u8 of
+//!     flags (bit 0: open at the top, [`PageCell::open_top`]), nine bytes each; then the lines
+//!     that repeat words of the table ([`Page::repeats`]): a u16 count and the u16 index of each
+//!     among the elements of the page, going up. A page without notes, links or a table ends with
+//!     its arena;
 //!   - a part end (kind 1), once a part is laid out to its end ([`PageStore::finish`]): the u16
 //!     spine and the u16 count of anchors of the part, the u32 number of its first page in the
 //!     book, the u32 count of its pages, the u32 offset of the part end before it (0 for none),
@@ -68,6 +74,9 @@
 //! of a page is read alone, six bytes, to find the page that holds a position
 //! ([`PageStore::page_holding`]). The file stays open while the book is.
 //!
+//! Format 8 gave the pages their tables (G5), the boxes of their cells and the lines that repeat
+//! words, behind the links, so that a page without one is as it was.
+//!
 //! Format 7 gave the pages their links (G3), behind the references to notes, so that a page
 //! without one is as it was.
 //!
@@ -89,7 +98,7 @@ use std::path::Path;
 
 use paperust_doc::{Baseline, NoteId, SourcePos};
 use paperust_fonts::Style;
-use paperust_layout::{BlockStyle, LinkTarget, Page, PageElement};
+use paperust_layout::{BlockStyle, LinkTarget, Page, PageCell, PageElement};
 
 use crate::book::DoneParts;
 
@@ -97,7 +106,7 @@ const BLOCK_STYLES: [BlockStyle; 4] = [BlockStyle::Justified, BlockStyle::Left, 
 const FONT_STYLES: [Style; 4] = [Style::Regular, Style::Bold, Style::Italic, Style::BoldItalic];
 const MAGIC: &[u8; 4] = b"PRPG";
 /// Changes with the header, the records or the part ends.
-pub const FORMAT_VERSION: u16 = 7;
+pub const FORMAT_VERSION: u16 = 8;
 /// The key, then slot A in the first sector of the file and slot B in the second.
 const KEY_LEN: usize = 32;
 const SLOT_LEN: usize = 16;
@@ -128,6 +137,10 @@ const NOTE_LEN: usize = 12;
 /// A run of the words of a link: its first and last word, the kind of its target, a spine or
 /// the index of a URL, and an id.
 const LINK_LEN: usize = 15;
+/// The box of a cell of a table: its place, its size and its flags.
+const CELL_LEN: usize = 9;
+/// The flag of a box open at the top.
+const CELL_OPEN_TOP: u8 = 1;
 /// The bytes of the URLs of a page, each URL kept once: a page of a list of references stays
 /// well within [`MAX_PAGE_LEN`]. A URL past them is kept as an empty one (the link still leads
 /// out of the book, its address unknown).
@@ -867,7 +880,8 @@ fn emit(page: &Page, put: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result
             put(path.as_bytes())?;
         }
     }
-    if !page.notes.is_empty() || !page.links.is_empty() {
+    let table = !page.cells.is_empty() || !page.repeats.is_empty();
+    if !page.notes.is_empty() || !page.links.is_empty() || table {
         put(&count(page.notes.len())?.to_le_bytes())?;
         // A reference names a word of the page: the words of the lines before its line count.
         // The references come in the order of the lines.
@@ -878,6 +892,9 @@ fn emit(page: &Page, put: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result
             put(&note.note.spine.to_le_bytes())?;
             put(&note.note.id.to_le_bytes())?;
         }
+    }
+    if page.links.is_empty() && table {
+        put(&0u16.to_le_bytes())?;
     }
     if !page.links.is_empty() {
         put(&count(page.links.len())?.to_le_bytes())?;
@@ -912,6 +929,25 @@ fn emit(page: &Page, put: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result
         }
         for url in &urls {
             put(url.as_bytes())?;
+        }
+    }
+    if table {
+        put(&count(page.cells.len())?.to_le_bytes())?;
+        for cell in &page.cells {
+            let ([x, y], [w, h]) =
+                ([cell.x, cell.y].map(i16::to_le_bytes), [cell.width, cell.height].map(u16::to_le_bytes));
+            let flags = if cell.open_top { CELL_OPEN_TOP } else { 0 };
+            put(&[x[0], x[1], y[0], y[1], w[0], w[1], h[0], h[1], flags])?;
+        }
+        put(&count(page.repeats.len())?.to_le_bytes())?;
+        // Lines of the page, going up.
+        if page.repeats.windows(2).any(|pair| pair[0] >= pair[1])
+            || page.repeats.last().is_some_and(|last| usize::from(*last) >= page.elements.len())
+        {
+            return Err(invalid());
+        }
+        for line in &page.repeats {
+            put(&line.to_le_bytes())?;
         }
     }
     Ok(())
@@ -1010,6 +1046,7 @@ pub fn read_page_files(dir: &Path, data: &[u8]) {
             let view = page.view();
             let _ = (view.elements().count(), view.words().map(|word| word.text.len()).sum::<usize>());
             let _ = view.links().map(|run| run.last).max();
+            let _ = (view.cells().map(|cell| cell.height).max(), view.repeats().max());
         }
         return;
     }
@@ -1045,7 +1082,12 @@ pub fn read_page_files(dir: &Path, data: &[u8]) {
                 last: 1,
                 target: paperust_layout::LinkTarget::External("https://example.org".into()),
             }];
-            let page = Page { elements, start: SourcePos { spine, byte: 9 }, notes, links };
+            // Every other page with a table.
+            let (cells, repeats) = match spine % 2 {
+                0 => (vec![PageCell { x: 1, y: 2, width: 30, height: 40, open_top: true }], vec![0]),
+                _ => (Vec::new(), Vec::new()),
+            };
+            let page = Page { elements, start: SourcePos { spine, byte: 9 }, notes, links, cells, repeats };
             if store.append(&page).is_err() {
                 return;
             }
@@ -1109,6 +1151,10 @@ pub struct PageBuf {
     paths_at: usize,
     notes_at: usize,
     links_at: usize,
+    /// Where the boxes of the cells start, and the lines that repeat words; the length of the
+    /// record for a page without a table.
+    cells_at: usize,
+    repeats_at: usize,
 }
 
 impl PageBuf {
@@ -1158,50 +1204,84 @@ impl PageBuf {
                 return Err(invalid());
             }
         }
+        let mut cells_at = bytes.len();
         if bytes.len() > links_at {
-            // The links, each over words of the page, and their URLs.
+            // The links, each over words of the page, and their URLs; or none, and a table.
             let count = u16_at(bytes, links_at).ok_or_else(truncated)?;
-            let urls_at = links_at + 2 + LINK_LEN * usize::from(count);
-            let links = bytes.get(links_at + 2..urls_at).ok_or_else(truncated)?;
-            // The URLs: their count, where each ends, then their bytes.
-            let url_count = usize::from(u16_at(bytes, urls_at).ok_or_else(truncated)?);
-            let ends_at = urls_at + 2;
-            let texts_at = ends_at + 2 * url_count;
-            let ends = bytes.get(ends_at..texts_at).ok_or_else(truncated)?;
-            let texts = bytes.get(texts_at..).ok_or_else(truncated)?;
-            let mut start = 0;
-            for end in ends.as_chunks::<2>().0 {
-                let end = usize::from(u16::from_le_bytes(*end));
-                let url = texts.get(start..end).ok_or_else(invalid)?;
-                if std::str::from_utf8(url).is_err() {
-                    return Err(invalid());
-                }
-                start = end;
+            cells_at = if count == 0 { links_at + 2 } else { Self::parse_links(bytes, links_at, count, words)? };
+            if count == 0 && cells_at == bytes.len() {
+                return Err(invalid());
             }
-            if start != texts.len() {
+        }
+        let mut repeats_at = bytes.len();
+        if bytes.len() > cells_at {
+            // The boxes of the cells, then the lines that repeat words, going up, and nothing
+            // after them.
+            let count = u16_at(bytes, cells_at).ok_or_else(truncated)?;
+            repeats_at = cells_at + 2 + CELL_LEN * usize::from(count);
+            let cells = bytes.get(cells_at + 2..repeats_at).ok_or_else(truncated)?;
+            if cells.as_chunks::<CELL_LEN>().0.iter().any(|cell| cell[8] & !CELL_OPEN_TOP != 0) {
+                return Err(invalid());
+            }
+            let repeats = usize::from(u16_at(bytes, repeats_at).ok_or_else(truncated)?);
+            let lines = bytes.get(repeats_at + 2..).ok_or_else(truncated)?;
+            if lines.len() != 2 * repeats || (count == 0 && repeats == 0) {
                 return Err(invalid());
             }
             let mut next = 0u32;
-            for link in links.as_chunks::<LINK_LEN>().0 {
-                let ([first, last, field], kind) =
-                    ([0, 2, 5].map(|at| u16::from_le_bytes([link[at], link[at + 1]])), link[4]);
-                // Each run over words of the page, after the run before it.
-                if count == 0 || u32::from(first) < next || first > last || last >= words || kind > LINK_OUT {
+            for line in lines.as_chunks::<2>().0 {
+                let line = u16::from_le_bytes(*line);
+                if u32::from(line) < next || line >= elements {
                     return Err(invalid());
                 }
-                if kind == LINK_OUT && usize::from(field) >= url_count {
-                    return Err(invalid());
-                }
-                next = u32::from(last) + 1;
+                next = u32::from(line) + 1;
             }
         }
         (self.words_at, self.arena_at, self.paths_at) = (at, arena_at, arena_at + text);
         (self.notes_at, self.links_at) = (notes_at, links_at);
+        (self.cells_at, self.repeats_at) = (cells_at, repeats_at);
         // The elements end early only at a path that is not UTF-8.
         if self.view().elements().count() != usize::from(elements) {
             return Err(invalid());
         }
         Ok(())
+    }
+
+    /// Checks the `count` links at `links_at` of a page of `words` words, and their URLs.
+    /// Returns where they end.
+    fn parse_links(bytes: &[u8], links_at: usize, count: u16, words: u16) -> io::Result<usize> {
+        let truncated = invalid;
+        let urls_at = links_at + 2 + LINK_LEN * usize::from(count);
+        let links = bytes.get(links_at + 2..urls_at).ok_or_else(truncated)?;
+        // The URLs: their count, where each ends, then their bytes.
+        let url_count = usize::from(u16_at(bytes, urls_at).ok_or_else(truncated)?);
+        let ends_at = urls_at + 2;
+        let texts_at = ends_at + 2 * url_count;
+        let ends = bytes.get(ends_at..texts_at).ok_or_else(truncated)?;
+        let texts = bytes.get(texts_at..).ok_or_else(truncated)?;
+        let mut start = 0;
+        for end in ends.as_chunks::<2>().0 {
+            let end = usize::from(u16::from_le_bytes(*end));
+            let url = texts.get(start..end).ok_or_else(invalid)?;
+            if std::str::from_utf8(url).is_err() {
+                return Err(invalid());
+            }
+            start = end;
+        }
+        let mut next = 0u32;
+        for link in links.as_chunks::<LINK_LEN>().0 {
+            let ([first, last, field], kind) =
+                ([0, 2, 5].map(|at| u16::from_le_bytes([link[at], link[at + 1]])), link[4]);
+            // Each run over words of the page, after the run before it.
+            if u32::from(first) < next || first > last || last >= words || kind > LINK_OUT {
+                return Err(invalid());
+            }
+            if kind == LINK_OUT && usize::from(field) >= url_count {
+                return Err(invalid());
+            }
+            next = u32::from(last) + 1;
+        }
+        Ok(texts_at + start)
     }
 
     /// The page as it is read.
@@ -1213,6 +1293,8 @@ impl PageBuf {
             paths_at: self.paths_at,
             notes_at: self.notes_at,
             links_at: self.links_at,
+            cells_at: self.cells_at,
+            repeats_at: self.repeats_at,
         }
     }
 
@@ -1243,6 +1325,8 @@ pub struct PageView<'a> {
     paths_at: usize,
     notes_at: usize,
     links_at: usize,
+    cells_at: usize,
+    repeats_at: usize,
 }
 
 /// Where a link of a page leads, read from the page.
@@ -1333,6 +1417,40 @@ impl<'a> PageView<'a> {
         })
     }
 
+    /// The boxes of the cells of the tables of the page.
+    pub fn cells(&self) -> impl Iterator<Item = PageCell> + use<'a> {
+        let cells = self.bytes.get(self.cells_at + 2..self.repeats_at).unwrap_or_default();
+        cells.as_chunks::<CELL_LEN>().0.iter().map(|cell| {
+            let [x0, x1, y0, y1, w0, w1, h0, h1, flags] = *cell;
+            PageCell {
+                x: i16::from_le_bytes([x0, x1]),
+                y: i16::from_le_bytes([y0, y1]),
+                width: u16::from_le_bytes([w0, w1]),
+                height: u16::from_le_bytes([h0, h1]),
+                open_top: flags & CELL_OPEN_TOP != 0,
+            }
+        })
+    }
+
+    /// The lines of the page that repeat words of a table ([`Page::repeats`]), as indexes among
+    /// its elements, going up.
+    pub fn repeats(&self) -> impl Iterator<Item = u16> + use<'a> {
+        let lines = self.bytes.get(self.repeats_at + 2..).unwrap_or_default();
+        lines.as_chunks::<2>().0.iter().map(|line| u16::from_le_bytes(*line))
+    }
+
+    /// Whether the element `index` of the page is a line that repeats words of a table.
+    pub fn repeats_words(&self, index: usize) -> bool {
+        self.repeats().any(|line| usize::from(line) == index)
+    }
+
+    /// The lines and pictures of the page but the lines that repeat words of a table: the text
+    /// of the book on it.
+    pub fn text_elements(&self) -> impl Iterator<Item = Element<'a>> + use<'a> {
+        let view = *self;
+        self.elements().enumerate().filter(move |(index, _)| !view.repeats_words(*index)).map(|(_, element)| element)
+    }
+
     /// The words of the lines of the page, in order.
     pub fn words(&self) -> impl Iterator<Item = Word<'a>> + use<'a> {
         self.elements()
@@ -1412,7 +1530,14 @@ impl<'a> PageView<'a> {
                 }
             })
             .collect();
-        Page { elements, start: self.start(), notes: page_notes, links: page_links }
+        Page {
+            elements,
+            start: self.start(),
+            notes: page_notes,
+            links: page_links,
+            cells: self.cells().collect(),
+            repeats: self.repeats().collect(),
+        }
     }
 }
 
@@ -1551,6 +1676,16 @@ mod tests {
                 },
                 PageElement::Line { line: last, x: -3, y: 700 },
             ],
+            // Every other page with a table: two boxes, the second open at the top, and the
+            // last line a repeated one.
+            cells: match seed % 2 {
+                0 => vec![
+                    PageCell { x: -1, y: 2, width: 40 + seed, height: 30, open_top: false },
+                    PageCell { x: 38, y: 2, width: 20, height: 700, open_top: true },
+                ],
+                _ => Vec::new(),
+            },
+            repeats: if seed.is_multiple_of(2) { vec![2] } else { Vec::new() },
         }
     }
 
@@ -1980,6 +2115,8 @@ mod tests {
                 PageLink { line: 0, first: 0, last: 1, target: LinkTarget::External("ab".into()) },
                 PageLink { line: 0, first: 3, last: 4, target: LinkTarget::Start(0x0102) },
             ],
+            cells: Vec::new(),
+            repeats: Vec::new(),
         };
         let mut record = Vec::new();
         encode(&page, &mut record).unwrap();
@@ -2004,6 +2141,65 @@ mod tests {
         buf.parse().unwrap();
         assert_eq!(buf.view().to_page(), page);
         assert_eq!(buf.view().start(), page.start);
+    }
+
+    /// A page with a table and neither notes nor links: their counts zero, the boxes, then the
+    /// repeated lines; damage in them is an error.
+    #[test]
+    fn a_page_record_ends_with_its_table() {
+        let line = |y| PageElement::Line {
+            line: TextLine { words: vec![LineWord::new(b"a".to_vec(), 3, Style::Regular)], style: BlockStyle::Left },
+            x: 0,
+            y,
+        };
+        let page = Page {
+            elements: vec![line(0), line(20)],
+            start: SourcePos::new(1, 2),
+            notes: Vec::new(),
+            links: Vec::new(),
+            cells: vec![
+                PageCell { x: -2, y: 3, width: 0x0104, height: 5, open_top: false },
+                PageCell { x: 6, y: 7, width: 8, height: 9, open_top: true },
+            ],
+            repeats: vec![1],
+        };
+        let mut record = Vec::new();
+        encode(&page, &mut record).unwrap();
+        let payload = [
+            1, 0, 2, 0, 0, 0, 2, 0, 2, 0, //
+            0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 20, 0, 1, 1, 0, //
+            3, 0, 1, 0, 3, 0, 1, 0, b'a', b'a', //
+            // No notes, no links.
+            0, 0, 0, 0, //
+            // Two boxes, then one repeated line: the second.
+            2, 0, 0xfe, 0xff, 3, 0, 4, 1, 5, 0, 0, 6, 0, 7, 0, 8, 0, 9, 0, 1, //
+            1, 0, 1, 0,
+        ];
+        assert_eq!(record[8..], payload);
+        let parse = |bytes: &[u8]| {
+            let mut buf = PageBuf { bytes: bytes.to_vec(), ..PageBuf::default() };
+            buf.parse().map(|()| buf.view().to_page())
+        };
+        assert_eq!(parse(&payload).unwrap(), page);
+        let damaged = |at: usize, value: u8| {
+            let mut bytes = payload.to_vec();
+            bytes[at] = value;
+            parse(&bytes).is_err()
+        };
+        let cells = payload.len() - 4 - 2 * CELL_LEN - 2;
+        assert!(damaged(cells - 2, 1), "a link that is not there");
+        assert!(damaged(cells + 2 + CELL_LEN - 1, 2), "a flag unknown");
+        assert!(damaged(payload.len() - 2, 2), "a repeated line past the elements");
+        assert!(damaged(payload.len() - 4, 2), "repeated lines cut short");
+        assert!(damaged(cells, 3), "boxes cut short");
+        assert!(parse(&payload[..cells]).is_err(), "no table after links of none");
+        let mut longer = payload.to_vec();
+        longer.push(0);
+        assert!(parse(&longer).is_err(), "bytes after the table");
+        // Without a table, the record ends as before it.
+        let plain = Page { cells: Vec::new(), repeats: Vec::new(), ..page.clone() };
+        encode(&plain, &mut record).unwrap();
+        assert_eq!(record[8..], payload[..cells - 4]);
     }
 
     /// A page of a list of references: 300 links out of the book over two lines each. Their
@@ -2127,8 +2323,15 @@ mod tests {
             start: SourcePos::START,
             notes: Vec::new(),
             links: Vec::new(),
+            cells: Vec::new(),
+            repeats: Vec::new(),
         };
         assert!(encode(&long, &mut record).is_err());
+        // A repeated line past the elements, or two out of order.
+        for repeats in [vec![1], vec![0, 0]] {
+            let page = Page { elements: long.elements.clone(), repeats, ..page(1, 0) };
+            assert!(encode(&page, &mut record).is_err());
+        }
     }
 
     #[test]

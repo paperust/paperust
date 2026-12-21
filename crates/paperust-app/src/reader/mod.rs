@@ -598,7 +598,7 @@ impl Reader {
         if self.load(page - 1, &mut buf).is_err() {
             return Some(page);
         }
-        let last = buf.view().elements().filter_map(|element| match element {
+        let last = buf.view().text_elements().filter_map(|element| match element {
             Element::Line { words, .. } => words.last().map(|word| word.text),
             Element::Image { .. } => None,
         });
@@ -609,7 +609,7 @@ impl Reader {
         if self.load(page, &mut buf).is_err() {
             return Some(page);
         }
-        let first = buf.view().elements().find_map(|element| match element {
+        let first = buf.view().text_elements().find_map(|element| match element {
             Element::Line { mut words, .. } => words.next().map(|word| word.text),
             Element::Image { .. } => None,
         });
@@ -1072,10 +1072,14 @@ impl Reader {
             let sized: &dyn TextMeasure = measure.at_step(word.size).unwrap_or(&measure);
             sized.text_width(text, word.style)
         };
-        // The words of the page, with the baseline of their line.
+        // The words of the page, with the baseline of their line; the lines that repeat words
+        // of a table (its header row on the pages it goes on to) are no text of the book.
         let mut words: Vec<(Word, i32, SeenWord)> = Vec::new();
         for (line, element) in view.elements().enumerate() {
             let Element::Line { words: line_words, x, y } = element else { continue };
+            if view.repeats_words(line) {
+                continue;
+            }
             let baseline =
                 origin + i32::from(y) + line_words.clone().map(|word| ascender(word.size)).max().unwrap_or(0);
             for word in line_words {
@@ -1099,8 +1103,12 @@ impl Reader {
         let mut next = PageBuf::default();
         if matcher.pending().is_some() && self.load(self.current + 1, &mut next).is_ok() {
             let mut index = count;
-            'lines: for (line, element) in next.view().elements().enumerate() {
+            let next_view = next.view();
+            'lines: for (line, element) in next_view.elements().enumerate() {
                 let Element::Line { words: line_words, x, .. } = element else { continue };
+                if next_view.repeats_words(line) {
+                    continue;
+                }
                 for word in line_words {
                     let left = self.margin_side + i32::from(x) + i32::from(word.x);
                     // Lines of the next page are never lines of this one.
@@ -1445,7 +1453,11 @@ impl Reader {
         self.load(page, &mut buf)?;
         let mut words: Vec<String> = Vec::new();
         let mut length = 0;
-        for word in buf.view().words() {
+        let text = buf.view().text_elements().filter_map(|element| match element {
+            Element::Line { words, .. } => Some(words),
+            Element::Image { .. } => None,
+        });
+        for word in text.flatten() {
             let word = String::from_utf8_lossy(word.text).into_owned();
             let added = if words.is_empty() { word.len() } else { word.len() + 1 };
             if !words.is_empty() && length + added > limit {
@@ -1611,6 +1623,21 @@ impl Reader {
                 }
                 Target::Internal(_) | Target::Start(_) => canvas.fill_rect(link.x, y, link.width, 1, Color::Black),
             }
+        }
+        // The cells of a table get a thin frame each; the rules of cells next to each other
+        // fall on the same pixels, and a box that goes on one above it has no top rule.
+        for cell in view.cells() {
+            let (x, y) = (self.margin_side + i32::from(cell.x), origin + i32::from(cell.y));
+            let (width, height) = (i32::from(cell.width), i32::from(cell.height));
+            if width == 0 || height == 0 {
+                continue;
+            }
+            if !cell.open_top {
+                canvas.fill_rect(x, y, width, 1, Color::Black);
+            }
+            canvas.fill_rect(x, y + height - 1, width, 1, Color::Black);
+            canvas.fill_rect(x, y, 1, height, Color::Black);
+            canvas.fill_rect(x + width - 1, y, 1, height, Color::Black);
         }
         for element in view.elements() {
             match element {

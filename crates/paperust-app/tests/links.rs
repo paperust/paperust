@@ -145,6 +145,7 @@ const CHANGED: &[(&str, usize, usize)] = &[("random 27", 15, 1)];
 const LINKED: &[(&str, usize, usize)] = &[
     ("notes", 150, 0),
     ("links", 340, 1),
+    ("tables", 1, 1),
     ("notes.epub", 80, 0),
     ("links.epub", 159, 2),
     ("features.md", 1, 1),

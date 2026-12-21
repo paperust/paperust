@@ -381,7 +381,13 @@ impl BookSearch {
                 | Event::PageBreak
                 | Event::Image(_)
                 | Event::Marker { .. }
-                | Event::ChapterStart => self.gap(pos, hits),
+                | Event::ChapterStart
+                | Event::TableStart
+                | Event::RowStart
+                | Event::CellStart(_)
+                | Event::CellEnd
+                | Event::RowEnd
+                | Event::TableEnd => self.gap(pos, hits),
                 _ => {}
             }
         }
