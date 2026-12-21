@@ -2040,7 +2040,7 @@ inside cells as anywhere else.
 
 | Format | A table |
 | --- | --- |
-| EPUB, HTML | `table`, `tr`, `td`, `th` (bold), the cells of `thead` headers, `colspan` up to 64 and `rowspan` up to 1000 (their leading digits); a `caption` a centred block before the first row; a block of a cell (`p`, `div`, a list item…) and `br` a `LineBreak`; a picture its placeholder; a table inside a cell its rows as lines and its cells as words of that cell; no chapter or `SpaceBelow` inside; a table left open ends with its document or note |
+| EPUB, HTML | `table`, `tr`, `td`, `th` (bold), the cells of `thead` headers, `colspan` up to 64 and `rowspan` up to 1000 (their leading digits); a `caption` a centred block before the first row; a block of a cell (`p`, `div`, a list item…) and `br` a `LineBreak`; a picture its placeholder; a table inside a cell its rows as lines and its cells as words of that cell; no chapter or `SpaceBelow` inside; the end tag of a table ends the cells, rows and paragraphs left open in it, one a step; a table left open ends with its document or note; the rows of `tfoot` where the source has them |
 | FB2 | `table`, `tr`, `td`, `th` (bold) of FB2 2.1 with `colspan` and `rowspan`; a paragraph of a cell a line of it; `empty-line` and pictures left out; a table inside a cell lines of it |
 | Markdown, text | none: a GitHub pipe table stays text (telling it from text needs the line after its header row, which the line reader of Markdown does not look ahead to) |
 
@@ -2051,32 +2051,46 @@ cells of a table are kept until it ends, each word with its face (style, size st
 capitals, baseline) and position, then measured once with the `TextMeasure` of the layout (the
 Shaper on the device):
 
-- **Columns.** A cell's narrowest width is its widest word with the words glued to it (a word
-  wider than a third of the page counts as a third), its widest the width of its paragraphs
-  each on one line. A column takes the most of the cells that span it alone; a cell spanning
-  columns adds what they lack, shared out evenly. If the widest widths fit, the columns take
-  them; if the narrowest fit, each gets its narrowest and a share of the rest by what it lacks
-  of its widest; if the narrowest pass the page by at most a quarter, they are squeezed to it
-  and the line breaking cuts what does not fit. Cell text wraps and is hyphenated within its
-  column, left aligned, header cells centred, a right-to-left paragraph from the right of its
-  cell; the columns keep their order from the left.
-- **The list** (the stacked fallback): when the narrowest widths pass the page by more than a
-  quarter, or the columns would be narrower than a line and a half each, the header rows go in
-  one box line under line, and every other cell goes in a row of its own with the words of its
-  column's header on its left (in at most two fifths of the width): "header: value" lines.
+- **Columns.** A cell's narrowest width is its widest word with the words glued to it, or with
+  hyphenation on the widest piece of a word between its break points with its hyphen (either
+  counted as a third of the page at most); its widest the width of its paragraphs each on one
+  line. A column takes the most of the cells that span it alone; a cell spanning columns adds
+  what they lack, shared out evenly. If the widest widths fit, the columns take them; if the
+  narrowest fit, each gets its narrowest and a share of the rest by what it lacks of its widest;
+  if the narrowest pass the page by at most three quarters, they are squeezed to it. A word
+  wider than its column is cut once into pieces as wide as the column takes, at its break points
+  with hyphenation, else, or when none fits, at the last letter that fits; its pieces are not
+  hyphenated again at line ends. Cell text wraps and is hyphenated within its column, left
+  aligned, header cells centred, a right-to-left paragraph from the right of its cell; the
+  columns keep their order from the left.
+- **The list** (the stacked fallback): when the narrowest widths pass the page by more than
+  three quarters, or the columns would be narrower than a line and a half each, every cell goes
+  in a row of its own with the words of its column's header on its left (in at most two fifths
+  of the width): "header: value" lines. One header row whose every cell is over one cell of the
+  first row shows as the labels of that row, with no box of its own; other header rows go first
+  in one box, line under line.
 - **Rows.** A row is as tall as its tallest cell and goes to the next page whole; a row taller
-  than a page is cut between lines, the rest in boxes without their top rule. A heading right
-  before a table goes with its first row. The header rows (the first rows of header cells, at
-  most three, within a third of the page) go on a page only with room for a row under them and
-  come again at the top of every page the table goes on to, as repeated lines.
+  than a page is cut between lines, the rest in boxes without their top rule, and the next page
+  starts after the last word of this one, so that a place among its lines stays on it. A
+  heading right before a table goes with its first row. The header rows (the first rows of
+  header cells, at most three, within a third of the page) go on a page only with the first
+  row under them (its first lines if it is taller than a page) and come again at the top of
+  every page the table goes on to, as repeated lines.
 - **Spans.** `colspan` is exact. `rowspan` is degraded: the words of the cell go in its first
-  row, which grows to hold them, and the rows below get empty boxes that go on it (no rule
-  between them), so the frame reads as one but the rows below do not share its height.
+  row, which grows to hold them, and the rows below get empty boxes that go on the boxes they
+  overlap in the last row of the page (no rule between them), so the frame reads as one but the
+  rows below do not share its height. No box goes on a header box.
 - **Bounds** (C3): at most 64 columns (a cell past them joins the last of its row), 256 cells,
-  512 words and 6 KiB of text are kept, about what one paragraph keeps. At a bound the complete
-  rows kept are laid out, their columns or the list chosen from them, and the rest of the table
-  follows row by row in those columns; a row too long for the bounds alone is cut there. If not
-  even the first row fits, the table is laid out as paragraphs, one a cell.
+  512 words and 6 KiB of text are kept, about what one paragraph keeps, with 768 marks between
+  them (words, line breaks, the starts and ends of links, references to notes; 16 bytes each),
+  the targets of the links that have a word (4 KiB of addresses at most) and the references to
+  notes (one a word). The marks, the text and the cells are reserved once when a table starts
+  (23 KiB); the targets and notes take at most about 14 KiB more, so a table holds about 37 KiB
+  at worst and 23 KiB in a table of plain text. At a bound the complete rows kept are laid out,
+  their columns or the list chosen from them, and the rest of the table follows row by row in
+  those columns; a row too long for the bounds alone is cut there, and the rest of the row goes
+  on in boxes without their top rule. If not even the first row fits, the table is laid out as
+  paragraphs, one a cell. Words of another file of the book end the table.
 
 The words of a page stay in the order of the source but for a row cut between pages: there the
 later lines of an earlier cell follow the first lines of the cells after it.
@@ -2094,30 +2108,39 @@ cell into the next.
 laid out again once; the places and bookmarks stay, being positions in the source.
 
 **Measured.** The test books of `testdata/books` have no table, and their pages are those of
-version 5. Of the generated books (`tests/tables.rs` of paperust-app): FB2 `tables` 1 page
-before (the cells' text) and 27 now, with 344 boxes; `huge table` (400 rows of 8 cells and a
-table of 100 columns) 1 and 220, 3741 boxes; `tables.html` and `tables.epub` 1 and 26; `table
-notes.epub` (30 rows of notes and links) 2 and 30; `headings` 54 and 56; the 58 random HTML and
-EPUB documents with small tables 1636 pages and 1645. Their words are those of version 6 laid
-out as paragraphs, in the order of the source but in a row taller than a page. The golden trace
-against `d6ccd7f`: 63 of 1039 cases differ, all on the EPUB card, whose filler book holds a
-table of one cell (now a framed cell, not `[Table omitted]`); a build with both switches off
-differs in none. Allocations per page turn are those of `main`: 13 for each pair of pages read
-(none for the other), on the X4 Pro and the X3, in the generated novel and in the novel with
-tables on its table pages. Peak heap (`just heap`, against `d6ccd7f` with the same books): the
-novel with tables laid out cold, +12.6 KiB on the X3 as EPUB (160.5) and +13.5 on the X4; laid
-out to its end, +15.3 on the X3 as EPUB (169.2) and +23.3 as FB2 (124.4), +40.7 on the X4 as FB2
-(136.0). About 16 KiB of it is the cells kept (20.2 KiB in `run_steps` against a window of 4.1);
-the rest of the FB2 growth is the index of the pages of the part laid out, four bytes a page,
-for 4184 pages now against 1258 (on the X4), the cells taking more room than their text
-run together did. Books without tables move by -3.6 to +4.5 KiB, the sampled peak at another
-moment. The C3 image is 32,240 B larger, the X4 Pro image 31,248 B. The fuzz targets of
-paperust-formats and the book targets of paperust-app ran 60 s each without a finding, and 60 s
-more for `fb2`, `html`, `epub`, `css_book`, `book_fb2`, `book_html` and `book_epub` seeded with
-books of tables (spans, a caption, nesting, a picture, right-to-left text in cells).
+version 5. Of the generated books (`tests/tables.rs` of paperust-app; the EPUB versions have a
+language, so their words are hyphenated): FB2 `tables` 1 page before (the cells' text) and 32
+now, with 357 boxes and 44 repeated lines; `huge table` (400 rows of 8 cells and a table of 100
+columns) 1 and 218, 3737 boxes; `tables.html` 1 and 25, `tables.epub` 1 and 32; `huge
+table.epub` 1 and 224; `table notes.epub` (30 rows of notes and links) 2 and 35; `headings` 54
+and 56; the 58 random HTML and EPUB documents with small tables 1636 pages and 1645. Their words
+are those of version 6 laid out as paragraphs, in the order of the source but in a row taller
+than a page. The golden trace against `d6ccd7f`: 63 of 1039 cases differ, all on the EPUB card,
+whose filler book holds a table of one cell (now a framed cell, not `[Table omitted]`); a build
+with both switches off differs in none. Allocations per page turn are those of `main`: 13 for
+each pair of pages read (none for the other), on the X4 Pro and the X3, in the generated novel
+and in the novel with tables, as EPUB and FB2, on its table pages.
+
+The novel with tables (`tools/heap/genbook.py`: 200 tables of a header and 30 rows of four
+cells of 1 to 10 words, and one of 1500 more rows) has 5158 pages on the X4 as FB2 against 1258
+in version 5, 4675 on the X3: a table takes about 18 pages. Its columns are some 106 pixels
+wide at the reader's font, so its words go one or two a line and a row takes 2 to 12 lines;
+as a list (before the narrowest widths could be squeezed by three quarters) the book had 4184
+pages. Peak heap (`just heap`, against `d6ccd7f` with the same books): laid out cold, +21.1 KiB
+on the X3 as EPUB (169.0) and +22.0 on the X4; laid out to its end, +20.2 on the X3 as EPUB
+(174.1) and +45.3 as FB2 (146.4), +48.1 on the X4 as FB2 (143.4). 23 KiB of it are the buffers
+of the table; the rest of the FB2 growth is the index of the pages of the part laid out, four
+bytes a page, 32 KiB for 5158 pages (a vector that doubles) against 8 for 1258. Books without
+tables move by -3.6 to +4.5 KiB, the sampled peak at another moment. The C3 image is 37,088 B
+larger, the X4 Pro image 35,024 B. The fuzz targets of paperust-formats and the book targets
+of paperust-app ran 60 s each with books of tables among their seeds (`fuzz/seeds` of
+paperust-formats: spans, a caption, a header, nesting, unclosed cells, a picture, notes and
+links in cells, right-to-left text); `html` found that the end of a table inside a heading
+started two blocks in one step, fixed.
 
 Not done: Markdown pipe tables; a true `rowspan` (the rows below sharing the cell's height);
-pictures in cells; nested tables as tables; column alignment from `align` or CSS; borders and
+pictures in cells (a placeholder in EPUB and HTML, left out in FB2); `tfoot` at the end of its
+table; nested tables as tables; column alignment from `align` or CSS; borders and
 widths from CSS (`border`, `width`, `<col>`); a table of more than 64 columns as such (the cells
 past them join the last); right-to-left column order.
 
@@ -2195,11 +2218,16 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
 - **Tables** (G5; `html/source.rs`, `fb2/mod.rs` and `tests/events.rs` of paperust-formats, the
   paginator tests of paperust-layout, `page_store.rs` and `tests/tables.rs` of paperust-app):
   per format a simple table, spans, a header row repeated over pages, a table too wide (the
-  list), a nested table, a caption, notes and links in cells and a table left open, and a
+  list), a nested table, a caption, notes and links in cells and a table left open, the end
+  tag of a table with cells, rows and paragraphs open in it (and inside a heading), and a
   table past every bound (400 rows, 100 columns); the events of parser version 5 kept with
-  `CssRules::VERSION_5`; column widths, the boxes of spanned cells, the header kept with a row,
-  a row taller than a page cut by lines, a heading kept with the first row, a table past the
-  bounds; the boxes and repeated lines through the page record and its damage; in every
+  `CssRules::VERSION_5`; column widths, with hyphenation keeping columns of long words, words
+  wider than their column cut once and at a letter, the boxes of cells spanning columns and
+  rows, the header kept with the first row (a tall one too) and never alone, a row taller than
+  a page cut by lines with the next page starting after it and a place in its second cell
+  kept, the labels of a list in its first row, a heading kept with the first row, a table past
+  the bounds, 65,000 links without words keeping nothing and the addresses of links bounded;
+  the boxes and repeated lines through the page record and its damage; in every
   test book the words of version 6 against its cells laid out as paragraphs, in the order of the
   source, and the pages of version 5 kept with both switches off; the words of cells found by the
   search on their page (a repeated header once), notes and links of cells and their targets.

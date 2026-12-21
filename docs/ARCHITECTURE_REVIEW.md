@@ -1531,28 +1531,34 @@ paragraph of a cell a line break, a table inside a cell lines and words of it, a
 cell its placeholder (HTML) or nothing (FB2), behind `CssRules::tables`; Markdown pipe tables
 stay text (they need a look ahead of a line). paperust-layout keeps the cells of a table, each
 word with its face and position, measures them with the Shaper and lays them out behind
-`Typesetting::tables`: columns from the narrowest and widest widths of their cells (the widest
-if they fit, else the narrowest and a share of the rest, else squeezed when the narrowest pass
-the page by at most a quarter), text wrapped and hyphenated within its column, a row as tall as
-its tallest cell, moved whole to the next page unless taller than a page (then cut between
-lines), up to three header rows kept with a row and drawn again on every page; a table whose
-narrowest columns pass the page by more than a quarter, or narrower than a line and a half
-each, is a list of "header: value" rows. `rowspan` is degraded (the words in the first row, empty
-boxes without rules below); right-to-left text is set from the right of its cell, the columns
-left to right. Memory is bounded for the C3: 64 columns, 256 cells, 512 words and 6 KiB of text
-kept; past them the complete rows go out and the rest follows in their columns, and a first row
-past them makes the table paragraphs. The page store (format 8) keeps the boxes of a page's cells
+`Typesetting::tables`: columns from the narrowest and widest widths of their cells (with
+hyphenation the narrowest by the widest piece of a word; the widest if they fit, else the
+narrowest and a share of the rest, else squeezed when the narrowest pass the page by at most
+three quarters, a word wider than its column cut once, at a letter if no break fits), text
+wrapped and hyphenated within its column, a row as tall as its tallest cell, moved whole to the
+next page unless taller than a page (then cut between lines, the next page starting after
+it), up to three header rows kept with the first row and drawn again on every page; a table
+whose narrowest columns pass the page by more than three quarters, or narrower than a line and
+a half each, is a list of "header: value" rows (one header row as the labels of the first).
+`rowspan` is degraded (the words in the first row, empty boxes without rules below);
+right-to-left text is set from the right of its cell, the columns left to right. Memory is
+bounded for the C3: 64 columns, 256 cells, 512 words, 6 KiB of text and 768 marks kept in 23
+KiB reserved once, with the targets of links that have words (4 KiB of addresses) and the
+notes, about 37 KiB at worst; past them the complete rows go out and the rest follows in their
+columns, and a first row past them makes the table paragraphs. The page store (format 8) keeps the boxes of a page's cells
 (nine bytes each) and its repeated lines, drawn as 1 px frames and left out of bookmarks and the
 bars of the search; places, notes, links and search work inside cells by their positions.
 `PARSER_VERSION` 6, `LAYOUT_VERSION` 6: every book is laid out again once, places kept. No test
-book of `testdata/books` has a table; the generated ones go from 1 page to 27 (FB2 `tables`),
-220 (`huge table`) and 30 (`table notes.epub`), the 58 random documents from 1636 pages to 1645.
+book of `testdata/books` has a table; the generated ones go from 1 page to 32 (FB2 `tables`),
+218 (`huge table`) and 35 (`table notes.epub`), the 58 random documents from 1636 pages to 1645.
 The golden trace differs in 63 of 1039 cases, all from the one-cell table of the EPUB card's
-filler book (a build with both switches off differs in none). Page turns allocate as on `main`;
-the novel with tables peaks 12.6 to 15.3 KiB higher on the X3 as EPUB (169.2 KiB laid out to its
-end) and 23.3 as FB2, about 16 KiB of it the cells kept and the rest the index of the pages of
-an FB2 book, which has more pages now; books without tables move within the sampling of the
-peak. The C3 image is 32.2 KB larger, the X4 Pro image 31.2 KB. Fuzzing found nothing.
+filler book (a build with both switches off differs in none). Page turns allocate as on `main`.
+The generated novel with tables, whose 200 tables now stay grids of 106-pixel columns at about
+18 pages each, has 5158 pages on the X4 as FB2 (1258 before); it peaks 20.2 to 21.1 KiB higher
+on the X3 as EPUB (174.1 KiB laid out to its end) and 45.3 as FB2 (146.4), 23 KiB of it the
+buffers of the table and the rest the index of its pages; books without tables move within the
+sampling of the peak. The C3 image is 37.1 KB larger, the X4 Pro image 35.0 KB. Fuzzing found
+that the end of a table inside a heading started two blocks in one step, fixed.
 
 ## 7. Owner's decisions and open questions
 
