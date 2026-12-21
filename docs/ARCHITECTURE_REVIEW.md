@@ -1408,7 +1408,7 @@ both images.
 | G6 | Typographic scale: heading sizes, drop caps, small caps (done 2026-12-20 but drop caps, with the `font-size` and `line-height` of B6; see below) | B5, B6, B8 |
 | G7 | Kerning (done with B7) and better justification (Knuth-Plass on the S3) | B5, B8 |
 | G8 | Correct RTL and mixed text (bidi), kinsoku for CJK (done with B7, minimal: no explicit embeddings or bracket pairs) | B7 |
-| G9 | Hyphenation patterns from the card (pl, cs, nl, pt…) | — |
+| G9 | Hyphenation patterns from the card (pl, cs, nl, pt…) (done 2026-12-21: pattern files of paperust-hyphen in `/.config/paperust/hyphen`, a converter from hyph-utf8, seven languages shipped; see below) | — |
 | G10 | Layout on a background thread on the S3 (cooperative on the C3) | A1, D3 |
 | G11 | Firmware update over Wi-Fi, signed | D6, N2 |
 | G12 | An OPDS client; LocalSend over HTTPS (mbedTLS, S3 only) | N2 |
@@ -1559,6 +1559,46 @@ on the X3 as EPUB (174.1 KiB laid out to its end) and 45.3 as FB2 (146.4), 23 Ki
 buffers of the table and the rest the index of its pages; books without tables move within the
 sampling of the peak. The C3 image is 37.1 KB larger, the X4 Pro image 35.0 KB. Fuzzing found
 that the end of a table inside a heading started two blocks in one step, fixed.
+
+**G9, hyphenation patterns from the card (2026-12-21; `docs/DOC_IR.md`, "Hyphenation patterns
+from the card (G9)").** paperust-hyphen reads pattern files (`.hyph`, format version 1: a
+56-byte header with the tag, the minimum letters, the length and an FNV-1a checksum, the
+letters, the trie of the built-in patterns' format and the exceptions), checked whole once and
+then used in place (`PatternFile`, `Hyphenator::with_patterns`); `normalize_language` and
+`pattern_tags` map a book's tag to file names (`pt-BR` → `pt`, ISO 639-2 codes, `nb`/`nn`/`no`).
+Its host tool `hyph-convert` makes the files from the TeX patterns of hyph-utf8 (`CTAN-2024.12.31`,
+commit `29e003e`); they break as TeX's Liang does on word lists, the exceptions and 3000 random
+words in three cases for seven languages, and on every one of 21 languages of hyph-utf8 with
+the ignored test. Shipped, with their sources, are the files whose licences allow it: pl, nl,
+pt, da, et, lt, sl (MIT, BSD-3-Clause, or LPPL with an MIT option); cs, sk, hu, lv, ca, hr, sv,
+tr, nb, nn, fi and ro convert but are not shipped (GPL, LGPL/MPL, LPPL only, a notice to carry,
+or no clear licence). paperust-layout asks a closure for the file of a language that is not
+built in (`with_pattern_files`). The app looks in `/.config/paperust/hyphen/<language>.hyph`
+after the built-in patterns; the X4 Pro keeps the last two files read (1 MiB each at most), the C3
+one (96 KiB at most), only while its book is open and only beside a free block of 48 KiB more
+(`Limits::hyphen_files`, `hyphen_file_bytes`, `hyphen_reserve`). The language is known only once
+the source names it, after the key of the page cache is made, so the files are not in that key
+and `LAYOUT_VERSION` stays 6: `cache.txt` records in a `hyphen=` line the file each language
+asked for found (name, size, checksum of its contents) and whether it was used, and a book
+whose files were added, changed or removed is laid out again at open (the files hashed through
+a 512-byte buffer); a file that cannot be used is recorded so, and its book is not laid out
+again at each open. A missing or invalid file gives no hyphenation and a log line. Books in
+built-in languages never ask: no book of the corpus of paperust-formats finds a file (only
+Thai asks), the page digests are unchanged and the golden trace against `0a71457` differs in
+none of 1039 cases. Generated Polish, Dutch and Portuguese books keep their words and end 160 to
+320 lines with a hyphenated piece (none without the files), in 22 pages against 25 (pl), 21
+against 22 (nl, pt). Page turns allocate as on `main`, 13 (one 14) per turn on the X4 Pro and the
+X3, EPUB and FB2, with and without the file; a turn of the Dutch novel with its file takes about
+150 B more, its pages having more words. Peak heap (`just heap`, the generated novel in Dutch):
+on the X3 213.9 KiB laid out cold as EPUB with `nl.hyph` (65,802 B) against 145.0 without it,
+219.5 against 150.4 laid out to its end, 155.9 against 110.0 cold as FB2; the X4 alike; the other
+books move within the sampling of the peak (-3.6 to +3.3 KiB). The C3 image is 19.4 KB larger (5,090,256 B), the X4 Pro image 20.3 KB (5,068,704 B). The fuzz target
+`pattern_file` of paperust-hyphen ran 60 s (462,875 runs), the book targets of paperust-app 60 s
+each, with the shipped files on the card at the limits of the C3 and books in their languages
+among the seeds: nothing found. Not done: an upload of pattern files through the web file
+manager (the hidden `.config` folder is refused; a card reader is needed), the hyphenation source
+in the book information, plain text and Markdown in languages other than en, ru and uk (their
+detection names only those).
 
 ## 7. Owner's decisions and open questions
 

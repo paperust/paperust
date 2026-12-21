@@ -171,7 +171,8 @@ Rules:
 - **`Language`** is the language of the text that follows, until the next one, when the
   source knows or guesses it. It may come at any point. The paginator uses it for the
   hyphenation patterns of the words laid out after it, only when hyphenation is on in
-  `LayoutSettings`.
+  `LayoutSettings`: the built-in patterns of paperust-hyphen, or for another language the
+  pattern file the caller gives (`Paginator::with_pattern_files`, G9), or none.
 
 `Chapter` came with Markdown; `ChapterStart`, the titles, `EmptyLine`, `Marker` and the pictures
 with FB2; the insets and `SpaceBelow` with HTML/EPUB, whose headings (`with_header_sections`, a
@@ -2144,6 +2145,52 @@ table; nested tables as tables; column alignment from `align` or CSS; borders an
 widths from CSS (`border`, `width`, `<col>`); a table of more than 64 columns as such (the cells
 past them join the last); right-to-left column order.
 
+## Hyphenation patterns from the card (G9)
+
+Built 2026-12-21. A book in a language without built-in patterns hyphenates with a pattern file
+on the card, `/.config/paperust/hyphen/<language>.hyph`. No event, parser or layout version
+changes; the pages of books in the built-in languages, or in languages without a file, are
+those of version 6.
+
+**Format** (paperust-hyphen, `file.rs`, version 1): a 56-byte header (magic `PHYP`, version,
+left and right minima, the language tag, the file length, an FNV-1a checksum of the rest, and
+the offset and length of three sections), the letters (code point and lowercase pairs), the
+trie of the built-in patterns' format (hypher's automaton) and the exceptions (an offset index
+and sorted entries of a word and its break indexes). `PatternFile` checks it all once and then
+hyphenates in place: no expansion, one allocation of the file's size. The converter
+`tools/hyph-convert` of paperust-hyphen makes it from the TeX patterns of hyph-utf8
+(`CTAN-2024.12.31`) and checks it against TeX's Liang on word lists; the files of pl, nl, pt,
+da, et, lt and sl are shipped in `patterns/` (licences that allow it), cs, sk, hu and others
+are only converted by the user.
+
+**Lookup** (paperust-layout): on `Language`, `Hyphenator::for_language`; when it has no
+patterns, the paginator asks the closure of `with_pattern_files` with the tag and hyphenates
+with the file it returns. The tag is normalised (`pt-BR` → `pt`, ISO 639-2 codes to 639-1, `nb`,
+`nn` and `no` each other's stand-ins) by `paperust_hyphen::normalize_language` and
+`pattern_tags`.
+
+**Cache** (paperust-app, `hyphen.rs`): the language of a book is known only when its source
+names it, after `cache_key` is made, so the pattern file is not in the key. `cache.txt` records
+the languages asked for in a `hyphen=` line, each with the file found (name, size, the checksum
+of its contents) and whether it was used (`pl=pl:16459:1a2b3c4d`, `cs=-cs:…` found but not
+usable, `nl=` none); at open, with hyphenation on, the files of those languages are hashed
+again (a 512-byte buffer) and any difference lays the book out again. A cache without the line
+(before G9) holds while the card has no pattern file. A file that cannot be used is recorded as
+such, so the book is not laid out again at every open; it is read again when its size or time
+changes. The X4 Pro keeps two files read (LRU), the C3 one, while its book is open, at most 96
+KiB and only with 48 KiB more free in the largest block.
+
+**Measured.** The converter's files break as TeX's Liang does on the word lists of pl, nl and pt,
+on every exception and on 3000 random words a language in three cases (seven languages), and on
+21 languages of hyph-utf8 with the ignored test. No book of the corpus of paperust-formats finds
+a file with all seven shipped files on the card (Thai asks and finds none); the page digests
+and the golden trace against `0a71457` (1039 cases) are unchanged. Generated books in pl, nl and
+pt (`tests/hyphen.rs` of the app) keep their words, end 320, 160 and 160 lines with a piece
+(none without the files) and take 22, 21 and 21 pages against 25, 22 and 22. Page turns allocate
+as on `main` (13, one 14). Peak heap of the generated Dutch novel on the X3: 213.9 KiB laid out
+cold as EPUB with `nl.hyph` (64.3 KiB) against 145.0 without, 155.9 against 110.0 as FB2.
+The C3 image is 19,392 B larger than `main`, the X4 Pro image 20,320 B.
+
 ## Tests
 
 - **paperust-doc**: the type rules (order of positions, saturation) and a lending source behind
@@ -2231,6 +2278,17 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   test book the words of version 6 against its cells laid out as paragraphs, in the order of the
   source, and the pages of version 5 kept with both switches off; the words of cells found by the
   search on their page (a repeated header once), notes and links of cells and their targets.
+- **Hyphenation patterns from the card** (G9; `src/file.rs`, `tests/breaks.rs` and
+  `tools/hyph-convert/tests/round_trip.rs` of paperust-hyphen, the paginator tests of
+  paperust-layout, `hyphen.rs`, `shell/tests.rs` and `tests/hyphen.rs` of paperust-app): the
+  header, the exceptions within the minimum letters, damaged files refused and the limit of a
+  read; the files against TeX's Liang; the tags normalised; a language not built in asking for
+  its file; a file found by any of its tags, Norwegian stand-ins, a damaged, too large or
+  wrongly tagged file, the free block on the C3, the files kept on each profile, a file replaced
+  while kept; books in pl, nl and pt hyphenated with the same words, a damaged or missing file
+  laying out as none, no book of the corpus finding a file; a book laid out again when its file
+  comes, changes or is damaged, and kept otherwise. The fuzz target `pattern_file` of
+  paperust-hyphen, and the book targets of paperust-app with the shipped files on the card.
 - **Zip archives** (B9; `zip.rs`, `html/source.rs` of paperust-formats, `browser.rs` and
   `shell/tests.rs` of paperust-app): an archive of 3001 entries finds every entry by its name and
   the first of two with one name; names with the same 32-bit hash ("costarring" and "liquid")
