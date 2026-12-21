@@ -76,6 +76,9 @@ pub enum Event<'a> {
     BlockEnd,
     NoteRef { spine: u16, id: &'a str },     // the word before refers to the note `id` of file `spine`
     NoteStart(&'a str), NoteEnd,             // a note body; in the flow back to back, its text left out
+    LinkStart(Link<'a>), LinkEnd, Target(&'a str),   // links and their targets (G3)
+    TableStart, RowStart,                    // a table and its rows (G5)
+    CellStart(Cell), CellEnd, RowEnd, TableEnd,   // Cell { colspan: u16, rowspan: u16, header: bool }
 }
 pub struct Located<'a> { pub pos: SourcePos, pub event: Event<'a> }
 ```
@@ -158,6 +161,13 @@ Rules:
   what plain text and Markdown do: the first Arabic word turns the rest of the file, including
   the lines of its paragraph not laid out yet. HTML's `dir` attribute maps onto it by emitting
   `Direction` at each block whose direction differs.
+- **A table is `TableStart`, rows (`RowStart` … `RowEnd`) of cells (`CellStart(Cell)` …
+  `CellEnd`), `TableEnd`** (G5). A cell holds runs, markers, line breaks, links and references
+  to notes only: no block opens inside a table, a paragraph of a cell is a `LineBreak`, a picture
+  its placeholder, and tables do not nest (the source makes an inner table lines and words of its
+  cell). `Cell` has its `colspan` and `rowspan`, at least 1, and whether it is a header. A caption
+  is a block before the table. The paginator takes a table event outside a table, or a picture
+  inside one, without harm.
 - **`Language`** is the language of the text that follows, until the next one, when the
   source knows or guesses it. It may come at any point. The paginator uses it for the
   hyphenation patterns of the words laid out after it, only when hyphenation is on in
@@ -451,8 +461,8 @@ From them:
 Built 2026-12-18 (stage 3, step 3, slices a and b). The page cache of the app is one
 append-only file, `pages.bin`, of parts: the pages of one file of the source
 (`SourcePos::spine`), so one part for a plain book and one per EPUB document (spine item).
-Format 7 (`page_store::FORMAT_VERSION`; format 5 came with the sizes of G6, 6 with the
-references to notes of G1, 7 with the links of G3):
+Format 8 (`page_store::FORMAT_VERSION`; format 5 came with the sizes of G6, 6 with the
+references to notes of G1, 7 with the links of G3, 8 with the tables of G5):
 
 - a 1024-byte header: the key (magic `PRPG`, format, book format, `LAYOUT_VERSION`,
   `PARSER_VERSION`, a 64-bit key of the layout settings and the font from
@@ -468,8 +478,9 @@ references to notes of G1, 7 with the links of G3):
     font style, baseline and a length of 12 bits), and one arena of the word texts and the
     paths. A page is read with one allocation into a `PageBuf` and drawn from its bytes
     (`PageView`), where format 2 allocated every word; then, only on a page that has them, the
-    references to notes of its words (format 6) and its links (format 7, see "Links: parser
-    version 5 (G3)"); a page longer than 32 KiB (a dozen times the longest page of the test
+    references to notes of its words (format 6), its links (format 7, see "Links: parser
+    version 5 (G3)") and the boxes of the cells of its tables with its repeated lines (format 8,
+    see "Tables: parser and layout version 6 (G5)"); a page longer than 32 KiB (a dozen times the longest page of the test
     books) is damage;
   - a part end, once the part is laid out to its end: its spine, the count of its anchors, its
     first page, its count of pages, the offset of the part end before it, then the index (per
@@ -624,7 +635,8 @@ pages of the formats it affects and bumps the version (see below).
 | More than 512 words | the block is laid out and the paragraph goes on in a fresh block, which indents again (option `Cut`) | at the end of a line of the file (`SoftBreak`), complete lines only, the last line waits (option `LongBlocks::KeepLastLine`) | complete lines only, checked as the words come, with a mark that moves on after each layout (option `LongBlocks::MovingMark`) | as FB2, but the mark is checked at a `SoftBreak` only, which the source emits after a word that white space ends and at the end of each text, where the old filler checked (option `LongBlocks::MarkAtSoftBreak`) |
 | Spacing | after a block with words; none after a 512-word piece that ends exactly at a blank line | after every block | after every block; `<empty-line/>`, the end of a title and the edges of poems, cites and epigraphs add a line (`EmptyLine`) | after every block with words; the insets above and below (`Insets`, `SpaceBelow`); `<br>` is a `LineBreak` |
 | Page breaks | none | none | every `<section>` but the first of the body (`PageBreak`, which starts a page unless the page is still empty) | every spine item (`PageBreak` between documents; each is a part whose last page is emitted even when empty); CSS `break-before`, `break-after` and `page-break-*` (`Block::break_before`, B6) |
-| Pictures | none | `[Image]` marker | `Image` through the sink, placed by the paginator; `[Image: alt]` (`Marker`) when missing | `Image` through the sink, placed by the paginator, which lays out the open block to its end first and goes on with it after the picture; `[Image]`, `[Image: alt]` and `[Table omitted]` (`Marker`) |
+| Pictures | none | `[Image]` marker | `Image` through the sink, placed by the paginator; `[Image: alt]` (`Marker`) when missing | `Image` through the sink, placed by the paginator, which lays out the open block to its end first and goes on with it after the picture; `[Image]` and `[Image: alt]` (`Marker`) |
+| Tables | none | none (pipe tables stay text) | `table` (G5): rows of cells, `th` bold headers, `colspan`, `rowspan`; a paragraph of a cell a line of it | `table` (G5): rows of cells, a header row of `thead` or `th`, `colspan`, `rowspan`, a caption before the rows, a block of a cell a line of it, an inner table lines and words of its cell |
 | Chapters | none | headers with words (`Chapter`), page of their first line | sections (`ChapterStart`), named by their first title (`TitleStart`, `TitleEnd`) | EPUB: the table of contents, an entry with a fragment on the page of its anchor (`TocChapters` of the app); a whole `.html` file: headings (`Chapter`, `TitleStart`, `TitleEnd`) |
 | Anchors | none | none | none | the ids the table of contents points at (`Anchor`), bound to the page of the next line or picture, or to the last page of their document, keyed on `(spine, id)` |
 | Direction | first Arabic word, for the rest | the same | the same | CSS `direction` per block |
@@ -2013,6 +2025,102 @@ Not done: whole words and word starts, regular expressions, the recent queries k
 restart, a match inside a note body or a picture's text, Greek on the keyboard (the search
 folds Greek), and an index of the text on the card (a search reads the book each time).
 
+## Tables: parser and layout version 6 (G5)
+
+Built 2026-12-21. The tables of EPUB, HTML and FB2 books are laid out as rows of framed cells,
+in place of `[Table omitted]` (HTML) and of the text of the cells run together (FB2).
+
+**Events** (paperust-doc, additive). `TableStart`, `RowStart`, `CellStart(Cell)`, `CellEnd`,
+`RowEnd`, `TableEnd`; `Cell { colspan, rowspan, header }`, each span at least 1
+(`Cell::spanning` makes a 0 one). A cell holds runs, markers, line breaks, links and references
+to notes, with their positions, so places (D5), notes (G1), links (G3) and the search (G4) work
+inside cells as anywhere else.
+
+**Sources** (paperust-formats, behind `CssRules::tables`, bit 11):
+
+| Format | A table |
+| --- | --- |
+| EPUB, HTML | `table`, `tr`, `td`, `th` (bold), the cells of `thead` headers, `colspan` up to 64 and `rowspan` up to 1000 (their leading digits); a `caption` a centred block before the first row; a block of a cell (`p`, `div`, a list item…) and `br` a `LineBreak`; a picture its placeholder; a table inside a cell its rows as lines and its cells as words of that cell; no chapter or `SpaceBelow` inside; a table left open ends with its document or note |
+| FB2 | `table`, `tr`, `td`, `th` (bold) of FB2 2.1 with `colspan` and `rowspan`; a paragraph of a cell a line of it; `empty-line` and pictures left out; a table inside a cell lines of it |
+| Markdown, text | none: a GitHub pipe table stays text (telling it from text needs the line after its header row, which the line reader of Markdown does not look ahead to) |
+
+With the switch off the events are those of version 5.
+
+**Layout** (paperust-layout, behind `Typesetting::tables`, bit 12; `paginator/table.rs`). The
+cells of a table are kept until it ends, each word with its face (style, size step, small
+capitals, baseline) and position, then measured once with the `TextMeasure` of the layout (the
+Shaper on the device):
+
+- **Columns.** A cell's narrowest width is its widest word with the words glued to it (a word
+  wider than a third of the page counts as a third), its widest the width of its paragraphs
+  each on one line. A column takes the most of the cells that span it alone; a cell spanning
+  columns adds what they lack, shared out evenly. If the widest widths fit, the columns take
+  them; if the narrowest fit, each gets its narrowest and a share of the rest by what it lacks
+  of its widest; if the narrowest pass the page by at most a quarter, they are squeezed to it
+  and the line breaking cuts what does not fit. Cell text wraps and is hyphenated within its
+  column, left aligned, header cells centred, a right-to-left paragraph from the right of its
+  cell; the columns keep their order from the left.
+- **The list** (the stacked fallback): when the narrowest widths pass the page by more than a
+  quarter, or the columns would be narrower than a line and a half each, the header rows go in
+  one box line under line, and every other cell goes in a row of its own with the words of its
+  column's header on its left (in at most two fifths of the width): "header: value" lines.
+- **Rows.** A row is as tall as its tallest cell and goes to the next page whole; a row taller
+  than a page is cut between lines, the rest in boxes without their top rule. A heading right
+  before a table goes with its first row. The header rows (the first rows of header cells, at
+  most three, within a third of the page) go on a page only with room for a row under them and
+  come again at the top of every page the table goes on to, as repeated lines.
+- **Spans.** `colspan` is exact. `rowspan` is degraded: the words of the cell go in its first
+  row, which grows to hold them, and the rows below get empty boxes that go on it (no rule
+  between them), so the frame reads as one but the rows below do not share its height.
+- **Bounds** (C3): at most 64 columns (a cell past them joins the last of its row), 256 cells,
+  512 words and 6 KiB of text are kept, about what one paragraph keeps. At a bound the complete
+  rows kept are laid out, their columns or the list chosen from them, and the rest of the table
+  follows row by row in those columns; a row too long for the bounds alone is cut there. If not
+  even the first row fits, the table is laid out as paragraphs, one a cell.
+
+The words of a page stay in the order of the source but for a row cut between pages: there the
+later lines of an earlier cell follow the first lines of the cells after it.
+
+**Pages** (page store format 8). After the references to notes and the links, a page record
+holds the boxes of its cells (x, y, width, height, and whether the rule at the top or the bottom
+is left out: nine bytes each) and the indexes of its repeated lines. The reader draws a box as a
+1 px frame under the lines; the rules of cells side by side fall on the same pixels. Repeated
+lines are drawn but are no words of the page for bookmarks or the bars of the search, and carry
+no notes or links; a search reads the table events as spaces, so a match never runs from one
+cell into the next.
+
+**Versions.** `PARSER_VERSION` 6 (`CssRules::CURRENT` = `VERSION_6`), `LAYOUT_VERSION` 6
+(`Typesetting::CURRENT` = `VERSION_6`), page store format 8, a new `STABLE_KEY`: every book is
+laid out again once; the places and bookmarks stay, being positions in the source.
+
+**Measured.** The test books of `testdata/books` have no table, and their pages are those of
+version 5. Of the generated books (`tests/tables.rs` of paperust-app): FB2 `tables` 1 page
+before (the cells' text) and 27 now, with 344 boxes; `huge table` (400 rows of 8 cells and a
+table of 100 columns) 1 and 220, 3741 boxes; `tables.html` and `tables.epub` 1 and 26; `table
+notes.epub` (30 rows of notes and links) 2 and 30; `headings` 54 and 56; the 58 random HTML and
+EPUB documents with small tables 1636 pages and 1645. Their words are those of version 6 laid
+out as paragraphs, in the order of the source but in a row taller than a page. The golden trace
+against `d6ccd7f`: 63 of 1039 cases differ, all on the EPUB card, whose filler book holds a
+table of one cell (now a framed cell, not `[Table omitted]`); a build with both switches off
+differs in none. Allocations per page turn are those of `main`: 13 for each pair of pages read
+(none for the other), on the X4 Pro and the X3, in the generated novel and in the novel with
+tables on its table pages. Peak heap (`just heap`, against `d6ccd7f` with the same books): the
+novel with tables laid out cold, +12.6 KiB on the X3 as EPUB (160.5) and +13.5 on the X4; laid
+out to its end, +15.3 on the X3 as EPUB (169.2) and +23.3 as FB2 (124.4), +40.7 on the X4 as FB2
+(136.0). About 16 KiB of it is the cells kept (20.2 KiB in `run_steps` against a window of 4.1);
+the rest of the FB2 growth is the index of the pages of the part laid out, four bytes a page,
+for 4184 pages now against 1258 (on the X4), the cells taking more room than their text
+run together did. Books without tables move by -3.6 to +4.5 KiB, the sampled peak at another
+moment. The C3 image is 32,240 B larger, the X4 Pro image 31,248 B. The fuzz targets of
+paperust-formats and the book targets of paperust-app ran 60 s each without a finding, and 60 s
+more for `fb2`, `html`, `epub`, `css_book`, `book_fb2`, `book_html` and `book_epub` seeded with
+books of tables (spans, a caption, nesting, a picture, right-to-left text in cells).
+
+Not done: Markdown pipe tables; a true `rowspan` (the rows below sharing the cell's height);
+pictures in cells; nested tables as tables; column alignment from `align` or CSS; borders and
+widths from CSS (`border`, `width`, `<col>`); a table of more than 64 columns as such (the cells
+past them join the last); right-to-left column order.
+
 ## Tests
 
 - **paperust-doc**: the type rules (order of positions, saturation) and a lending source behind
@@ -2084,6 +2192,17 @@ that is no EPUB (`html/source.rs`). The events of every test book and of the gen
   a few words before its match; the search keyboard's keys and the ellipsis in the interface
   font. The book fuzz targets search each book for the longest word of its first page in
   batches of seven matches; the `search` target checks the matcher.
+- **Tables** (G5; `html/source.rs`, `fb2/mod.rs` and `tests/events.rs` of paperust-formats, the
+  paginator tests of paperust-layout, `page_store.rs` and `tests/tables.rs` of paperust-app):
+  per format a simple table, spans, a header row repeated over pages, a table too wide (the
+  list), a nested table, a caption, notes and links in cells and a table left open, and a
+  table past every bound (400 rows, 100 columns); the events of parser version 5 kept with
+  `CssRules::VERSION_5`; column widths, the boxes of spanned cells, the header kept with a row,
+  a row taller than a page cut by lines, a heading kept with the first row, a table past the
+  bounds; the boxes and repeated lines through the page record and its damage; in every
+  test book the words of version 6 against its cells laid out as paragraphs, in the order of the
+  source, and the pages of version 5 kept with both switches off; the words of cells found by the
+  search on their page (a repeated header once), notes and links of cells and their targets.
 - **Zip archives** (B9; `zip.rs`, `html/source.rs` of paperust-formats, `browser.rs` and
   `shell/tests.rs` of paperust-app): an archive of 3001 entries finds every entry by its name and
   the first of two with one name; names with the same 32-bit hash ("costarring" and "liquid")

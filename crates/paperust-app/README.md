@@ -96,7 +96,7 @@ of the paperust repository drive the same `Shell`.
   cover that gives no thumbnail leaves `.thumb.failed`.
 - **Reader**: pages laid out a few ahead and, while idle, to the end of the book, kept in a page
   cache per book on the card, so a book reopens at once on its page. The cache (`page_store`,
-  format 7) is one append-only file, `pages.bin`, of parts: the pages of one file of the source
+  format 8) is one append-only file, `pages.bin`, of parts: the pages of one file of the source
   (one part for a plain book, one per EPUB document, a spine item). Its 1024-byte header holds the
   key (magic `PRPG`, format, book format, layout and parser versions, a key of the settings and
   the font, a fingerprint of the book file) and two commit slots, each in a 512-byte sector of
@@ -104,7 +104,8 @@ of the paperust repository drive the same `Shell`.
   is laid out to its end, a hash); then come records, each a
   kind and length and an FNV-1a hash: a page (its start, the counts, the words as 4-byte spans
   and one arena of texts and picture paths, read with one allocation, then the references to
-  notes of its words and its links, each a run of its words with the target, if it has any), or
+  notes of its words and its links, each a run of its words with the target, and the boxes of
+  the cells of its tables with the lines repeated from a header row, if it has any), or
   the end of a part (its
   spine, first page and count, the offset of the part end before it, an index of record offsets
   and page starts, and the anchors the table of contents points at). Pages are synced per
@@ -257,6 +258,11 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
   restart, sleep or new settings forget them): Back on a touch screen and the menu row "Return"
   go back. On a small heap the layout stops, as for a note. A page keeps each of its URLs once,
   within `MAX_PAGE_URL_BYTES` (4 KiB).
+- Tables (G5): the boxes of the cells of a page (`PageView::cells`, x, y, width, height and
+  whether the rule at the top or the bottom is left out, nine bytes each) are drawn as thin
+  frames under the lines, and the lines of a header row repeated on a page (`PageView::repeats`)
+  are drawn but left out of the matches of a search and of the words of a bookmark. A search
+  reads the table events as spaces, so a match does not run from one cell into the next.
 - Search (G4): "Search in the book" in the book menu (`screens/search.rs`) takes a query on the
   keyboard of paperust-ui in its search layout (Latin and Cyrillic letters, digits) or one of the
   last `MAX_RECENT_QUERIES` (5, in memory only). `book::search` reads the events of a second

@@ -1404,7 +1404,7 @@ both images.
 | G2 | Partial refresh of a region: menu cursor, clock, progress bar | A9, P4 |
 | G3 | Internal links and a map of link rectangles per page (done 2026-12-21: followed by a tap and from the book menu, with a way back; see below) | D4, D5 |
 | G4 | Search in the book and highlights (done 2026-12-21: the whole text, without case or diacritics, matches underlined on their page; see below) | D5 |
-| G5 | Simple tables in place of `[Table omitted]` (`html/source.rs` of paperust-formats) | D4 |
+| G5 | Simple tables in place of `[Table omitted]` (`html/source.rs` of paperust-formats) (done 2026-12-21: EPUB, HTML and FB2 as rows of framed cells or a list, Markdown pipe tables not; see below) | D4 |
 | G6 | Typographic scale: heading sizes, drop caps, small caps (done 2026-12-20 but drop caps, with the `font-size` and `line-height` of B6; see below) | B5, B6, B8 |
 | G7 | Kerning (done with B7) and better justification (Knuth-Plass on the S3) | B5, B8 |
 | G8 | Correct RTL and mixed text (bidi), kinsoku for CJK (done with B7, minimal: no explicit embeddings or bracket pairs) | B7 |
@@ -1522,6 +1522,37 @@ image is 25.3 KB larger, the X4 Pro image 26.4 KB (22.8 KB of symbols: 16.4 the 
 paperust-text). The golden trace differs in 686 of 1021 cases, all from the new menu row (a
 build without it differs in none), 46 of them also from list rows hidden to the screen edge
 behind their page numbers; 18 cases are appended.
+
+**G5, tables (2026-12-21; `docs/DOC_IR.md`, "Tables: parser and layout version 6 (G5)").**
+paperust-doc gains the events `TableStart`, `RowStart`, `CellStart(Cell)` (`colspan`, `rowspan`,
+header), `CellEnd`, `RowEnd` and `TableEnd`. paperust-formats reads the tables of EPUB and HTML
+(`th` and `thead` headers, spans, a caption as a centred block before them) and of FB2 2.1, a
+paragraph of a cell a line break, a table inside a cell lines and words of it, a picture in a
+cell its placeholder (HTML) or nothing (FB2), behind `CssRules::tables`; Markdown pipe tables
+stay text (they need a look ahead of a line). paperust-layout keeps the cells of a table, each
+word with its face and position, measures them with the Shaper and lays them out behind
+`Typesetting::tables`: columns from the narrowest and widest widths of their cells (the widest
+if they fit, else the narrowest and a share of the rest, else squeezed when the narrowest pass
+the page by at most a quarter), text wrapped and hyphenated within its column, a row as tall as
+its tallest cell, moved whole to the next page unless taller than a page (then cut between
+lines), up to three header rows kept with a row and drawn again on every page; a table whose
+narrowest columns pass the page by more than a quarter, or narrower than a line and a half
+each, is a list of "header: value" rows. `rowspan` is degraded (the words in the first row, empty
+boxes without rules below); right-to-left text is set from the right of its cell, the columns
+left to right. Memory is bounded for the C3: 64 columns, 256 cells, 512 words and 6 KiB of text
+kept; past them the complete rows go out and the rest follows in their columns, and a first row
+past them makes the table paragraphs. The page store (format 8) keeps the boxes of a page's cells
+(nine bytes each) and its repeated lines, drawn as 1 px frames and left out of bookmarks and the
+bars of the search; places, notes, links and search work inside cells by their positions.
+`PARSER_VERSION` 6, `LAYOUT_VERSION` 6: every book is laid out again once, places kept. No test
+book of `testdata/books` has a table; the generated ones go from 1 page to 27 (FB2 `tables`),
+220 (`huge table`) and 30 (`table notes.epub`), the 58 random documents from 1636 pages to 1645.
+The golden trace differs in 63 of 1039 cases, all from the one-cell table of the EPUB card's
+filler book (a build with both switches off differs in none). Page turns allocate as on `main`;
+the novel with tables peaks 12.6 to 15.3 KiB higher on the X3 as EPUB (169.2 KiB laid out to its
+end) and 23.3 as FB2, about 16 KiB of it the cells kept and the rest the index of the pages of
+an FB2 book, which has more pages now; books without tables move within the sampling of the
+peak. The C3 image is 32.2 KB larger, the X4 Pro image 31.2 KB. Fuzzing found nothing.
 
 ## 7. Owner's decisions and open questions
 

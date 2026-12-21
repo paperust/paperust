@@ -95,7 +95,10 @@ page.
   text in reading order without regard to case or diacritics (`ёлка` finds `Ёлка`, `cafe`
   `CAFÉ`), across lines, pages and hyphenation, not in note bodies; the matches listed with
   their text and page as the search goes, which a key stops; a match shown on its page with its
-  words underlined, "Next match", "Previous match" and "Return". The place and the bookmarks are positions in the book's text, so they stay on the
+  words underlined, "Next match", "Previous match" and "Return". Tables (EPUB, HTML, FB2) are
+  laid out as rows of framed cells, with column widths from their content, spans, the header row
+  again on every page, and a list of "header: value" lines when the columns do not fit the
+  page. The place and the bookmarks are positions in the book's text, so they stay on the
   same words when the font, the margins or the orientation change.
 - **Library:** home screen with the current book and its cover, a library rooted at a books
   folder, recent books, the 2048 game, English and Russian interface, on-screen keyboard.
