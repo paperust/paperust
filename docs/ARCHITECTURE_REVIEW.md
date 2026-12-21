@@ -1575,25 +1575,32 @@ tr, nb, nn, fi and ro convert but are not shipped (GPL, LGPL/MPL, LPPL only, a n
 or no clear licence). paperust-layout asks a closure for the file of a language that is not
 built in (`with_pattern_files`). The app looks in `/.config/paperust/hyphen/<language>.hyph`
 after the built-in patterns; the X4 Pro keeps the last two files read (1 MiB each at most), the C3
-one (96 KiB at most), only while its book is open and only beside a free block of 48 KiB more
-(`Limits::hyphen_files`, `hyphen_file_bytes`, `hyphen_reserve`). The language is known only once
+one (32 KiB at most: pl, cs, et and the smaller files, not nl), only while its book is open and
+only beside a free block of 96 KiB more, what the layout took after the file in `just heap`
+with room to spare (`Limits::hyphen_files`, `hyphen_file_bytes`, `hyphen_reserve`); a load is
+marked on the card until its layout has finished a batch, so that a restart after the memory ran
+out does not load the file again until it changes. Only tags of 2 to 8 ASCII letters name a file
+or reach `cache.txt`; a word of the exceptions is never broken by the fallback. The language is known only once
 the source names it, after the key of the page cache is made, so the files are not in that key
 and `LAYOUT_VERSION` stays 6: `cache.txt` records in a `hyphen=` line the file each language
-asked for found (name, size, checksum of its contents) and whether it was used, and a book
-whose files were added, changed or removed is laid out again at open (the files hashed through
-a 512-byte buffer); a file that cannot be used is recorded so, and its book is not laid out
-again at each open. A missing or invalid file gives no hyphenation and a log line. Books in
+asked for found (name, size, time, a hash of the whole file but its checksum field) and whether
+it was used, and a book whose files were added, changed or removed is laid out again at open or
+after the transfer screens (a file of another size or time hashed through a 512-byte buffer); a
+file that cannot be used is recorded so, and its book is not laid out again at each open. A missing or invalid file gives no hyphenation and a log line. Books in
 built-in languages never ask: no book of the corpus of paperust-formats finds a file (only
 Thai asks), the page digests are unchanged and the golden trace against `0a71457` differs in
 none of 1039 cases. Generated Polish, Dutch and Portuguese books keep their words and end 160 to
 320 lines with a hyphenated piece (none without the files), in 22 pages against 25 (pl), 21
 against 22 (nl, pt). Page turns allocate as on `main`, 13 (one 14) per turn on the X4 Pro and the
 X3, EPUB and FB2, with and without the file; a turn of the Dutch novel with its file takes about
-150 B more, its pages having more words. Peak heap (`just heap`, the generated novel in Dutch):
-on the X3 213.9 KiB laid out cold as EPUB with `nl.hyph` (65,802 B) against 145.0 without it,
-219.5 against 150.4 laid out to its end, 155.9 against 110.0 cold as FB2; the X4 alike; the other
-books move within the sampling of the peak (-3.6 to +3.3 KiB). The C3 image is 19.4 KB larger (5,090,256 B), the X4 Pro image 20.3 KB (5,068,704 B). The fuzz target
-`pattern_file` of paperust-hyphen ran 60 s (462,875 runs), the book targets of paperust-app 60 s
+150 B more, its pages having more words. Peak heap (`just heap`): with the first limits (96 KiB,
+48 KiB beside) the Dutch novel peaked on the X3 at 213.9 KiB cold as EPUB with `nl.hyph` against
+145.0 without; with 32 KiB and 96 KiB beside, `nl.hyph` is not read on the C3 and the Polish
+novel peaks at 165.9 KiB cold as EPUB with `pl.hyph` (16.1 KiB) against 145.4 without, 172.2
+against 151.9 laid out to its end, 120.4 against 98.5 as FB2, under the 187.4 of `images.epub`;
+the X4 alike; the other books move within the sampling of the peak (-3.4 to +2.6 KiB). The C3
+image is 23.3 KB larger (5,094,176 B), the X4 Pro image 23.4 KB (5,071,792 B). The fuzz target
+`pattern_file` of paperust-hyphen ran 60 s (643,431 runs), the book targets of paperust-app 60 s
 each, with the shipped files on the card at the limits of the C3 and books in their languages
 among the seeds: nothing found. Not done: an upload of pattern files through the web file
 manager (the hidden `.config` folder is refused; a card reader is needed), the hyphenation source

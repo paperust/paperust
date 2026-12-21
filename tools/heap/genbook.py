@@ -11,17 +11,18 @@
 # contents; or, for -tables.epub and -tables.fb2, the novel with a table after every eighth
 # paragraph (a header row of four cells and 30 rows of one to ten words a cell) and, in chapter
 # 20, a table of 1500 rows of six cells, far past what the paginator keeps of one (G5); or, for
-# -nl.epub and -nl.fb2, the novel in Dutch words, its language nl, hyphenated by a pattern file
-# from the card (G9).
+# -nl.epub and -nl.fb2 (or -pl), the novel in Dutch (Polish) words, its language nl (pl),
+# hyphenated by a pattern file from the card (G9).
 import random, zipfile, sys
 random.seed(7)
 words_en = "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua".split()
 words_ru = "лорем ипсум долор сит амет консектетур адиписцинг элит сед до эиусмод темпор инцидидунт ут лаборе эт долоре магна".split()
 words_nl = "verantwoordelijkheid samenwerking universiteit ziekenhuis waarschijnlijk tegenwoordig weersverwachting nauwkeurig ontwikkeling rechtvaardigheid de het een en van".split()
-dutch = "-nl." in sys.argv[1]
-language = "nl" if dutch else "ru"
+words_pl = "przedsiębiorstwo państwowe odpowiedzialne bezpieczeństwo społeczeństwa najprawdopodobniej przygotowało sprawozdanie rzeczywistość uniwersytecka i w na z się".split()
+own = {"nl": words_nl, "pl": words_pl}
+language = next((tag for tag in own if f"-{tag}." in sys.argv[1]), "ru")
 def para(n):
-    ws = words_nl if dutch else random.choice([words_en, words_ru])
+    ws = own[language] if language in own else random.choice([words_en, words_ru])
     return " ".join(random.choice(ws) for _ in range(n)).capitalize() + "."
 def table(c, p, header):
     """The table after paragraph p of chapter c, if any: rows of cells made by `header` (for the

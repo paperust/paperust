@@ -2167,18 +2167,29 @@ are only converted by the user.
 patterns, the paginator asks the closure of `with_pattern_files` with the tag and hyphenates
 with the file it returns. The tag is normalised (`pt-BR` → `pt`, ISO 639-2 codes to 639-1, `nb`,
 `nn` and `no` each other's stand-ins) by `paperust_hyphen::normalize_language` and
-`pattern_tags`.
+`pattern_tags`, which give nothing unless the primary subtag is 2 to 8 ASCII letters
+(`is_valid_tag`, the rule of the header): only such a name reaches a path or `cache.txt`. A word
+of the exceptions of a file breaks only where they say (one without breaks never, as in TeX),
+not by the fallback for words wider than a line.
 
 **Cache** (paperust-app, `hyphen.rs`): the language of a book is known only when its source
 names it, after `cache_key` is made, so the pattern file is not in the key. `cache.txt` records
-the languages asked for in a `hyphen=` line, each with the file found (name, size, the checksum
-of its contents) and whether it was used (`pl=pl:16459:1a2b3c4d`, `cs=-cs:…` found but not
-usable, `nl=` none); at open, with hyphenation on, the files of those languages are hashed
-again (a 512-byte buffer) and any difference lays the book out again. A cache without the line
-(before G9) holds while the card has no pattern file. A file that cannot be used is recorded as
-such, so the book is not laid out again at every open; it is read again when its size or time
-changes. The X4 Pro keeps two files read (LRU), the C3 one, while its book is open, at most 96
-KiB and only with 48 KiB more free in the largest block.
+the languages asked for in a `hyphen=` line, each with the file found (name, size, time in
+seconds and an FNV-1a hash of the whole file but its checksum field, so the minimum letters
+count) and whether it was used (`pl=pl:16459:1766300000:1a2b3c4d`, `cs=-cs:…` found but not
+usable, `nl=` none); at open, with hyphenation on, a file of the same size and time holds,
+another is hashed (a 512-byte buffer), and any difference lays the book out again. Leaving the
+transfer screens checks the open book the same way and opens it again (the X4 Pro keeps it open
+under the web server). A cache without the line (before G9) holds while the card has no pattern
+file, so the first `.hyph` file lays every such book out once. A file that cannot be used is
+recorded as such (and hashed once), so the book is not laid out again at every open; it is read
+again when its size or time changes. A file replaced while its book is being laid out is read at
+the next language event: the pages before keep the old patterns while `cache.txt` names the new
+file, until the next change. The X4 Pro keeps two files read (LRU), the C3 one, while its book is
+open, at most 32 KiB and only with 96 KiB more free in the largest block: after the file is read
+the layout took 76 to 84 KiB more (`just heap`, the Dutch novel cold and laid out to its end as
+EPUB). On the C3 a load is marked in `hyphen-loading.txt` until its layout has finished a batch;
+after a restart that cut it short the file is not loaded again until it changes.
 
 **Measured.** The converter's files break as TeX's Liang does on the word lists of pl, nl and pt,
 on every exception and on 3000 random words a language in three cases (seven languages), and on
@@ -2187,9 +2198,11 @@ a file with all seven shipped files on the card (Thai asks and finds none); the 
 and the golden trace against `0a71457` (1039 cases) are unchanged. Generated books in pl, nl and
 pt (`tests/hyphen.rs` of the app) keep their words, end 320, 160 and 160 lines with a piece
 (none without the files) and take 22, 21 and 21 pages against 25, 22 and 22. Page turns allocate
-as on `main` (13, one 14). Peak heap of the generated Dutch novel on the X3: 213.9 KiB laid out
-cold as EPUB with `nl.hyph` (64.3 KiB) against 145.0 without, 155.9 against 110.0 as FB2.
-The C3 image is 19,392 B larger than `main`, the X4 Pro image 20,320 B.
+as on `main` (13, one 14). Peak heap on the X3: the generated Polish novel 165.9 KiB laid out
+cold as EPUB with `pl.hyph` (16.1 KiB) against 145.4 without, 172.2 against 151.9 laid out to
+its end, 120.4 against 98.5 as FB2; the Dutch novel as without its file (`nl.hyph` is past the
+32 KiB of the C3; it was 213.9 against 145.0 with the first limits of 96 KiB). The C3 image is
+23,312 B larger than `main`, the X4 Pro image 23,408 B.
 
 ## Tests
 

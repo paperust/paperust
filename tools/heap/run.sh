@@ -10,8 +10,9 @@
 # book's settings (the radio on, the reader kept as that left it: on X3 and X4 the book is
 # closed), the Calibre, LocalSend and IPP sessions and the mDNS advertiser of `paperust-net`
 # against the fake peers of their tests, and an upload session of `paperust-web`; the novel with
-# tables, cold and warm, as EPUB and FB2; the novel in Dutch, cold and warm, as EPUB and FB2,
-# with the pattern file nl.hyph of paperust-hyphen on the card and without it. Runs in the
+# tables, cold and warm, as EPUB and FB2; the novel in Polish and in Dutch, cold and warm, as
+# EPUB and FB2, with the pattern file of paperust-hyphen on the card (pl.hyph is read on the C3,
+# nl.hyph is past its limit there) and without it. Runs in the
 # image of `tools/heap/Dockerfile` (`just heap`); the repository is at /work, the sibling
 # repositories at /paperust-* with their `[patch]` at /.cargo/config.toml, results go to /out.
 set -eu
@@ -37,6 +38,8 @@ python3 /work/tools/heap/genbook.py /tmp/novel-tables.epub
 python3 /work/tools/heap/genbook.py /tmp/novel-tables.fb2
 python3 /work/tools/heap/genbook.py /tmp/novel-nl.epub
 python3 /work/tools/heap/genbook.py /tmp/novel-nl.fb2
+python3 /work/tools/heap/genbook.py /tmp/novel-pl.epub
+python3 /work/tools/heap/genbook.py /tmp/novel-pl.fb2
 # The books with notes of the golden trace.
 PAPERUST_SIBLINGS=/ python3 -c "
 import sys; sys.path.insert(0, '/work/tools/golden'); import golden
@@ -117,17 +120,20 @@ for board in x3 x4; do
   fresh /tmp/novel-tables.fb2
   run_sim "$board-tables-fb2-cold" $board "power,power,down,down,down,down"
   run_sim "$board-tables-fb2-warm" $board "power,power,idle,down,down,down"
-  # Hyphenation patterns from the card (G9): the Dutch novel, cold and laid out to its end, with
-  # nl.hyph (64 KiB, read whole, on the C3 only beside a free block of 48 KiB more) and without.
-  for format in epub fb2; do
-    for patterns in hyph none; do
-      fresh /tmp/novel-nl.$format
-      if [ $patterns = hyph ]; then
-        mkdir -p /tmp/card/.config/paperust/hyphen
-        cp /paperust-hyphen/patterns/nl.hyph /tmp/card/.config/paperust/hyphen/
-      fi
-      run_sim "$board-nl-$format-$patterns-cold" $board "power,power,down,down,down,down"
-      run_sim "$board-nl-$format-$patterns-warm" $board "power,power,idle,down,down,down"
+  # Hyphenation patterns from the card (G9): the Polish and the Dutch novel, cold and laid out to
+  # its end, with its pattern file (pl.hyph 16 KiB; nl.hyph 64 KiB, past the 32 KiB the C3
+  # reads) and without.
+  for language in pl nl; do
+    for format in epub fb2; do
+      for patterns in hyph none; do
+        fresh /tmp/novel-$language.$format
+        if [ $patterns = hyph ]; then
+          mkdir -p /tmp/card/.config/paperust/hyphen
+          cp /paperust-hyphen/patterns/$language.hyph /tmp/card/.config/paperust/hyphen/
+        fi
+        run_sim "$board-$language-$format-$patterns-cold" $board "power,power,down,down,down,down"
+        run_sim "$board-$language-$format-$patterns-warm" $board "power,power,idle,down,down,down"
+      done
     done
   done
   # A family from the card of .epdfont version 1 (a regular and a bold face), as users have.
