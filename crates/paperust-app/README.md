@@ -137,6 +137,25 @@ of the paperust repository drive the same `Shell`.
   its words on the pages near it. Pages with anti-aliased text come back as
   `Action::RefreshGray`, and the platform asks for each grayscale `Plane` with
   `Shell::draw_plane`.
+- **Hyphenation patterns from the card** (`hyphen`, G9): a book in a language that
+  paperust-hyphen has no built-in patterns for (pl, cs, nl, pt…) takes them from the pattern
+  file `/.config/paperust/hyphen/<language>.hyph` (`HYPHEN_DIR`), in the format of
+  paperust-hyphen; the order is built-in patterns, then the file, then none. The tag of the book
+  is normalised first (`pt-BR` → `pt`, `pol` → `pl`; `nb`, `nn` and `no` stand in for each
+  other). The paginator asks for the file when the source names its language
+  (`Paginated::with_pattern_files`), so the file cannot be part of `cache_key`, which is made
+  before the book is read: instead `cache.txt` records, in its `hyphen=` line, each language
+  that was asked for with the file it found (name, size and the hash of its contents after the
+  header) and whether that file was used; when the book opens with hyphenation on, the file of
+  each such language is hashed again through a 512-byte buffer and the pages are laid out again
+  when a file was added, changed or removed (a cache without the line is kept only when the
+  folder holds no pattern file). Built-in languages never ask, so their pages are unchanged. A
+  missing file means no patterns; a file that does not read, is damaged, is too large or
+  names another language means no patterns and a log line, is not tried again until its size
+  or time changes, and its book is not laid out again at each open. The X4 Pro keeps the last two
+  files read (up to 1 MiB each) for the next books; the C3 keeps one, up to 96 KiB, only while
+  its book is open, and reads it only when the largest free block of the heap holds it and 48 KiB
+  more (`Limits::hyphen_files`, `hyphen_file_bytes`, `hyphen_reserve`).
 - **Settings**: font size, alignment, line spacing, indent, hyphenation, margins, text
   smoothing, orientation, language, sleep screen (cover, text, custom image), clock and date
   format, time zone, auto-sleep, clock on battery, theme (light or dark; a switch is a full
@@ -289,6 +308,13 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
 - Wi-Fi: `MAX_NETWORKS` (8), names of `MAX_SSID_BYTES` (32), passwords of `MAX_PASSWORD_BYTES`
   (64), a file of at most 16 KiB; `MAX_SCANNED` (16) networks after a scan.
 - Calibre password: `MAX_PASSWORD_BYTES` (64), a file of at most 1 KiB.
+- Hyphenation pattern files (`/.config/paperust/hyphen/<language>.hyph`): read whole, at most
+  96 KiB on the C3 and 1 MiB on the X4 Pro (`Limits::hyphen_file_bytes`), with
+  `try_reserve_exact`, and on the C3 only when the largest free block holds the file and 48 KiB
+  more; the header, sizes, offsets, the checksum, the trie and the exceptions are checked by
+  `PatternFile` of paperust-hyphen before use, and a file that fails any check is not used.
+  At most one file kept on the C3 (let go when the book closes) and two on the X4 Pro; at most
+  four languages recorded per book in `cache.txt`.
 - Reader fonts: a family is a folder `/.config/paperust/fonts/<family>/` with `regular.epdfont`
   and an optional `bold.epdfont`, of `.epdfont` version 1 or 2 (the web file manager uploads
   them there); at most 64 families (`MAX_FONT_FAMILIES`), names of `MAX_FONT_NAME_BYTES` (31).
@@ -393,9 +419,10 @@ nix develop -c just check   # cargo fmt --check, clippy -D warnings, tests of th
 cargo test -p paperust-app   # this crate only
 ```
 
-The tests read both test-data directories set by the shared Cargo configuration
-(`tools/siblings/config.toml`): the test books of paperust-formats (`PAPERUST_FORMATS_DIR`) and
-the test images of paperust-image (`PAPERUST_IMAGE_DIR`). They also load the faces of
+The tests read the test-data directories set by the shared Cargo configuration
+(`tools/siblings/config.toml`): the test books of paperust-formats (`PAPERUST_FORMATS_DIR`),
+the test images of paperust-image (`PAPERUST_IMAGE_DIR`) and the pattern files of
+paperust-hyphen (`PAPERUST_HYPHEN_DIR`, `patterns/*.hyph`). They also load the faces of
 [paperust-builtin-fonts](../paperust-builtin-fonts) as fonts from the card, and the page tests
 measure with its small reader face.
 
@@ -449,6 +476,7 @@ tests),
 [paperust-doc](https://github.com/paperust/paperust-doc) (the image sink),
 [paperust-fonts](https://github.com/paperust/paperust-fonts),
 [paperust-formats](https://github.com/paperust/paperust-formats),
+[paperust-hyphen](https://github.com/paperust/paperust-hyphen) (the pattern files),
 [paperust-image](https://github.com/paperust/paperust-image),
 [paperust-layout](https://github.com/paperust/paperust-layout).
 

@@ -75,7 +75,8 @@ page.
   to two sizes up, limited by the largest face, and the font sizes of CSS at the nearest size of
   the built-in reader face (a family from the card has one size), with superscripts raised and
   subscripts lowered; a word cut by markup (`note<sup>12</sup>`, bold inside a word) stays one
-  word; hyphenation for en, fr, de, ru, es, it and uk; 15 built-in faces and `.epdfont`
+  word; hyphenation for en, fr, de, ru, es, it and uk, and for other languages (pl, nl, pt…)
+  from pattern files on the card (`/.config/paperust/hyphen/<language>.hyph`); 15 built-in faces and `.epdfont`
   families from the card, version 1 or 2 (`/.config/paperust/fonts/<family>/`, uploaded from
   the web file manager's Fonts tab), read in place through a glyph cache of 16 KiB (32 KiB on
   the X4 Pro); fractional advances and kerning of the built-in reader faces; Thai clusters,
@@ -243,7 +244,7 @@ cd paperust && nix develop -c just siblings
 `just siblings` installs [tools/siblings/config.toml](tools/siblings/config.toml) as
 `.cargo/config.toml` in the parent directory. It redirects every git dependency to the local
 checkout with `[patch]` and sets the test-data directories that tests read from other
-repositories (`PAPERUST_FORMATS_DIR`, `PAPERUST_IMAGE_DIR`). The same file
+repositories (`PAPERUST_FORMATS_DIR`, `PAPERUST_HYPHEN_DIR`, `PAPERUST_IMAGE_DIR`). The same file
 serves this checkout, any worktree inside it and every library repository; it refuses to
 overwrite a different existing file. Until the repositories are published, `Cargo.lock` must
 already hold the patched packages. More in

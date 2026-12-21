@@ -13,6 +13,7 @@ mod ctx;
 mod error;
 mod firmware_update;
 mod fonts;
+mod hyphen;
 mod import;
 mod library;
 mod networks;
@@ -52,6 +53,8 @@ pub use fonts::{
     BOLD as BOLD_FONT_FILE, FONTS_DIR, MAX_FAMILIES as MAX_FONT_FAMILIES, MAX_FONT_BYTES,
     MAX_NAME_BYTES as MAX_FONT_NAME_BYTES, REGULAR as REGULAR_FONT_FILE,
 };
+/// The pattern files of hyphenation from the card (G9), for the layouts of a book.
+pub use hyphen::{CardPatterns, EXTENSION as HYPHEN_EXTENSION, HYPHEN_DIR};
 pub use shell::Shell;
 /// Where the reader reads the custom sleep image, for the web server that takes it.
 pub use sleep_image::{

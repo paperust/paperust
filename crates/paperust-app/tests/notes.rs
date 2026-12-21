@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 use common::READER_SMALL;
 use corpus::Book;
-use paperust_app::book::{BookLimits, MAX_NOTE_PAGES, RenderConfig};
+use paperust_app::book::{BookLimits, CardPatterns, MAX_NOTE_PAGES, NoteSource, RenderConfig};
 use paperust_doc::{NoteId, SourcePos};
 use paperust_formats::{BookSource, CssRules};
 use paperust_layout::{BlockStyle, Page, Typesetting};
@@ -184,7 +184,9 @@ const REFERRED: &[(&str, usize)] = &[
 fn note_text(book: &BookSource, work: &Path, note: NoteId, at: Option<u32>) -> String {
     let measure = common::sized_measure(Typesetting::CURRENT.shaper());
     let config = RenderConfig { viewport_height: 300, ..config(CssRules::CURRENT) };
-    let (pages, cut) = paperust_app::book::note_pages(book, &config, work, BookLimits::DEFAULT, note, at, &measure)
+    let patterns = CardPatterns::none();
+    let source = NoteSource { source: book, work_dir: work, limits: BookLimits::DEFAULT, patterns: &patterns };
+    let (pages, cut) = paperust_app::book::note_pages(&source, &config, note, at, &measure)
         .unwrap_or_else(|error| panic!("{note:?} at {at:?}: {error}"));
     assert!(pages.len() <= MAX_NOTE_PAGES && (!cut || pages.len() == MAX_NOTE_PAGES));
     let words: Vec<String> =

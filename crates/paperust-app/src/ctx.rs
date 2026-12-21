@@ -82,7 +82,9 @@ pub(crate) struct Ctx {
     pub(crate) limits: Limits,
     /// The largest block the platform's allocator can give now; `None` where a shortage is not
     /// a concern (a PC, PSRAM).
-    pub(crate) largest_free_block: Option<Box<dyn Fn() -> usize>>,
+    pub(crate) largest_free_block: Option<Rc<dyn Fn() -> usize>>,
+    /// The pattern files of hyphenation from the card, read for the books opened (G9).
+    pub(crate) hyphen: crate::hyphen::CardPatterns,
     /// The search in the open book (G4), until the book closes.
     pub(crate) search: Option<Box<crate::search::Search>>,
     /// The queries searched for last, the last first ([`crate::search::MAX_RECENT_QUERIES`]),
@@ -104,6 +106,7 @@ impl Ctx {
     /// list.
     pub(crate) fn set_limits(&mut self, limits: Limits) {
         self.limits = limits;
+        self.hyphen.with(|patterns| patterns.set_limits(&limits));
         let zip = crate::book::zip_limits(&limits);
         self.browser.set_zip_limits(zip);
         self.recent.set_zip_limits(zip);
@@ -121,6 +124,8 @@ impl Ctx {
         let settings = Settings::load(&*storage, &data_root);
         let calibre_password = crate::CalibrePassword::load(&*storage, &data_root);
         let library = library_root(&*storage, &sd_root, &settings);
+        let limits = Profile::Full.limits();
+        let hyphen = crate::hyphen::HyphenPatterns::new(Rc::clone(&storage), &data_root, &limits);
         Self {
             last_book: LastBook::new(Rc::clone(&storage), &data_root, &sd_root),
             browser: Browser::with_library(Rc::clone(&storage), &sd_root, &library, &data_root),
@@ -151,8 +156,9 @@ impl Ctx {
             firmware_request: None,
             import_answered: false,
             theme: paperust_ui::Theme::light(),
-            limits: Profile::Full.limits(),
+            limits,
             largest_free_block: None,
+            hyphen: crate::hyphen::CardPatterns::new(hyphen),
             search: None,
             recent_queries: Vec::new(),
         }
@@ -284,7 +290,12 @@ impl Ctx {
     ) -> Result<Reader, crate::error::AppError> {
         let font = self.reader_font(renderer);
         let limits = crate::book::BookLimits::of(&self.limits);
-        Reader::begin(Rc::clone(&self.storage), source, &self.data_root, renderer, &self.settings, &font, limits)
+        let card = crate::reader::Card {
+            storage: Rc::clone(&self.storage),
+            data_root: &self.data_root,
+            patterns: &self.hyphen,
+        };
+        Reader::begin(card, source, renderer, &self.settings, &font, limits)
     }
 
     /// Puts the book first in the recent list, with the page it is on.

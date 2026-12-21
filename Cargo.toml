@@ -37,6 +37,7 @@ paperust-drivers = { git = "https://github.com/paperust/paperust-drivers" }
 paperust-epd = { git = "https://github.com/paperust/paperust-epd" }
 paperust-fonts = { git = "https://github.com/paperust/paperust-fonts" }
 paperust-formats = { git = "https://github.com/paperust/paperust-formats" }
+paperust-hyphen = { git = "https://github.com/paperust/paperust-hyphen" }
 # Without `extra-dither`: the reader keeps the panel's Atkinson dithering and contrast.
 paperust-image = { git = "https://github.com/paperust/paperust-image", default-features = false }
 paperust-layout = { git = "https://github.com/paperust/paperust-layout" }

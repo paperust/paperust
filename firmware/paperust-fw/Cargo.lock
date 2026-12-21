@@ -1016,6 +1016,7 @@ dependencies = [
  "paperust-formats",
  "paperust-gfx",
  "paperust-hal",
+ "paperust-hyphen",
  "paperust-image",
  "paperust-layout",
  "paperust-platform",

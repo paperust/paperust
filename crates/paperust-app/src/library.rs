@@ -81,6 +81,10 @@ pub struct BookFiles {
     on_events: bool,
     /// What the pages depend on, field by field, as the page files state it.
     pages_key: PagesKey,
+    /// The pattern files of hyphenation the layout got for the languages it asked for
+    /// ([`crate::hyphen::lookups_key`]), as `cache.txt` keeps them; `None` for pages that do not
+    /// say (made before the pattern files).
+    hyphen: Option<String>,
 }
 
 impl BookFiles {
@@ -127,7 +131,8 @@ impl BookFiles {
             settings: fnv1a64(&settings),
             source: fnv1a64(&file),
         };
-        Self { storage, dir, fingerprint, resumable, on_events, pages_key }
+        let hyphen = None;
+        Self { storage, dir, fingerprint, resumable, on_events, pages_key, hyphen }
     }
 
     pub fn dir(&self) -> &Path {
@@ -188,6 +193,40 @@ impl BookFiles {
         read_value(&*self.storage, &self.meta_path(), "fingerprint").is_some_and(|stored| stored == self.fingerprint)
     }
 
+    /// The pattern files the cached pages were laid out with, as `cache.txt` says: `None` for
+    /// pages made before the pattern files.
+    pub fn stored_hyphen(&self) -> Option<String> {
+        read_value(&*self.storage, &self.meta_path(), "hyphen")
+    }
+
+    /// The pattern files of the pages from now on: those of the cached pages, or none for pages
+    /// made anew ([`BookFiles::write_cache_state`] writes them).
+    pub fn set_hyphen(&mut self, hyphen: Option<String>) {
+        self.hyphen = hyphen;
+    }
+
+    /// Adds what the layout got for languages it asked for: true if that changed what
+    /// `cache.txt` is to say.
+    pub fn add_hyphen_lookups(&mut self, lookups: &[crate::hyphen::Lookup]) -> bool {
+        if lookups.is_empty() {
+            return false;
+        }
+        let known = self.hyphen.take().unwrap_or_default();
+        let mut entries: Vec<String> = known.split(' ').filter(|entry| !entry.is_empty()).map(str::to_string).collect();
+        for lookup in lookups {
+            let entry = crate::hyphen::lookups_key(std::slice::from_ref(lookup));
+            let language = format!("{}=", lookup.language);
+            match entries.iter_mut().find(|known| known.starts_with(&language)) {
+                Some(known) => *known = entry,
+                None => entries.push(entry),
+            }
+        }
+        let hyphen = entries.join(" ");
+        let changed = hyphen != known;
+        self.hyphen = Some(hyphen);
+        changed
+    }
+
     /// Forgets the cached pages, so that the book is laid out again when it opens: a page of
     /// them did not read back. A failed removal leaves them as they are.
     pub fn forget_cache(&self) {
@@ -198,6 +237,9 @@ impl BookFiles {
         let mut content = format!("fingerprint={}\ncomplete={}\n", self.fingerprint, u8::from(complete));
         if self.on_events {
             content.push_str("events=1\n");
+        }
+        if let Some(hyphen) = &self.hyphen {
+            let _ = writeln!(content, "hyphen={hyphen}");
         }
         self.storage.write_durable(&self.meta_path(), content.as_bytes())
     }

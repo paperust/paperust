@@ -18,6 +18,7 @@ paperust-fonts.workspace = true
 paperust-formats.workspace = true
 paperust-gfx.workspace = true
 paperust-hal.workspace = true
+paperust-hyphen.workspace = true
 paperust-image.workspace = true
 paperust-layout.workspace = true
 paperust-platform.workspace = true

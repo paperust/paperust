@@ -29,6 +29,7 @@ use paperust_platform::Limits;
 const _: () = assert!(paperust_formats::epub::MAX_TOC_ENTRIES <= MAX_SECTIONS);
 const _: () = assert!(paperust_formats::MAX_MARKDOWN_TITLE_BYTES <= MAX_SECTION_TITLE_BYTES);
 
+pub use crate::hyphen::CardPatterns;
 pub use config::RenderConfig;
 pub use images::{PageImages, bmp_path};
 
@@ -146,41 +147,45 @@ pub fn open_at(
 /// The most pages of a note that its popup shows; a longer note ends there.
 pub const MAX_NOTE_PAGES: usize = 8;
 
-/// The pages of the note `note` of the book at `source`, laid out alone by `config` (the
+/// Where a note is laid out: the book, its working folder, the board's limits and the pattern
+/// files of hyphenation the book's layout uses.
+pub struct NoteSource<'a> {
+    pub source: &'a BookSource,
+    pub work_dir: &'a Path,
+    pub limits: BookLimits,
+    pub patterns: &'a CardPatterns,
+}
+
+/// The pages of the note `note` of the book at `book.source`, laid out alone by `config` (the
 /// reader's, at the size of the popup) with `measure`, at most [`MAX_NOTE_PAGES`]: the events of
 /// its file read from `at`, where the index of the book's notes has its body, or from the start
 /// of its file; pictures show as their placeholders. No pages if the book has no such note; true
 /// with them if the note goes on past the last.
 pub fn note_pages(
-    source: &BookSource,
+    book: &NoteSource,
     config: &RenderConfig,
-    work_dir: &Path,
-    limits: BookLimits,
     note: NoteId,
     at: Option<u32>,
     measure: &dyn TextMeasure,
 ) -> io::Result<(Vec<Page>, bool)> {
-    let pages = note_pages_from(source, config, work_dir, limits, note, at, measure);
+    let pages = note_pages_from(book, config, note, at, measure);
     match (at, pages) {
         // A place the note is not at (an index of another time of the book, a place past the
         // end): the note is read from the start of its file.
-        (Some(_), Ok((pages, _))) if pages.is_empty() => {
-            note_pages_from(source, config, work_dir, limits, note, None, measure)
-        }
-        (Some(_), Err(_)) => note_pages_from(source, config, work_dir, limits, note, None, measure),
+        (Some(_), Ok((pages, _))) if pages.is_empty() => note_pages_from(book, config, note, None, measure),
+        (Some(_), Err(_)) => note_pages_from(book, config, note, None, measure),
         (_, pages) => pages,
     }
 }
 
 fn note_pages_from(
-    source: &BookSource,
+    book: &NoteSource,
     config: &RenderConfig,
-    work_dir: &Path,
-    limits: BookLimits,
     note: NoteId,
     at: Option<u32>,
     measure: &dyn TextMeasure,
 ) -> io::Result<(Vec<Page>, bool)> {
+    let NoteSource { source, work_dir, limits, patterns } = *book;
     // Beside the reader's source, which reads what `open` unpacked of an archive.
     let OpenBook { mut events, rules } = paperust_formats::open_again(source, work_dir, None, limits.zip)?;
     events.set_css_rules(config.css);
@@ -192,6 +197,9 @@ fn note_pages_from(
         Paginated::new(NoteEvents::new(events, note), layout).with_long_blocks(long_blocks(rules.long_blocks));
     if rules.html_blocks {
         book = book.with_html_blocks();
+    }
+    if let Some(find) = patterns.finder() {
+        book = book.with_pattern_files(find);
     }
     let mut pages = Vec::new();
     // A page past the last tells that the note is cut.
@@ -336,6 +344,15 @@ pub struct Book {
 }
 
 impl Book {
+    /// Hyphenates the languages that are not built in by the pattern files of `patterns`; to be
+    /// given before the first batch.
+    pub fn with_card_patterns(mut self, patterns: &CardPatterns) -> Self {
+        if let Some(find) = patterns.finder() {
+            self.book = self.book.with_pattern_files(find);
+        }
+        self
+    }
+
     fn layout(&self) -> Layout<'_> {
         Layout { paginator: self.book.paginator(), resumed: self.resumed.as_deref() }
     }

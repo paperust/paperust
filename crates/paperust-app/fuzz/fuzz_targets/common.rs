@@ -249,11 +249,11 @@ pub fn read_book(name: &str, data: &[u8], show_images: bool) {
             assert_eq!(pos.spine, spine, "a target in another file");
         }
     }
+    let patterns = paperust_app::book::CardPatterns::none();
+    let book = paperust_app::book::NoteSource { source: &source, work_dir: &work, limits: BookLimits::DEFAULT, patterns: &patterns };
     for (n, (note, pos)) in notes.into_iter().enumerate() {
         let at = (n % 2 == 0).then_some(pos.byte);
-        if let Ok((note_pages, cut)) =
-            paperust_app::book::note_pages(&source, &config, &work, BookLimits::DEFAULT, note, at, &measure)
-        {
+        if let Ok((note_pages, cut)) = paperust_app::book::note_pages(&book, &config, note, at, &measure) {
             assert!(note_pages.len() <= MAX_NOTE_PAGES, "{} pages of a note", note_pages.len());
             assert!(!cut || note_pages.len() == MAX_NOTE_PAGES, "a note cut short of its pages");
         }

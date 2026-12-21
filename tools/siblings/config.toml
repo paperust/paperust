@@ -58,7 +58,9 @@ paperust-layout = { path = "paperust-layout" }
 paperust-formats = { path = "paperust-formats" }
 
 # Test data that the tests of one repository read from another: the reference books (the app of
-# this repository) and the test images with their C++ conversions and frames (gfx and the app).
+# this repository), the test images with their C++ conversions and frames (gfx and the app) and
+# the pattern files of hyphenation (the app).
 [env]
 PAPERUST_FORMATS_DIR = { value = "paperust-formats", relative = true }
+PAPERUST_HYPHEN_DIR = { value = "paperust-hyphen", relative = true }
 PAPERUST_IMAGE_DIR = { value = "paperust-image", relative = true }

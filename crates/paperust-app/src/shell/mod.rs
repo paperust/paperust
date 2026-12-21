@@ -123,10 +123,13 @@ impl Shell {
 
     /// Gives the size of the largest block the allocator can give now, which the custom sleep
     /// image needs before it is converted ([`paperust_platform::Limits::sleep_image_block`]),
-    /// and a note before it opens ([`paperust_platform::Limits::note_block`]). Without it neither
-    /// is held back for memory.
+    /// a note before it opens ([`paperust_platform::Limits::note_block`]) and a pattern file of
+    /// hyphenation before it is read ([`paperust_platform::Limits::hyphen_reserve`]). Without it
+    /// none is held back for memory.
     pub fn set_largest_free_block(&mut self, probe: impl Fn() -> usize + 'static) {
-        self.ctx.largest_free_block = Some(Box::new(probe));
+        let probe: std::rc::Rc<dyn Fn() -> usize> = std::rc::Rc::new(probe);
+        self.ctx.hyphen.with(|patterns| patterns.set_largest_free_block(Some(std::rc::Rc::clone(&probe))));
+        self.ctx.largest_free_block = Some(probe);
     }
 
     /// The hotspot password kept on the card, if there is one.

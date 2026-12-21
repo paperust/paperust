@@ -30,9 +30,10 @@ use paperust_text::search::{Found, Matcher, Query};
 use paperust_ui::{Status, StatusBar, Theme};
 
 use crate::Plane;
-use crate::book::{Book, BookLimits, Place, RenderConfig, Resume, TargetScan};
+use crate::book::{Book, BookLimits, CardPatterns, NoteSource, Place, RenderConfig, Resume, TargetScan};
 use crate::error::{AppError, WorkFile};
 use crate::fonts::ReaderFont;
+use crate::hyphen::{HyphenPatterns, ReleaseOnClose};
 use crate::library::{
     BookFiles, Bookmark, LegacyPosition, MAX_BOOKMARK_LABEL_BYTES, MAX_BOOKMARKS, SavedBookmarks, SavedPosition,
     bookmark_label, insert_bookmark,
@@ -276,6 +277,9 @@ pub struct Reader {
     language: Language,
     files: BookFiles,
     store: PageStore,
+    /// The pattern files of hyphenation from the card, let go on a board that keeps one when
+    /// the reader is.
+    patterns: ReleaseOnClose,
     /// `None` once the whole book is laid out, or before the parser is needed.
     parser: Option<Box<Book>>,
     /// The index of the notes of the book while its layout goes on.
@@ -322,19 +326,26 @@ struct Opening {
     long: bool,
 }
 
+/// What a book opens with from the card: the card, the folder of the reader's working files on
+/// it, and its pattern files of hyphenation.
+pub struct Card<'a> {
+    pub storage: Rc<dyn Storage>,
+    pub data_root: &'a Path,
+    pub patterns: &'a CardPatterns,
+}
+
 impl Reader {
     /// Starts opening a book on the page where it was left; [`Reader::open_step`] does the
-    /// rest, a part at a time, so that the screen can show how far it got. `data_root` is the
-    /// folder for the reader's working files on the card `storage`.
+    /// rest, a part at a time, so that the screen can show how far it got.
     pub fn begin(
-        storage: Rc<dyn Storage>,
+        card: Card,
         source: &BookSource,
-        data_root: &Path,
         renderer: &Renderer,
         settings: &Settings,
         font: &ReaderFont,
         limits: BookLimits,
     ) -> Result<Self, AppError> {
+        let Card { storage, data_root, patterns } = card;
         // The page is laid out for the reading orientation, whatever the screen shows now.
         let (panel_width, panel_height) =
             (i32::from(renderer.framebuffer().width()), i32::from(renderer.framebuffer().height()));
@@ -355,7 +366,7 @@ impl Reader {
             typesetting: Typesetting::default(),
             css: paperust_formats::CssRules::default(),
         };
-        let files = BookFiles::new(storage, data_root, source, &config, &font.key);
+        let mut files = BookFiles::new(storage, data_root, source, &config, &font.key);
         // Before the pages are made again, which marks them as of these settings.
         let same_layout = files.same_layout();
         let saved = files.position();
@@ -363,12 +374,25 @@ impl Reader {
         // Pages laid out before are used if they belong to this file and these settings. A file
         // without pages is closed before it is made again: FAT refuses to open a file for writing
         // while it is open (`CONFIG_FATFS_FS_LOCK`).
+        // The pattern files of hyphenation that the pages were laid out with must still be the
+        // files their languages get: pages that do not say were made before there were any, and
+        // hold while there are none.
+        let stored_hyphen = files.stored_hyphen();
+        let hyphen_holds = || {
+            !config.hyphenation
+                || match &stored_hyphen {
+                    Some(recorded) => patterns.with(|patterns| patterns.still_holds(recorded)).unwrap_or(true),
+                    None => !patterns.with(|patterns| patterns.any_file()).unwrap_or(false),
+                }
+        };
         let cached = files
             .cache_state()
+            .filter(|_| hyphen_holds())
             .and_then(|complete| Some((PageStore::open(&files.pages_path(), files.pages_key()).ok()?, complete)))
             .filter(|(store, _)| !store.is_empty());
         let (store, complete, sections) = match cached {
             Some((store, noted)) => {
+                files.set_hyphen(stored_hyphen);
                 // Laid out to the end as the last commit of the page file says, made with the
                 // last pages; `cache.txt` follows it, and can lag after a power loss.
                 let complete = store.is_finished();
@@ -381,6 +405,8 @@ impl Reader {
                 // Pictures converted for another file or other settings must not be reused.
                 let _ = std::fs::remove_dir_all(files.dir().join(crate::book::IMAGES_DIR));
                 let store = PageStore::create(&files.pages_path(), files.pages_key()).map_err(cache_error)?;
+                // Pages laid out from now on say which pattern files their languages got.
+                files.set_hyphen(Some(String::new()));
                 // A place of the form before the positions keeps that its page is of another
                 // layout, which the new cache state hides.
                 if let Some(SavedPosition::Legacy(position)) = saved
@@ -407,6 +433,7 @@ impl Reader {
             language: settings.language(),
             files,
             store,
+            patterns: ReleaseOnClose(patterns.clone()),
             parser: None,
             note_index: None,
             complete,
@@ -672,6 +699,10 @@ impl Reader {
         if !parsed {
             return Err(AppError::Unreadable);
         }
+        // What the layout got for its languages that are not built in goes into `cache.txt`
+        // with the pages.
+        let lookups = self.patterns.0.with(HyphenPatterns::take_lookups).unwrap_or_default();
+        let hyphen_changed = self.files.add_hyphen_lookups(&lookups);
         let more = parser.has_more_content();
         // The parts laid out to their end get their index, with their anchors.
         self.store.finish(!more, &mut |spine| parser.part_anchors(spine)).map_err(cache_error)?;
@@ -688,7 +719,10 @@ impl Reader {
             self.note_index = None;
             self.skip_pages = 0;
             self.files.write_cache_state(true).map_err(cache_error)?;
-        } else if before == (self.store.len(), self.skip_pages) && notes.is_empty() {
+        } else if hyphen_changed {
+            self.files.write_cache_state(false).map_err(cache_error)?;
+        }
+        if more && before == (self.store.len(), self.skip_pages) && notes.is_empty() {
             // A batch may end at notes without a page (an FB2 book's notes at its end).
             return Err(AppError::Layout);
         }
@@ -706,6 +740,7 @@ impl Reader {
             let resume = Resume { part, first_page, done };
             match crate::book::open_at(source, self.config.clone(), dir, Some(resume), self.limits) {
                 Ok(parser) => {
+                    let parser = parser.with_card_patterns(&self.patterns.0);
                     self.skip_pages = skip;
                     self.open_note_index(part);
                     return Ok(parser);
@@ -715,8 +750,9 @@ impl Reader {
             }
         }
         self.skip_pages = self.store.len();
-        let parser =
-            crate::book::open_at(source, self.config.clone(), dir, None, self.limits).map_err(AppError::BookGone)?;
+        let parser = crate::book::open_at(source, self.config.clone(), dir, None, self.limits)
+            .map_err(AppError::BookGone)?
+            .with_card_patterns(&self.patterns.0);
         self.open_note_index(0);
         Ok(parser)
     }
@@ -1201,9 +1237,13 @@ impl Reader {
         };
         let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
         let measure = fonts.measure(self.config.typesetting.shaper());
-        let (pages, cut) =
-            crate::book::note_pages(&self.source, &config, self.files.dir(), self.limits, note, at, &measure)
-                .map_err(AppError::BookGone)?;
+        let book = NoteSource {
+            source: &self.source,
+            work_dir: self.files.dir(),
+            limits: self.limits,
+            patterns: &self.patterns.0,
+        };
+        let (pages, cut) = crate::book::note_pages(&book, &config, note, at, &measure).map_err(AppError::BookGone)?;
         self.check_font()?;
         let pages = pages.iter().map(PageBuf::from_page).collect::<Result<_, _>>().map_err(AppError::CacheCorrupt)?;
         Ok(NotePages { pages, cut })

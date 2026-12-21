@@ -544,6 +544,8 @@ mod tests {
             "fingerprint={}_complete={}_",
             "events",
             "events=1_",
+            "hyphen",
+            "hyphen={hyphen}",
             "layout_{}",
             // The place and the bookmarks as positions, and the keys of the older form.
             "pos",
@@ -686,9 +688,11 @@ mod tests {
                     let words =
                         text.split(|c: char| !c.is_alphabetic()).filter(|word| word.chars().count() >= 2).count();
                     // The stored names of the settings' values, the file formats of the Wi-Fi
-                    // networks, the Calibre password, the page cache and the notes, and the PapyriX
-                    // settings read by the import (no interface text).
+                    // networks, the Calibre password, the page cache and the notes, the PapyriX
+                    // settings read by the import, and the pattern files of hyphenation with
+                    // their lines in the log (no interface text).
                     let stored_value = [
+                        "hyphen.rs",
                         "settings.rs",
                         "wifi.rs",
                         "calibre_password.rs",

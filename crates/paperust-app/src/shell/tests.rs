@@ -1405,6 +1405,71 @@ fn a_font_family_from_the_card_lays_the_book_out() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn a_pattern_file_on_the_card_hyphenates_its_language_and_its_changes_lay_the_book_out_again() {
+    let root = std::env::temp_dir().join(format!("paperust-shell-{}-hyphen", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let paragraph = "<p>Przedsiębiorstwo państwowe odpowiedzialne za bezpieczeństwo społeczeństwa \
+        najprawdopodobniej przygotowało ogólnopolskie sprawozdanie o rzeczywistości uniwersyteckiej.</p>";
+    let fb2 = format!(
+        "<?xml version=\"1.0\"?><FictionBook><description><title-info><lang>pl-PL</lang></title-info>\
+         </description><body><section>{}</section></body></FictionBook>",
+        paragraph.repeat(60)
+    );
+    std::fs::write(root.join("polski.fb2"), fb2).unwrap();
+    let data = root.join(crate::DATA_DIR);
+    let cache = crate::library::book_dir(&data, &paperust_formats::BookSource::file(root.join("polski.fb2")));
+    let hyphen_line = || {
+        let text = std::fs::read_to_string(cache.join("cache.txt")).unwrap();
+        text.lines().find_map(|line| line.strip_prefix("hyphen=")).map(str::to_string)
+    };
+    let pattern_file = data.join(crate::HYPHEN_DIR).join("pl.hyph");
+    let shipped = std::fs::read(std::path::Path::new(env!("PAPERUST_HYPHEN_DIR")).join("patterns/pl.hyph")).unwrap();
+    let mut renderer = renderer();
+    // The pages known right after the start, then once the book is laid out to its end.
+    let reopen = |renderer: &mut Renderer| {
+        let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+        start(&mut shell, renderer);
+        let at_start = shell.reading_position().unwrap().1;
+        while shell.idle() {}
+        (at_start, shell.reading_position().unwrap().1)
+    };
+
+    // No pattern file: the book asks for one and finds none.
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    while shell.idle() {}
+    let plain = shell.reading_position().unwrap().1;
+    assert!(plain > 10, "{plain} pages");
+    assert_eq!(hyphen_line().as_deref(), Some("pl="));
+    drop(shell);
+    assert_eq!(reopen(&mut renderer), (plain, plain), "the pages are kept");
+
+    // A pattern file comes: the book is laid out again, hyphenated.
+    std::fs::create_dir_all(pattern_file.parent().unwrap()).unwrap();
+    std::fs::write(&pattern_file, &shipped).unwrap();
+    let (at_start, hyphenated) = reopen(&mut renderer);
+    assert!(at_start < hyphenated && hyphenated <= plain, "{at_start} then {hyphenated} pages, {plain} without");
+    let line = hyphen_line().unwrap();
+    assert!(line.starts_with(&format!("pl=pl:{}:", shipped.len())), "{line}");
+    assert_eq!(reopen(&mut renderer), (hyphenated, hyphenated), "the pages are kept");
+
+    // Damaged: laid out again without it, and kept so until it changes.
+    let mut damaged = shipped.clone();
+    let middle = damaged.len() / 2;
+    damaged[middle] ^= 1;
+    std::fs::write(&pattern_file, &damaged).unwrap();
+    let (at_start, total) = reopen(&mut renderer);
+    assert!(at_start < plain && total == plain, "{at_start} then {total} pages");
+    assert!(hyphen_line().unwrap().starts_with("pl=-pl:"));
+    assert_eq!(reopen(&mut renderer), (plain, plain), "the pages are kept");
+
+    drop(renderer);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 /// A long press: the press, the long-press report and the release.
 fn hold(shell: &mut Shell, renderer: &mut Renderer, button: Button) -> Action {
     shell.handle(renderer, InputEvent::Press(button), clock());
