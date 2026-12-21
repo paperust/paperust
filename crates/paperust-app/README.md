@@ -248,12 +248,15 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
   out of it. A tap on a link on a touch screen (`Reader::link_at`, after the references to
   notes) or a row of "Links on this page" in the book menu (`screens/links.rs`) follows it
   (`Reader::follow_link`): its target is found by a scan of the events of its file from a
-  second source (`book::find_target`), at most `MAX_LINK_PLACES` (16) found targets kept; a
-  target laid out already is shown at once, a later one lays the book out to it with the long
-  work screen, a note opens its popup, a missing target or a link out of the book a notice (the
-  address shown, not opened). The page left is kept to go back to, `MAX_HISTORY` (4) pages, in
-  memory only: Back on a touch screen and the menu row "Return" go back. On a small heap a
-  message comes first and the layout stops, as for a note.
+  second source (`book::TargetScan`, in steps that stop for input, with a message, in a book of
+  one file and on a small heap), at most `MAX_LINK_PLACES` (16) found targets kept, shown at
+  once the next time; a target laid out already is shown at once, a later one lays the book out
+  to it with the long work screen, a note opens its popup, a missing target or a link out of the
+  book a notice (the address shown, not opened). The page left is kept to go back to (not for a
+  target on the same page), `MAX_HISTORY` (4) pages, in memory only (closing the book, a
+  restart, sleep or new settings forget them): Back on a touch screen and the menu row "Return"
+  go back. On a small heap the layout stops, as for a note. A page keeps each of its URLs once,
+  within `MAX_PAGE_URL_BYTES` (4 KiB).
 - Recent books: `MAX_RECENT` (20), a file of at most 64 KiB; bookmarks: `MAX_BOOKMARKS` (50) per
   book, labels of `MAX_BOOKMARK_LABEL_BYTES` (63), a file of at most 64 KiB; a position that does
   not parse, and in a file of the older form a page number above 1 000 000, is a damaged line.

@@ -385,13 +385,16 @@ A link (G3: EPUB and HTML `<a href>` to an id, to another document or to an id i
 drawn with a thin line under its words, a dotted one for a link out of the book (`http:`,
 `mailto:`…). Plain text has no links. Following a link in the book moves the place, and saves
 it, to the page of its target (the start of the document for a link to a document); a link to
-a note opens the note (4.3.1). The page left is kept to go back to: up to four pages, the
-oldest dropped, in memory only (closing the book, a restart or a sleep forgets them; the place
-saved is the target's). A target past the pages laid out so far shows "Following the link /
-Laying out the book up to the link" with the progress while the book is laid out to it. On the
-X3 and X4 "Following the link / Finding where the link leads" shows first (the layout of the
-book pauses, as for a note); without the memory for it, "Not enough memory for the link"
-shows. A link whose target is not in the book shows "Link not found"; a link out of the book is
+a note opens the note (4.3.1). The page left is kept to go back to (not for a target on the
+page shown): up to four pages, the oldest dropped, in memory only (closing the book, a restart,
+a sleep or new reading settings forget them; the place saved is the target's). A target found
+before shows at once. Otherwise, in a book of one file (FB2, Markdown, HTML, text) on every
+board and in any book on the X3 and X4, "Following the link / Finding where the link leads"
+shows while the target is looked for; a key or tap stops the search and acts on the screen
+under it, shown again (on the X3 and X4 the layout of the book pauses, as for a note; without the
+memory for it, "Not enough memory for the link" shows). A target past the pages laid out so far
+shows "Following the link / Laying out the book up to the link" with the progress while the book
+is laid out to it. A link whose target is not in the book shows "Link not found"; a link out of the book is
 not followed: its address shows above "Link out of the book". Any key or a tap closes a notice.
 
 The links list (the title `Links on this page`) has `Back`, then a row per link of the page by
@@ -606,4 +609,5 @@ takes a second, which is how a script accumulates reading time). The simulator h
 - notes only in a sheet over the page, not at the bottom of the page as printed books place
   them; references inside a note are not followed;
 - links are followed in the book only (an address out of the book is shown, not opened), and the
-  way back from a link is not kept across a restart;
+  way back from a link is not kept across a restart; a link on a picture alone (no words) is
+  not followed;

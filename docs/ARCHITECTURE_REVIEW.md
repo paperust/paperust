@@ -1474,15 +1474,18 @@ out of the book). A target is found by a scan of the events of its file from a s
 the last 16 kept: the scan costs at most about 6 % of the layout of the book (19.8 ms for the
 whole of a 1248-page EPUB novel on the host, against 129.5 ms of layout), and a target past the
 pages laid out needs the layout anyway, so no index on the card (26 KB per book). A tap on the
-X4 Pro or "Links on this page" in the book menu follows a link; a far target lays the book out
-to it behind the work screen, on the C3 with the layout stopped first (a message; a notice
-without a free block of 48 KiB). Back on the X4 Pro and the menu row "Return" go back, up to
-four pages, kept in memory only; a jump saves the place. Links out of the book show their
+X4 Pro or "Links on this page" in the book menu follows a link. A target found before shows at
+once; otherwise, in a book of one file on every board and in any book on the C3 (with the layout
+stopped first, and a notice without a free block of 48 KiB), a message shows while the search
+reads the file in steps that stop for input; a far target lays the book out to it behind the
+work screen. Back on the X4 Pro and the menu row "Return" go back, up to four pages, kept in
+memory only; a jump saves the place. A page keeps each of its URLs once, within 4 KiB, so a list
+of references stays within a record. Links out of the book show their
 address. `PARSER_VERSION` 5, `LAYOUT_VERSION` stays 5. No text, line or page start moves in any
 book of the corpus (one page of two adjacent links differs by a pixel), so every saved place
 stays. The heap of a cold jump deep into a large EPUB book on the C3 is the book's own layout
 peak (154.4 KiB on the X3 as EPUB, against 154.2 for the book opened cold); page turns and a cold open allocate as on `main`; the C3 image is
-29.3 KB larger, the X4 Pro image 29.8 KB. The golden trace differs in 95 of 998 cases, all
+36.3 KB larger, the X4 Pro image 38.4 KB. The golden trace differs in 95 of 998 cases, all
 on the one page of `features.md` with a link out of the book (now underlined with dots), three of
 them walking the book menu by rows, which now has "Links on this page"; 23 cases are appended.
 
