@@ -4289,7 +4289,7 @@ fn links_card(name: &str) -> PathBuf {
          <lang>ru</lang></title-info></description><body><section id=\"top\"><title><p>Оглавление</p></title>\
          <p><a l:href=\"#s2\">Близко</a></p><p><a l:href=\"#s50\">Далеко</a></p>\
          <p><a l:href=\"https://example.org/книга\">Сайт</a></p><p><a l:href=\"#nowhere\">Никуда</a></p>\
-         <p><a l:href=\"#n1\">Сноска</a></p></section>{chapters}</body><body name=\"notes\"><section id=\"n1\">\
+         <p><a l:href=\"#n1\">Сноска</a></p><p><a l:href=\"#top\">Сюда</a></p></section>{chapters}</body><body name=\"notes\"><section id=\"n1\">\
          <title><p>1</p></title><p>Первая сноска.</p></section></body></FictionBook>"
     );
     std::fs::write(root.join("links.fb2"), fb2).unwrap();
@@ -4339,8 +4339,9 @@ fn a_tap_follows_a_link_and_back_returns() {
     let (x, y) = link_point(&shell, "Далеко");
     let (px, py) = shown_panel(&shell, &renderer, x, y);
     let first = shell.handle(&mut renderer, InputEvent::Tap { x: px, y: py }, clock());
+    // A book of one file: the search of the target has its message first, over the page.
     assert_eq!(first, Action::Refresh(RefreshMode::Fast), "the message first");
-    assert!(shell.top() == Kind::Working);
+    assert!(shell.work.is_some());
     settle(&mut shell, &mut renderer, first);
     assert!(shell.top() == Kind::Reader);
     let reader = shell.ctx.book.as_deref_mut().unwrap();
@@ -4363,11 +4364,43 @@ fn a_tap_follows_a_link_and_back_returns() {
     assert!(shell.top_is::<NotePopup>());
     press(&mut shell, &mut renderer, Button::Back);
     assert!(shell.top() == Kind::Reader);
+    // To the page shown: nothing to go back to.
+    let (x, y) = link_point(&shell, "Сюда");
+    tap(&mut shell, &mut renderer, x, y);
+    assert!(shell.top() == Kind::Reader);
     assert_eq!(shell.page_bounds(), contents, "none of them moved the reader");
     assert!(!shell.ctx.book.as_deref().unwrap().can_go_back());
     // Without a page to return to, Back opens the menu.
     press(&mut shell, &mut renderer, Button::Back);
     assert!(shell.top() == Kind::BookMenu);
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Links (G3): the search of a link's target in a book of one file stops when input waits,
+/// the page as it was; asked again, it goes on to the target.
+#[test]
+fn the_search_of_a_target_stops_for_input() {
+    let root = links_card("links-input");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    shell.set_touch_screen(true);
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    let contents = shell.page_bounds();
+    let (x, y) = link_point(&shell, "Далеко");
+    let (px, py) = shown_panel(&shell, &renderer, x, y);
+    let first = shell.handle(&mut renderer, InputEvent::Tap { x: px, y: py }, clock());
+    assert_eq!(first, Action::Refresh(RefreshMode::Fast), "the message first");
+    shell.set_input_waiting(true);
+    assert_eq!(shell.settle(&mut renderer), Action::Refresh(RefreshMode::Half), "the page again");
+    assert!(shell.work.is_none());
+    assert!(shell.top() == Kind::Reader);
+    assert_eq!(shell.page_bounds(), contents);
+    assert!(!shell.ctx.book.as_deref().unwrap().can_go_back());
+    shell.set_input_waiting(false);
+    tap(&mut shell, &mut renderer, x, y);
+    assert!(shell.ctx.book.as_deref_mut().unwrap().page_text().contains("Глава 50"));
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -4470,6 +4503,15 @@ fn a_link_on_a_small_heap_stops_the_layout_and_needs_a_block() {
     // The layout goes on.
     while shell.ctx.book.as_deref_mut().unwrap().idle().unwrap() {}
     assert!(shell.ctx.book.as_deref().unwrap().is_complete());
+    // Found before and laid out: at once, without the message, the layout left as it is.
+    press(&mut shell, &mut renderer, POWER);
+    tap_row(&mut shell, &mut renderer, MENU_BOOKMARK + 1);
+    let (x, y) = shown(&shell, &renderer).to_panel(200, row_y(&renderer, 2)).unwrap();
+    let action = shell.handle(&mut renderer, InputEvent::Tap { x: x as i16, y: y as i16 }, clock());
+    assert_eq!(action, Action::Refresh(RefreshMode::Half));
+    assert!(shell.work.is_none(), "no message, no work");
+    assert!(shell.ctx.book.as_deref_mut().unwrap().page_text().contains("Глава 50"));
+    choose_in_menu(&mut shell, &mut renderer, crate::screens::book_menu::BookAction::Return);
 
     free.set(block - 1);
     follow(&mut shell, &mut renderer, 1);

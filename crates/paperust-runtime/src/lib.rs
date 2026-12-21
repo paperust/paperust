@@ -428,6 +428,9 @@ impl<H: Host> Runtime<H> {
             return;
         }
         loop {
+            // Work that can stop for input (the search of a link's target) looks at this.
+            let waiting = self.host.input_waiting();
+            self.core.app.set_input_waiting(waiting);
             match self.core.step(Step::Settle) {
                 Action::None => break,
                 shown => self.core.apply(&mut self.host, shown),

@@ -17,6 +17,7 @@ use paperust_layout::LinkTarget;
 use paperust_platform::{Button, Color, InputEvent};
 use paperust_ui::{ListState, Row, RowSource};
 
+use crate::book::TargetScan;
 use crate::ctx::{Ctx, note_progress};
 use crate::error::AppError;
 use crate::reader::{Follow, PageLink};
@@ -25,16 +26,67 @@ use crate::screens::{Drawn, Event, Kind, Screen, Transition, draw_message, note}
 use crate::shell::{Opening, Work};
 use crate::strings::Text;
 
-/// Follows `target`, a link of the open book. On a small heap
-/// ([`paperust_platform::Limits::note_block`]) a message comes first, as the target can take a
-/// while to find with the layout of the book stopped.
+/// Events of the search of a link's target read in one step of its work, between two looks at
+/// the input: a few hundred milliseconds on the C3.
+const SEARCH_BUDGET: usize = 4096;
+
+/// Follows `target`, a link of the open book. A target found before and laid out shows at once.
+/// A target to search for in a book of one file (read from its start), or on a small heap
+/// ([`paperust_platform::Limits::note_block`], where the layout stops first), has a message
+/// first and is searched for in steps that stop for input; in an EPUB book on a large heap, its
+/// document is read at once.
 pub(crate) fn follow(ctx: &mut Ctx, target: LinkTarget) -> Transition {
-    if ctx.book.is_none() {
-        return Transition::Stay;
+    let Some(reader) = ctx.book.as_deref() else { return Transition::Stay };
+    let one_file = reader.source().format() != Some(paperust_formats::Format::Epub);
+    if reader.follows_at_once(&target) || (ctx.limits.note_block.is_none() && !one_file) {
+        return follow_now(ctx, target);
     }
-    match (&target, ctx.limits.note_block) {
-        (LinkTarget::External(_), _) | (_, None) => follow_now(ctx, target),
-        (_, Some(_)) => Transition::Work(Work::Link(target)),
+    Transition::Work(Work::Link { target, scan: None })
+}
+
+/// Where the search of a link's target got ([`search_step`]).
+pub(crate) enum Search {
+    /// Not found yet: the work goes on.
+    Going,
+    /// The search ended: what shows.
+    Done(Transition),
+}
+
+/// A step of the search of the target of a link, its message on the screen: first the layout
+/// stopped on a small heap and the search begun, then events read until the target, the
+/// search stopping when input waits (the screen under the message shows again).
+pub(crate) fn search_step(ctx: &mut Ctx, target: &LinkTarget, scan: &mut Option<Box<TargetScan>>) -> Search {
+    let block = ctx.limits.note_block;
+    // Stopped: the screen under the message shows again, for the input to act on.
+    let stopped = || Search::Done(Transition::Redraw(RefreshMode::Half));
+    if ctx.input_waiting {
+        return stopped();
+    }
+    let Some(reader) = ctx.book.as_deref_mut() else { return stopped() };
+    let Some(scan) = scan else {
+        if block.is_some() {
+            reader.release_layout();
+        }
+        if !ctx.has_free_block(block) {
+            return Search::Done(notice(Text::LinkNoMemory));
+        }
+        let Some(reader) = ctx.book.as_deref() else { return stopped() };
+        return match reader.target_scan(target) {
+            Ok(Some(begun)) => {
+                *scan = Some(Box::new(begun));
+                Search::Going
+            }
+            Ok(None) => Search::Done(follow_now(ctx, target.clone())),
+            Err(error) => Search::Done(Transition::Error(error)),
+        };
+    };
+    match scan.step(SEARCH_BUDGET, &mut || false) {
+        Ok(None) => Search::Going,
+        Ok(Some(place)) => {
+            let followed = reader.follow_place(target, place);
+            Search::Done(shown(ctx, followed))
+        }
+        Err(error) => Search::Done(Transition::Error(AppError::BookGone(error))),
     }
 }
 
@@ -46,14 +98,21 @@ pub(crate) fn follow_now(ctx: &mut Ctx, target: LinkTarget) -> Transition {
     if let LinkTarget::External(url) = target {
         return Transition::Push(Box::new(LinkNotice { url: url.to_string() }), RefreshMode::Fast);
     }
-    if block.is_some() {
+    let at_once = reader.follows_at_once(&target);
+    if block.is_some() && !at_once {
         reader.release_layout();
     }
-    if !ctx.has_free_block(block) {
+    if !at_once && !ctx.has_free_block(block) {
         return notice(Text::LinkNoMemory);
     }
     let Some(reader) = ctx.book.as_deref_mut() else { return Transition::Stay };
-    match reader.follow_link(&target) {
+    let followed = reader.follow_link(&target);
+    shown(ctx, followed)
+}
+
+/// What a link followed shows.
+fn shown(ctx: &mut Ctx, followed: Result<Follow, AppError>) -> Transition {
+    match followed {
         Ok(Follow::Moved) => moved(ctx),
         Ok(Follow::Far) => match ctx.book.take() {
             Some(reader) => Transition::Work(Work::Open(reader, Opening::Link)),

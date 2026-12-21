@@ -33,11 +33,13 @@
 //!     words of the page, the u16 spine and the u64 hash of the id of its note
 //!     ([`paperust_doc::NoteId`]); the count is 0 only when links follow. A page with links ends
 //!     with them: a u16 count (not 0), then for each run of the words of one link on a line
-//!     ([`paperust_layout::PageLink`]) the u16 indexes of its first and last word among the words
-//!     of the page, the u8 kind of its target (0 an id: the u16 spine and the u64 hash of the id;
-//!     1 the start of a file: the u16 spine and a zero u64; 2 out of the book: the u16 length of
-//!     its URL and a zero u64), 15 bytes each, then the URLs one after the other, UTF-8. A page
-//!     without either ends with its arena;
+//!     ([`paperust_layout::PageLink`]), in the order of the words and each after the one before,
+//!     the u16 indexes of its first and last word among the words of the page, the u8 kind of its
+//!     target (0 an id: the u16 spine and the u64 hash of the id; 1 the start of a file: the u16
+//!     spine and a zero u64; 2 out of the book: the u16 index of its URL and a zero u64), 15
+//!     bytes each; then the URLs of the page, each once: a u16 count, the u16 end of each in their
+//!     bytes, and the bytes, UTF-8, at most [`MAX_PAGE_URL_BYTES`] (a URL past them is kept as an
+//!     empty one). A page without either ends with its arena;
 //!   - a part end (kind 1), once a part is laid out to its end ([`PageStore::finish`]): the u16
 //!     spine and the u16 count of anchors of the part, the u32 number of its first page in the
 //!     book, the u32 count of its pages, the u32 offset of the part end before it (0 for none),
@@ -124,8 +126,12 @@ const WORD_LEN: usize = 4;
 /// A reference to a note: its word, the spine and the id of the note.
 const NOTE_LEN: usize = 12;
 /// A run of the words of a link: its first and last word, the kind of its target, a spine or
-/// the length of a URL, and an id.
+/// the index of a URL, and an id.
 const LINK_LEN: usize = 15;
+/// The bytes of the URLs of a page, each URL kept once: a page of a list of references stays
+/// well within [`MAX_PAGE_LEN`]. A URL past them is kept as an empty one (the link still leads
+/// out of the book, its address unknown).
+const MAX_PAGE_URL_BYTES: usize = 4096;
 const LINK_ID: u8 = 0;
 const LINK_START: u8 = 1;
 const LINK_OUT: u8 = 2;
@@ -875,30 +881,55 @@ fn emit(page: &Page, put: &mut dyn FnMut(&[u8]) -> io::Result<()>) -> io::Result
     }
     if !page.links.is_empty() {
         put(&count(page.links.len())?.to_le_bytes())?;
+        // The URLs of the page, each once, within `MAX_PAGE_URL_BYTES`.
+        let (mut urls, mut url_bytes) = (Vec::new(), 0);
         let mut words = WordsBefore::default();
+        let mut last_before = None;
         for link in &page.links {
             let first = words.of_line(page, link.line)?;
-            if link.first > link.last {
+            let (run_first, run_last) = (first + usize::from(link.first), first + usize::from(link.last));
+            // The runs come in the order of the words, one after the other.
+            if link.first > link.last || last_before.is_some_and(|before| run_first <= before) {
                 return Err(invalid());
             }
-            put(&count(first + usize::from(link.first))?.to_le_bytes())?;
-            put(&count(first + usize::from(link.last))?.to_le_bytes())?;
-            let (kind, spine, id) = match &link.target {
+            last_before = Some(run_last);
+            put(&count(run_first)?.to_le_bytes())?;
+            put(&count(run_last)?.to_le_bytes())?;
+            let (kind, field, id) = match &link.target {
                 LinkTarget::Internal(note) => (LINK_ID, note.spine, note.id),
                 LinkTarget::Start(spine) => (LINK_START, *spine, 0),
-                LinkTarget::External(url) => (LINK_OUT, count(url.len())?, 0),
+                LinkTarget::External(url) => (LINK_OUT, url_index(&mut urls, &mut url_bytes, url)?, 0),
             };
             put(&[kind])?;
-            put(&spine.to_le_bytes())?;
+            put(&field.to_le_bytes())?;
             put(&id.to_le_bytes())?;
         }
-        for link in &page.links {
-            if let LinkTarget::External(url) = &link.target {
-                put(url.as_bytes())?;
-            }
+        put(&count(urls.len())?.to_le_bytes())?;
+        let mut end = 0;
+        for url in &urls {
+            end += url.len();
+            put(&count(end)?.to_le_bytes())?;
+        }
+        for url in &urls {
+            put(url.as_bytes())?;
         }
     }
     Ok(())
+}
+
+/// The index of `url` among the URLs of a page, added if it is new, as an empty URL past
+/// [`MAX_PAGE_URL_BYTES`] of them.
+fn url_index<'a>(urls: &mut Vec<&'a str>, bytes: &mut usize, url: &'a str) -> io::Result<u16> {
+    let url = if urls.contains(&url) || *bytes + url.len() <= MAX_PAGE_URL_BYTES { url } else { "" };
+    let index = match urls.iter().position(|known| *known == url) {
+        Some(index) => index,
+        None => {
+            *bytes += url.len();
+            urls.push(url);
+            urls.len() - 1
+        }
+    };
+    u16::try_from(index).map_err(|_| invalid())
 }
 
 /// The words of the lines of a page before a line, counted line after line in their order.
@@ -978,6 +1009,7 @@ pub fn read_page_files(dir: &Path, data: &[u8]) {
         if page.parse().is_ok() {
             let view = page.view();
             let _ = (view.elements().count(), view.words().map(|word| word.text.len()).sum::<usize>());
+            let _ = view.links().map(|run| run.last).max();
         }
         return;
     }
@@ -1131,19 +1163,36 @@ impl PageBuf {
             let count = u16_at(bytes, links_at).ok_or_else(truncated)?;
             let urls_at = links_at + 2 + LINK_LEN * usize::from(count);
             let links = bytes.get(links_at + 2..urls_at).ok_or_else(truncated)?;
-            let mut url_bytes = 0;
-            for link in links.as_chunks::<LINK_LEN>().0 {
-                let ([first, last], kind) = ([0, 2].map(|at| u16::from_le_bytes([link[at], link[at + 1]])), link[4]);
-                if count == 0 || first > last || last >= words || kind > LINK_OUT {
+            // The URLs: their count, where each ends, then their bytes.
+            let url_count = usize::from(u16_at(bytes, urls_at).ok_or_else(truncated)?);
+            let ends_at = urls_at + 2;
+            let texts_at = ends_at + 2 * url_count;
+            let ends = bytes.get(ends_at..texts_at).ok_or_else(truncated)?;
+            let texts = bytes.get(texts_at..).ok_or_else(truncated)?;
+            let mut start = 0;
+            for end in ends.as_chunks::<2>().0 {
+                let end = usize::from(u16::from_le_bytes(*end));
+                let url = texts.get(start..end).ok_or_else(invalid)?;
+                if std::str::from_utf8(url).is_err() {
                     return Err(invalid());
                 }
-                if kind == LINK_OUT {
-                    url_bytes += usize::from(u16::from_le_bytes([link[5], link[6]]));
-                }
+                start = end;
             }
-            let urls = bytes.get(urls_at..).ok_or_else(truncated)?;
-            if urls.len() != url_bytes || std::str::from_utf8(urls).is_err() {
+            if start != texts.len() {
                 return Err(invalid());
+            }
+            let mut next = 0u32;
+            for link in links.as_chunks::<LINK_LEN>().0 {
+                let ([first, last, field], kind) =
+                    ([0, 2, 5].map(|at| u16::from_le_bytes([link[at], link[at + 1]])), link[4]);
+                // Each run over words of the page, after the run before it.
+                if count == 0 || u32::from(first) < next || first > last || last >= words || kind > LINK_OUT {
+                    return Err(invalid());
+                }
+                if kind == LINK_OUT && usize::from(field) >= url_count {
+                    return Err(invalid());
+                }
+                next = u32::from(last) + 1;
             }
         }
         (self.words_at, self.arena_at, self.paths_at) = (at, arena_at, arena_at + text);
@@ -1253,7 +1302,14 @@ impl<'a> PageView<'a> {
         let count = u16_at(bytes, self.links_at).map_or(0, usize::from);
         let urls_at = self.links_at + 2 + LINK_LEN * count;
         let links = bytes.get(self.links_at + 2..urls_at).unwrap_or_default();
-        let mut url_at = urls_at;
+        let url_count = u16_at(bytes, urls_at).map_or(0, usize::from);
+        let texts_at = urls_at + 2 + 2 * url_count;
+        // Checked by `PageBuf::parse`: the ends go up, the URLs are UTF-8 and fill the rest.
+        let url = move |index: usize| {
+            let end_of = |index: usize| u16_at(bytes, urls_at + 2 + 2 * index).map_or(0, usize::from);
+            let start = if index == 0 { 0 } else { end_of(index - 1) };
+            bytes.get(texts_at + start..texts_at + end_of(index)).and_then(|url| std::str::from_utf8(url).ok())
+        };
         links.as_chunks::<LINK_LEN>().0.iter().map(move |link| {
             let field = |at: usize| u16::from_le_bytes([link[at], link[at + 1]]);
             let mut id = [0; 8];
@@ -1261,13 +1317,7 @@ impl<'a> PageView<'a> {
             let target = match link[4] {
                 LINK_ID => Target::Internal(NoteId { spine: field(5), id: u64::from_le_bytes(id) }),
                 LINK_START => Target::Start(field(5)),
-                _ => {
-                    let end = url_at + usize::from(field(5));
-                    // Checked by `PageBuf::parse`: the URLs are UTF-8 and fill the rest.
-                    let url = bytes.get(url_at..end).and_then(|url| std::str::from_utf8(url).ok());
-                    url_at = end;
-                    Target::External(url.unwrap_or_default())
-                }
+                _ => Target::External(url(usize::from(field(5))).unwrap_or_default()),
             };
             LinkRun { first: field(0), last: field(2), target }
         })
@@ -1485,11 +1535,11 @@ mod tests {
             start: SourcePos::new(spine, u32::from(seed) * 1000 + 70_000),
             notes: vec![PageNote { line: 0, word: 2, note: NoteId { spine, id: u64::from(seed) << 40 | 7 } }],
             links: vec![
-                PageLink { line: 0, first: 0, last: 1, target: LinkTarget::Start(spine) },
+                PageLink { line: 0, first: 0, last: 0, target: LinkTarget::Start(spine) },
                 PageLink {
                     line: 0,
-                    first: 2,
-                    last: 2,
+                    first: 1,
+                    last: 1,
                     target: LinkTarget::External(format!("https://{seed}.org").into()),
                 },
                 PageLink { line: 0, first: 2, last: 2, target: LinkTarget::Internal(NoteId { spine, id: 9 }) },
@@ -1941,11 +1991,11 @@ mod tests {
             b'a', b'b', b'c', b'2', b'3', b'd', b'p', //
             // A reference to a note: the third word, the note's spine and id.
             1, 0, 2, 0, 8, 7, 0x88, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, //
-            // Two links: the first two words out of the book, the last two to the start of a file;
-            // then the URL.
-            2, 0, 0, 0, 1, 0, 2, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
+            // Two links: the first two words out of the book (the first URL), the last two to the
+            // start of a file; then one URL, its end and its bytes.
+            2, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, //
             3, 0, 4, 0, 1, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, //
-            b'a', b'b',
+            1, 0, 2, 0, b'a', b'b',
         ];
         assert_eq!(record[..4], (payload.len() as u32).to_le_bytes());
         assert_eq!(record[4..8], check(&payload).to_le_bytes());
@@ -1954,6 +2004,60 @@ mod tests {
         buf.parse().unwrap();
         assert_eq!(buf.view().to_page(), page);
         assert_eq!(buf.view().start(), page.start);
+    }
+
+    /// A page of a list of references: 300 links out of the book over two lines each. Their
+    /// URLs, each kept once, stop at `MAX_PAGE_URL_BYTES`; the links after keep an empty URL, so
+    /// the record stays within `MAX_PAGE_LEN` and the book opens.
+    #[test]
+    fn a_page_of_many_urls_keeps_each_once_within_a_bound() {
+        let references = |url: &dyn Fn(usize) -> String| {
+            let mut page = page(1, 0);
+            page.notes.clear();
+            page.links.clear();
+            page.elements.clear();
+            for link in 0..300usize {
+                for (half, words) in [(0, ["See", "the"]), (1, ["reference", "."])] {
+                    let line = TextLine {
+                        words: words
+                            .iter()
+                            .map(|word| LineWord::new(word.as_bytes().to_vec(), 0, Style::Regular))
+                            .collect(),
+                        style: BlockStyle::Left,
+                    };
+                    let (first, last) = if half == 0 { (1, 1) } else { (0, 0) };
+                    let target = LinkTarget::External(url(link).into());
+                    page.links.push(PageLink { line: page.elements.len() as u16, first, last, target });
+                    page.elements.push(PageElement::Line { line, x: 0, y: 0 });
+                }
+            }
+            page
+        };
+        let long = |link: usize| format!("https://example.org/references/{}/{link}", "x".repeat(200));
+        let page = references(&long);
+        let mut record = Vec::new();
+        encode(&page, &mut record).unwrap();
+        assert!(record.len() <= MAX_PAGE_LEN as usize, "{} bytes", record.len());
+        let mut buf = PageBuf { bytes: record[RECORD_HEAD as usize..].to_vec(), ..PageBuf::default() };
+        buf.parse().unwrap();
+        let runs: Vec<LinkRun> = buf.view().links().collect();
+        assert_eq!(runs.len(), 600);
+        let kept = MAX_PAGE_URL_BYTES / long(0).len();
+        for (index, run) in runs.iter().enumerate() {
+            let url = if index / 2 < kept { long(index / 2) } else { String::new() };
+            assert_eq!(run.target, Target::External(&url), "run {index}");
+        }
+        // One URL for every link: kept once, every link with it.
+        let page = references(&|_| long(7));
+        encode(&page, &mut record).unwrap();
+        let mut buf = PageBuf { bytes: record[RECORD_HEAD as usize..].to_vec(), ..PageBuf::default() };
+        buf.parse().unwrap();
+        assert!(buf.view().links().all(|run| run.target == Target::External(&long(7))));
+        let mut starts = page.clone();
+        starts.links.iter_mut().for_each(|link| link.target = LinkTarget::Start(0));
+        let mut without = Vec::new();
+        encode(&starts, &mut without).unwrap();
+        assert_eq!(record.len(), without.len() + 2 + long(7).len());
     }
 
     #[test]
@@ -1976,7 +2080,8 @@ mod tests {
         assert!(damaged(PAGE_HEAD_LEN + 6, 2), "the words of a line");
         // The path of the picture: not UTF-8.
         let url = "https://1.org".len();
-        let links = payload.len() - url - 2 - 3 * LINK_LEN;
+        let ends = payload.len() - url - 2;
+        let links = ends - 2 - 3 * LINK_LEN - 2;
         let notes = links - 2 - NOTE_LEN;
         let path = notes - "/книга/images/1.bmp".len();
         assert!(damaged(path + 1, 0xff));
@@ -1993,17 +2098,22 @@ mod tests {
         without_notes.extend_from_slice(&payload[links..]);
         assert!(parse(&without_notes).is_ok(), "links without references");
         // The links: none counted, more than there are, a word past the words, a first word
-        // after the last, a kind of none, a URL too long, cut short or not UTF-8.
+        // after the last, a run not after the one before, a kind of none, a URL of none, URLs
+        // more than there are, a URL past their bytes, cut short or not UTF-8.
         let second = links + 2 + LINK_LEN;
         assert!(damaged(links, 0), "no links");
         assert!(damaged(links, 4), "links cut short");
         assert!(damaged(links + 2 + 2, 3), "a link past the words");
         assert!(damaged(second, 3), "a link ending before it starts");
+        assert!(damaged(second, 0), "a run over the run before");
         assert!(damaged(second + 4, 3), "a kind of target");
-        assert!(damaged(second + 5, url as u8 + 1), "a URL too long");
+        assert!(damaged(second + 5, 1), "a URL past the URLs");
+        assert!(damaged(ends - 2, 2), "URLs more than there are");
+        assert!(damaged(ends, url as u8 + 1), "a URL past their bytes");
+        assert!(damaged(ends, url as u8 - 1), "bytes after the URLs");
         assert!(damaged(payload.len() - 1, 0xff), "a URL not UTF-8");
         assert!(parse(&payload[..payload.len() - 1]).is_err(), "the URLs cut short");
-        assert!(!damaged(links + 2 + 2, 2), "a link to the last word");
+        assert!(!damaged(second + LINK_LEN + 4, LINK_START), "the start of a file for an id");
         // A page too large for a record, a word too long.
         let long = Page {
             elements: vec![PageElement::Line {

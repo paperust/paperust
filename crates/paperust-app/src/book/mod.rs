@@ -236,39 +236,83 @@ pub fn find_target(
     spine: u16,
     id: Option<u64>,
 ) -> io::Result<Place> {
-    let OpenBook { mut events, .. } = paperust_formats::open_again(source, work_dir, None, limits.zip)?;
-    events.set_css_rules(config.css);
-    // A source of one file, or one that cannot start at a file, is read from its start.
-    let _ = events.seek_part(spine);
-    let (mut found, mut last) = (id.is_none(), None);
-    while let Some(located) = events.next_event()? {
-        let pos = located.pos;
-        if pos.spine < spine {
-            continue;
-        }
-        if pos.spine > spine {
-            break;
-        }
-        last = Some(pos);
-        match (found, located.event) {
-            (false, Event::Target(target)) if Some(NoteId::hash(target.as_bytes())) == id => found = true,
-            (false, Event::NoteStart(note)) if Some(NoteId::hash(note.as_bytes())) == id => {
-                return Ok(Place::Note(NoteId::new(spine, note)));
-            }
-            (true, Event::Run { text, .. }) => {
-                // The first word of the run: after its spaces.
-                let Some(offset) = text.iter().position(|byte| !byte.is_ascii_whitespace()) else { continue };
-                let offset = u32::try_from(offset).unwrap_or(u32::MAX);
-                return Ok(Place::At(SourcePos::new(spine, pos.byte.saturating_add(offset))));
-            }
-            (true, Event::Marker { .. } | Event::Image(_)) => return Ok(Place::At(pos)),
-            _ => {}
+    let mut scan = TargetScan::open(source, config, work_dir, limits, spine, id)?;
+    loop {
+        if let Some(place) = scan.step(usize::MAX, &mut || false)? {
+            return Ok(place);
         }
     }
-    Ok(match last {
-        Some(last) if found => Place::At(last),
-        _ => Place::Missing,
-    })
+}
+
+/// The search of [`find_target`] in steps, so that it shows its message and stops for input: a
+/// second source of the book read from the start of the target's file.
+pub struct TargetScan {
+    events: Box<dyn BookEvents>,
+    spine: u16,
+    id: Option<u64>,
+    found: bool,
+    last: Option<SourcePos>,
+}
+
+impl TargetScan {
+    /// The search of the element of `id` in the file `spine` (its start without an id).
+    pub fn open(
+        source: &BookSource,
+        config: &RenderConfig,
+        work_dir: &Path,
+        limits: BookLimits,
+        spine: u16,
+        id: Option<u64>,
+    ) -> io::Result<Self> {
+        let OpenBook { mut events, .. } = paperust_formats::open_again(source, work_dir, None, limits.zip)?;
+        events.set_css_rules(config.css);
+        // A source of one file, or one that cannot start at a file, is read from its start.
+        let _ = events.seek_part(spine);
+        Ok(Self { events, spine, id, found: id.is_none(), last: None })
+    }
+
+    /// Reads at most `budget` events: the place once it is known. When `should_abort` says
+    /// stop, an error of kind [`io::ErrorKind::Interrupted`]: the search goes on at the next step.
+    pub fn step(&mut self, budget: usize, should_abort: &mut dyn FnMut() -> bool) -> io::Result<Option<Place>> {
+        let spine = self.spine;
+        for _ in 0..budget {
+            let Some(located) = self.events.next_event_or_abort(should_abort)? else { return Ok(Some(self.end())) };
+            let pos = located.pos;
+            if pos.spine < spine {
+                continue;
+            }
+            if pos.spine > spine {
+                return Ok(Some(self.end()));
+            }
+            self.last = Some(pos);
+            match (self.found, located.event) {
+                (false, Event::Target(target)) if Some(NoteId::hash(target.as_bytes())) == self.id => self.found = true,
+                (false, Event::NoteStart(note)) if Some(NoteId::hash(note.as_bytes())) == self.id => {
+                    return Ok(Some(Place::Note(NoteId::new(spine, note))));
+                }
+                (true, Event::Run { text, .. }) => {
+                    // The first word of the run: after its spaces.
+                    let Some(offset) = text.iter().position(|byte| !byte.is_ascii_whitespace()) else { continue };
+                    let offset = u32::try_from(offset).unwrap_or(u32::MAX);
+                    return Ok(Some(Place::At(SourcePos::new(spine, pos.byte.saturating_add(offset)))));
+                }
+                (true, Event::Marker { .. } | Event::Image(_)) => return Ok(Some(Place::At(pos))),
+                _ => {}
+            }
+            if should_abort() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+        }
+        Ok(None)
+    }
+
+    /// The place at the end of the target's file.
+    fn end(&self) -> Place {
+        match self.last {
+            Some(last) if self.found => Place::At(last),
+            _ => Place::Missing,
+        }
+    }
 }
 
 /// The rule of long blocks of a format, for the paginator.

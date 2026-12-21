@@ -58,6 +58,9 @@ pub(crate) struct Ctx {
     pub(crate) home: Option<HomeBook>,
     /// The board has a touch screen: games show their touch arrows.
     pub(crate) has_touch: bool,
+    /// Input waits, as the platform said before the last step of long work: work that can stop
+    /// for it (the search of the target of a link) does.
+    pub(crate) input_waiting: bool,
     /// The board has a front light: its settings show, and so do its rows in the book menu.
     pub(crate) has_front_light: bool,
     /// A request to the radio, for [`crate::Shell::take_net_request`].
@@ -135,6 +138,7 @@ impl Ctx {
             battery: None,
             home: None,
             has_touch: false,
+            input_waiting: false,
             has_front_light: false,
             net_request: None,
             library_stale: false,

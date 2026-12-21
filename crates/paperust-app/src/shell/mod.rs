@@ -159,6 +159,13 @@ impl Shell {
         renderer.canvas(orientation)
     }
 
+    /// Tells whether input waits, before a step of long work ([`crate::Step::Settle`]): the
+    /// search of the target of a link stops for it, the input then acting on the screen under
+    /// its message.
+    pub fn set_input_waiting(&mut self, waiting: bool) {
+        self.ctx.input_waiting = waiting;
+    }
+
     /// Tells whether the board has a touch screen.
     pub fn set_touch_screen(&mut self, present: bool) {
         self.ctx.has_touch = present;

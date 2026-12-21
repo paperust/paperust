@@ -29,7 +29,7 @@ use paperust_platform::Color;
 use paperust_ui::{Status, StatusBar, Theme};
 
 use crate::Plane;
-use crate::book::{Book, BookLimits, Place, RenderConfig, Resume};
+use crate::book::{Book, BookLimits, Place, RenderConfig, Resume, TargetScan};
 use crate::error::{AppError, WorkFile};
 use crate::fonts::ReaderFont;
 use crate::library::{
@@ -100,6 +100,23 @@ pub enum Follow {
     Missing,
     /// The link leads out of the book: its URL.
     External(String),
+}
+
+/// The file and the id hash of the target of a link in the book; none out of it.
+fn link_key(target: &LinkTarget) -> Option<(u16, Option<u64>)> {
+    match target {
+        LinkTarget::External(_) => None,
+        LinkTarget::Internal(note) => Some((note.spine, Some(note.id))),
+        LinkTarget::Start(spine) => Some((*spine, None)),
+    }
+}
+
+/// The URL of a link out of the book.
+fn external_url(target: &LinkTarget) -> String {
+    match target {
+        LinkTarget::External(url) => url.to_string(),
+        LinkTarget::Internal(_) | LinkTarget::Start(_) => String::new(),
+    }
 }
 
 /// A run of the words of a link on a line of a page, on the screen.
@@ -670,9 +687,11 @@ impl Reader {
             let baseline = words.clone().map(|word| ascender(word.size)).max().unwrap_or(0);
             let end = index + words.clone().count() as u16;
             while let Some(run) = runs.next_if(|run| run.first < end) {
+                // The page store keeps the runs in order; one before this line is skipped.
+                let Some(skip) = run.first.checked_sub(index) else { continue };
                 let (mut left, mut right, mut label) = (i32::MAX, i32::MIN, String::new());
                 for word in
-                    words.clone().skip(usize::from(run.first - index)).take(usize::from(run.last - run.first) + 1)
+                    words.clone().skip(usize::from(skip)).take(usize::from(run.last.saturating_sub(run.first)) + 1)
                 {
                     let sized: &dyn TextMeasure = measure.at_step(word.size).unwrap_or(measure);
                     let word_x = self.margin_side + i32::from(x) + i32::from(word.x);
@@ -726,39 +745,73 @@ impl Reader {
     /// ([`crate::book::find_target`]) and kept for the next time. The place of the reader moves
     /// (the caller saves it).
     pub fn follow_link(&mut self, target: &LinkTarget) -> Result<Follow, AppError> {
-        let key = match target {
-            LinkTarget::External(url) => return Ok(Follow::External(url.to_string())),
-            LinkTarget::Internal(note) => (note.spine, Some(note.id)),
-            LinkTarget::Start(spine) => (*spine, None),
+        let Some(key) = link_key(target) else { return Ok(Follow::External(external_url(target))) };
+        let place = match self.known_place(target) {
+            Some(place) => place,
+            None => crate::book::find_target(&self.source, &self.config, self.files.dir(), self.limits, key.0, key.1)
+                .map_err(AppError::BookGone)?,
         };
-        let place = match self.link_places.iter().find(|(known, _)| *known == key) {
-            Some((_, place)) => *place,
-            None => {
-                let place =
-                    crate::book::find_target(&self.source, &self.config, self.files.dir(), self.limits, key.0, key.1)
-                        .map_err(AppError::BookGone)?;
-                if self.link_places.len() >= MAX_LINK_PLACES {
-                    self.link_places.remove(0);
-                }
-                self.link_places.push((key, place));
-                place
+        self.follow_place(target, place)
+    }
+
+    /// Where the target of a link was found before, if it was among the last
+    /// [`MAX_LINK_PLACES`].
+    pub fn known_place(&self, target: &LinkTarget) -> Option<Place> {
+        let key = link_key(target)?;
+        self.link_places.iter().find(|(known, _)| *known == key).map(|(_, place)| *place)
+    }
+
+    /// Whether following `target` needs no search and no layout: its place is known and laid
+    /// out, or it leads out of the book.
+    pub fn follows_at_once(&self, target: &LinkTarget) -> bool {
+        match (link_key(target), self.known_place(target)) {
+            (None, _) => true,
+            (_, Some(Place::At(pos))) => self.reaches(pos).unwrap_or(false),
+            (_, Some(Place::Note(_) | Place::Missing)) => true,
+            (_, None) => false,
+        }
+    }
+
+    /// The search of the target of a link in the events of its file, in steps, beside the
+    /// layout ([`crate::book::TargetScan`]); none for a link out of the book.
+    pub fn target_scan(&self, target: &LinkTarget) -> Result<Option<TargetScan>, AppError> {
+        let Some((spine, id)) = link_key(target) else { return Ok(None) };
+        TargetScan::open(&self.source, &self.config, self.files.dir(), self.limits, spine, id)
+            .map(Some)
+            .map_err(AppError::BookGone)
+    }
+
+    /// Follows a link whose target is at `place`, as [`Reader::follow_link`] does once it found
+    /// it: the place kept for the next time, the page of the target shown, or laid out to.
+    pub fn follow_place(&mut self, target: &LinkTarget, place: Place) -> Result<Follow, AppError> {
+        let Some(key) = link_key(target) else { return Ok(Follow::External(external_url(target))) };
+        if self.known_place(target).is_none() {
+            if self.link_places.len() >= MAX_LINK_PLACES {
+                self.link_places.remove(0);
             }
-        };
+            self.link_places.push((key, place));
+        }
         let pos = match place {
             Place::At(pos) => pos,
             Place::Note(note) => return Ok(Follow::Note(note)),
             Place::Missing => return Ok(Follow::Missing),
         };
+        let reaches = self.reaches(pos).map_err(cache_error)?;
+        let page = if reaches { self.store.page_holding(pos).map_err(cache_error)? } else { None };
+        // A target on the page shown: nothing to go back to.
+        if page == Some(self.current) {
+            return Ok(Follow::Moved);
+        }
         let here = self.position().map_err(cache_error)?;
         if self.history.len() >= MAX_HISTORY {
             self.history.remove(0);
         }
         self.history.push(here);
-        if !self.reaches(pos).map_err(cache_error)? {
+        if !reaches {
             self.opening = Some(Opening { target: Some(pos), legacy: None, long: true });
             return Ok(Follow::Far);
         }
-        self.current = self.store.page_holding(pos).map_err(cache_error)?.unwrap_or(self.current);
+        self.current = page.unwrap_or(self.current);
         self.extend_to_lookahead()?;
         Ok(Follow::Moved)
     }
