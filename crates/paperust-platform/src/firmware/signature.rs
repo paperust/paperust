@@ -96,12 +96,17 @@ pub const DEV_KEY: TrustedKey = TrustedKey {
 /// The release keys, after the keys given: the public halves of the keys the owner signs
 /// releases with, kept outside the repository (docs/RELEASE.md). Add a key as
 /// `TrustedKey { name: "release-1", public: [..] }` (`just keygen` prints it) after `$extra`.
-/// None yet: a release image (without `dev-key`) does not build without one.
 macro_rules! release_keys {
     ($($extra:expr),*) => {
         &[
             $($extra,)*
-            // The release keys go here.
+            TrustedKey {
+                name: "release-1",
+                public: [
+                    0x52, 0x8c, 0x92, 0x34, 0x72, 0x95, 0x46, 0x6f, 0xe8, 0xb4, 0xe9, 0x78, 0x1c, 0x09, 0xa9, 0xa6,
+                    0xb3, 0xd7, 0x31, 0x15, 0x32, 0x77, 0xf2, 0x75, 0xc9, 0x09, 0xff, 0xa4, 0xe7, 0x1e, 0x7f, 0x1b,
+                ],
+            },
         ]
     };
 }
