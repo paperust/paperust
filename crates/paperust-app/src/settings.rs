@@ -35,6 +35,11 @@ fn next<C: Choice>(value: C) -> C {
     C::VALUES[(index + 1) % C::VALUES.len()].0
 }
 
+/// The place of `value` in the order of the screen.
+fn index_of<C: Choice>(value: C) -> usize {
+    C::VALUES.iter().position(|(listed, ..)| *listed == value).unwrap_or(0)
+}
+
 /// The value stored under a name, whatever its case.
 fn from_name<C: Choice>(name: &str) -> Option<C> {
     C::VALUES.iter().find(|(_, listed, _)| listed.eq_ignore_ascii_case(name)).map(|(value, ..)| *value)
@@ -232,7 +237,7 @@ impl LightTimer {
 /// Defines [`Setting`], the settings of the screen with a fixed list of values: each with its
 /// field of [`Settings`], its key in the file and its label, in the order of the screen.
 macro_rules! settings_of_the_screen {
-    ($($setting:ident: $field:ident, $key:literal, $label:ident;)*) => {
+    ($($setting:ident: $field:ident: $ty:ty, $key:literal, $label:ident;)*) => {
         /// A setting of the settings screen with a fixed list of values.
         #[derive(Debug, Clone, Copy, PartialEq, Eq)]
         pub enum Setting {
@@ -253,6 +258,13 @@ macro_rules! settings_of_the_screen {
             fn label(self) -> Text {
                 match self {
                     $(Setting::$setting => Text::$label,)*
+                }
+            }
+
+            /// How many values it has.
+            pub fn value_count(self) -> usize {
+                match self {
+                    $(Setting::$setting => <$ty as Choice>::VALUES.len(),)*
                 }
             }
         }
@@ -286,26 +298,45 @@ macro_rules! settings_of_the_screen {
                     $(Setting::$setting => self.$field = next(self.$field),)*
                 }
             }
+
+            /// The place of the value of a setting in the order of the screen.
+            pub fn index_of(&self, setting: Setting) -> usize {
+                match setting {
+                    $(Setting::$setting => index_of(self.$field),)*
+                }
+            }
+
+            /// Sets a setting to its value at `index` in the order of the screen; an index past
+            /// the last value keeps the value.
+            pub fn set_index(&mut self, setting: Setting, index: usize) {
+                match setting {
+                    $(Setting::$setting => {
+                        if let Some((value, ..)) = <$ty as Choice>::VALUES.get(index) {
+                            self.$field = *value;
+                        }
+                    })*
+                }
+            }
         }
     };
 }
 
 settings_of_the_screen! {
-    FontSize: font_size, "font_size", FontSize;
-    Alignment: alignment, "alignment", Alignment;
-    LineSpacing: line_spacing, "line_spacing", LineSpacing;
-    Indent: indent, "indent", Indent;
-    Hyphenation: hyphenation, "hyphenation", Hyphenation;
-    Margins: margins, "margins", Margins;
-    TextSmoothing: text_smoothing, "text_smoothing", Smoothing;
-    Orientation: orientation, "orientation", Orientation;
-    Language: language, "language", LanguageSetting;
-    SleepScreen: sleep_screen, "sleep_screen", SleepScreen;
-    Clock: clock, "clock", ClockFormat;
-    DateFormat: date_format, "date_format", DateFormat;
-    AutoSleep: auto_sleep, "auto_sleep", AutoSleep;
-    BatteryClock: battery_clock, "clock_on_battery", ClockOnBattery;
-    Theme: theme, "theme", Theme;
+    FontSize: font_size: FontSize, "font_size", FontSize;
+    Alignment: alignment: Alignment, "alignment", Alignment;
+    LineSpacing: line_spacing: LineSpacing, "line_spacing", LineSpacing;
+    Indent: indent: Indent, "indent", Indent;
+    Hyphenation: hyphenation: bool, "hyphenation", Hyphenation;
+    Margins: margins: Margins, "margins", Margins;
+    TextSmoothing: text_smoothing: bool, "text_smoothing", Smoothing;
+    Orientation: orientation: Orientation, "orientation", Orientation;
+    Language: language: Language, "language", LanguageSetting;
+    SleepScreen: sleep_screen: SleepScreen, "sleep_screen", SleepScreen;
+    Clock: clock: ClockHours, "clock", ClockFormat;
+    DateFormat: date_format: DateFormat, "date_format", DateFormat;
+    AutoSleep: auto_sleep: AutoSleep, "auto_sleep", AutoSleep;
+    BatteryClock: battery_clock: BatteryClock, "clock_on_battery", ClockOnBattery;
+    Theme: theme: Theme, "theme", Theme;
 }
 
 /// A key of `settings.txt`: what it reads into the settings and writes from them.
@@ -413,7 +444,10 @@ impl LightRow {
 }
 
 /// A press on a light level row adds this many percent, from 100 back to 0.
-const LIGHT_STEP: u8 = 10;
+pub const LIGHT_STEP: u8 = 10;
+
+/// How many values the light timer has.
+pub const LIGHT_TIMER_VALUES: usize = LightTimer::VALUES.len();
 
 pub const MIN_UTC_OFFSET: i8 = -12;
 pub const MAX_UTC_OFFSET: i8 = 14;
@@ -621,6 +655,53 @@ impl Settings {
         self.families[self.font_size.index()] = next;
     }
 
+    /// The place of the family of the current font size in the list of the settings screen:
+    /// 0 for the built-in font, then `available` from 1; `None` for a family that is gone.
+    pub fn font_index(&self, available: &[String]) -> Option<usize> {
+        let current = self.font_family();
+        if current.is_empty() {
+            return Some(0);
+        }
+        available.iter().position(|name| name == current).map(|index| index + 1)
+    }
+
+    /// Sets the family of the current font size to its place in the list of
+    /// [`Settings::font_index`]; past the end keeps it.
+    pub fn set_font_index(&mut self, available: &[String], index: usize) {
+        let family = match index.checked_sub(1) {
+            None => String::new(),
+            Some(index) => match available.get(index) {
+                Some(name) => name.clone(),
+                None => return,
+            },
+        };
+        self.families[self.font_size.index()] = family;
+    }
+
+    /// The place of the books folder in the list of the settings screen: 0 for the whole card,
+    /// then `available` (folders at the top of the card) from 1; `None` for a folder deeper
+    /// in the card or gone. The card's file system ignores case.
+    pub fn books_folder_index(&self, available: &[String]) -> Option<usize> {
+        if self.books_folder.is_empty() {
+            return Some(0);
+        }
+        let current = self.books_folder.to_lowercase();
+        available.iter().position(|name| name.to_lowercase() == current).map(|index| index + 1)
+    }
+
+    /// Sets the books folder to its place in the list of [`Settings::books_folder_index`];
+    /// past the end keeps it.
+    pub fn set_books_folder_index(&mut self, available: &[String], index: usize) {
+        match index.checked_sub(1) {
+            None => self.books_folder.clear(),
+            Some(index) => {
+                if let Some(name) = available.get(index) {
+                    self.books_folder = name.clone();
+                }
+            }
+        }
+    }
+
     /// Folder of the books relative to the card; empty for the whole card.
     pub fn books_folder(&self) -> &str {
         &self.books_folder
@@ -643,6 +724,17 @@ impl Settings {
     /// Moves the time zone an hour east, from the last one back to the first.
     pub fn cycle_time_zone(&mut self) {
         self.utc_offset = if self.utc_offset >= MAX_UTC_OFFSET { MIN_UTC_OFFSET } else { self.utc_offset + 1 };
+    }
+
+    /// Moves the time zone an hour east or west, not past the first or the last one; whether
+    /// it moved.
+    pub fn step_time_zone(&mut self, east: bool) -> bool {
+        let next = if east { self.utc_offset + 1 } else { self.utc_offset - 1 };
+        let moved = (MIN_UTC_OFFSET..=MAX_UTC_OFFSET).contains(&next);
+        if moved {
+            self.utc_offset = next;
+        }
+        moved
     }
 
     /// The label of a front light row; its value is written into `value`.
@@ -680,6 +772,41 @@ impl Settings {
             LightRow::Timer => light.timer = next(light.timer),
             LightRow::Smooth => light.smooth = !light.smooth,
         }
+    }
+
+    /// The percent of a level row of the front light: brightness or warmth; 0 for the others.
+    pub fn light_level(&self, row: LightRow) -> u8 {
+        match row {
+            LightRow::Brightness => self.light.brightness,
+            LightRow::Warmth => self.light.warmth,
+            LightRow::Timer | LightRow::Smooth => 0,
+        }
+    }
+
+    /// Sets brightness or warmth to `percent`, at most 100; the other rows have no level.
+    pub fn set_light_level(&mut self, row: LightRow, percent: u8) {
+        let percent = percent.min(100);
+        match row {
+            LightRow::Brightness => self.light.brightness = percent,
+            LightRow::Warmth => self.light.warmth = percent,
+            LightRow::Timer | LightRow::Smooth => {}
+        }
+    }
+
+    /// The place of the light timer among its values ([`Settings::light_timer_text`]).
+    pub fn light_timer_index(&self) -> usize {
+        index_of(self.light.timer)
+    }
+
+    /// Sets the light timer to its value at `index`; past the last one keeps it.
+    pub fn set_light_timer_index(&mut self, index: usize) {
+        if let Some((timer, ..)) = LightTimer::VALUES.get(index) {
+            self.light.timer = *timer;
+        }
+    }
+
+    pub fn set_smooth_light(&mut self, smooth: bool) {
+        self.light.smooth = smooth;
     }
 
     /// Brightness of the front light in percent; 0 is off.
@@ -871,6 +998,61 @@ mod tests {
         levels.step_light(LightRow::Timer);
         levels.step_light(LightRow::Timer);
         assert_eq!(levels.light_timer_ms(), None, "back to off");
+    }
+
+    /// Every setting of the screen is set by its place among its values, in the order of the
+    /// screen.
+    #[test]
+    fn settings_are_set_by_their_place() {
+        let mut settings = Settings::default();
+        for setting in Setting::ALL {
+            let count = setting.value_count();
+            assert!(count >= 2, "{setting:?}");
+            let mut cycled = Settings::default();
+            cycled.set_index(*setting, 0);
+            for index in 0..count {
+                settings.set_index(*setting, index);
+                assert_eq!(settings.index_of(*setting), index, "{setting:?}");
+                assert_eq!(settings.row(*setting, Language::Russian), cycled.row(*setting, Language::Russian));
+                cycled.cycle(*setting);
+            }
+            settings.set_index(*setting, count);
+            assert_eq!(settings.index_of(*setting), count - 1, "past the end keeps the value");
+        }
+    }
+
+    #[test]
+    fn the_light_and_the_lists_are_set_by_value() {
+        let mut settings = Settings::default();
+        settings.set_light_level(LightRow::Brightness, 130);
+        settings.set_light_level(LightRow::Warmth, 20);
+        settings.set_light_level(LightRow::Timer, 70);
+        assert_eq!((settings.light_level(LightRow::Brightness), settings.light_level(LightRow::Warmth)), (100, 20));
+        assert_eq!(settings.light_level(LightRow::Smooth), 0);
+        settings.set_light_timer_index(4);
+        settings.set_light_timer_index(LIGHT_TIMER_VALUES);
+        assert_eq!((settings.light_timer_index(), settings.light_timer_ms()), (4, Some(300_000)));
+        settings.set_smooth_light(true);
+        assert!(settings.smooth_light());
+
+        let fonts = ["Noto".to_string(), "Serif".to_string()];
+        assert_eq!(settings.font_index(&fonts), Some(0));
+        settings.set_font_index(&fonts, 2);
+        assert_eq!((settings.font_family(), settings.font_index(&fonts)), ("Serif", Some(2)));
+        settings.set_font_index(&fonts, 3);
+        assert_eq!(settings.font_family(), "Serif", "past the end keeps it");
+        assert_eq!(settings.font_index(&fonts[..1]), None, "gone");
+        settings.set_font_index(&fonts, 0);
+        assert_eq!(settings.font_family(), "");
+
+        let folders = ["Books".to_string(), "Комиксы".to_string()];
+        assert_eq!(settings.books_folder_index(&folders), Some(1), "whatever its case");
+        settings.set_books_folder_index(&folders, 2);
+        assert_eq!(settings.books_folder(), "Комиксы");
+        settings.set_books_folder_index(&folders, 0);
+        assert_eq!((settings.books_folder(), settings.books_folder_index(&folders)), ("", Some(0)));
+        let deep = Settings::parse("books_folder=/a/b\n");
+        assert_eq!(deep.books_folder_index(&folders), None);
     }
 
     #[test]
@@ -1173,6 +1355,12 @@ mod tests {
         assert_eq!(Settings::parse("utc_offset=3000000000").utc_offset(), 0);
         assert_eq!(Settings::parse("utc_offset=3h").utc_offset(), 0);
 
+        let mut stepped = Settings::parse("utc_offset=13");
+        assert!(stepped.step_time_zone(true));
+        assert!(!stepped.step_time_zone(true), "not past the last one");
+        assert_eq!(stepped.utc_offset(), MAX_UTC_OFFSET);
+        assert!(stepped.step_time_zone(false));
+        assert_eq!(stepped.utc_offset(), 13);
         let mut settings = Settings::parse("utc_offset=13");
         settings.cycle_time_zone();
         assert_eq!(value_of(|value| settings.time_zone_row(value)), "UTC+14");

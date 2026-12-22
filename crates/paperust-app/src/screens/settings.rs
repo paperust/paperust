@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
-use paperust_platform::Button;
+use paperust_platform::{Button, InputEvent};
 use paperust_ui::{ListState, Row, RowSource};
 
 use crate::browser::Browser;
@@ -19,7 +19,7 @@ use crate::error::AppError;
 use crate::firmware_update::UpdateScreen;
 use crate::networks::Networks;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
-use crate::settings::{LightRow, Setting};
+use crate::settings::{LIGHT_STEP, LightRow, Setting, Settings};
 use crate::shell::Work;
 use crate::strings::Text;
 use crate::transfer::{ClockFormat, Service, Transfer};
@@ -71,6 +71,69 @@ fn action_at(row: usize, light: bool) -> Option<SettingsAction> {
         return Some(*action);
     }
     LightRow::ALL.get(row - OTHER_ROWS.len()).filter(|_| light).map(|row| SettingsAction::Light(*row))
+}
+
+/// The place after `index` among `count` values, or before it; `None` past either end: values
+/// do not wrap.
+fn step_index(index: usize, count: usize, forward: bool) -> Option<usize> {
+    if forward { Some(index + 1).filter(|next| *next < count) } else { index.checked_sub(1) }
+}
+
+/// Moves the value of the setting of a row one step back or forward, without wrapping (Left and
+/// Right of the X3 and the X4); `fonts` and `folders` are the families and folders to choose
+/// from. Whether the value changed.
+fn step_value(
+    settings: &mut Settings,
+    action: SettingsAction,
+    forward: bool,
+    fonts: &[String],
+    folders: &[String],
+) -> bool {
+    match action {
+        SettingsAction::Cycle(setting) => {
+            let Some(index) = step_index(settings.index_of(setting), setting.value_count(), forward) else {
+                return false;
+            };
+            settings.set_index(setting, index);
+        }
+        SettingsAction::Font => {
+            let current = settings.font_index(fonts).unwrap_or(0);
+            let Some(index) = step_index(current, fonts.len() + 1, forward) else { return false };
+            settings.set_font_index(fonts, index);
+        }
+        SettingsAction::BooksFolder => {
+            let current = settings.books_folder_index(folders).unwrap_or(0);
+            let Some(index) = step_index(current, folders.len() + 1, forward) else { return false };
+            settings.set_books_folder_index(folders, index);
+        }
+        SettingsAction::TimeZone => return settings.step_time_zone(forward),
+        SettingsAction::Light(row @ (LightRow::Brightness | LightRow::Warmth)) => {
+            let level = settings.light_level(row);
+            let next =
+                if forward { level.saturating_add(LIGHT_STEP).min(100) } else { level.saturating_sub(LIGHT_STEP) };
+            if next == level {
+                return false;
+            }
+            settings.set_light_level(row, next);
+        }
+        SettingsAction::Light(LightRow::Timer) => {
+            let count = crate::settings::LIGHT_TIMER_VALUES;
+            let Some(index) = step_index(settings.light_timer_index(), count, forward) else { return false };
+            settings.set_light_timer_index(index);
+        }
+        SettingsAction::Light(LightRow::Smooth) => {
+            if settings.smooth_light() == forward {
+                return false;
+            }
+            settings.set_smooth_light(forward);
+        }
+        SettingsAction::Leave
+        | SettingsAction::SyncTime
+        | SettingsAction::Networks
+        | SettingsAction::CalibrePassword
+        | SettingsAction::FirmwareUpdate => return false,
+    }
+    true
 }
 
 /// Rows of the settings screen.
@@ -147,6 +210,17 @@ impl SettingsScreen {
         // The theme shows at once; the whole screen changes, so the refresh is full.
         let mode = if edited.dark() != dark { RefreshMode::Full } else { RefreshMode::Fast };
         Transition::Redraw(mode)
+    }
+
+    /// Moves the value of the selected row one step back or forward, without wrapping.
+    fn step(&mut self, ctx: &mut Ctx, forward: bool) -> Transition {
+        let Some(action) = action_at(self.list.selected, ctx.has_front_light) else { return Transition::Stay };
+        let Some(edited) = ctx.edited.as_mut() else { return Transition::Stay };
+        let dark = edited.dark();
+        if !step_value(edited, action, forward, &ctx.fonts_available, &ctx.folders_available) {
+            return Transition::Stay;
+        }
+        Transition::Redraw(if edited.dark() != dark { RefreshMode::Full } else { RefreshMode::Fast })
     }
 
     /// Leaves the settings screen. Changed settings are saved; from a book they apply to it:
@@ -249,7 +323,13 @@ impl Screen for SettingsScreen {
 
     fn event(&mut self, event: Event, _: &View, ctx: &mut Ctx) -> Transition {
         match event {
-            _ if event.is_short(Button::Power) => self.choose(ctx, self.list.selected),
+            _ if event.is_short(Button::Power) || event.is_short(Button::Confirm) => {
+                self.choose(ctx, self.list.selected)
+            }
+            Event::Button(
+                InputEvent::Press(button @ (Button::Left | Button::Right))
+                | InputEvent::Repeat(button @ (Button::Left | Button::Right)),
+            ) => self.step(ctx, button == Button::Right),
             Event::Back => SettingsScreen::leave(ctx),
             Event::Tap { y, .. } => match self.list.row_at(y) {
                 Some(row) => {

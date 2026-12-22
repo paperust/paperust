@@ -1110,6 +1110,36 @@ fn the_profile_sets_the_zip_limits_of_the_books_the_browser_and_the_recent_list(
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// On the X3 and the X4, Confirm chooses a row as Power does, and Left and Right move the value
+/// of a row back and forward without wrapping.
+#[test]
+fn confirm_chooses_and_left_and_right_step_a_value() {
+    let root = card("settings-buttons");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    shell.go_home(&mut renderer);
+    shell.nav.push(Box::new(SettingsScreen::open(&mut shell.ctx)));
+    // Opened on "Font size", Small by default.
+    let size = |shell: &Shell| shell.ctx.shown_settings().index_of(Setting::FontSize);
+    assert_eq!(press(&mut shell, &mut renderer, Button::Left), Action::Refresh(RefreshMode::Fast));
+    assert_eq!(size(&shell), 0);
+    assert_eq!(press(&mut shell, &mut renderer, Button::Left), Action::None, "not past the first value");
+    for _ in 0..5 {
+        press(&mut shell, &mut renderer, Button::Right);
+    }
+    assert_eq!(size(&shell), Setting::FontSize.value_count() - 1, "not past the last value");
+    assert_eq!(press(&mut shell, &mut renderer, Button::Confirm), Action::Refresh(RefreshMode::Fast));
+    assert_eq!(size(&shell), 0, "Confirm switches it as Power does");
+    // Confirm on "Back" leaves.
+    press(&mut shell, &mut renderer, Button::Up);
+    press(&mut shell, &mut renderer, Button::Confirm);
+    assert_eq!(shell.top(), Kind::Home);
+    assert_eq!(shell.ctx.settings.index_of(Setting::FontSize), 0);
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn the_dark_theme_inverts_the_screens_and_switches_with_a_full_refresh() {
     let root = card("theme");
