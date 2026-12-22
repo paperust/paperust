@@ -45,7 +45,7 @@ of the paperust repository drive the same `Shell`.
   as the stack said then, otherwise to the library. Long work (opening a
   book, applying settings, laying out to the end) runs in steps through `Step::Settle`, which
   returns a progress frame now and then; `Shell::idle` lays out more of the open book while
-  there is no input, and `Step::IdleSleep` handles the auto-sleep.
+  there is no input, on a thread of its own after `Shell::set_layout_thread`, and `Step::IdleSleep` handles the auto-sleep.
 - **Home and sleep**: the card of the last book with its cover, title and author; a sleep screen
   with the cover, the text or a custom image; the clock while on external power
   (`Shell::set_clock`, `Step::Tick`). The custom image is the picture the web file manager puts
@@ -95,7 +95,10 @@ of the paperust repository drive the same `Shell`.
   has a cover, the other formats leave `.cover.failed` after a search that found nothing, and a
   cover that gives no thumbnail leaves `.thumb.failed`.
 - **Reader**: pages laid out a few ahead and, while idle, to the end of the book, kept in a page
-  cache per book on the card, so a book reopens at once on its page. The cache (`page_store`,
+  cache per book on the card, so a book reopens at once on its page. With a `LayoutThread`
+  (feature `layout-thread`, on by default; the X4 Pro) idle time lays out on a thread that gets
+  the parser with each batch and gives it back with the pages, so the thread of the shell alone
+  writes the page file and the two leave the same files (`reader/worker.rs`). The cache (`page_store`,
   format 8) is one append-only file, `pages.bin`, of parts: the pages of one file of the source
   (one part for a plain book, one per EPUB document, a spine item). Its 1024-byte header holds the
   key (magic `PRPG`, format, book format, layout and parser versions, a key of the settings and
@@ -386,7 +389,7 @@ for (id, family) in builtin::families() {
 }
 // The card is mounted at /sdcard and reached through `std::fs`; the last argument is the footer
 // of the library.
-let storage = std::rc::Rc::new(paperust_hal::storage::StdStorage);
+let storage = std::sync::Arc::new(paperust_hal::storage::StdStorage);
 let mut shell = Shell::new(storage, "/sdcard", "Paperust");
 
 /// Carries out the effects of a step in their order: the request to the radio, the frame, the

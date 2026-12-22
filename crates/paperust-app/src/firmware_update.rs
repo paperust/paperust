@@ -8,7 +8,7 @@
 //! its notice ([`draw_notice`]).
 
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_builtin_fonts as builtin;
 
@@ -101,7 +101,7 @@ enum Phase {
 /// The screen.
 #[derive(Debug)]
 pub struct UpdateScreen {
-    storage: Rc<dyn Storage>,
+    storage: Arc<dyn Storage>,
     file: PathBuf,
     phase: Phase,
     /// The update asked of the platform, until it takes it.
@@ -109,7 +109,7 @@ pub struct UpdateScreen {
 }
 
 impl UpdateScreen {
-    pub fn new(storage: Rc<dyn Storage>, sd_root: &Path) -> Self {
+    pub fn new(storage: Arc<dyn Storage>, sd_root: &Path) -> Self {
         let file = sd_root.join(FILE);
         let found = storage.is_file(&file);
         Self { storage, file, phase: Phase::Ready { found }, request: None }
@@ -377,7 +377,7 @@ pub fn draw_file_kept(canvas: &mut Canvas, language: Language) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use paperust_hal::storage::StdStorage;
 
@@ -417,7 +417,7 @@ mod tests {
     fn an_unsigned_foreign_image_needs_power_held_three_seconds() {
         let root = card("unsigned");
         std::fs::write(root.join(FILE), vec![0u8; 3000]).unwrap();
-        let mut screen = UpdateScreen::new(Rc::new(StdStorage), &root);
+        let mut screen = UpdateScreen::new(Arc::new(StdStorage), &root);
         let request = |confirmed| Some(UpdateRequest { image: root.join(FILE), unsigned_confirmed: confirmed });
         short(&mut screen, Button::Power);
         assert_eq!(screen.take_request(), request(false));
@@ -452,11 +452,11 @@ mod tests {
     #[test]
     fn power_asks_for_the_update_and_the_screen_holds_until_it_ends() {
         let root = card("flow");
-        let mut screen = UpdateScreen::new(Rc::new(StdStorage), &root);
+        let mut screen = UpdateScreen::new(Arc::new(StdStorage), &root);
         assert_eq!(screen.phase, Phase::Ready { found: false });
         assert!(matches!(short(&mut screen, Button::Power), Transition::Pop), "nothing to update from");
         std::fs::write(root.join(FILE), vec![0u8; 3000]).unwrap();
-        let mut screen = UpdateScreen::new(Rc::new(StdStorage), &root);
+        let mut screen = UpdateScreen::new(Arc::new(StdStorage), &root);
         assert_eq!(screen.phase, Phase::Ready { found: true });
         // The image goes before Power: the screen says so, any button goes on.
         std::fs::remove_file(root.join(FILE)).unwrap();

@@ -17,7 +17,7 @@
 
 use std::collections::HashSet;
 use std::fmt::Write;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_builtin_fonts as builtin;
 
@@ -667,7 +667,7 @@ pub struct Transfer {
     /// How the time sync screen shows the time it set.
     clock_format: ClockFormat,
     /// The card and the reader's data folder on it, where the hotspot password is kept.
-    storage: Rc<dyn Storage>,
+    storage: Arc<dyn Storage>,
     data_root: std::path::PathBuf,
     /// The code the web server asks for, shown on its screen.
     access_code: String,
@@ -677,12 +677,12 @@ impl Transfer {
     /// The mode list on its first choice, as `enter` from the launcher, to join a network
     /// for `service`; the card is mounted at `card`, the reader's data is in `data_root`.
     pub fn new(
-        storage: Rc<dyn Storage>,
+        storage: Arc<dyn Storage>,
         card: &std::path::Path,
         data_root: &std::path::Path,
         service: Service,
     ) -> Self {
-        let mut store = WifiStore::new(Rc::clone(&storage), data_root);
+        let mut store = WifiStore::new(Arc::clone(&storage), data_root);
         store.load();
         Self {
             service,

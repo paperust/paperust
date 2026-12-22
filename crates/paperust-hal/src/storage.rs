@@ -13,13 +13,13 @@
 //! since it only gets there by a rename. A failed write leaves the old file (or its backup) as it
 //! was.
 
-use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Cursor, Read, Seek, Write};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 /// A file open for reading. `BmpReader` and the image decoders seek in it.
@@ -72,7 +72,7 @@ impl Metadata {
 /// The files of the card. Paths are absolute, under the mount point of the card, as the
 /// application builds them. Every method but the durable ones is one operation of the file
 /// system.
-pub trait Storage: std::fmt::Debug {
+pub trait Storage: std::fmt::Debug + Send + Sync {
     /// Opens a file for reading.
     fn open(&self, path: &Path) -> io::Result<Box<dyn ReadFile + '_>>;
 
@@ -295,10 +295,11 @@ fn kind(file_type: std::fs::FileType) -> Kind {
 /// entry (a created file, a folder, a rename or a removal) is on the card at once, where FAT
 /// may lose an entry not yet synced; closing a file does not sync it (FatFs does, on close).
 ///
-/// It lives in one thread: the application gives its storage to no other.
+/// A lock makes each operation whole for the threads that share it (the layout thread of a book
+/// reads the pattern files of hyphenation).
 #[derive(Debug, Default)]
 pub struct MemoryStorage {
-    card: RefCell<Card>,
+    card: Mutex<Card>,
 }
 
 #[derive(Debug, Default)]
@@ -396,25 +397,25 @@ impl MemoryStorage {
 
     /// The number of operations that changed or tried to change the card so far.
     pub fn operations(&self) -> usize {
-        self.card.borrow().operations
+        self.card.lock().unwrap().operations
     }
 
     /// The operation after the next `count` fails, once, and changes nothing.
     pub fn fail_after(&self, count: usize) {
-        let mut card = self.card.borrow_mut();
+        let mut card = self.card.lock().unwrap();
         card.fail_at = Some(card.operations + count);
     }
 
     /// The power goes at the operation after the next `count`: it and all later ones fail, and
     /// the files lose what was written to them since their last sync.
     pub fn cut_power_after(&self, count: usize) {
-        let mut card = self.card.borrow_mut();
+        let mut card = self.card.lock().unwrap();
         card.cut_at = Some(card.operations + count);
     }
 
     /// The power comes back, as at a new start; a cut not yet reached is called off.
     pub fn restore_power(&self) {
-        let mut card = self.card.borrow_mut();
+        let mut card = self.card.lock().unwrap();
         card.powered_off = false;
         card.cut_at = None;
     }
@@ -422,30 +423,30 @@ impl MemoryStorage {
     /// The bytes the card can still take; `None` for no limit. A write that does not fit fails
     /// with [`io::ErrorKind::StorageFull`] and writes nothing.
     pub fn set_free_space(&self, free: Option<u64>) {
-        self.card.borrow_mut().free = free;
+        self.card.lock().unwrap().free = free;
     }
 
     /// The content of a file, as it is now.
     pub fn read(&self, path: &Path) -> Option<Vec<u8>> {
-        self.card.borrow().files.get(path).map(|file| file.data.clone())
+        self.card.lock().unwrap().files.get(path).map(|file| file.data.clone())
     }
 
     /// The paths of all files, in order.
     pub fn files(&self) -> Vec<PathBuf> {
-        self.card.borrow().files.keys().cloned().collect()
+        self.card.lock().unwrap().files.keys().cloned().collect()
     }
 }
 
 /// A file of a [`MemoryStorage`] open for writing: every write goes to the card at once, as one
 /// operation.
 struct MemoryWriter<'a> {
-    card: &'a RefCell<Card>,
+    card: &'a Mutex<Card>,
     path: PathBuf,
 }
 
 impl Write for MemoryWriter<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        let mut card = self.card.borrow_mut();
+        let mut card = self.card.lock().unwrap();
         card.operation()?;
         let length = buf.len() as u64;
         if card.free.is_some_and(|free| free < length) {
@@ -468,7 +469,7 @@ impl Write for MemoryWriter<'_> {
 
 impl WriteFile for MemoryWriter<'_> {
     fn sync(&mut self) -> io::Result<()> {
-        let mut card = self.card.borrow_mut();
+        let mut card = self.card.lock().unwrap();
         card.operation()?;
         let file = card.files.get_mut(&self.path).ok_or_else(not_found)?;
         file.synced.clone_from(&file.data);
@@ -478,7 +479,7 @@ impl WriteFile for MemoryWriter<'_> {
 
 impl Storage for MemoryStorage {
     fn open(&self, path: &Path) -> io::Result<Box<dyn ReadFile + '_>> {
-        let card = self.card.borrow();
+        let card = self.card.lock().unwrap();
         card.readable()?;
         match card.files.get(path) {
             Some(file) => Ok(Box::new(Cursor::new(file.data.clone()))),
@@ -488,7 +489,7 @@ impl Storage for MemoryStorage {
     }
 
     fn create(&self, path: &Path) -> io::Result<Box<dyn WriteFile + '_>> {
-        let mut card = self.card.borrow_mut();
+        let mut card = self.card.lock().unwrap();
         card.operation()?;
         if card.is_dir(path) {
             return Err(io::ErrorKind::IsADirectory.into());
@@ -508,7 +509,7 @@ impl Storage for MemoryStorage {
     }
 
     fn metadata(&self, path: &Path) -> io::Result<Metadata> {
-        let card = self.card.borrow();
+        let card = self.card.lock().unwrap();
         card.readable()?;
         if let Some(file) = card.files.get(path) {
             let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(file.modified);
@@ -522,7 +523,7 @@ impl Storage for MemoryStorage {
 
     fn list(&self, dir: &Path, visit: &mut dyn FnMut(&OsStr, Kind) -> ControlFlow<()>) -> io::Result<()> {
         let entries: Vec<(OsString, Kind)> = {
-            let card = self.card.borrow();
+            let card = self.card.lock().unwrap();
             card.readable()?;
             if !card.is_dir(dir) {
                 return Err(if card.files.contains_key(dir) {
@@ -546,7 +547,7 @@ impl Storage for MemoryStorage {
     }
 
     fn create_dir_all(&self, path: &Path) -> io::Result<()> {
-        let mut card = self.card.borrow_mut();
+        let mut card = self.card.lock().unwrap();
         card.operation()?;
         let missing: Vec<&Path> = path.ancestors().take_while(|folder| !card.is_dir(folder)).collect();
         if missing.iter().any(|folder| card.files.contains_key(*folder)) {
@@ -559,7 +560,7 @@ impl Storage for MemoryStorage {
     }
 
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        let mut card = self.card.borrow_mut();
+        let mut card = self.card.lock().unwrap();
         card.operation()?;
         if !card.exists(from) || is_root(from) {
             return Err(not_found());
@@ -593,7 +594,7 @@ impl Storage for MemoryStorage {
     }
 
     fn remove_file(&self, path: &Path) -> io::Result<()> {
-        let mut card = self.card.borrow_mut();
+        let mut card = self.card.lock().unwrap();
         card.operation()?;
         if card.is_dir(path) {
             return Err(io::ErrorKind::IsADirectory.into());
@@ -606,7 +607,7 @@ impl Storage for MemoryStorage {
     }
 
     fn remove_dir(&self, path: &Path) -> io::Result<()> {
-        let mut card = self.card.borrow_mut();
+        let mut card = self.card.lock().unwrap();
         card.operation()?;
         if !card.dirs.contains(path) {
             return Err(if card.files.contains_key(path) { io::ErrorKind::NotADirectory.into() } else { not_found() });

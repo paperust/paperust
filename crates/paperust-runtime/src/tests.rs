@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_app::{Action, FirmwareResult, NetEvent, NetRequest, Shell, Step, UpdateRequest};
 use paperust_builtin_fonts as builtin;
@@ -231,7 +231,7 @@ impl Card {
         for (id, family) in builtin::families() {
             renderer.insert_font(*id, family.clone());
         }
-        let mut app = Shell::new(Rc::new(StdStorage), &self.0, "test");
+        let mut app = Shell::new(Arc::new(StdStorage), &self.0, "test");
         app.set_front_light(light);
         let mut runtime = Runtime::new(host, app, renderer);
         runtime.start();
@@ -645,7 +645,7 @@ fn an_update_asked_for_outside_an_input_event_waits_for_the_next_one() {
 /// On Lite with a saved network, from the second page of the book to "Sync time" in its
 /// settings; returns the place of the book.
 fn to_sync_time_on_lite(runtime: &mut Runtime<Scripted>, card: &Card) -> Option<(usize, usize)> {
-    let mut store = paperust_app::wifi::WifiStore::new(Rc::new(StdStorage), &card.0.join(paperust_app::DATA_DIR));
+    let mut store = paperust_app::wifi::WifiStore::new(Arc::new(StdStorage), &card.0.join(paperust_app::DATA_DIR));
     assert!(store.add(b"Home", b"secret"));
     runtime.app_mut().set_profile(paperust_platform::Profile::Lite);
     open_book(runtime);

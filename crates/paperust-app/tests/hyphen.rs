@@ -11,7 +11,7 @@ mod corpus {
 }
 
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_app::book::{BookLimits, CardPatterns, RenderConfig};
 use paperust_formats::{BookSource, CssRules};
@@ -140,7 +140,7 @@ fn books_in_languages_from_the_card_hyphenate_with_the_same_words() {
         let source = BookSource::file(book(&root, language, prose));
         let without = pages(&source, &config(), &work, &CardPatterns::none(), 0);
         // The X4 Pro: Dutch (64 KiB) is past what the C3 reads.
-        let patterns = CardPatterns::in_folder(Rc::new(StdStorage), &root, &Profile::Full.limits());
+        let patterns = CardPatterns::in_folder(Arc::new(StdStorage), &root, &Profile::Full.limits());
         let with = pages(&source, &config(), &work, &patterns, 0);
         assert_eq!(patterns.take_lookups(), [format!("{language}={language}")], "{language}: the file was used");
         let ((plain, plain_pieces), (hyphenated, pieces)) = (words(&without), words(&with));
@@ -171,12 +171,12 @@ fn a_book_whose_file_is_missing_or_damaged_breaks_at_explicit_hyphens_only() {
     std::fs::write(&file, &bytes).unwrap();
     let work = root.join("work");
     let source = BookSource::file(book(&root, "pl", PROSE[0].1));
-    let patterns = CardPatterns::in_folder(Rc::new(StdStorage), &root, &Profile::Lite.limits());
+    let patterns = CardPatterns::in_folder(Arc::new(StdStorage), &root, &Profile::Lite.limits());
     let damaged = pages(&source, &config(), &work, &patterns, 0);
     assert_eq!(patterns.take_lookups(), ["pl=-pl"]);
     assert_eq!(damaged, pages(&source, &config(), &work, &CardPatterns::none(), 0));
     std::fs::remove_file(&file).unwrap();
-    let patterns = CardPatterns::in_folder(Rc::new(StdStorage), &root, &Profile::Lite.limits());
+    let patterns = CardPatterns::in_folder(Arc::new(StdStorage), &root, &Profile::Lite.limits());
     assert_eq!(pages(&source, &config(), &work, &patterns, 0), damaged);
     assert_eq!(patterns.take_lookups(), ["pl="]);
     std::fs::remove_dir_all(&root).unwrap();
@@ -202,7 +202,7 @@ fn no_book_of_the_corpus_finds_a_pattern_file() {
         sources.push((book.name, source));
     }
     assert!(sources.len() > 300, "{} books", sources.len());
-    let patterns = CardPatterns::in_folder(Rc::new(StdStorage), &root, &Profile::Full.limits());
+    let patterns = CardPatterns::in_folder(Arc::new(StdStorage), &root, &Profile::Full.limits());
     let mut asked = Vec::new();
     for (name, source) in &sources {
         pages(source, &config(), &work, &patterns, 1);

@@ -9,7 +9,7 @@
 mod sheet;
 
 use std::fmt::Write;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
@@ -254,7 +254,7 @@ impl SettingsScreen {
     pub(crate) fn open(ctx: &mut Ctx) -> Self {
         ctx.prepare_settings();
         ctx.edited = Some(ctx.settings.clone());
-        let saved_networks = crate::wifi::saved_count(Rc::clone(&ctx.storage), &ctx.data_root);
+        let saved_networks = crate::wifi::saved_count(Arc::clone(&ctx.storage), &ctx.data_root);
         let page = if ctx.book.is_some() { Page::Group { group: Group::Reading, direct: true } } else { Page::Groups };
         Self { page, list: ListState::at(1), saved_networks, sheet: None }
     }
@@ -340,20 +340,20 @@ impl SettingsScreen {
                     use_24h: edited.use_24h(),
                     date_format: edited.date_format(),
                 };
-                let transfer = Transfer::new(Rc::clone(&ctx.storage), &ctx.sd_root, &ctx.data_root, Service::Time)
+                let transfer = Transfer::new(Arc::clone(&ctx.storage), &ctx.sd_root, &ctx.data_root, Service::Time)
                     .with_clock_format(format);
                 return Transition::Push(Box::new(transfer), RefreshMode::Half);
             }
             SettingsAction::Networks => {
-                let networks = Networks::new(Rc::clone(&ctx.storage), &ctx.data_root);
+                let networks = Networks::new(Arc::clone(&ctx.storage), &ctx.data_root);
                 return Transition::Push(Box::new(networks), RefreshMode::Half);
             }
             SettingsAction::CalibrePassword => {
-                let screen = PasswordScreen::new(Rc::clone(&ctx.storage), &ctx.data_root);
+                let screen = PasswordScreen::new(Arc::clone(&ctx.storage), &ctx.data_root);
                 return Transition::Push(Box::new(screen), RefreshMode::Half);
             }
             SettingsAction::FirmwareUpdate => {
-                let screen = UpdateScreen::new(Rc::clone(&ctx.storage), &ctx.sd_root);
+                let screen = UpdateScreen::new(Arc::clone(&ctx.storage), &ctx.sd_root);
                 return Transition::Push(Box::new(screen), RefreshMode::Half);
             }
             SettingsAction::Leave
@@ -389,7 +389,7 @@ impl SettingsScreen {
             if edited != ctx.settings {
                 let root = library_root(&*ctx.storage, &ctx.sd_root, &edited);
                 if root != library_root(&*ctx.storage, &ctx.sd_root, &ctx.settings) {
-                    ctx.browser = Browser::with_library(Rc::clone(&ctx.storage), &ctx.sd_root, &root, &ctx.data_root);
+                    ctx.browser = Browser::with_library(Arc::clone(&ctx.storage), &ctx.sd_root, &root, &ctx.data_root);
                 }
                 ctx.settings = edited;
                 let _ = ctx.settings.save(&*ctx.storage, &ctx.data_root);
@@ -402,7 +402,7 @@ impl SettingsScreen {
         let root = library_root(&*ctx.storage, &ctx.sd_root, &edited);
         if root != library_root(&*ctx.storage, &ctx.sd_root, &ctx.settings) {
             // The library starts at the new folder.
-            ctx.browser = Browser::with_library(Rc::clone(&ctx.storage), &ctx.sd_root, &root, &ctx.data_root);
+            ctx.browser = Browser::with_library(Arc::clone(&ctx.storage), &ctx.sd_root, &root, &ctx.data_root);
         }
         if !edited.changes_layout(&ctx.settings) {
             // Only how the page is drawn changed: the pages stay.
@@ -598,7 +598,7 @@ impl Screen for SettingsScreen {
     /// and the networks as the page left them.
     fn resume(&mut self, ctx: &mut Ctx) {
         self.list = ListState::at(self.list.selected);
-        self.saved_networks = crate::wifi::saved_count(Rc::clone(&ctx.storage), &ctx.data_root);
+        self.saved_networks = crate::wifi::saved_count(Arc::clone(&ctx.storage), &ctx.data_root);
     }
 
     /// The selected row of the sheet open over the list, or of the list.

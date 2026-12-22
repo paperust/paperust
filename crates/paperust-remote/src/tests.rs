@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_app::{ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, ScannedNetwork, Shell, UpdateRequest};
 use paperust_builtin_fonts as builtin;
@@ -180,7 +180,7 @@ impl Card {
         for (id, family) in builtin::families() {
             renderer.insert_font(*id, family.clone());
         }
-        let mut app = Shell::new(Rc::new(StdStorage), &self.0, "remote test");
+        let mut app = Shell::new(Arc::new(StdStorage), &self.0, "remote test");
         app.set_touch_screen(board.has_touch());
         app.set_button_row(board.has_button_row());
         let mut remote = Remote::new(fake, State::new(facts(board), profile));
@@ -351,7 +351,7 @@ fn link(kind: LinkKind) -> Link {
 fn the_link_is_held_whatever_the_application_asks_of_the_radio() {
     let card = Card::new("link", "");
     let mut runtime = card.runtime(Board::X4Pro, Fake::new());
-    let mut app = Shell::new(Rc::new(StdStorage), &card.0, "link");
+    let mut app = Shell::new(Arc::new(StdStorage), &card.0, "link");
     let remote = runtime.host_mut();
     remote.state_mut().link = Some(link(LinkKind::Station));
     let connect = |ssid: &[u8]| NetRequest::Connect { ssid: ssid.to_vec(), password: b"x".to_vec() };

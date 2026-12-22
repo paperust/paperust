@@ -25,5 +25,11 @@ paperust-platform.workspace = true
 paperust-text.workspace = true
 paperust-ui.workspace = true
 
+[features]
+default = ["layout-thread"]
+# The layout of a book on a thread of its own, for a board with a second core. The ESP32-C3 image
+# is built without it: it would carry some 30 KB it never runs.
+layout-thread = []
+
 [lints]
 workspace = true

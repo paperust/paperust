@@ -16,7 +16,7 @@
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
@@ -124,7 +124,7 @@ enum Screen {
 
 /// The Calibre password screen of the settings.
 pub struct PasswordScreen {
-    storage: Rc<dyn Storage>,
+    storage: Arc<dyn Storage>,
     data_root: PathBuf,
     password: CalibrePassword,
     screen: Screen,
@@ -140,7 +140,7 @@ impl std::fmt::Debug for PasswordScreen {
 }
 
 impl PasswordScreen {
-    pub fn new(storage: Rc<dyn Storage>, data_root: &Path) -> Self {
+    pub fn new(storage: Arc<dyn Storage>, data_root: &Path) -> Self {
         let password = CalibrePassword::load(&*storage, data_root);
         Self {
             storage,
@@ -314,7 +314,7 @@ impl screens::Screen for PasswordScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use paperust_hal::storage::StdStorage;
 
@@ -362,7 +362,7 @@ mod tests {
         assert!(CalibrePassword::save(&StdStorage, &root, b"new").is_err());
         assert_eq!(CalibrePassword::load(&StdStorage, &root).as_bytes(), b"old");
         // Nor does the screen say otherwise.
-        let mut screen = PasswordScreen::new(Rc::new(StdStorage), &root);
+        let mut screen = PasswordScreen::new(Arc::new(StdStorage), &root);
         short(&mut screen, Button::Power);
         screen.keyboard().unwrap().append_char(b'x');
         type_confirm(&mut screen);
@@ -414,7 +414,7 @@ mod tests {
     fn the_password_stays_out_of_debug() {
         let root = data("debug");
         let saved = CalibrePassword::save(&StdStorage, &root, b"zebra42").unwrap();
-        let mut screen = PasswordScreen::new(Rc::new(StdStorage), &root);
+        let mut screen = PasswordScreen::new(Arc::new(StdStorage), &root);
         short(&mut screen, Button::Power);
         let shown = format!("{saved:?} {saved:#?} {screen:?} {screen:#?}");
         assert!(!shown.contains("zebra42"), "{shown}");
@@ -426,7 +426,7 @@ mod tests {
     #[test]
     fn the_screen_sets_changes_and_clears() {
         let root = data("screen");
-        let mut screen = PasswordScreen::new(Rc::new(StdStorage), &root);
+        let mut screen = PasswordScreen::new(Arc::new(StdStorage), &root);
         assert_eq!(screen.rows(), 2, "Back and Set");
         // Set: the keyboard, masked; a letter, then Confirm.
         short(&mut screen, Button::Power);

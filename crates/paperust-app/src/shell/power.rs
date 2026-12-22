@@ -128,6 +128,10 @@ impl Shell {
             (None, Some(parked)) => Some(parked.clone()),
             (None, None) => self.ctx.home.as_ref().map(|book| book.source.clone()),
         };
+        if let Some(reader) = &mut self.ctx.book {
+            // The card may go down with the device.
+            reader.stop_layout();
+        }
         if self.ctx.book.is_some() || self.parked.is_some() {
             self.ctx.end_session();
         }

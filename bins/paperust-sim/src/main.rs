@@ -30,6 +30,7 @@ struct Args {
     sd: PathBuf,
     script: Vec<Step>,
     window: bool,
+    layout_thread: bool,
     web: Option<u16>,
     /// The access code of the web server; a random one when not given.
     web_code: Option<String>,
@@ -46,7 +47,7 @@ struct Args {
 }
 
 const USAGE: &str =
-    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--window] [--web PORT] [--web-code CODE] [--mdns PORT]
+    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--layout-thread] [--window] [--web PORT] [--web-code CODE] [--mdns PORT]
        paperust-sim [--board x4pro|x4|x3] [--sd DIR] --remote PORT [--remote-mode remote|display] [--remote-code CODE]
   --sd DIR         directory used as the SD card (default: out/sdcard)
   --script STEPS   comma-separated steps: up, down, power, back, confirm, left, right (short
@@ -60,6 +61,9 @@ const USAGE: &str =
   --plugged UTC    external power connected, the time of day UTC seconds at the start:
                    sleep shows the clock
   --ntp SERVER     an NTP server a time sync asks for real (repeatable); without one it fails
+  --layout-thread  lay out books on a thread in idle time, as the X4 Pro does; always with
+                   --window and --remote on that board. Without it a script lays out on the
+                   thread of the loop, so that its frames are the same in every run
   --window         interactive window (needs the `window` feature): arrows = Up/Down, P = Power, Esc = quit;
                    in a book hold an arrow to jump a chapter; the mouse is the finger on the touch screen
   --web PORT       after the script, serve the card over HTTP on 127.0.0.1:PORT until stopped,
@@ -83,6 +87,7 @@ fn parse_args() -> Result<Args, String> {
         sd: PathBuf::from("out/sdcard"),
         script: Vec::new(),
         window: false,
+        layout_thread: false,
         web: None,
         web_code: None,
         mdns: None,
@@ -108,6 +113,7 @@ fn parse_args() -> Result<Args, String> {
                 parsed.plugged = Some(utc.parse().map_err(|_| format!("--plugged needs UTC seconds, not {utc}"))?);
             }
             "--window" => parsed.window = true,
+            "--layout-thread" => parsed.layout_thread = true,
             "--ntp" => parsed.ntp.push(value("--ntp")?),
             "--web" => {
                 let port = value("--web")?;
@@ -155,7 +161,7 @@ fn parse_args() -> Result<Args, String> {
 
 /// Runs the script; returns the device as it left it.
 fn run_headless(args: &Args) -> Result<Device, String> {
-    let mut device = Device::new(args.board, &args.sd);
+    let mut device = Device::new_at(args.board, &args.sd, 0, args.layout_thread);
     device.set_ntp_servers(args.ntp.clone());
     if let Some(utc) = args.plugged {
         device.set_wall_clock(utc, true);
@@ -215,7 +221,7 @@ fn run_headless(args: &Args) -> Result<Device, String> {
                     // The old device goes first, as on a reboot: its open files close (FAT
                     // refuses to open the page file for writing while it is open).
                     drop(device);
-                    device = Device::new_at(args.board, &args.sd, clock);
+                    device = Device::new_at(args.board, &args.sd, clock, args.layout_thread);
                     device.set_ntp_servers(args.ntp.clone());
                     if let Some(utc) = args.plugged {
                         device.set_wall_clock(utc, true);
@@ -251,7 +257,8 @@ fn main() -> ExitCode {
     } else if args.window {
         #[cfg(feature = "window")]
         {
-            let mut device = Device::new(args.board, &args.sd);
+            let layout_thread = args.layout_thread || args.board.profile() == paperust_platform::Profile::Full;
+            let mut device = Device::new_at(args.board, &args.sd, 0, layout_thread);
             device.set_ntp_servers(args.ntp.clone());
             window::run(device)
         }

@@ -170,7 +170,7 @@ pub(crate) fn draw_keyboard(canvas: &mut Canvas, theme: &Theme, view: &KeyboardV
 }
 
 impl Networks {
-    pub fn new(storage: std::rc::Rc<dyn paperust_hal::storage::Storage>, data_root: &std::path::Path) -> Self {
+    pub fn new(storage: std::sync::Arc<dyn paperust_hal::storage::Storage>, data_root: &std::path::Path) -> Self {
         let mut store = WifiStore::new(storage, data_root);
         store.load();
         Self { store, screen: Screen::Saved(ListState::at(1)), notice: None }
@@ -469,7 +469,7 @@ impl screens::Screen for Networks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use paperust_hal::storage::StdStorage;
 
@@ -522,7 +522,7 @@ mod tests {
     #[test]
     fn networks_are_added_edited_moved_and_forgotten() {
         let root = data("flow");
-        let mut networks = Networks::new(Rc::new(StdStorage), &root);
+        let mut networks = Networks::new(Arc::new(StdStorage), &root);
         assert_eq!(networks.selected(), Some(1), "on Add when nothing is saved");
         short(&mut networks, Button::Power);
         type_and_confirm(&mut networks, "home");
@@ -586,17 +586,17 @@ mod tests {
 
         // Back from the list leaves; a fresh screen reads the file.
         assert!(matches!(networks.back(EN), Transition::Pop));
-        assert_eq!(Networks::new(Rc::new(StdStorage), &root).store().credentials().len(), 1);
+        assert_eq!(Networks::new(Arc::new(StdStorage), &root).store().credentials().len(), 1);
     }
 
     #[test]
     fn the_ninth_network_is_refused_and_screens_draw() {
         let root = data("limit");
-        let mut store = WifiStore::new(Rc::new(StdStorage), &root);
+        let mut store = WifiStore::new(Arc::new(StdStorage), &root);
         for index in 0..MAX_NETWORKS {
             assert!(store.add(format!("n{index}").as_bytes(), b""));
         }
-        let mut networks = Networks::new(Rc::new(StdStorage), &root);
+        let mut networks = Networks::new(Arc::new(StdStorage), &root);
         let mut renderer = paperust_gfx::Renderer::new(paperust_platform::Framebuffer::new(480, 800));
         for (id, family) in paperust_builtin_fonts::families() {
             renderer.insert_font(*id, family.clone());

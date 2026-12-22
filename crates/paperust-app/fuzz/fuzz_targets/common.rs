@@ -1,7 +1,7 @@
 //! Shared by the fuzz targets: a book file opened as the reader opens it and laid out to its end.
 
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::OnceLock;
 
 use paperust_app::book::search::{BookSearch, Hits, SearchScan, Step};
@@ -119,7 +119,7 @@ fn card_patterns() -> CardPatterns {
         }
         root
     });
-    CardPatterns::in_folder(Rc::new(paperust_hal::storage::StdStorage), root, &paperust_platform::Profile::Lite.limits())
+    CardPatterns::in_folder(Arc::new(paperust_hal::storage::StdStorage), root, &paperust_platform::Profile::Lite.limits())
 }
 
 /// A file of this process under the temporary folder; the same path for every input.

@@ -63,6 +63,7 @@ pub use fonts::{
 };
 /// The pattern files of hyphenation from the card (G9), for the layouts of a book.
 pub use hyphen::{CardPatterns, EXTENSION as HYPHEN_EXTENSION, HYPHEN_DIR};
+pub use reader::LayoutThread;
 pub use shell::Shell;
 /// Where the reader reads the custom sleep image, for the web server that takes it.
 pub use sleep_image::{

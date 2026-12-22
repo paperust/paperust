@@ -19,7 +19,7 @@ fn card_with_family(name: &str) -> PathBuf {
 
 /// A shell of `profile` on `root`, in the library.
 fn shell_on(root: &std::path::Path, profile: Profile, renderer: &mut Renderer) -> Shell {
-    let mut shell = Shell::new(Rc::new(StdStorage), root, "test");
+    let mut shell = Shell::new(Arc::new(StdStorage), root, "test");
     shell.set_profile(profile);
     start(&mut shell, renderer);
     shell
@@ -228,7 +228,7 @@ fn the_services_of_the_applications_run_without_the_book_on_every_board() {
 fn one_network_service_runs_at_a_time() {
     let root = card("radio-one");
     let mut renderer = renderer();
-    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    let mut shell = Shell::new(Arc::new(StdStorage), &root, "test");
     shell.set_profile(Profile::Lite);
     open_transfer(&mut shell, &mut renderer);
     // Create Hotspot: the web server serves.
@@ -239,7 +239,7 @@ fn one_network_service_runs_at_a_time() {
     shell.net_event(&mut renderer, started);
     assert!(serving(&shell));
     // A second service asked for over it: a notice, and the first one goes on under it.
-    let second = Transfer::new(Rc::clone(&shell.ctx.storage), &shell.ctx.sd_root, &shell.ctx.data_root, Service::Time);
+    let second = Transfer::new(Arc::clone(&shell.ctx.storage), &shell.ctx.sd_root, &shell.ctx.data_root, Service::Time);
     let shown = shell.apply(&mut renderer, Transition::Push(Box::new(second), RefreshMode::Half));
     assert_eq!(shown, Action::Refresh(RefreshMode::Half));
     assert!(shell.top() == Kind::Notice);
@@ -261,7 +261,7 @@ fn one_network_service_runs_at_a_time() {
 
     // The news of the radio reaches the screen under the notice, which shows it once the
     // notice goes.
-    let second = Transfer::new(Rc::clone(&shell.ctx.storage), &shell.ctx.sd_root, &shell.ctx.data_root, Service::Time);
+    let second = Transfer::new(Arc::clone(&shell.ctx.storage), &shell.ctx.sd_root, &shell.ctx.data_root, Service::Time);
     shell.apply(&mut renderer, Transition::Push(Box::new(second), RefreshMode::Half));
     assert!(shell.top() == Kind::Notice);
     shell.net_event(&mut renderer, NetEvent::Lost);

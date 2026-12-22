@@ -20,7 +20,7 @@ all = { level = "warn", priority = -1 }
 
 [workspace.dependencies]
 # The product crates of this repository.
-paperust-app = { path = "crates/paperust-app" }
+paperust-app = { path = "crates/paperust-app", default-features = false }
 paperust-builtin-fonts = { path = "crates/paperust-builtin-fonts" }
 paperust-gfx = { path = "crates/paperust-gfx" }
 paperust-hal = { path = "crates/paperust-hal" }

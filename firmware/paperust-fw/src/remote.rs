@@ -5,7 +5,7 @@
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use esp_idf_svc::sys;
@@ -124,7 +124,7 @@ pub fn run<H: RemoteBoard>(
         without_api(host, app, renderer, state)
     };
     state.notice = None;
-    let storage: Rc<dyn Storage> = Rc::new(StdStorage);
+    let storage: Arc<dyn Storage> = Arc::new(StdStorage);
     let config = match ConfigFile::open(storage, &data_root(), &mut HardwareRng) {
         Ok(config) => Some(config),
         Err(error) => {
@@ -227,7 +227,7 @@ fn bring_up<H: Host>(
     state: &mut State,
 ) -> Option<Link> {
     let data = data_root();
-    let storage: Rc<dyn Storage> = Rc::new(StdStorage);
+    let storage: Arc<dyn Storage> = Arc::new(StdStorage);
     let mut store = WifiStore::new(storage.clone(), &data);
     store.load();
     let mut pressed = false;

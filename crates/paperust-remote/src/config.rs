@@ -7,7 +7,7 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_hal::Rng;
 use paperust_hal::storage::Storage;
@@ -91,7 +91,7 @@ impl Config {
 
 /// `remote.txt` on the card, read and written through the reader's storage.
 pub struct ConfigFile {
-    storage: Rc<dyn Storage>,
+    storage: Arc<dyn Storage>,
     path: PathBuf,
     config: Config,
 }
@@ -105,7 +105,7 @@ impl std::fmt::Debug for ConfigFile {
 impl ConfigFile {
     /// The configuration in the data folder `data_root`; a new code from `random` when it has
     /// none, written back so that the next start finds it.
-    pub fn open(storage: Rc<dyn Storage>, data_root: &Path, random: &mut dyn Rng) -> io::Result<Self> {
+    pub fn open(storage: Arc<dyn Storage>, data_root: &Path, random: &mut dyn Rng) -> io::Result<Self> {
         let path = data_root.join(FILE);
         let text = storage.read_durable_to_string(&path).unwrap_or_default();
         let (code, mode, hotspot) = Config::parse(&text);
@@ -161,7 +161,7 @@ mod tests {
 
     #[test]
     fn the_first_start_makes_a_code_that_the_next_finds() {
-        let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::new());
+        let storage: Arc<dyn Storage> = Arc::new(MemoryStorage::new());
         let root = Path::new("/card/.config/paperust");
         let mut random = counting();
         let first = ConfigFile::open(storage.clone(), root, &mut random).unwrap();
@@ -191,7 +191,7 @@ mod tests {
         assert_eq!(Config::parse(&config.to_text()), (Some("ABCD".into()), Mode::Display, Hotspot::Never));
         let mut state =
             crate::State::new(crate::tests::facts(paperust_platform::Board::X4Pro), paperust_platform::Profile::Full);
-        let storage: Rc<dyn Storage> = Rc::new(MemoryStorage::new());
+        let storage: Arc<dyn Storage> = Arc::new(MemoryStorage::new());
         state.config =
             Some(ConfigFile::open(storage, Path::new("/card"), &mut |bytes: &mut [u8]| bytes.fill(b'Q')).unwrap());
         let code = state.config.as_ref().unwrap().config().code.clone();

@@ -510,7 +510,7 @@ both images.
    under the VFS on the device, a folder in the simulator); `MemoryStorage` is a card in memory with
    the rules of FAT (no rename over a file), which fails any one operation, cuts the power before
    any one (unsynced data is lost) or fills up. `Shell::new(storage, sd_root, footer)` takes an
-   `Rc<dyn Storage>`; the objects that keep a file (last and recent books, statistics, `BookFiles`,
+   `Rc<dyn Storage>` (an `Arc` since G10); the objects that keep a file (last and recent books, statistics, `BookFiles`,
    Wi-Fi, the update and password screens, the browser) hold a clone, functions take `&dyn Storage`,
    and `apps::Context` carries it. Everything the app reads and writes itself goes through it:
    settings, the place, bookmarks, chapters and cache state of a book, the last and recent books,
@@ -1409,7 +1409,7 @@ both images.
 | G7 | Kerning (done with B7) and better justification (Knuth-Plass on the S3) | B5, B8 |
 | G8 | Correct RTL and mixed text (bidi), kinsoku for CJK (done with B7, minimal: no explicit embeddings or bracket pairs) | B7 |
 | G9 | Hyphenation patterns from the card (pl, cs, nl, pt…) (done 2026-12-21: pattern files of paperust-hyphen in `/.config/paperust/hyphen`, a converter from hyph-utf8, seven languages shipped; see below) | — |
-| G10 | Layout on a background thread on the S3 (cooperative on the C3) | A1, D3 |
+| G10 | Layout on a background thread on the S3 (cooperative on the C3) (done 2026-12-22; see below) | A1, D3 |
 | G11 | Firmware update over Wi-Fi, signed | D6, N2 |
 | G12 | An OPDS client; LocalSend over HTTPS (mbedTLS, S3 only) | N2 |
 | G13 | Language files from the card, more interface languages | A3 |
@@ -1648,6 +1648,31 @@ now the least of the sums taken at each look, no longer the sum of the least of 
 so it can be higher than in logs of earlier images. The C3 image is 3.1 KB larger (5,140,608 B), the X4 Pro image 0.9 KB (5,116,448 B).
 Left for a device: the marks themselves, with the C3 memory measurement of the site's
 Verification page.
+
+G10 was done on 2026-12-22. In idle time the X4 Pro lays a book out on a thread
+(`reader/worker.rs`, `Shell::set_layout_thread`), at the main task's priority; the main task is
+on the first core, so the thread takes the second. The rule is the one of the C++ firmware
+([PLAN.md](PLAN.md) 2), ownership transfer: a batch of two pages gives the thread the parser, and gives it
+back with the pages; the main thread puts them into the page file and writes the notes, the
+chapters and the state, by the same code as for a batch of its own. One batch is out at a time.
+What needs pages at once (a turn past the pages laid out, a jump, a search's place) waits for that
+batch and goes on by itself; a note waits for it too, as both convert pictures into one folder.
+`Shell::idle` waits for the batch for up to one sample of the buttons, in place of the rest of the
+loop. Sleep, closing the book and new settings stop the batch (`should_abort`) and wait for the thread;
+the layout then goes on after the last part that ended, as after a restart. The thread ends with
+the layout, so its 20 KiB of internal stack (that of the main task, which did this work before)
+are taken only meanwhile; without memory for it the reader lays out as on the C3. Before, a
+press waited for the batch, a converted picture included.
+
+For it the parser is `Send`: `ImageSink` (paperust-doc), `BookEvents` (paperust-formats) and the
+callbacks of the paginator (paperust-layout) require it, `Storage` is `Send + Sync` and shared by
+`Arc`, and the pattern files of hyphenation are behind a lock. The C3 image is built without the
+feature `layout-thread` of paperust-app: 0.8 KB larger, 5,141,456 B (30 KB with the thread); the X4 Pro image is 28.2 KB larger, 5,144,672 B. The tests compare every file both
+ways leave on the card for five books, pictures and notes included. The simulator lays out on the
+thread with `--layout-thread`, in the window and in the remote image; a script without it stays
+the same in every run. Not checked on a device: the stack left (the log line `layout: thread
+ends`), the watchdog of the second core during a long picture, and reading and writing the card
+from both cores.
 
 ## 7. Owner's decisions and open questions
 

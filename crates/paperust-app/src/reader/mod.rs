@@ -13,10 +13,12 @@
 //! The places saved before the positions are converted once ([`legacy`]).
 
 mod legacy;
+mod worker;
 
 use std::io::BufReader;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
 
 use paperust_doc::{NoteId, SourcePos};
 use paperust_fonts::{Dir, FontFamily, Run, Style};
@@ -24,7 +26,9 @@ use paperust_formats::BookSource;
 use paperust_gfx::{Canvas, FontId, Orientation, Renderer};
 use paperust_hal::storage::Storage;
 use paperust_image::BmpReader;
-use paperust_layout::{ContentParser, FontMeasure, LineWord, LinkTarget, MAX_SIZES, Section, TextMeasure, Typesetting};
+use paperust_layout::{
+    ContentParser, FontMeasure, LineWord, LinkTarget, MAX_SIZES, Page, Section, TextMeasure, Typesetting,
+};
 use paperust_platform::Color;
 use paperust_text::search::{Found, Matcher, Query};
 use paperust_ui::{Status, StatusBar, Theme};
@@ -43,6 +47,9 @@ use crate::page_store::{Element, LinkRun, PageBuf, PageStore, PageView, Target, 
 use crate::settings::Settings;
 use crate::strings::{Language, Text};
 
+pub use worker::LayoutThread;
+use worker::{Batch, LayoutFonts, Worker};
+
 /// Margins of the reading area in portrait orientation, as in the C++ firmware: the panel's
 /// viewable inset plus padding, and room for the status bar at the bottom.
 const MARGIN_TOP: i32 = 9;
@@ -59,6 +66,9 @@ const BATCH_PAGES: u32 = 5;
 /// Pages laid out per idle step. Small, so that the device reacts to a button quickly.
 const IDLE_BATCH_PAGES: u32 = 2;
 const LOOKAHEAD_PAGES: usize = 3;
+/// How long one idle step waits for the batch on the layout thread: one sample of the buttons,
+/// as the loop of the platform rests without work.
+const BATCH_WAIT: Duration = Duration::from_millis(10);
 /// Start of the label of a page without words.
 const PAGE_LABEL_PREFIX: &str = "[Page ";
 /// The popup of a note (G1): a sheet over the bottom of the page, two fifths of the screen
@@ -277,6 +287,11 @@ pub struct Reader {
     language: Language,
     files: BookFiles,
     store: PageStore,
+    /// Where the idle time lays out: `None` on the thread of the reader itself.
+    layout_thread: Option<LayoutThread>,
+    /// The layout thread, while there is something to lay out. It has the parser while a batch
+    /// is out. Before the pattern files, which it uses until it ends.
+    worker: Option<Worker>,
     /// The pattern files of hyphenation from the card, let go on a board that keeps one when
     /// the reader is.
     patterns: ReleaseOnClose,
@@ -329,7 +344,7 @@ struct Opening {
 /// What a book opens with from the card: the card, the folder of the reader's working files on
 /// it, and its pattern files of hyphenation.
 pub struct Card<'a> {
-    pub storage: Rc<dyn Storage>,
+    pub storage: Arc<dyn Storage>,
     pub data_root: &'a Path,
     pub patterns: &'a CardPatterns,
 }
@@ -433,6 +448,8 @@ impl Reader {
             language: settings.language(),
             files,
             store,
+            layout_thread: None,
+            worker: None,
             patterns: ReleaseOnClose(patterns.clone()),
             parser: None,
             note_index: None,
@@ -585,7 +602,7 @@ impl Reader {
         match &self.parser {
             _ if self.complete => (1, 1),
             Some(parser) => parser.progress(),
-            None => (0, 1),
+            None => self.worker.as_ref().and_then(Worker::progress).unwrap_or((0, 1)),
         }
     }
 
@@ -644,43 +661,129 @@ impl Reader {
         Some(if crate::book::search::starts_in_first_piece(&last, first, offset, query) { page - 1 } else { page })
     }
 
-    /// Lays out one batch of up to `batch_pages` pages. Returns whether there is more to lay out.
+    /// Lets the idle time lay out on a thread of its own.
+    pub fn set_layout_thread(&mut self, options: Option<LayoutThread>) {
+        self.layout_thread = options;
+    }
+
+    /// Lays out one batch of up to `batch_pages` pages. Returns whether there is more to lay
+    /// out. A batch that is out on the layout thread is the one: this waits for it.
     fn extend_step(&mut self, batch_pages: u32) -> Result<bool, AppError> {
         if self.complete {
             return Ok(false);
         }
-        self.check_font()?;
-        if self.parser.is_none() {
-            let parser = self.open_parser()?;
-            self.parser = Some(Box::new(parser));
+        if self.batch_is_out()
+            && let Some(batch) = self.take_batch(None)?
+        {
+            return self.keep_batch(batch);
         }
+        self.ready_parser()?;
         let Some(parser) = self.parser.as_mut() else { return Ok(false) };
         let fonts = SizedFonts::new(&self.family, FontId::new(self.config.font_id), self.sizes, self.base);
         let measure = fonts.measure(self.config.typesetting.shaper());
 
         let before = (self.store.len(), self.skip_pages);
-        let mut failure = None;
+        let mut kept = Ok(());
         let (store, skip_pages, family) = (&mut self.store, &mut self.skip_pages, &self.family);
         let parsed = parser.parse_pages(
             &measure,
             &mut |page| {
-                if *skip_pages > 0 {
-                    // Already stored by an earlier session.
-                    *skip_pages -= 1;
-                } else if family.read_failed() {
-                    // Measured without the glyphs the font file no longer gives: not stored.
-                } else if failure.is_none()
-                    && let Err(error) = store.append(&page)
-                {
-                    failure = Some(error);
+                // Measured without the glyphs the font file no longer gives: not stored.
+                if !family.read_failed() && kept.is_ok() {
+                    kept = keep_page(store, skip_pages, &page);
                 }
             },
             batch_pages,
             &mut || false,
         );
-        if let Some(error) = failure {
-            return Err(cache_error(error));
+        kept.map_err(cache_error)?;
+        self.end_batch(before, parsed)
+    }
+
+    /// Whether the layout thread has the parser and works on a batch.
+    fn batch_is_out(&self) -> bool {
+        self.worker.as_ref().is_some_and(|worker| worker.progress().is_some())
+    }
+
+    /// Whether the layout thread runs.
+    #[cfg(test)]
+    pub fn lays_out_on_thread(&self) -> bool {
+        self.worker.is_some()
+    }
+
+    /// The batch that is out, waiting for it at most `wait`, or to its end without one.
+    fn take_batch(&mut self, wait: Option<Duration>) -> Result<Option<Batch>, AppError> {
+        let Some(worker) = self.worker.as_mut() else { return Ok(None) };
+        worker.take(wait).map_err(|_| {
+            // The parser is lost with the thread; the next step opens it again.
+            self.worker = None;
+            AppError::Layout
+        })
+    }
+
+    /// Puts what the layout thread made into the store, and takes the parser back.
+    fn keep_batch(&mut self, batch: Batch) -> Result<bool, AppError> {
+        self.parser = Some(batch.parser);
+        let before = (self.store.len(), self.skip_pages);
+        for page in &batch.pages {
+            keep_page(&mut self.store, &mut self.skip_pages, page).map_err(cache_error)?;
         }
+        self.end_batch(before, batch.parsed)
+    }
+
+    /// Gives the layout thread the next batch, starting it for the first. Returns false when
+    /// there is no thread: then the reader lays out by itself from now on.
+    fn begin_batch(&mut self) -> Result<bool, AppError> {
+        self.ready_parser()?;
+        if self.worker.is_none() {
+            let Some(options) = self.layout_thread else { return Ok(false) };
+            match Worker::start(options) {
+                Ok(worker) => self.worker = Some(worker),
+                Err(error) => {
+                    log::warn!("layout: no thread ({error})");
+                    self.layout_thread = None;
+                    return Ok(false);
+                }
+            }
+        }
+        let (Some(worker), Some(parser)) = (self.worker.as_mut(), self.parser.take()) else { return Ok(false) };
+        let fonts = LayoutFonts {
+            family: self.family.clone(),
+            id: FontId::new(self.config.font_id),
+            sizes: self.sizes,
+            base: self.base,
+            shaper: self.config.typesetting.shaper(),
+        };
+        if let Err(parser) = worker.begin(parser, fonts, IDLE_BATCH_PAGES) {
+            self.parser = Some(parser);
+            self.worker = None;
+            self.layout_thread = None;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    /// Ends the layout thread, before the card goes: the batch it works on is stopped, and laid
+    /// out again if the reader goes on.
+    pub fn stop_layout(&mut self) {
+        self.worker = None;
+    }
+
+    /// Opens the parser if it is not.
+    fn ready_parser(&mut self) -> Result<(), AppError> {
+        self.check_font()?;
+        if self.parser.is_none() {
+            let parser = self.open_parser()?;
+            self.parser = Some(Box::new(parser));
+        }
+        Ok(())
+    }
+
+    /// Commits a batch whose pages are in the store, which had `before` (the pages, and those
+    /// to skip) at its start: the notes, the chapters and the state of the page file follow.
+    /// Returns whether there is more to lay out.
+    fn end_batch(&mut self, before: (usize, usize), parsed: bool) -> Result<bool, AppError> {
+        let Some(parser) = self.parser.as_mut() else { return Ok(false) };
         // The notes found go to their index, a hint that may lose what fails.
         let notes = parser.take_notes();
         if let Some(index) = self.note_index.as_mut()
@@ -718,6 +821,7 @@ impl Reader {
         if !more {
             self.complete = true;
             self.parser = None;
+            self.worker = None;
             self.note_index = None;
             self.skip_pages = 0;
             self.files.write_cache_state(true).map_err(cache_error)?;
@@ -1212,6 +1316,7 @@ impl Reader {
     /// the index of the notes go; the next step of the layout opens the parser again, at the
     /// start of the last part laid out to its end ([`PageStore::resume`]).
     pub fn release_layout(&mut self) {
+        self.worker = None;
         self.parser = None;
         self.note_index = None;
     }
@@ -1228,6 +1333,10 @@ impl Reader {
     /// [`crate::book::MAX_NOTE_PAGES`]: none if the book has no such note. Neither the place of
     /// the reader nor the layout of the book changes.
     pub fn note_pages(&mut self, note: NoteId) -> Result<NotePages, AppError> {
+        // The note and the book convert pictures into one folder: not both at once.
+        if self.batch_is_out() {
+            self.extend_step(IDLE_BATCH_PAGES)?;
+        }
         self.check_font()?;
         let (_, _, height) = self.sheet();
         let config = RenderConfig { viewport_height: height.max(1) as u16, ..self.config.clone() };
@@ -1319,8 +1428,25 @@ impl Reader {
         Ok(())
     }
 
-    /// Uses idle time to lay out more of the book. Returns whether there is more to do.
+    /// Uses idle time to lay out more of the book. Returns whether there is more to do. With a
+    /// layout thread, this keeps the batch it made and gives it the next one, or waits a moment
+    /// ([`BATCH_WAIT`]) while it works.
     pub fn idle(&mut self) -> Result<bool, AppError> {
+        if self.layout_thread.is_some() && !self.complete {
+            if self.batch_is_out() {
+                match self.take_batch(Some(BATCH_WAIT))? {
+                    Some(batch) => {
+                        if !self.keep_batch(batch)? {
+                            return Ok(false);
+                        }
+                    }
+                    None => return Ok(true),
+                }
+            }
+            if self.begin_batch()? {
+                return Ok(true);
+            }
+        }
         self.extend_step(IDLE_BATCH_PAGES)
     }
 
@@ -1785,6 +1911,15 @@ impl<'a> SizedFonts<'a> {
             .and_then(|base| FontMeasure::with_sizes(&self.families[..self.ids.len()], base, shaper))
             .unwrap_or_else(|| FontMeasure::with_shaper(self.body.1, shaper))
     }
+}
+
+/// Stores a page, or skips it when an earlier session stored it.
+fn keep_page(store: &mut PageStore, skip_pages: &mut usize, page: &Page) -> std::io::Result<()> {
+    if *skip_pages > 0 {
+        *skip_pages -= 1;
+        return Ok(());
+    }
+    store.append(page)
 }
 
 /// A failure of the page cache.

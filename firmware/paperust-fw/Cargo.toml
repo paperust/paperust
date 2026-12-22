@@ -10,7 +10,7 @@ publish = false
 default = ["esp32s3"]
 # One image per chip family; the boards are data (`paperust_platform::board`, architecture review
 # P6). The ESP32-S3 image serves the one S3 board, the X4 Pro (`just fw x4pro`).
-esp32s3 = []
+esp32s3 = ["paperust-app/layout-thread"]
 # The ESP32-C3 image serves the X3 and the X4 and tells them apart at start, as in C++.
 # Build for `riscv32imc-esp-espidf` with `sdkconfig.c3.defaults` (`just fw xteink-c3`).
 esp32c3 = []
@@ -44,7 +44,7 @@ embedded-hal = "1.0"
 esp-idf-svc = "0.54"
 log = "0.4"
 # The product crates of this repository.
-paperust-app = { path = "../../crates/paperust-app" }
+paperust-app = { path = "../../crates/paperust-app", default-features = false }
 paperust-builtin-fonts = { path = "../../crates/paperust-builtin-fonts" }
 paperust-gfx = { path = "../../crates/paperust-gfx" }
 paperust-hal = { path = "../../crates/paperust-hal" }

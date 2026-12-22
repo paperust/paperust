@@ -4,7 +4,7 @@
 
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_formats::BookSource;
 use paperust_hal::storage::Storage;
@@ -136,13 +136,13 @@ pub fn apply_session(records: &mut Vec<(BookSource, Record)>, book: &BookSource,
 /// The statistics file: `/.config/paperust/reading-stats.txt`, one book a line,
 /// `path⇥entry⇥seconds⇥sessions⇥progress or -⇥pages`, newest first.
 pub struct Store {
-    storage: Rc<dyn Storage>,
+    storage: Arc<dyn Storage>,
     path: PathBuf,
     sd_root: PathBuf,
 }
 
 impl Store {
-    pub fn new(storage: Rc<dyn Storage>, data_root: &Path, sd_root: &Path) -> Self {
+    pub fn new(storage: Arc<dyn Storage>, data_root: &Path, sd_root: &Path) -> Self {
         Self { storage, path: data_root.join("reading-stats.txt"), sd_root: sd_root.to_path_buf() }
     }
 
@@ -245,7 +245,7 @@ pub fn format_duration(seconds: u32, units: [&str; 3], spaced: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use paperust_hal::storage::StdStorage;
 
@@ -329,7 +329,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let data = root.join(crate::DATA_DIR);
         std::fs::create_dir_all(&data).unwrap();
-        let store = Store::new(Rc::new(StdStorage), &data, &root);
+        let store = Store::new(Arc::new(StdStorage), &data, &root);
         let a = BookSource::file(root.join("a.txt"));
         let zipped = BookSource::zip_entry(root.join("b.zip"), "dir/b.fb2");
         assert_eq!(store.find(&a), None);

@@ -4,7 +4,7 @@
 
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_doc::SourcePos;
 use paperust_formats::BookSource;
@@ -22,14 +22,14 @@ fn data_root() -> PathBuf {
 }
 
 /// A card in memory with its root folder, as mounted.
-fn new_card() -> Rc<MemoryStorage> {
-    let storage = Rc::new(MemoryStorage::new());
+fn new_card() -> Arc<MemoryStorage> {
+    let storage = Arc::new(MemoryStorage::new());
     storage.create_dir_all(Path::new(CARD)).unwrap();
     storage
 }
 
-fn as_storage(storage: &Rc<MemoryStorage>) -> Rc<dyn Storage> {
-    Rc::clone(storage) as Rc<dyn Storage>
+fn as_storage(storage: &Arc<MemoryStorage>) -> Arc<dyn Storage> {
+    Arc::clone(storage) as Arc<dyn Storage>
 }
 
 /// Writes `old` (unless `None`: no file yet), then `new` with every operation of that write
@@ -39,8 +39,8 @@ fn as_storage(storage: &Rc<MemoryStorage>) -> Rc<dyn Storage> {
 fn check_durable<T: PartialEq + Debug>(
     old: Option<&T>,
     new: &T,
-    save: impl Fn(&Rc<MemoryStorage>, &T) -> bool,
-    load: impl Fn(&Rc<MemoryStorage>) -> Option<T>,
+    save: impl Fn(&Arc<MemoryStorage>, &T) -> bool,
+    load: impl Fn(&Arc<MemoryStorage>) -> Option<T>,
 ) {
     let prepared = || {
         let storage = new_card();
@@ -127,7 +127,7 @@ fn the_recent_list() {
 fn the_reading_statistics() {
     let record = |seconds| crate::stats::Record { seconds, sessions: 1, progress: Some(5), pages: 2 };
     let store =
-        |storage: &Rc<MemoryStorage>| crate::stats::Store::new(as_storage(storage), &data_root(), Path::new(CARD));
+        |storage: &Arc<MemoryStorage>| crate::stats::Store::new(as_storage(storage), &data_root(), Path::new(CARD));
     check_durable(
         Some(&vec![(book("a.txt"), record(60))]),
         &vec![(book("a.txt"), record(120)), (book("b.txt"), record(5))],
@@ -136,7 +136,7 @@ fn the_reading_statistics() {
     );
 }
 
-fn book_files(storage: &Rc<MemoryStorage>) -> BookFiles {
+fn book_files(storage: &Arc<MemoryStorage>) -> BookFiles {
     let config = RenderConfig {
         font_id: 1,
         line_compression: 1.0,
@@ -267,7 +267,7 @@ fn the_saved_game() {
 #[test]
 fn the_list_of_imported_files() {
     let list = "# PapyriX files imported by Paperust\nfile=.papyrix/settings.bin\n";
-    let pending = |storage: &Rc<MemoryStorage>| crate::import::pending(&**storage, &data_root());
+    let pending = |storage: &Arc<MemoryStorage>| crate::import::pending(&**storage, &data_root());
     let operations = {
         let storage = new_card();
         storage.write_durable(&data_root().join("papyrix-import.txt"), list.as_bytes()).unwrap();
@@ -306,7 +306,7 @@ fn the_sleep_frame_and_its_record() {
         drop(file);
         storage
     };
-    let frame = |storage: &Rc<MemoryStorage>, may_convert| {
+    let frame = |storage: &Arc<MemoryStorage>, may_convert| {
         crate::sleep_image::frame(
             &**storage,
             &data_root(),
@@ -322,7 +322,7 @@ fn the_sleep_frame_and_its_record() {
         assert!(frame(&storage, true).is_some());
         storage.operations() - before
     };
-    let made = |storage: &Rc<MemoryStorage>| storage.read(&folder.join(crate::SLEEP_FRAME_FILE)).unwrap();
+    let made = |storage: &Arc<MemoryStorage>| storage.read(&folder.join(crate::SLEEP_FRAME_FILE)).unwrap();
     let complete = made(&{
         let storage = prepared();
         frame(&storage, true);
@@ -366,7 +366,7 @@ fn the_shell_starts_on_a_card_in_memory() {
 }
 
 /// A card with the PapyriX settings and one Wi-Fi network, on the card for good.
-fn papyrix_card() -> Rc<MemoryStorage> {
+fn papyrix_card() -> Arc<MemoryStorage> {
     let storage = new_card();
     let settings = std::fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/papyrix/settings.bin")).unwrap();
     let wifi = [&[1u8, 1, 4][..], b"home", &[0]].concat();
@@ -389,7 +389,7 @@ struct Imported {
     files: Vec<PathBuf>,
 }
 
-fn imported(storage: &Rc<MemoryStorage>) -> Imported {
+fn imported(storage: &Arc<MemoryStorage>) -> Imported {
     Imported {
         settings: storage.read(&data_root().join("settings.txt")),
         wifi: storage.read(&data_root().join("wifi.txt")),
@@ -412,7 +412,7 @@ fn the_import_of_papyrix() {
     assert!(complete.settings.is_some() && complete.wifi.is_some());
     assert_eq!(complete.pending, [".papyrix/settings.bin", ".papyrix/wifi.bin"]);
     assert!(complete.files.iter().all(|path| path.starts_with(data_root())), "{:?}", complete.files);
-    let interrupted = |storage: &Rc<MemoryStorage>, label: &str| {
+    let interrupted = |storage: &Arc<MemoryStorage>, label: &str| {
         if storage.is_dir(&data_root()) {
             assert_eq!(imported(storage), complete, "{label}: a data folder holds the whole import");
             assert!(!crate::import::import(&as_storage(storage), Path::new(CARD)), "{label}: imported once");

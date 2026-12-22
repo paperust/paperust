@@ -3,7 +3,7 @@
 
 use std::ops::ControlFlow;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_gfx::{Canvas, FontId, Renderer};
 use paperust_hal::storage::{Kind, Storage};
@@ -21,7 +21,7 @@ use crate::transfer::NetRequest;
 /// The context of every screen: all the shell keeps but the screens themselves.
 pub(crate) struct Ctx {
     /// The card, with the reader's data folder on it.
-    pub(crate) storage: Rc<dyn Storage>,
+    pub(crate) storage: Arc<dyn Storage>,
     /// Random bytes of the platform, for the hotspot password and the access codes.
     pub(crate) random: crate::secrets::Random,
     pub(crate) sd_root: PathBuf,
@@ -85,9 +85,11 @@ pub(crate) struct Ctx {
     pub(crate) theme: paperust_ui::Theme,
     /// The limits of the board's memory profile ([`Ctx::set_limits`]).
     pub(crate) limits: Limits,
+    /// Where the open book is laid out in idle time; `None`: on the thread of the shell.
+    pub(crate) layout_thread: Option<crate::LayoutThread>,
     /// The largest block the platform's allocator can give now; `None` where a shortage is not
     /// a concern (a PC, PSRAM).
-    pub(crate) largest_free_block: Option<Rc<dyn Fn() -> usize>>,
+    pub(crate) largest_free_block: Option<Arc<dyn Fn() -> usize + Send + Sync>>,
     /// The pattern files of hyphenation from the card, read for the books opened (G9).
     pub(crate) hyphen: crate::hyphen::CardPatterns,
     /// The search in the open book (G4), until the book closes.
@@ -124,20 +126,20 @@ impl Ctx {
 
     /// The context of a card whose data folder `data_root` is already in place, with the
     /// settings and the Calibre password read from it.
-    pub(crate) fn new(storage: Rc<dyn Storage>, sd_root: PathBuf, footer: String) -> Self {
+    pub(crate) fn new(storage: Arc<dyn Storage>, sd_root: PathBuf, footer: String) -> Self {
         let data_root = sd_root.join(crate::DATA_DIR);
         let settings = Settings::load(&*storage, &data_root);
         let calibre_password = crate::CalibrePassword::load(&*storage, &data_root);
         let library = library_root(&*storage, &sd_root, &settings);
         let limits = Profile::Full.limits();
-        let hyphen = crate::hyphen::HyphenPatterns::new(Rc::clone(&storage), &data_root, &limits);
+        let hyphen = crate::hyphen::HyphenPatterns::new(Arc::clone(&storage), &data_root, &limits);
         Self {
-            last_book: LastBook::new(Rc::clone(&storage), &data_root, &sd_root),
-            browser: Browser::with_library(Rc::clone(&storage), &sd_root, &library, &data_root),
+            last_book: LastBook::new(Arc::clone(&storage), &data_root, &sd_root),
+            browser: Browser::with_library(Arc::clone(&storage), &sd_root, &library, &data_root),
             settings,
             edited: None,
-            recent: RecentBooks::new(Rc::clone(&storage), &data_root, &sd_root),
-            stats: stats::Store::new(Rc::clone(&storage), &data_root, &sd_root),
+            recent: RecentBooks::new(Arc::clone(&storage), &data_root, &sd_root),
+            stats: stats::Store::new(Arc::clone(&storage), &data_root, &sd_root),
             storage,
             random: Box::new(paperust_hal::SystemRng),
             book: None,
@@ -164,6 +166,7 @@ impl Ctx {
             import_answered: false,
             theme: paperust_ui::Theme::light(),
             limits,
+            layout_thread: None,
             largest_free_block: None,
             hyphen: crate::hyphen::CardPatterns::new(hyphen),
             search: None,
@@ -298,11 +301,13 @@ impl Ctx {
         let font = self.reader_font(renderer);
         let limits = crate::book::BookLimits::of(&self.limits);
         let card = crate::reader::Card {
-            storage: Rc::clone(&self.storage),
+            storage: Arc::clone(&self.storage),
             data_root: &self.data_root,
             patterns: &self.hyphen,
         };
-        Reader::begin(card, source, renderer, &self.settings, &font, limits)
+        let mut reader = Reader::begin(card, source, renderer, &self.settings, &font, limits)?;
+        reader.set_layout_thread(self.layout_thread);
+        Ok(reader)
     }
 
     /// Puts the book first in the recent list, with the page it is on.
@@ -350,7 +355,7 @@ impl Ctx {
         if root == self.browser.root() {
             self.browser.refresh();
         } else {
-            self.browser = Browser::with_library(Rc::clone(&self.storage), &self.sd_root, &root, &self.data_root);
+            self.browser = Browser::with_library(Arc::clone(&self.storage), &self.sd_root, &root, &self.data_root);
         }
     }
 

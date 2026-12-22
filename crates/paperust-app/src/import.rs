@@ -17,7 +17,7 @@
 use std::io;
 use std::ops::ControlFlow;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_hal::storage::Storage;
 
@@ -242,7 +242,7 @@ fn parse_wifi(data: &[u8]) -> Option<Vec<crate::wifi::Credential>> {
 /// not read, its backup. When networks were added, the files to offer for erasing: the file
 /// read, and with `wifi.bin` its backup if there is one, which holds the same kind of passwords
 /// and which PapyriX would fall back to. An error when networks to add could not be written.
-fn import_wifi(storage: &Rc<dyn Storage>, sd_root: &Path, data_root: &Path) -> io::Result<Vec<&'static str>> {
+fn import_wifi(storage: &Arc<dyn Storage>, sd_root: &Path, data_root: &Path) -> io::Result<Vec<&'static str>> {
     let Some((file, credentials)) = [WIFI_FILE, WIFI_BACKUP].into_iter().find_map(|file| {
         let Some(Ok(data)) = crate::apps::read_save(&**storage, &sd_root.join(file), MAX_WIFI_BYTES) else {
             return None;
@@ -251,7 +251,7 @@ fn import_wifi(storage: &Rc<dyn Storage>, sd_root: &Path, data_root: &Path) -> i
     }) else {
         return Ok(Vec::new());
     };
-    if !crate::wifi::add_unsaved(Rc::clone(storage), data_root, &credentials) {
+    if !crate::wifi::add_unsaved(Arc::clone(storage), data_root, &credentials) {
         // Every network read is valid: none to add, or a failed write.
         return if credentials.is_empty() { Ok(Vec::new()) } else { Err(io::ErrorKind::Other.into()) };
     }
@@ -264,7 +264,7 @@ fn import_wifi(storage: &Rc<dyn Storage>, sd_root: &Path, data_root: &Path) -> i
 
 /// Imports the PapyriX settings and Wi-Fi networks when the card has no Paperust data folder
 /// yet, and lists the files read for [`pending`]. True when something was imported.
-pub(crate) fn import(storage: &Rc<dyn Storage>, sd_root: &Path) -> bool {
+pub(crate) fn import(storage: &Arc<dyn Storage>, sd_root: &Path) -> bool {
     let data_root = sd_root.join(crate::DATA_DIR);
     // A card that cannot say whether the folder is there counts as having it.
     // The folder of earlier Paperust versions still there means its move failed: its settings
@@ -360,12 +360,12 @@ pub(crate) fn answer(storage: &dyn Storage, sd_root: &Path, data_root: &Path, er
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use paperust_hal::storage::{StdStorage, Storage};
 
-    fn storage() -> Rc<dyn Storage> {
-        Rc::new(StdStorage)
+    fn storage() -> Arc<dyn Storage> {
+        Arc::new(StdStorage)
     }
 
     fn golden(name: &str) -> Vec<u8> {
@@ -476,7 +476,7 @@ mod tests {
         std::fs::write(root.join(WIFI_FILE), &wifi).unwrap();
         std::fs::write(root.join(SETTINGS_FILE), golden("settings.bin")).unwrap();
         assert!(import(&storage(), &root));
-        let mut store = crate::wifi::WifiStore::new(Rc::new(StdStorage), &data_root);
+        let mut store = crate::wifi::WifiStore::new(Arc::new(StdStorage), &data_root);
         assert!(store.load());
         assert_eq!(store.credentials().len(), 2);
         assert_eq!(store.find(b"Home").unwrap().password, b"secret");

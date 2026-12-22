@@ -5,7 +5,7 @@
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use paperust_app::ScannedNetwork;
@@ -74,7 +74,7 @@ pub fn run(options: &Options) -> Result<(), String> {
     let port = listener.local_addr().map_err(|error| error.to_string())?.port();
     let data = options.sd.join(paperust_app::DATA_DIR);
     let open = || {
-        ConfigFile::open(Rc::new(StdStorage), &data, &mut paperust_hal::SystemRng)
+        ConfigFile::open(Arc::new(StdStorage), &data, &mut paperust_hal::SystemRng)
             .map_err(|error| format!("cannot open remote.txt in {}: {error}", data.display()))
     };
     let config = open()?;
@@ -98,7 +98,8 @@ pub fn run(options: &Options) -> Result<(), String> {
         let mut state = State::new(facts(options.board), profile);
         state.link = Some(link(config.config().hotspot));
         state.config = Some(config);
-        let (mut board, app, renderer) = parts(options.board, options.sd, now());
+        let (mut board, app, renderer) =
+            parts(options.board, options.sd, now(), options.board.profile() == Profile::Full);
         board.set_now(now());
         board.set_remote_image();
         server = match mode {

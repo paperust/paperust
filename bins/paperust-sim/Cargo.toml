@@ -12,7 +12,7 @@ window = ["dep:minifb"]
 
 [dependencies]
 minifb = { version = "0.28", optional = true }
-paperust-app.workspace = true
+paperust-app = { workspace = true, features = ["layout-thread"] }
 paperust-builtin-fonts.workspace = true
 paperust-epd.workspace = true
 paperust-fonts.workspace = true

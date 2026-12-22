@@ -41,7 +41,7 @@ use esp_idf_svc::hal::units::Hertz;
 use esp_idf_svc::io::vfs::MountedFatfs;
 use esp_idf_svc::sys;
 use esp_sys_ext::image::PAPYRIX_BOARD_TAG;
-use paperust_app::Shell;
+use paperust_app::{LayoutThread, Shell};
 use paperust_builtin_fonts as builtin;
 use paperust_epd::probe::{self, BitBang};
 use paperust_epd::{AnyPanel, Panel, PanelError, SpiPanelBus};
@@ -115,6 +115,17 @@ static TOUCH_IGNORED: AtomicBool = AtomicBool::new(false);
 static REPEAT_WAITING: AtomicBool = AtomicBool::new(false);
 /// How often the battery thread reads the gauge.
 const BATTERY_POLL_MS: u64 = 30_000;
+
+/// The stack of the layout thread: what the main task has, which did the same work before
+/// (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`). In internal RAM, from the first idle time of a book until
+/// it is laid out.
+const LAYOUT_STACK: usize = 20 * 1024;
+
+/// Logs how much of its stack the layout thread used, as it ends.
+fn log_layout_stack() {
+    let free = esp_sys_ext::system::stack_high_water_mark();
+    log::info!("layout: thread ends, {free} B of its {LAYOUT_STACK} B stack never used");
+}
 /// How often the input thread samples the buttons.
 const BUTTON_SAMPLE_MS: u64 = 10;
 
@@ -370,11 +381,18 @@ fn main() -> Result<(), sys::EspError> {
     }
     let footer = format!("Paperust {} {}", app_desc::version!(), BOARD.name());
     // The card through the FAT file system the VFS mounts at `SD_ROOT`.
-    let mut app = Shell::new(std::rc::Rc::new(StdStorage), SD_ROOT, footer);
+    let mut app = Shell::new(std::sync::Arc::new(StdStorage), SD_ROOT, footer);
     app.set_touch_screen(has_touch);
     app.set_front_light(BOARD.has_front_light());
     app.set_profile(BOARD.profile());
     app.set_random(crate::esp_sys_ext::system::HardwareRng);
+    // Books are laid out on the second core, which the main task does not use. The threads the
+    // main task starts from here on run at its priority, not at ESP-IDF's default above it.
+    let configured = esp_sys_ext::system::spawn_at_own_priority();
+    if configured != sys::ESP_OK {
+        log::warn!("layout: thread priority not set ({configured})");
+    }
+    app.set_layout_thread(LayoutThread { stack_size: LAYOUT_STACK, at_end: Some(log_layout_stack) });
     // After `Shell::new`, which moves the data folder of earlier versions.
     if sd.is_some() {
         report_reader_state();

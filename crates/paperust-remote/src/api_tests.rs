@@ -2,7 +2,7 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use paperust_hal::storage::{StdStorage, Storage};
@@ -344,7 +344,7 @@ fn the_mode_is_kept_for_the_next_start() {
     let mut device = Device::new("mode", Board::X4Pro, Profile::Full);
     assert_eq!(device.post("/api/mode", "mode=display").status, 503, "no configuration");
     let data = device._card.0.join(paperust_app::DATA_DIR);
-    let storage: Rc<dyn Storage> = Rc::new(StdStorage);
+    let storage: Arc<dyn Storage> = Arc::new(StdStorage);
     let config = ConfigFile::open(storage.clone(), &data, &mut |bytes: &mut [u8]| bytes.fill(1)).unwrap();
     device.runtime.host_mut().state_mut().config = Some(config);
 

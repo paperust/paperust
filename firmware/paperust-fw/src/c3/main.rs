@@ -306,7 +306,7 @@ fn main() -> Result<(), sys::EspError> {
     }
     let footer = format!("Paperust {} {}", app_desc::version!(), board.name());
     // The card through the FAT file system the VFS mounts at `SD_ROOT`.
-    let mut app = Shell::new(std::rc::Rc::new(StdStorage), SD_ROOT, footer);
+    let mut app = Shell::new(std::sync::Arc::new(StdStorage), SD_ROOT, footer);
     app.set_touch_screen(false);
     app.set_front_light(false);
     app.set_button_row(true);

@@ -3,7 +3,7 @@
 
 use std::io::Write;
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use paperust_hal::RefreshMode;
@@ -251,7 +251,7 @@ fn power_shows_the_status_screen_and_the_frame_comes_back() {
 fn holding_up_on_the_status_screen_makes_a_new_code_and_holding_power_starts_the_reader() {
     let mut device = Device::new("buttons", Profile::Full, Box::new(MemoryPlanes::default()));
     let data = device.card.0.join(paperust_app::DATA_DIR);
-    let storage: Rc<dyn Storage> = Rc::new(StdStorage);
+    let storage: Arc<dyn Storage> = Arc::new(StdStorage);
     let mut config = ConfigFile::open(storage.clone(), &data, &mut |bytes: &mut [u8]| bytes.fill(1)).unwrap();
     config.set_mode(Mode::Display).unwrap();
     device.display.state_mut().config = Some(config);
@@ -274,7 +274,7 @@ fn holding_up_on_the_status_screen_makes_a_new_code_and_holding_power_starts_the
 fn an_image_with_display_mode_only_refuses_remote_mode() {
     let mut device = Device::new("only", Profile::Lite, Box::new(MemoryPlanes::default()));
     let data = device.card.0.join(paperust_app::DATA_DIR);
-    let storage: Rc<dyn Storage> = Rc::new(StdStorage);
+    let storage: Arc<dyn Storage> = Arc::new(StdStorage);
     let mut config = ConfigFile::open(storage.clone(), &data, &mut |bytes: &mut [u8]| bytes.fill(1)).unwrap();
     config.set_mode(Mode::Display).unwrap();
     device.display.state_mut().config = Some(config);

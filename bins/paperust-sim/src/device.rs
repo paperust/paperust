@@ -2,11 +2,11 @@
 //! whose "panel" keeps the frame shown last.
 
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_app::{
-    CalibreStatus, ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, ScannedNetwork, Service, Shell, TimeStatus,
-    UpdateRequest,
+    CalibreStatus, ClockFrame, FirmwareResult, LayoutThread, Light, NetEvent, NetRequest, ScannedNetwork, Service,
+    Shell, TimeStatus, UpdateRequest,
 };
 use paperust_builtin_fonts as builtin;
 use paperust_epd::gray::Plane;
@@ -289,9 +289,18 @@ impl Host for SimBoard {
     fn restart(&mut self) {}
 }
 
+/// The stack of the layout thread: ample for a build without optimization.
+const LAYOUT_STACK: usize = 2 * 1024 * 1024;
+
 /// The board, the application and the renderer of a device started when the clock reads
-/// `now_ms`.
-pub(crate) fn parts(board: Board, sd_root: &Path, now_ms: u64) -> (SimBoard, Shell, Renderer<'static>) {
+/// `now_ms`. With `layout_thread`, books are laid out on a thread in idle time, as on the X4 Pro;
+/// without, on the thread of the loop, where a script always meets the same pages.
+pub(crate) fn parts(
+    board: Board,
+    sd_root: &Path,
+    now_ms: u64,
+    layout_thread: bool,
+) -> (SimBoard, Shell, Renderer<'static>) {
     let (width, height) = board.panel_size();
     let new_renderer = || {
         let mut renderer = Renderer::new(Framebuffer::new(width, height));
@@ -317,22 +326,26 @@ pub(crate) fn parts(board: Board, sd_root: &Path, now_ms: u64) -> (SimBoard, She
         sleep_clock: None,
         remote_image: false,
     };
-    let mut app = Shell::new(Rc::new(StdStorage), sd_root, format!("simulator, {}", board.name()));
+    let mut app = Shell::new(Arc::new(StdStorage), sd_root, format!("simulator, {}", board.name()));
     app.set_touch_screen(board.has_touch());
     app.set_front_light(board.has_front_light());
     app.set_button_row(board.has_button_row());
     app.set_profile(board.profile());
+    if layout_thread {
+        app.set_layout_thread(LayoutThread { stack_size: LAYOUT_STACK, at_end: None });
+    }
     (host, app, new_renderer())
 }
 
 impl Device {
+    #[cfg(test)]
     pub fn new(board: Board, sd_root: &Path) -> Self {
-        Self::new_at(board, sd_root, 0)
+        Self::new_at(board, sd_root, 0, false)
     }
 
-    /// A device started when the clock reads `now_ms`.
-    pub fn new_at(board: Board, sd_root: &Path, now_ms: u64) -> Self {
-        let (host, app, renderer) = parts(board, sd_root, now_ms);
+    /// A device started when the clock reads `now_ms`, with or without a layout thread.
+    pub fn new_at(board: Board, sd_root: &Path, now_ms: u64, layout_thread: bool) -> Self {
+        let (host, app, renderer) = parts(board, sd_root, now_ms, layout_thread);
         let mut device = Self { runtime: Runtime::new(host, app, renderer) };
         device.runtime.start();
         device.runtime.auto_sleep();
@@ -887,7 +900,7 @@ mod tests {
     fn a_time_sync_asks_the_ntp_server_and_sets_the_wall_clock() {
         let root = std::env::temp_dir().join(format!("paperust-sim-ntp-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        let mut device = Device::new_at(Board::X4Pro, &root, 5000);
+        let mut device = Device::new_at(Board::X4Pro, &root, 5000, false);
         assert_eq!(device.host().sync_time(), TimeStatus::Failed, "no server");
         // A server on loopback at 2026-12-14 00:00:00 UTC.
         let server = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();

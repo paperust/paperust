@@ -53,7 +53,8 @@ slot an update is written to) stay in [paperust-platform](../paperust-platform);
   opened, none per read or write. `list` gives the entries to a callback, so a folder is not
   collected into memory; `StdStorage` takes the kind of an entry from the folder itself, without
   another look-up on FAT.
-- `MemoryStorage` lives in one thread (a `RefCell`) and keeps every file twice (as written and as
+- A `Storage` is `Send + Sync`: the reader's layout thread reads pattern files through the one the
+  application holds. `MemoryStorage` locks its card for each operation and keeps every file twice (as written and as
   last synced); it is meant for tests.
 - No `unsafe` code (`unsafe_code = "forbid"` in `[workspace.lints.rust]`). The crate builds on
   `std`.

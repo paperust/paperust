@@ -35,10 +35,8 @@
 //! change that this misses (a replacement while the radio runs and the reader is in the book)
 //! leaves pages of both files until the next change of the settings or the files.
 
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::UNIX_EPOCH;
 
 use paperust_hal::storage::{Kind, Storage};
@@ -148,7 +146,7 @@ fn contents_hash(bytes: &[u8]) -> u32 {
 
 /// The pattern files of the card read so far, and what the open book asked for.
 pub struct HyphenPatterns {
-    storage: Rc<dyn Storage>,
+    storage: Arc<dyn Storage>,
     dir: PathBuf,
     marker: PathBuf,
     /// The files kept, the last used last.
@@ -161,7 +159,7 @@ pub struct HyphenPatterns {
     /// The free block a file needs on top of its own: `None` where memory is no concern, and
     /// no marker is kept then either.
     reserve: Option<usize>,
-    largest_free_block: Option<Rc<dyn Fn() -> usize>>,
+    largest_free_block: Option<Arc<dyn Fn() -> usize + Send + Sync>>,
     /// A marker of a file loaded is on the card, to go once its layout has gone on.
     marker_pending: bool,
 }
@@ -175,7 +173,7 @@ impl std::fmt::Debug for HyphenPatterns {
 
 impl HyphenPatterns {
     /// The pattern files in the `hyphen` folder of `data_root`, kept and read within `limits`.
-    pub fn new(storage: Rc<dyn Storage>, data_root: &Path, limits: &Limits) -> Self {
+    pub fn new(storage: Arc<dyn Storage>, data_root: &Path, limits: &Limits) -> Self {
         let mut patterns = Self {
             storage,
             dir: data_root.join(HYPHEN_DIR),
@@ -202,7 +200,7 @@ impl HyphenPatterns {
         self.loaded.drain(..excess);
     }
 
-    pub fn set_largest_free_block(&mut self, probe: Option<Rc<dyn Fn() -> usize>>) {
+    pub fn set_largest_free_block(&mut self, probe: Option<Arc<dyn Fn() -> usize + Send + Sync>>) {
         self.largest_free_block = probe;
     }
 
@@ -476,7 +474,7 @@ impl HyphenPatterns {
 /// The pattern files of the card as the layouts of a book use them: shared by the layout of the
 /// book and the popups of its notes. [`CardPatterns::none`] has none, as in the tests.
 #[derive(Debug, Clone, Default)]
-pub struct CardPatterns(Option<Rc<RefCell<HyphenPatterns>>>);
+pub struct CardPatterns(Option<Arc<Mutex<HyphenPatterns>>>);
 
 impl CardPatterns {
     pub fn none() -> Self {
@@ -484,12 +482,12 @@ impl CardPatterns {
     }
 
     pub(crate) fn new(patterns: HyphenPatterns) -> Self {
-        Self(Some(Rc::new(RefCell::new(patterns))))
+        Self(Some(Arc::new(Mutex::new(patterns))))
     }
 
     /// The pattern files in the `hyphen` folder of the reader's folder `data_root` on the card
     /// `storage`, read within `limits`.
-    pub fn in_folder(storage: Rc<dyn Storage>, data_root: &Path, limits: &Limits) -> Self {
+    pub fn in_folder(storage: Arc<dyn Storage>, data_root: &Path, limits: &Limits) -> Self {
         Self::new(HyphenPatterns::new(storage, data_root, limits))
     }
 
@@ -508,15 +506,20 @@ impl CardPatterns {
     }
 
     /// The function the paginator asks for the file of a tag.
-    pub fn finder(&self) -> Option<impl FnMut(&str) -> Option<Arc<PatternFile>> + 'static> {
+    pub fn finder(&self) -> Option<impl FnMut(&str) -> Option<Arc<PatternFile>> + Send + 'static> {
         let patterns = self.0.clone()?;
-        Some(move |tag: &str| patterns.borrow_mut().find(tag))
+        Some(move |tag: &str| lock(&patterns).find(tag))
     }
 
     /// Runs `f` on the files, if there are any.
     pub fn with<T>(&self, f: impl FnOnce(&mut HyphenPatterns) -> T) -> Option<T> {
-        self.0.as_ref().map(|patterns| f(&mut patterns.borrow_mut()))
+        self.0.as_ref().map(|patterns| f(&mut lock(patterns)))
     }
+}
+
+/// The pattern files, whatever a thread that held them did: each is checked as it is read.
+fn lock(patterns: &Mutex<HyphenPatterns>) -> MutexGuard<'_, HyphenPatterns> {
+    patterns.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Lets the file of a [`Profile::Lite`](paperust_platform::Profile) board go when the book
@@ -568,7 +571,7 @@ mod tests {
     }
 
     fn patterns(root: &Path, profile: Profile) -> HyphenPatterns {
-        HyphenPatterns::new(Rc::new(StdStorage), root, &profile.limits())
+        HyphenPatterns::new(Arc::new(StdStorage), root, &profile.limits())
     }
 
     #[test]
@@ -675,14 +678,14 @@ mod tests {
         assert_eq!(failed.file.as_ref().map(|id| id.hash), Some(contents_hash(&damaged)), "hashed once");
         // Mended (on the next start): another time, other contents.
         write_at(&root, "pl.hyph", &shipped("pl"), 2_000);
-        let mut patterns = super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Lite.limits());
+        let mut patterns = super::HyphenPatterns::new(Arc::new(StdStorage), &root, &Profile::Lite.limits());
         assert!(!patterns.still_holds(&recorded), "the file was mended");
         assert!(patterns.find("pl").is_some());
 
         // Dutch (64 KiB) is past the 32 KiB of the C3, within the 1 MiB of the X4 Pro.
         assert!(patterns.find("nl").is_none());
         assert!(lookups_key(&patterns.take_lookups()).contains("nl=-nl:"));
-        assert!(super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Full.limits()).find("nl").is_some());
+        assert!(super::HyphenPatterns::new(Arc::new(StdStorage), &root, &Profile::Full.limits()).find("nl").is_some());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -691,24 +694,24 @@ mod tests {
         let root = folder("memory", &[("pl.hyph", shipped("pl")), ("pt.hyph", shipped("pt"))]);
         let len = shipped("pl").len();
         let reserve = Profile::Lite.limits().hyphen_reserve.unwrap();
-        let free = Rc::new(std::cell::Cell::new(usize::MAX));
-        let probe = Rc::clone(&free);
+        let free = Arc::new(std::sync::atomic::AtomicUsize::new(usize::MAX));
+        let probe = Arc::clone(&free);
         let mut patterns = patterns(&root, Profile::Lite);
-        patterns.set_largest_free_block(Some(Rc::new(move || probe.get())));
+        patterns.set_largest_free_block(Some(Arc::new(move || probe.load(std::sync::atomic::Ordering::Relaxed))));
         assert!(patterns.find("pt").is_some());
-        free.set(len + reserve - 1);
+        free.store(len + reserve - 1, std::sync::atomic::Ordering::Relaxed);
         assert!(patterns.find("pl").is_none(), "one byte short of the file and the reserve");
         assert_eq!(patterns.loaded.len(), 1, "the file kept stays when the next is refused");
-        free.set(len + reserve);
+        free.store(len + reserve, std::sync::atomic::Ordering::Relaxed);
         // The failure is remembered until the file changes.
         assert!(patterns.find("pl").is_none());
-        let mut patterns = super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Lite.limits());
-        let probe = Rc::clone(&free);
-        patterns.set_largest_free_block(Some(Rc::new(move || probe.get())));
+        let mut patterns = super::HyphenPatterns::new(Arc::new(StdStorage), &root, &Profile::Lite.limits());
+        let probe = Arc::clone(&free);
+        patterns.set_largest_free_block(Some(Arc::new(move || probe.load(std::sync::atomic::Ordering::Relaxed))));
         assert!(patterns.find("pl").is_some());
         // The X4 Pro does not ask.
-        let mut full = super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Full.limits());
-        full.set_largest_free_block(Some(Rc::new(|| 0)));
+        let mut full = super::HyphenPatterns::new(Arc::new(StdStorage), &root, &Profile::Full.limits());
+        full.set_largest_free_block(Some(Arc::new(|| 0)));
         assert!(full.find("pl").is_some());
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -727,17 +730,17 @@ mod tests {
         // Loaded again, and the reader stops before a batch is done.
         assert!(patterns.find("pl").is_some());
         drop(patterns);
-        let mut patterns = super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Lite.limits());
+        let mut patterns = super::HyphenPatterns::new(Arc::new(StdStorage), &root, &Profile::Lite.limits());
         assert!(patterns.find("pl").is_none(), "not loaded after the restart");
         assert!(lookups_key(&patterns.take_lookups()).starts_with("pl=-pl:"));
         assert!(marker.exists(), "kept for the starts after");
         write_at(&root, "pl.hyph", &shipped("pl"), 2_000);
-        let mut patterns = super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Lite.limits());
+        let mut patterns = super::HyphenPatterns::new(Arc::new(StdStorage), &root, &Profile::Lite.limits());
         assert!(patterns.find("pl").is_some(), "a file put there again is tried");
         // The X4 Pro keeps no marker.
         patterns.book_closed();
         assert!(!marker.exists());
-        let mut full = super::HyphenPatterns::new(Rc::new(StdStorage), &root, &Profile::Full.limits());
+        let mut full = super::HyphenPatterns::new(Arc::new(StdStorage), &root, &Profile::Full.limits());
         assert!(full.find("pl").is_some());
         assert!(!marker.exists());
         std::fs::remove_dir_all(&root).unwrap();

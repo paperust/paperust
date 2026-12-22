@@ -9,7 +9,7 @@
 use std::fmt::Write;
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_formats::{BookSource, FileKind, Format, ZipArchive, ZipLimits, single_book};
 use paperust_gfx::Canvas;
@@ -59,7 +59,7 @@ enum Location {
 }
 
 pub struct Browser {
-    storage: Rc<dyn Storage>,
+    storage: Arc<dyn Storage>,
     /// The card; the recent books are stored relative to it.
     sd_root: PathBuf,
     /// The top of the library: the books folder of the settings, or the card.
@@ -83,11 +83,11 @@ impl Browser {
     /// A browser of the whole card.
     #[cfg(test)]
     pub fn new(root: &Path, data_root: &Path) -> Self {
-        Self::with_library(Rc::new(paperust_hal::storage::StdStorage), root, root, data_root)
+        Self::with_library(Arc::new(paperust_hal::storage::StdStorage), root, root, data_root)
     }
 
     /// A browser whose top is `library`, a folder of the card at `sd_root`.
-    pub fn with_library(storage: Rc<dyn Storage>, sd_root: &Path, library: &Path, data_root: &Path) -> Self {
+    pub fn with_library(storage: Arc<dyn Storage>, sd_root: &Path, library: &Path, data_root: &Path) -> Self {
         let root = library;
         let mut browser = Self {
             sd_root: sd_root.to_path_buf(),
@@ -95,7 +95,7 @@ impl Browser {
             location: Location::Folder(root.to_path_buf()),
             entries: Vec::new(),
             list: ListState::default(),
-            recent_books: RecentBooks::new(Rc::clone(&storage), data_root, sd_root),
+            recent_books: RecentBooks::new(Arc::clone(&storage), data_root, sd_root),
             storage,
             recent: Vec::new(),
             zip: ZipLimits::DEFAULT,

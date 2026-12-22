@@ -16,7 +16,7 @@
 
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_hal::storage::{Storage, backup_path};
 
@@ -137,14 +137,14 @@ fn read_bounded(storage: &dyn Storage, path: &Path) -> io::Result<Vec<u8>> {
 /// The saved networks and their file.
 #[derive(Debug)]
 pub struct WifiStore {
-    storage: Rc<dyn Storage>,
+    storage: Arc<dyn Storage>,
     path: PathBuf,
     credentials: Vec<Credential>,
 }
 
 impl WifiStore {
     /// The store of the data folder `data_root`, empty until [`WifiStore::load`].
-    pub fn new(storage: Rc<dyn Storage>, data_root: &Path) -> Self {
+    pub fn new(storage: Arc<dyn Storage>, data_root: &Path) -> Self {
         Self { storage, path: data_root.join(FILE), credentials: Vec::new() }
     }
 
@@ -292,7 +292,7 @@ impl WifiStore {
 /// Adds `credentials` after the saved networks, up to [`MAX_NETWORKS`]; a name already saved
 /// keeps its password and place. A file that is there but does not read is left alone. True
 /// when networks were added.
-pub(crate) fn add_unsaved(storage: Rc<dyn Storage>, data_root: &Path, credentials: &[Credential]) -> bool {
+pub(crate) fn add_unsaved(storage: Arc<dyn Storage>, data_root: &Path, credentials: &[Credential]) -> bool {
     let mut store = WifiStore::new(storage, data_root);
     let loaded = store.load();
     // A card that cannot say whether the file is there counts as having it.
@@ -312,7 +312,7 @@ pub(crate) fn add_unsaved(storage: Rc<dyn Storage>, data_root: &Path, credential
 }
 
 /// Networks saved in the data folder, for the settings screen.
-pub fn saved_count(storage: Rc<dyn Storage>, data_root: &Path) -> usize {
+pub fn saved_count(storage: Arc<dyn Storage>, data_root: &Path) -> usize {
     let mut store = WifiStore::new(storage, data_root);
     store.load();
     store.credentials().len()
@@ -321,7 +321,7 @@ pub fn saved_count(storage: Rc<dyn Storage>, data_root: &Path) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use paperust_hal::storage::StdStorage;
 
@@ -353,22 +353,22 @@ mod tests {
     fn unsaved_networks_are_added_after_the_saved_ones() {
         let data = temp("add-unsaved");
         let network = |ssid: &[u8], password: &[u8]| Credential { ssid: ssid.to_vec(), password: password.to_vec() };
-        let mut store = WifiStore::new(Rc::new(StdStorage), &data);
+        let mut store = WifiStore::new(Arc::new(StdStorage), &data);
         assert!(store.add(b"Home", b"mine"));
         let imported = [network(b"Cafe", b""), network(b"Home", b"theirs"), network(b"Cafe", b"again")];
-        assert!(add_unsaved(Rc::new(StdStorage), &data, &imported));
+        assert!(add_unsaved(Arc::new(StdStorage), &data, &imported));
         assert!(store.load());
         assert_eq!(ssids(&store), [b"Home".as_slice(), b"Cafe"]);
         assert_eq!(store.find(b"Home").unwrap().password, b"mine", "the saved network wins");
-        assert!(!add_unsaved(Rc::new(StdStorage), &data, &imported), "nothing new");
+        assert!(!add_unsaved(Arc::new(StdStorage), &data, &imported), "nothing new");
         let many: Vec<Credential> = (0..10).map(|index| network(format!("N{index}").as_bytes(), b"")).collect();
-        assert!(add_unsaved(Rc::new(StdStorage), &data, &many));
+        assert!(add_unsaved(Arc::new(StdStorage), &data, &many));
         assert!(store.load());
         assert_eq!(store.credentials().len(), MAX_NETWORKS);
         // A file that does not read is not replaced.
         let damaged = temp("add-unsaved-damaged");
         std::fs::write(damaged.join(FILE), "network=!!\n").unwrap();
-        assert!(!add_unsaved(Rc::new(StdStorage), &damaged, &imported));
+        assert!(!add_unsaved(Arc::new(StdStorage), &damaged, &imported));
         assert_eq!(std::fs::read_to_string(damaged.join(FILE)).unwrap(), "network=!!\n");
     }
 
@@ -376,7 +376,7 @@ mod tests {
     #[test]
     fn order_follows_cpp() {
         let data = temp("order");
-        let mut store = WifiStore::new(Rc::new(StdStorage), &data);
+        let mut store = WifiStore::new(Arc::new(StdStorage), &data);
         assert!(store.add(b"First", b"one") && store.add(b"Second", b"zebra42") && store.add(b"Third", b"three"));
         assert!(store.move_by(b"Third", -1));
         assert_eq!(ssids(&store)[1], b"Third");
@@ -384,7 +384,7 @@ mod tests {
         assert_eq!(ssids(&store)[0], b"Third");
         assert!(store.promote(b"Second"));
         assert_eq!(ssids(&store)[0], b"Second");
-        let mut reloaded = WifiStore::new(Rc::new(StdStorage), &data);
+        let mut reloaded = WifiStore::new(Arc::new(StdStorage), &data);
         assert!(reloaded.load());
         assert_eq!(ssids(&reloaded), ssids(&store), "the order survives a restart");
         assert!(!store.move_by(b"Second", -1));
@@ -415,7 +415,7 @@ mod tests {
     #[test]
     fn a_failed_save_keeps_memory_and_file() {
         let data = temp("failure");
-        let mut store = WifiStore::new(Rc::new(StdStorage), &data);
+        let mut store = WifiStore::new(Arc::new(StdStorage), &data);
         assert!(store.add(b"First", b"one") && store.add(b"Second", b"two"));
         // A directory where the temporary file goes makes every save fail.
         std::fs::create_dir_all(data.join("wifi.txt.tmp")).unwrap();
@@ -423,19 +423,19 @@ mod tests {
         assert_eq!(ssids(&store), [b"First".as_slice(), b"Second"]);
         assert!(!store.remove(b"First"));
         assert!(store.find(b"First").is_some());
-        let mut reloaded = WifiStore::new(Rc::new(StdStorage), &data);
+        let mut reloaded = WifiStore::new(Arc::new(StdStorage), &data);
         assert!(reloaded.load());
         assert_eq!(ssids(&reloaded), [b"First".as_slice(), b"Second"]);
         // Only the backup left, as after a power loss between the two renames.
         std::fs::remove_dir(data.join("wifi.txt.tmp")).unwrap();
         std::fs::rename(data.join(FILE), data.join("wifi.txt.bak")).unwrap();
-        assert!(WifiStore::new(Rc::new(StdStorage), &data).load());
+        assert!(WifiStore::new(Arc::new(StdStorage), &data).load());
     }
 
     #[test]
     fn damaged_files_are_refused() {
         let data = temp("damaged");
-        let mut store = WifiStore::new(Rc::new(StdStorage), &data);
+        let mut store = WifiStore::new(Arc::new(StdStorage), &data);
         assert!(store.add(b"Keep", b"pass"));
         let line =
             |ssid: &[u8], password: &[u8]| format!("network={} {}\n", base64_encode(ssid), base64_encode(password));

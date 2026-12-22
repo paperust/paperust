@@ -17,7 +17,7 @@ mod opening;
 mod power;
 
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_gfx::{Canvas, Orientation, Renderer};
 use paperust_hal::RefreshMode;
@@ -87,7 +87,7 @@ pub struct Shell {
 impl Shell {
     /// `sd_root` is the mount point of the SD card in `storage`, through which the shell reaches
     /// every file it reads or writes; working files go to [`crate::DATA_DIR`] on it.
-    pub fn new(storage: Rc<dyn Storage>, sd_root: impl Into<PathBuf>, footer: impl Into<String>) -> Self {
+    pub fn new(storage: Arc<dyn Storage>, sd_root: impl Into<PathBuf>, footer: impl Into<String>) -> Self {
         let sd_root = sd_root.into();
         crate::migrate_old_data(&*storage, &sd_root);
         crate::import::import(&storage, &sd_root);
@@ -126,10 +126,16 @@ impl Shell {
     /// a note before it opens ([`paperust_platform::Limits::note_block`]) and a pattern file of
     /// hyphenation before it is read ([`paperust_platform::Limits::hyphen_reserve`]). Without it
     /// none is held back for memory.
-    pub fn set_largest_free_block(&mut self, probe: impl Fn() -> usize + 'static) {
-        let probe: std::rc::Rc<dyn Fn() -> usize> = std::rc::Rc::new(probe);
-        self.ctx.hyphen.with(|patterns| patterns.set_largest_free_block(Some(std::rc::Rc::clone(&probe))));
+    pub fn set_largest_free_block(&mut self, probe: impl Fn() -> usize + Send + Sync + 'static) {
+        let probe: std::sync::Arc<dyn Fn() -> usize + Send + Sync> = std::sync::Arc::new(probe);
+        self.ctx.hyphen.with(|patterns| patterns.set_largest_free_block(Some(std::sync::Arc::clone(&probe))));
         self.ctx.largest_free_block = Some(probe);
+    }
+
+    /// Lets an open book be laid out on a thread of its own in idle time, on a board with a
+    /// second processor; without it, on the thread of the shell.
+    pub fn set_layout_thread(&mut self, options: crate::LayoutThread) {
+        self.ctx.layout_thread = Some(options);
     }
 
     /// The hotspot password kept on the card, if there is one.

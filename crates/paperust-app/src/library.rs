@@ -7,7 +7,7 @@
 use std::fmt::Write as _;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use paperust_doc::SourcePos;
@@ -70,7 +70,7 @@ pub fn book_dir(data_root: &Path, source: &BookSource) -> PathBuf {
 
 /// The working folder of one book and what is stored in it.
 pub struct BookFiles {
-    storage: Rc<dyn Storage>,
+    storage: Arc<dyn Storage>,
     dir: PathBuf,
     /// Identifies the book file and the layout settings the cached pages were made for.
     fingerprint: String,
@@ -90,7 +90,7 @@ pub struct BookFiles {
 impl BookFiles {
     /// `font_key` identifies a reader font from the card; empty for a built-in font.
     pub fn new(
-        storage: Rc<dyn Storage>,
+        storage: Arc<dyn Storage>,
         data_root: &Path,
         source: &BookSource,
         config: &RenderConfig,
@@ -465,13 +465,13 @@ pub struct LegacyPosition {
 
 /// The book that was open when the device went to sleep or lost power.
 pub struct LastBook {
-    storage: Rc<dyn Storage>,
+    storage: Arc<dyn Storage>,
     path: PathBuf,
     sd_root: PathBuf,
 }
 
 impl LastBook {
-    pub fn new(storage: Rc<dyn Storage>, data_root: &Path, sd_root: &Path) -> Self {
+    pub fn new(storage: Arc<dyn Storage>, data_root: &Path, sd_root: &Path) -> Self {
         Self { storage, path: data_root.join("last-book.txt"), sd_root: sd_root.to_path_buf() }
     }
 
@@ -520,7 +520,7 @@ pub struct RecentBook {
 /// The books opened last, newest first, in `/.config/paperust/recent.txt`: one line per book,
 /// `path<TAB>entry in an archive<TAB>title<TAB>page<TAB>total`, the path relative to the card.
 pub struct RecentBooks {
-    storage: Rc<dyn Storage>,
+    storage: Arc<dyn Storage>,
     path: PathBuf,
     sd_root: PathBuf,
     /// The archives of the books are opened within these.
@@ -538,7 +538,7 @@ pub(crate) fn breaks_line(text: &str) -> bool {
 }
 
 impl RecentBooks {
-    pub fn new(storage: Rc<dyn Storage>, data_root: &Path, sd_root: &Path) -> Self {
+    pub fn new(storage: Arc<dyn Storage>, data_root: &Path, sd_root: &Path) -> Self {
         Self { storage, path: data_root.join("recent.txt"), sd_root: sd_root.to_path_buf(), zip: ZipLimits::DEFAULT }
     }
 
@@ -696,7 +696,7 @@ impl RecentBooks {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     use paperust_hal::storage::StdStorage;
     use paperust_layout::{BlockStyle, Typesetting};
@@ -730,25 +730,25 @@ mod tests {
         let root = card("cache");
         let data = root.join(crate::DATA_DIR);
         let source = BookSource::file(root.join("Книги/роман.txt"));
-        let files = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "");
+        let files = BookFiles::new(Arc::new(StdStorage), &data, &source, &config(464), "");
         assert_eq!(files.cache_state(), None, "nothing cached yet");
         files.write_cache_state(false).unwrap();
-        assert_eq!(BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "").cache_state(), Some(false));
+        assert_eq!(BookFiles::new(Arc::new(StdStorage), &data, &source, &config(464), "").cache_state(), Some(false));
         files.write_cache_state(true).unwrap();
-        assert_eq!(BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "").cache_state(), Some(true));
+        assert_eq!(BookFiles::new(Arc::new(StdStorage), &data, &source, &config(464), "").cache_state(), Some(true));
 
         // Other settings or a changed file invalidate the cache; the folder stays the same.
-        let other_settings = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(500), "");
+        let other_settings = BookFiles::new(Arc::new(StdStorage), &data, &source, &config(500), "");
         assert_eq!(other_settings.dir(), files.dir());
         assert_eq!(other_settings.cache_state(), None);
         std::fs::write(&source.path, "текст стал длиннее").unwrap();
-        assert_eq!(BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "").cache_state(), None);
+        assert_eq!(BookFiles::new(Arc::new(StdStorage), &data, &source, &config(464), "").cache_state(), None);
 
         // The pages of a Markdown book that the filler before the events made are used only when
         // it is laid out to its end; those of the events are continued.
         std::fs::write(root.join("Книги/записки.md"), "# Глава\nтекст").unwrap();
         let markdown = BookFiles::new(
-            Rc::new(StdStorage),
+            Arc::new(StdStorage),
             &data,
             &BookSource::file(root.join("Книги/записки.md")),
             &config(464),
@@ -767,7 +767,7 @@ mod tests {
         markdown.write_cache_state(true).unwrap();
         assert_eq!(markdown.cache_state(), Some(true));
         let in_archive = BookFiles::new(
-            Rc::new(StdStorage),
+            Arc::new(StdStorage),
             &data,
             &BookSource::zip_entry(&source.path, "docs/записки.MD"),
             &config(464),
@@ -788,7 +788,7 @@ mod tests {
             BookSource::zip_entry(&source.path, "книги/страница.xhtml"),
             BookSource::file(root.join("Книги/книга.epub")),
         ] {
-            let book = BookFiles::new(Rc::new(StdStorage), &data, &book, &config(464), "");
+            let book = BookFiles::new(Arc::new(StdStorage), &data, &book, &config(464), "");
             before_events(&book, 0);
             assert_eq!(book.cache_state(), None);
             before_events(&book, 1);
@@ -798,8 +798,13 @@ mod tests {
         }
 
         // An entry of an archive has its own folder.
-        let entry =
-            BookFiles::new(Rc::new(StdStorage), &data, &BookSource::zip_entry(&source.path, "a.txt"), &config(464), "");
+        let entry = BookFiles::new(
+            Arc::new(StdStorage),
+            &data,
+            &BookSource::zip_entry(&source.path, "a.txt"),
+            &config(464),
+            "",
+        );
         assert_ne!(entry.dir(), files.dir());
         std::fs::remove_dir_all(&root).unwrap();
     }
@@ -824,7 +829,7 @@ mod tests {
         let root = card("bookmarks");
         let data = root.join(crate::DATA_DIR);
         let source = BookSource::file(root.join("Книги/роман.txt"));
-        let files = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "");
+        let files = BookFiles::new(Arc::new(StdStorage), &data, &source, &config(464), "");
         assert!(current(&files).is_empty());
         let mark = |spine, byte, label: &str| Bookmark { pos: SourcePos::new(spine, byte), label: label.to_string() };
         let late = mark(2, 500, "Глава\tтри");
@@ -835,7 +840,7 @@ mod tests {
         let read = current(&files);
         assert_eq!(read, [early.clone(), plain.clone(), Bookmark { label: "Глава три".to_string(), ..late.clone() }]);
         // The same in another layout.
-        let other = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(400), "");
+        let other = BookFiles::new(Arc::new(StdStorage), &data, &source, &config(400), "");
         assert_eq!(current(&other), read);
 
         // At most fifty; long labels are cut on a character boundary; bad lines are skipped, and
@@ -862,7 +867,7 @@ mod tests {
         let root = card("old-bookmarks");
         let data = root.join(crate::DATA_DIR);
         let source = BookSource::file(root.join("Книги/роман.txt"));
-        let files = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "");
+        let files = BookFiles::new(Arc::new(StdStorage), &data, &source, &config(464), "");
         let path = files.dir().join("bookmarks.txt");
         std::fs::create_dir_all(files.dir()).unwrap();
         // As the firmware before the positions wrote them, in this layout.
@@ -880,7 +885,7 @@ mod tests {
             ]
         );
         // Another layout: the pages are guesses.
-        let other = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(400), "");
+        let other = BookFiles::new(Arc::new(StdStorage), &data, &source, &config(400), "");
         assert!(legacy(&other).iter().all(|bookmark| !bookmark.exact));
         assert_eq!(legacy(&other)[1].chapter, Some((0, 120)));
 
@@ -904,7 +909,7 @@ mod tests {
         let root = card("position");
         let data = root.join(crate::DATA_DIR);
         let source = BookSource::zip_entry(root.join("Книги/роман.txt"), "глава/один.md");
-        let files = BookFiles::new(Rc::new(StdStorage), &data, &source, &config(464), "");
+        let files = BookFiles::new(Arc::new(StdStorage), &data, &source, &config(464), "");
         assert_eq!(files.position(), None);
         files.write_position(SourcePos::new(3, 41_000)).unwrap();
         assert_eq!(files.position(), Some(SavedPosition::At(SourcePos::new(3, 41_000))));
@@ -933,7 +938,7 @@ mod tests {
         assert_eq!(read[..2], chapters[..2]);
         assert_eq!(read[2], Section { page: 40, title: "Tab and newline in a title".to_string() });
 
-        let last = LastBook::new(Rc::new(StdStorage), &data, &root);
+        let last = LastBook::new(Arc::new(StdStorage), &data, &root);
         assert_eq!(last.load(), None);
         last.save(&source).unwrap();
         assert_eq!(last.load(), Some(source.clone()));
@@ -968,7 +973,7 @@ mod tests {
         let source = BookSource::file(root.join("a.txt"));
         std::fs::write(&source.path, "text").unwrap();
         let key =
-            |width, font: &str| BookFiles::new(Rc::new(StdStorage), &data, &source, &config(width), font).pages_key();
+            |width, font: &str| BookFiles::new(Arc::new(StdStorage), &data, &source, &config(width), font).pages_key();
         assert_eq!(key(464, ""), key(464, ""));
         assert_ne!(key(464, ""), key(465, ""));
         assert_ne!(key(464, ""), key(464, "Serif:12345"));
@@ -986,7 +991,7 @@ mod tests {
     fn recent_books_keep_order_and_limit() {
         let root = card("recent");
         let data = root.join(crate::DATA_DIR);
-        let store = RecentBooks::new(Rc::new(StdStorage), &data, &root);
+        let store = RecentBooks::new(Arc::new(StdStorage), &data, &root);
         assert!(store.load().is_empty());
         for index in 0..MAX_RECENT + 3 {
             store.record(recent(&root, &format!("{index}.txt"), index + 1)).unwrap();
@@ -1032,7 +1037,7 @@ mod tests {
              extra.txt\t\tExtra\t1\t0\tfield\n",
         )
         .unwrap();
-        let store = RecentBooks::new(Rc::new(StdStorage), &data, &root);
+        let store = RecentBooks::new(Arc::new(StdStorage), &data, &root);
         let titles: Vec<String> = store.load().into_iter().map(|book| book.title).collect();
         assert_eq!(titles, ["Here", "Gone"]);
         // Shown, the book that is gone is dropped, from the file too.

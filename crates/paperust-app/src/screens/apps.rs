@@ -1,7 +1,7 @@
 //! The list of applications, from home: "Back", the applications of [`crate::apps::APPS`],
 //! then the network services File transfer, Calibre Sync, LocalSend and Printer.
 
-use std::rc::Rc;
+use std::sync::Arc;
 
 use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
@@ -76,7 +76,7 @@ impl Apps {
             _ => None,
         };
         if let Some(service) = service {
-            let transfer = Transfer::new(Rc::clone(&ctx.storage), &ctx.sd_root, &ctx.data_root, service);
+            let transfer = Transfer::new(Arc::clone(&ctx.storage), &ctx.sd_root, &ctx.data_root, service);
             return Transition::Push(Box::new(transfer), RefreshMode::Half);
         }
         match crate::apps::start(row - 1, &ctx.app_context(), ctx.now_ms) {
