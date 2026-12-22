@@ -236,6 +236,9 @@ impl Host for SimBoard {
         Power { battery: None, utc_seconds, external: self.wall_clock.is_some_and(|(_, plugged)| plugged) }
     }
 
+    /// The card is a directory of the PC, whose files the PC stamps.
+    fn local_time(&mut self, _: i64) {}
+
     /// The simulated radio answers every request at once, on 127.0.0.1, and hears three fixed
     /// networks; it has nothing to stop.
     fn radio(&mut self, request: NetRequest, app: &mut Shell) -> Option<NetEvent> {

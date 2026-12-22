@@ -1,9 +1,8 @@
 //! Time zones as POSIX `TZ` rules (`CET-1CEST,M3.5.0,M10.5.0/3`, the footer of a compiled tzdata
 //! zone): the offset from UTC that a rule gives at a moment, daylight saving time included.
 //!
-//! The firmware hands the rule to the C library of ESP-IDF (`setenv("TZ")` and `tzset`), which
-//! then keeps the local time of the files it writes; the screens and the simulator evaluate it
-//! here. A rule is parsed into a few numbers, without allocating: names are checked and dropped.
+//! The screens, the simulator and the time stamps of the firmware's files use this evaluation,
+//! not the C library's. A rule is parsed into a few numbers, without allocating: names are checked and dropped.
 //!
 //! The grammar is POSIX's with the extensions of RFC 8536 that tzdata uses: names in `<...>`
 //! (`<+03>-3`), and transition times from -167 to 167 hours (`M3.5.0/-2`).
@@ -95,6 +94,8 @@ impl Rule {
     /// Whether daylight saving time is in force at `utc`.
     pub fn is_daylight_at(&self, utc: i64) -> bool {
         let Some(daylight) = self.daylight else { return false };
+        // No clock shows a year past these; the sums below stay far from the ends of an `i64`.
+        let utc = utc.clamp(-MOMENTS, MOMENTS);
         // The year of the local standard time: the changes of the year it is there.
         let year = civil_from_days((utc + i64::from(self.standard)).div_euclid(86_400)).0;
         let start = daylight.start.utc(year, self.standard);
@@ -107,6 +108,9 @@ impl Rule {
         self.daylight.is_some()
     }
 }
+
+/// The moments a rule is worked out for: some 30,000 years around 1970.
+const MOMENTS: i64 = 1_000_000_000_000;
 
 impl Change {
     /// The UTC moment of the change in `year`, its local time being `offset` seconds east.
@@ -378,6 +382,17 @@ mod tests {
             "CET-1234",
         ] {
             assert_eq!(Rule::parse(text), None, "{text:?}");
+        }
+    }
+
+    /// The ends of an `i64`, which a damaged clock or a fuzzer may give: an offset, no overflow.
+    #[test]
+    fn a_moment_far_from_any_year_has_an_offset() {
+        for text in ["AEST-10AEDT,M10.1.0,M4.1.0/3", "CET-1CEST,M3.5.0,M10.5.0/3", "UTC0"] {
+            let rule = Rule::parse(text).unwrap();
+            for utc in [i64::MIN, i64::MAX] {
+                assert!(rule.offset_at(utc).abs() <= 11 * 3600, "{text} at {utc}");
+            }
         }
     }
 }

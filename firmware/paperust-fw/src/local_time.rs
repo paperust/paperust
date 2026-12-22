@@ -1,44 +1,21 @@
-//! The local time of the C library: the time zone of the settings and the system clock. FatFs
-//! stamps the files it writes with the C library's local time (`get_fattime` of ESP-IDF reads
-//! `time` and `localtime_r`), so both follow the settings and the wall clock.
-
-use std::ffi::CString;
+//! The system clock keeps the local time of the settings, for the time stamps of files: ESP-IDF
+//! stamps the files FatFs writes with `localtime_r(time())` and reads the stamps back with
+//! `mktime`. The C library stays in UTC (`TZ` unset): with a zone in `TZ` the time read back for
+//! an untouched file would move with the zone and its rules, and the caches of the books, kept
+//! by the length and the time of their files, would be lost. Nothing else reads the system
+//! clock: the wall clock is the clock chip, in UTC.
 
 use crate::esp_sys_ext::system;
 
-/// The system clock is set again when it is this far from the wall clock.
+/// The system clock is set again when it is this far from the local time.
 const DRIFT_SECONDS: i64 = 2;
 
-/// What the C library was given last.
-#[derive(Debug, Default)]
-pub struct LocalTime {
-    /// The POSIX TZ rule in `TZ`.
-    rule: Option<&'static str>,
-}
-
-impl LocalTime {
-    /// Gives the C library the rule of the time zone of the settings when it changed.
-    pub fn zone(&mut self, rule: &'static str) {
-        if self.rule == Some(rule) {
-            return;
-        }
-        // The rules of the table have no NUL; one that had would leave the zone as it was.
-        if let Ok(text) = CString::new(rule) {
-            system::set_time_zone(&text);
-            log::info!("time zone: {rule}");
-        }
-        self.rule = Some(rule);
-    }
-
-    /// Sets the system clock to the wall clock's `utc` when they differ.
-    pub fn clock(&self, utc: Option<i64>) {
-        if let Some(utc) = utc
-            && (system::system_time() - utc).abs() > DRIFT_SECONDS
-        {
-            let error = system::set_system_time(utc);
-            if error != 0 {
-                log::warn!("system clock not set: {error}");
-            }
+/// Sets the system clock to the local time, `seconds`, when they differ.
+pub fn keep(seconds: i64) {
+    if (system::system_time() - seconds).abs() > DRIFT_SECONDS {
+        let error = system::set_system_time(seconds);
+        if error != 0 {
+            log::warn!("system clock not set: {error}");
         }
     }
 }

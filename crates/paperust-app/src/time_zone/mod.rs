@@ -4,11 +4,10 @@
 //! lives in the image's read-only data: nothing of it is allocated.
 //!
 //! A zone is stored in the settings under its name (`time_zone=Europe/Berlin`); its offset at a
-//! moment comes from its rule ([`paperust_platform::tz::Rule`]), which the firmware also hands
-//! to the C library of ESP-IDF for the local time of the files it writes. The rule of a zone is
+//! moment comes from its rule ([`paperust_platform::tz::Rule`]). The rule of a zone is
 //! the footer of its compiled tzdata file; a zone whose country changed its rule since 2026 or
 //! will (Cuba, Morocco, parts of Canada, Gaza) lists those changes, each the fixed rule of its
-//! offset until the next one, so the rule of a moment is [`Zone::rule_text_at`].
+//! offset until the next one, so the rule of a moment is `Zone::rule_text_at`.
 
 use std::fmt::Write;
 use std::ops::Range;
@@ -128,10 +127,10 @@ impl Zone {
         CHANGES.get(first..first + usize::from(count)).unwrap_or_default()
     }
 
-    /// Its POSIX TZ rule at the UTC moment `utc`, as the C library takes it in `TZ`: the rule of
+    /// Its POSIX TZ rule at the UTC moment `utc`: the rule of
     /// its last listed change before `utc` (the first for an earlier moment), and its rule from
     /// tzdata from its last change on.
-    pub fn rule_text_at(self, utc: i64) -> &'static str {
+    fn rule_text_at(self, utc: i64) -> &'static str {
         let changes = self.changes();
         let rule = match changes.last() {
             Some((last, _)) if utc < *last => {

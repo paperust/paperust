@@ -50,25 +50,14 @@ impl paperust_hal::Rng for HardwareRng {
     }
 }
 
-/// `setenv("TZ", rule)` and `tzset`: the local time of the C library follows the POSIX TZ
-/// `rule` from now on.
-pub fn set_time_zone(rule: &CStr) {
-    // SAFETY: both strings are NUL-terminated and live through the call; `setenv` copies them
-    // under the environment lock of newlib, and `tzset` reads `TZ` under its time zone lock.
-    unsafe {
-        sys::setenv(c"TZ".as_ptr(), rule.as_ptr(), 1);
-        sys::tzset();
-    }
-}
-
-/// `settimeofday`: the system clock set to `utc` seconds; 0, or -1 when it was refused.
-pub fn set_system_time(utc: i64) -> i32 {
-    let time = sys::timeval { tv_sec: utc, tv_usec: 0 };
+/// `settimeofday`: the system clock set to `seconds`, the local time (`local_time.rs`); 0, or -1 when it was refused.
+pub fn set_system_time(seconds: i64) -> i32 {
+    let time = sys::timeval { tv_sec: seconds, tv_usec: 0 };
     // SAFETY: `time` is a local that lives through the call, which copies it; no time zone.
     unsafe { sys::settimeofday(&time, std::ptr::null()) }
 }
 
-/// `time`: the system clock in UTC seconds.
+/// `time`: the system clock in seconds.
 pub fn system_time() -> i64 {
     // SAFETY: a null pointer asks only for the return value.
     unsafe { sys::time(std::ptr::null_mut()) }

@@ -50,6 +50,8 @@ struct Scripted {
     events: VecDeque<InputEvent>,
     news: VecDeque<NetEvent>,
     power: Power,
+    /// The local time given last ([`Host::local_time`]).
+    local_time: Option<i64>,
     ota: FirmwareResult,
     /// What [`Host::keeps_awake`] answers.
     awake: bool,
@@ -74,6 +76,7 @@ impl Scripted {
             events: VecDeque::new(),
             news: VecDeque::new(),
             power: Power::default(),
+            local_time: None,
             ota: FirmwareResult::Updated,
             awake: false,
             calls: Vec::new(),
@@ -139,6 +142,10 @@ impl Host for Scripted {
 
     fn power(&mut self, _: bool) -> Power {
         self.power
+    }
+
+    fn local_time(&mut self, seconds: i64) {
+        self.local_time = Some(seconds);
     }
 
     fn keeps_awake(&self) -> bool {
@@ -428,6 +435,22 @@ fn the_clock_on_external_power_ticks_each_minute() {
     assert!(calls.windows(2).any(|calls| calls == asleep), "{calls:?}");
 }
 
+/// The host gets the local time of the zone of the settings, for the stamps of its files; none
+/// before the clock is set.
+#[test]
+fn the_host_gets_the_local_time_of_the_settings() {
+    let card = Card::new("local-time", "time_zone=Europe/Berlin\n");
+    let mut runtime = card.runtime(Scripted::new(), false);
+    pass(&mut runtime, &[]);
+    assert_eq!(runtime.host().local_time, None);
+    // Noon UTC in January, then in July.
+    for (utc, offset) in [(1_768_478_400, 3600), (1_784_116_800, 7200)] {
+        runtime.host_mut().power.utc_seconds = Some(utc);
+        pass(&mut runtime, &[]);
+        assert_eq!(runtime.host().local_time, Some(utc + offset));
+    }
+}
+
 #[test]
 fn a_request_to_the_radio_goes_before_the_frame_of_its_event() {
     let card = Card::new("radio", "");
@@ -468,6 +491,15 @@ fn a_pass_of_the_radio_takes_a_bounded_number_of_news() {
     assert_eq!(runtime.host().news.len(), 20 - MAX_NET_EVENTS);
 }
 
+/// From home to the settings, their device group and its last row, the firmware update.
+fn to_firmware_update(runtime: &mut Runtime<Scripted>) {
+    use Button::{Down, Power, Up};
+    // The groups open on the first one, "Reading"; a group on its first setting.
+    for button in [Up, Down, Down, Down, Power, Down, Down, Power] {
+        pass(runtime, &press(button));
+    }
+}
+
 #[test]
 fn an_update_from_the_settings_shows_its_progress_and_restarts() {
     let card = Card::new("update", "");
@@ -475,11 +507,7 @@ fn an_update_from_the_settings_shows_its_progress_and_restarts() {
     let mut host = Scripted::new();
     host.ota = FirmwareResult::Failed;
     let mut runtime = card.runtime(host, false);
-    // The settings, up from the first setting past "Back" to the last row (the update on a
-    // board without a light), open it, then Power.
-    for button in [Button::Up, Button::Up, Button::Up, Button::Power] {
-        pass(&mut runtime, &press(button));
-    }
+    to_firmware_update(&mut runtime);
     let frames = |calls: &[Call]| -> Vec<Call> {
         let ota = calls.iter().position(|call| *call == Call::Ota).expect("updated");
         calls[ota..].iter().filter(|call| !matches!(call, Call::Light(_))).cloned().collect()
@@ -579,9 +607,7 @@ fn an_update_asked_for_outside_an_input_event_waits_for_the_next_one() {
     let card = Card::new("late-update", "");
     std::fs::write(card.0.join("firmware.bin"), vec![0u8; 100_000]).unwrap();
     let mut runtime = card.runtime(Scripted::new(), false);
-    for button in [Button::Up, Button::Up, Button::Up, Button::Power] {
-        pass(&mut runtime, &press(button));
-    }
+    to_firmware_update(&mut runtime);
     pass(&mut runtime, &[InputEvent::Press(Button::Power)]);
     let now_ms = runtime.host().now_ms;
     runtime.show(Step::Input { event: InputEvent::Release { button: Button::Power, long: false }, now_ms });
@@ -603,16 +629,16 @@ fn to_sync_time_on_lite(runtime: &mut Runtime<Scripted>, card: &Card) -> Option<
     open_book(runtime);
     pass(runtime, &press(Button::Down));
     let page = runtime.app().reading_position();
-    // The menu, its settings, "Sync time" (the 19th row after the first), then "Recent".
-    pass(runtime, &press(Button::Power));
-    for _ in 0..2 {
-        pass(runtime, &press(Button::Down));
+    // The menu, its settings, open on the reading group.
+    for button in [Button::Power, Button::Down, Button::Down, Button::Power] {
+        pass(runtime, &press(button));
     }
-    pass(runtime, &press(Button::Power));
-    for _ in 0..18 {
-        pass(runtime, &press(Button::Down));
+    // Up over "Back" to its last row, "All settings", then the clock group and "Sync time".
+    for button in
+        [Button::Up, Button::Up, Button::Power, Button::Down, Button::Down, Button::Power, Button::Down, Button::Power]
+    {
+        pass(runtime, &press(button));
     }
-    pass(runtime, &press(Button::Power));
     assert!(runtime.app().in_book_menu(), "the network screen is over the book");
     page
 }

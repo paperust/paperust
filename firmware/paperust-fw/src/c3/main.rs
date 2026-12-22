@@ -346,7 +346,6 @@ fn main() -> Result<(), sys::EspError> {
         shown_at: Instant::now(),
         last_report: Instant::now(),
         book_open: false,
-        local_time: local_time::LocalTime::default(),
     };
     // The remote image, display mode only: the radio once the update at start is done, so that
     // the two never compete for memory, for the link it holds (docs/REMOTE.md). Display mode

@@ -70,8 +70,6 @@ pub struct XteinkC3<Card> {
     pub last_report: Instant,
     /// A book was open at the last pass: its opening and closing are logged with the heap.
     pub book_open: bool,
-    /// The time zone and the system clock the C library was given.
-    pub local_time: crate::local_time::LocalTime,
 }
 
 impl<Card> Clock for XteinkC3<Card> {
@@ -181,8 +179,8 @@ impl<Card> Host for XteinkC3<Card> {
         std::thread::sleep(Duration::from_millis(buttons::SAMPLE_MS));
     }
 
-    fn time_zone(&mut self, rule: &'static str) {
-        self.local_time.zone(rule);
+    fn local_time(&mut self, seconds: i64) {
+        crate::local_time::keep(seconds);
     }
 
     fn power(&mut self, _: bool) -> Power {
@@ -193,7 +191,6 @@ impl<Card> Host for XteinkC3<Card> {
         let (battery, signs) = self.read;
         self.external_now = self.board.power().external_power(signs);
         let utc_seconds = self.wall_clock.as_mut().and_then(|clock| clock.now());
-        self.local_time.clock(utc_seconds);
         if self.last_report.elapsed() >= REPORT_EVERY {
             self.last_report = Instant::now();
             log_heap(&format!(

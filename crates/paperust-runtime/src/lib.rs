@@ -87,10 +87,11 @@ pub trait Host: Clock + Screen {
     /// clock is on the screen (asleep on external power).
     fn power(&mut self, clock_shown: bool) -> Power;
 
-    /// The POSIX TZ rule of the time zone of the settings ([`Shell::time_zone_rule`]), given
-    /// before every look at the clock: a board whose C library keeps local time (the time stamps
-    /// of the files it writes) takes it when it changes.
-    fn time_zone(&mut self, _rule: &'static str) {}
+    /// The local time of the time zone of the settings, as Unix seconds of a clock without a
+    /// zone, after each look at the clock ([`Host::power`]) that has the time: a board whose
+    /// file system stamps files with the system clock keeps that clock on it. Without a default,
+    /// so that a host around another one forwards it.
+    fn local_time(&mut self, seconds: i64);
 
     /// Before and after each pass of the radio ([`Runtime::drive_radio`]): `wanted` tells
     /// whether a request other than [`NetRequest::Stop`] waits. A host that starts its radio
@@ -388,8 +389,10 @@ impl<H: Host> Runtime<H> {
     /// keeps it current (a new minute, or sleep once external power is gone).
     pub fn clock(&mut self) {
         let app = &mut self.core.app;
-        self.host.time_zone(app.time_zone_rule());
         let power = self.host.power(app.shows_clock());
+        if let Some(utc) = power.utc_seconds {
+            self.host.local_time(app.local_seconds(utc));
+        }
         // Shown from the next drawing of a page.
         if let Some(battery) = power.battery {
             app.set_battery(battery);
