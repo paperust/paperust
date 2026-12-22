@@ -439,8 +439,9 @@ HAND = [
     "down,down,power,power,down,down,power,down,down,power,back,back,back",
     # settings: change font size from the book -> reopen work
     "down,down,power,power,down,down,power,down,power,up,up,up,up,up,up,power,down",
-    # settings from home: cycle several, open pages
-    "up,down,power,down,power,down,down,down,down,down,down,down,down,down,down,down,down,down,down,power,back,down,power,back,down,power,back,up,power",
+    # settings from home: the reading group (a list of values, a value switched in place), the
+    # clock group (the time sync page), the network group (the Wi-Fi networks page), apply
+    "up,power,down,down,power,down,power,down,down,down,power,back,down,down,power,down,power,back,back,down,down,power,power,back,back,up,up,up,up,up,power",
     # apps: 2048 and the transfer screens
     "down-hold,down,power,up,left,down,right,back,power,back",
     "down-hold,down,down,power,down,power,back,back,back",
@@ -630,8 +631,12 @@ def main():
     def menu(cursor, row):
         return ",".join(["power", *to_row(cursor, row), "power"])
 
-    font = "power,up,power"  # in the settings, on "Font size": the next size, then apply
-    margins = "down,down,down,down,down,power,up,up,up,up,up,up,power"  # "Page margins"
+    # In the settings of a book, on "Font size" of the reading group: its list, the next size,
+    # then "Apply" on the first row; "Page margins" is the fourth row. `font_flat` is the same
+    # on the single list of the firmware before the groups, which leaves the saved state (pre=).
+    font = "power,down,power,up,power"
+    font_flat = "power,up,power"
+    margins = "down,down,down,power,down,power,up,up,up,up,power"
     for board in ["x4", "x3"]:
         for settings in ["default", "land"]:
             for card, opener, row in books:
@@ -645,7 +650,7 @@ def main():
         for card, opener, row in books:
             pages = opener + ",down,down,down,down"
             marked = row + 1 if row else 0
-            for pre in [f"{pages},{menu(row, 5)},down,down", f"{pages},{menu(row, 5)},down,{menu(marked, 2)},{font},down"]:
+            for pre in [f"{pages},{menu(row, 5)},down,down", f"{pages},{menu(row, 5)},down,{menu(marked, 2)},{font_flat},down"]:
                 cases.append((board, "default", f"down,up,{menu(marked, 6)},down,restart,down", False, card, pre))
     # Page cache v2: a book of many chapters, restarted in the middle of its layout (no idle
     # time), then read on past where the layout stopped, with the chapter list at the end; and a
@@ -662,14 +667,34 @@ def main():
     # on X3 and X4 the book is closed meanwhile and opens again on its page. Left with Back, by
     # sleep (on battery, or the clock on external power) and a wake, or by a restart. A book
     # without chapters (long.txt), so that its menu opens on its first row.
+    # The settings open on the reading group: its last row "All settings" (Up twice from the
+    # first setting), the clock group, "Sync time"; Back goes to the groups, then out.
     sync = ",".join(["down"] * 5 + ["power", "down", "down", "down", "power", "down", "down", "power"]
-                    + ["down"] * 18 + ["power", "power", "down", "power"])
+                    + ["up", "up", "power", "down", "down", "power", "down", "power"]
+                    + ["power", "down", "power"])
     for board in BOARDS:
         for settings in SETTINGS:
-            cases.append((board, settings, f"{sync},back,back,back,down", False))
-        cases.append((board, "default", f"{sync},power-hold,power-hold,back,back,down", False))
-        cases.append((board, "default", f"{sync},power-hold,power-hold,back,back,down", True))
+            cases.append((board, settings, f"{sync},back,back,back,back,down", False))
+        cases.append((board, "default", f"{sync},power-hold,power-hold,back,back,back,down", False))
+        cases.append((board, "default", f"{sync},power-hold,power-hold,back,back,back,down", True))
         cases.append((board, "default", f"{sync},restart,down", False))
+    # Settings in groups: the time zone in the list of a region (X3 and X4: Confirm, Right pages,
+    # Left steps the zone on its row; X4 Pro: Power, holding Down pages), Back cancels a list,
+    # the theme switched in place, the level of the light set by taps on the X4 Pro (a segment,
+    # Done, then a tap outside that cancels), and a size changed in the reading group opened
+    # from a book (long.txt), then "All settings" and Back, which lays the book out again.
+    zone_keys = "up,down,down,confirm,confirm,back,up,up,up,up,up,up,confirm,right,down,confirm,left,back,back,down"
+    zone_pro = "up,down,down,power,power,back,up,up,up,up,up,up,power,down-hold,down,power,back,back,down"
+    for settings in ["default", "dark"]:
+        for board in ["x4", "x3"]:
+            cases.append((board, settings, zone_keys, False))
+        cases.append(("x4pro", settings, zone_pro, False))
+        cases.append(("x4pro", settings, "up,tap:240:141,tap:240:211,tap:303:405,tap:240:483,tap:240:211,tap:440:405,tap:2:2,back,back,down", False))
+        for board in BOARDS:
+            cases.append((board, settings, "up,power,power,down,back,back,back,down", False))
+            cases.append((board, settings, "up,down,power,power,back,back,down", False))
+            book = "down,down,down,down,down,power,down,down,power,down,down,power"
+            cases.append((board, settings, f"{book},power,down,down,power,up,up,power,back,idle,down", False))
     # G1, notes: from the book menu ("Notes on this page", above the row of the current chapter
     # the menu opens on) on every board, the popup of a page's one note (Down stays on its last
     # page, Power closes it) and the list of a page with two; the place stays, across a restart

@@ -256,7 +256,7 @@ texts! {
     HintLevelPower => "Up/Down: −/+, Power: done", "Вверх/вниз: −/+, Power: готово";
     Done => "Done", "Готово";
     // The sample under the values of the layout.
-    Sample => "It was a bright cold day in April, and the clocks were striking thirteen. The hallway smelt of boiled cabbage and old rag mats.", "Был яркий холодный апрельский день, и часы пробили тринадцать. В вестибюле пахло варёной капустой и старыми половиками.";
+    Sample => "The ferry left at dawn, and the lights of the harbour went out one by one. On the deck an old man was reading aloud to no one in particular.", "Паром отошёл на рассвете, и огни гавани гасли один за другим. На палубе старик читал вслух, ни к кому не обращаясь.";
     // The groups of the settings, and their rows back.
     GroupReading => "Reading", "Чтение";
     GroupDisplay => "Display", "Экран";

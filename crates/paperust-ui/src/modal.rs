@@ -534,6 +534,30 @@ mod tests {
         assert!(!short.big_step(true, 4));
     }
 
+    /// A label longer than the sheet ends before its border: the strip beside the sheet and the
+    /// border are as with a short label.
+    #[test]
+    fn a_long_label_stays_on_the_sheet() {
+        let edges = |text: &str| {
+            let mut renderer = Renderer::new(Framebuffer::new(800, 480));
+            for (id, family) in builtin::families() {
+                renderer.insert_font(*id, family.clone());
+            }
+            let theme = Theme::light();
+            let mut picker = Picker::at(1);
+            let mut canvas = renderer.canvas(Orientation::Portrait);
+            let values = Values { texts: &[text, "Short"], marked: 1, notes: false };
+            picker.draw(&mut canvas, &theme, "Folder", &values, 0, "");
+            let right = picker.frame.bounds.x + picker.frame.bounds.width;
+            // Portrait: a column of the screen is a row of the panel, the right edge its last
+            // or its first ones.
+            let strip = (480 - right + 3) as usize * 100;
+            let bytes = renderer.framebuffer().as_bytes();
+            (bytes[..strip].to_vec(), bytes[bytes.len() - strip..].to_vec())
+        };
+        assert_eq!(edges("Short"), edges(&"A very long name of a folder ".repeat(6)));
+    }
+
     #[test]
     fn a_stepper_has_big_targets() {
         let renderer = Renderer::new(Framebuffer::new(800, 480));

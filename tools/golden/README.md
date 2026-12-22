@@ -1,6 +1,6 @@
 # Golden trace
 
-A differential test of the whole firmware in the simulator: `golden.py` runs 998 scripts
+A differential test of the whole firmware in the simulator: `golden.py` runs 1065 scripts
 (hand-written walks through every screen, chapter jumps, font and margin changes in the middle
 of a book, restarts in the middle of a layout, the time synced from the settings of an open
 book, notes opened from the book menu and by a tap, and seeded random walks with touch, sleep and power) on fresh cards of generated and test

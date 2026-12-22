@@ -184,6 +184,18 @@ impl Sheet {
         (0..view.screen_height()).find(|y| picker.hit(x, *y) == PickerHit::Row(index)).map(|y| (x, y + 4))
     }
 
+    /// A point of a target of the stepper as it was drawn last; `None` on a list.
+    #[cfg(test)]
+    pub(super) fn level_point(&self, view: &View, target: StepperHit) -> Option<(i32, i32)> {
+        let Sheet::Level { stepper, .. } = self else { return None };
+        let (width, height) = (view.screen_width(), view.screen_height());
+        (0..height)
+            .step_by(2)
+            .flat_map(|y| (0..width).step_by(2).map(move |x| (x, y)))
+            .find(|(x, y)| stepper.hit(*x, *y) == target)
+            .map(|(x, y)| (x + 4, y + 4))
+    }
+
     /// Acts on an event; the sheet keeps every event from the screen under it.
     pub(super) fn event(&mut self, event: &Event, view: &View, ctx: &mut Ctx) -> Outcome {
         match self {

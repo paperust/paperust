@@ -192,12 +192,14 @@ fn step_value(
             settings.set_index(setting, index);
         }
         SettingsAction::Font => {
-            let current = settings.font_index(fonts).unwrap_or(0);
+            // A family no longer on the card stays until another is chosen in the list.
+            let Some(current) = settings.font_index(fonts) else { return false };
             let Some(index) = step_index(current, fonts.len() + 1, forward) else { return false };
             settings.set_font_index(fonts, index);
         }
         SettingsAction::BooksFolder => {
-            let current = settings.books_folder_index(folders).unwrap_or(0);
+            // Neither is a folder the list does not have, such as one inside another, replaced.
+            let Some(current) = settings.books_folder_index(folders) else { return false };
             let Some(index) = step_index(current, folders.len() + 1, forward) else { return false };
             settings.set_books_folder_index(folders, index);
         }
@@ -648,6 +650,11 @@ impl SettingsScreen {
         every
     }
 
+    /// Where to tap a target of the stepper open over the rows.
+    pub(crate) fn level_point(&self, view: &View, target: paperust_ui::StepperHit) -> Option<(i32, i32)> {
+        self.sheet.as_ref().and_then(|sheet| sheet.level_point(view, target))
+    }
+
     /// Where to tap the value at `index` in the list open over the rows.
     pub(crate) fn value_point(&self, view: &View, index: usize) -> Option<(i32, i32)> {
         self.sheet.as_ref().and_then(|sheet| sheet.value_point(view, index))
@@ -662,6 +669,20 @@ impl SettingsScreen {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Left and Right keep a books folder and a font family their lists do not have.
+    #[test]
+    fn a_value_not_in_its_list_is_not_stepped_over() {
+        let mut settings = Settings::parse("books_folder=/books/scifi\nreader_font_small=Gone\n");
+        let before = settings.clone();
+        let names = ["Books".to_string(), "Comics".to_string()];
+        for action in [SettingsAction::BooksFolder, SettingsAction::Font] {
+            for forward in [true, false] {
+                assert!(!step_value(&mut settings, action, forward, &names, &names), "{action:?}");
+            }
+        }
+        assert!(settings == before);
+    }
 
     /// The groups lead to their rows, the reading group opened from a book to the groups; the
     /// front light only on a board with one.

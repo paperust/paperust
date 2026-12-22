@@ -189,10 +189,10 @@ serve_sim() { # name board script: after the script the simulator serves the car
 fresh /tmp/novel.epub
 serve_sim web x3 ""
 # Three pages of the novel turned, the book menu (on the first chapter), its settings (five rows
-# above), "Sync time" (18 rows below the first), "Join Network", the open network: the radio is
-# on. The novel is laid out to its end first, or (cold) only its first pages are, the rest left
-# for idle time.
-sync_time="down,down,down,power,up,up,up,up,up,power$(printf ',down%.0s' $(seq 18)),power,power,down,power"
+# above), "All settings" (the last row of the reading group, two up from its first setting), the
+# clock group, "Sync time", "Join Network", the open network: the radio is on. The novel is laid
+# out to its end first, or (cold) only its first pages are, the rest left for idle time.
+sync_time="down,down,down,power,up,up,up,up,up,power,up,up,power,down,down,power,down,power,power,down,power"
 for board in x3 x4; do
   fresh /tmp/novel.epub
   serve_sim "$board-book-radio" $board "power,power,idle,$sync_time"

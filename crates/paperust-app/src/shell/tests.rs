@@ -3081,7 +3081,9 @@ fn the_time_zone_is_a_setting() {
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.ctx.settings.time_zone().name(), "Europe/Berlin");
     assert_eq!(Settings::load(&StdStorage, &shell.ctx.data_root).time_zone().name(), "Europe/Berlin");
-    assert_eq!(shell.time_zone_rule(), "CET-1CEST,M3.5.0,M10.5.0/3");
+    // Noon UTC in January and in July.
+    assert_eq!(shell.local_seconds(1_768_478_400), 1_768_478_400 + 3600);
+    assert_eq!(shell.local_seconds(1_784_116_800), 1_784_116_800 + 7200);
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -5160,6 +5162,209 @@ fn the_settings_texts_fit_their_places() {
             assert!(width(text, ui) + 30 <= sheet_room, "{language:?}: {text}");
         }
     }
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// A tap on a target of the stepper open over the settings on top.
+fn tap_level(shell: &mut Shell, renderer: &mut Renderer, target: paperust_ui::StepperHit) -> Action {
+    let (x, y) = {
+        let view = renderer.view(shell.shown);
+        shell.settings_screen().level_point(&view, target).expect("the target is shown")
+    };
+    tap(shell, renderer, x, y)
+}
+
+/// The X3 and the X4: Confirm opens the zones of the region of the zone in use and sets one,
+/// Left and Right page through them, Back goes to the regions and then cancels; on the row,
+/// Left and Right step the zone in place.
+#[test]
+fn the_time_zone_is_picked_with_confirm_and_paged_on_the_x3_and_the_x4() {
+    use crate::time_zone::{Region, Zone};
+    let root = card("time-zone-buttons");
+    std::fs::create_dir_all(root.join(crate::DATA_DIR)).unwrap();
+    std::fs::write(root.join(crate::DATA_DIR).join("settings.txt"), "time_zone=Europe/Berlin\n").unwrap();
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    shell.set_button_row(true);
+    start(&mut shell, &mut renderer);
+    shell.go_home(&mut renderer);
+    shell.nav.push(Box::new(SettingsScreen::open(&mut shell.ctx)));
+    focus_in_settings(&mut shell, &mut renderer, SettingsAction::TimeZone);
+    let zone = |shell: &Shell| shell.ctx.shown_settings().time_zone().name();
+    let berlin = 1 + Zone::by_name("Europe/Berlin").unwrap().index() - Region::Europe.zones().start;
+    assert_eq!(press(&mut shell, &mut renderer, Button::Confirm), Action::Refresh(RefreshMode::Half));
+    assert_eq!(shell.settings_sheet(), Some(berlin), "on the zone in use");
+    // Right: a sheet of zones further; Left back; at the end, the last zone.
+    assert_eq!(press(&mut shell, &mut renderer, Button::Right), Action::Refresh(RefreshMode::Fast));
+    let paged = shell.settings_sheet().unwrap();
+    assert!(paged > berlin + 5, "a page further: {paged}");
+    press(&mut shell, &mut renderer, Button::Left);
+    assert!(shell.settings_sheet().unwrap() < paged);
+    // Back: the regions, on Europe; Back again: no change.
+    press(&mut shell, &mut renderer, Button::Back);
+    assert_eq!(shell.settings_sheet(), Some(Region::Europe.index()));
+    press(&mut shell, &mut renderer, Button::Back);
+    assert_eq!((shell.settings_sheet(), zone(&shell)), (None, "Europe/Berlin"));
+    // Asia, its first zone.
+    press(&mut shell, &mut renderer, Button::Confirm);
+    press(&mut shell, &mut renderer, Button::Back);
+    press(&mut shell, &mut renderer, DOWN);
+    assert_eq!(shell.settings_sheet(), Some(Region::Asia.index()));
+    press(&mut shell, &mut renderer, Button::Confirm);
+    assert_eq!(shell.settings_sheet(), Some(1), "the first zone of a region not in use");
+    assert_eq!(press(&mut shell, &mut renderer, Button::Confirm), Action::Refresh(RefreshMode::Half));
+    let first = Zone::at(Region::Asia.zones().start).unwrap();
+    assert_eq!(zone(&shell), first.name());
+    assert_eq!(shell.settings_focus(), Some(SettingsAction::TimeZone), "back on the row");
+    // On the row, Left and Right step through the table, without wrapping at its ends.
+    assert_eq!(press(&mut shell, &mut renderer, Button::Right), Action::Refresh(RefreshMode::Fast));
+    assert_eq!(shell.ctx.shown_settings().time_zone().index(), first.index() + 1);
+    for _ in 0..2 {
+        press(&mut shell, &mut renderer, Button::Left);
+    }
+    assert_eq!(shell.ctx.shown_settings().time_zone().index(), first.index() - 1);
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The X4 Pro: a tap on the row opens the zones, the Back key or "‹ All regions" the regions, a
+/// region its zones, a zone sets it; a tap outside the sheet cancels.
+#[test]
+fn the_time_zone_is_picked_by_touch_on_the_x4_pro() {
+    use crate::time_zone::{Region, Zone};
+    let root = card("time-zone-touch");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    shell.set_touch_screen(true);
+    start(&mut shell, &mut renderer);
+    shell.go_home(&mut renderer);
+    shell.nav.push(Box::new(SettingsScreen::open(&mut shell.ctx)));
+    focus_in_settings(&mut shell, &mut renderer, SettingsAction::TimeZone);
+    let row = shell.menu_selection().unwrap();
+    let zone = |shell: &Shell| shell.ctx.shown_settings().time_zone().name();
+    assert_eq!(tap_row(&mut shell, &mut renderer, row), Action::Refresh(RefreshMode::Half));
+    // Outside the sheet: no change.
+    assert_eq!(tap(&mut shell, &mut renderer, 1, 1), Action::Refresh(RefreshMode::Half));
+    assert_eq!((shell.settings_sheet(), zone(&shell)), (None, "Etc/UTC"));
+    tap_row(&mut shell, &mut renderer, row);
+    press(&mut shell, &mut renderer, Button::Back);
+    assert_eq!(shell.settings_sheet(), Some(Region::Etc.index()), "the regions");
+    tap_value(&mut shell, &mut renderer, Region::Europe.index());
+    assert_eq!(tap_value(&mut shell, &mut renderer, 0), Action::Refresh(RefreshMode::Half));
+    assert_eq!(shell.settings_sheet(), Some(Region::Europe.index()), "the regions again");
+    tap_value(&mut shell, &mut renderer, Region::Europe.index());
+    let berlin = 1 + Zone::by_name("Europe/Berlin").unwrap().index() - Region::Europe.zones().start;
+    assert_eq!(tap_value(&mut shell, &mut renderer, berlin), Action::Refresh(RefreshMode::Half));
+    assert_eq!((shell.settings_sheet(), zone(&shell)), (None, "Europe/Berlin"));
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// Back, or a tap outside, closes a list without a change; a list of a few values is a small
+/// sheet, refreshed fast.
+#[test]
+fn back_cancels_a_list_of_values() {
+    let root = card("settings-cancel");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    shell.set_touch_screen(true);
+    start(&mut shell, &mut renderer);
+    shell.go_home(&mut renderer);
+    shell.nav.push(Box::new(SettingsScreen::open(&mut shell.ctx)));
+    focus_in_settings(&mut shell, &mut renderer, SettingsAction::Cycle(Setting::LineSpacing));
+    let spacing = |shell: &Shell| shell.ctx.shown_settings().index_of(Setting::LineSpacing);
+    let before = spacing(&shell);
+    assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Fast));
+    press(&mut shell, &mut renderer, DOWN);
+    assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Fast));
+    assert_eq!((shell.settings_sheet(), spacing(&shell)), (None, before));
+    assert_eq!(shell.settings_focus(), Some(SettingsAction::Cycle(Setting::LineSpacing)));
+    press(&mut shell, &mut renderer, POWER);
+    press(&mut shell, &mut renderer, DOWN);
+    tap(&mut shell, &mut renderer, 1, 1);
+    assert_eq!((shell.settings_sheet(), spacing(&shell)), (None, before));
+    // Back on the rows: the groups, on the reading group; nothing changed, nothing saved.
+    press(&mut shell, &mut renderer, Button::Back);
+    assert_eq!(shell.settings_focus(), Some(SettingsAction::Open(crate::screens::settings::Group::Reading)));
+    press(&mut shell, &mut renderer, Button::Back);
+    assert_eq!(shell.top(), Kind::Home);
+    assert!(!shell.ctx.data_root.join("settings.txt").exists());
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// The level of the front light by touch: a tap on a segment of the bar sets it, + and − step
+/// it, the light follows at once; Done keeps it, a tap outside puts the level before back.
+#[test]
+fn the_stepper_sets_the_light_by_tap() {
+    use paperust_ui::StepperHit;
+    let root = card("settings-stepper");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    shell.set_touch_screen(true);
+    shell.set_front_light(true);
+    start(&mut shell, &mut renderer);
+    shell.go_home(&mut renderer);
+    shell.nav.push(Box::new(SettingsScreen::open(&mut shell.ctx)));
+    let brightness = SettingsAction::Light(crate::settings::LightRow::Brightness);
+    focus_in_settings(&mut shell, &mut renderer, brightness);
+    let row = shell.menu_selection().unwrap();
+    assert_eq!(tap_row(&mut shell, &mut renderer, row), Action::Refresh(RefreshMode::Fast));
+    assert_eq!(tap_level(&mut shell, &mut renderer, StepperHit::Segment(6)), Action::Refresh(RefreshMode::Fast));
+    assert_eq!(shell.front_light().brightness, 70, "the seventh segment, at once");
+    tap_level(&mut shell, &mut renderer, StepperHit::Plus);
+    tap_level(&mut shell, &mut renderer, StepperHit::Minus);
+    tap_level(&mut shell, &mut renderer, StepperHit::Minus);
+    assert_eq!(shell.front_light().brightness, 60);
+    assert_eq!(tap_level(&mut shell, &mut renderer, StepperHit::Done), Action::Refresh(RefreshMode::Fast));
+    assert_eq!((shell.settings_sheet(), shell.settings_focus()), (None, Some(brightness)));
+    // Again: the bar full, then a tap outside; and Back.
+    tap_row(&mut shell, &mut renderer, row);
+    tap_level(&mut shell, &mut renderer, StepperHit::Segment(9));
+    assert_eq!(shell.front_light().brightness, 100);
+    tap(&mut shell, &mut renderer, 1, 1);
+    assert_eq!((shell.settings_sheet(), shell.front_light().brightness), (None, 60));
+    tap_row(&mut shell, &mut renderer, row);
+    tap_level(&mut shell, &mut renderer, StepperHit::Segment(0));
+    press(&mut shell, &mut renderer, Button::Back);
+    assert_eq!(shell.front_light().brightness, 60);
+    leave_settings(&mut shell, &mut renderer);
+    assert_eq!(shell.ctx.settings.brightness(), 60);
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+/// From the book menu the settings open on the reading group: a change there and Apply lay the
+/// book out again; "All settings" leads to the groups, on the reading group, from where Back
+/// applies as well.
+#[test]
+fn the_reading_group_opens_from_the_book_and_leads_to_all_settings() {
+    let root = card("settings-from-book");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, POWER);
+    while shell.idle() {}
+    let (_, total) = shell.reading_position().unwrap();
+    press(&mut shell, &mut renderer, POWER);
+    while shell.menu_selection() != Some(MENU_SETTINGS) {
+        press(&mut shell, &mut renderer, DOWN);
+    }
+    press(&mut shell, &mut renderer, POWER);
+    assert_eq!(shell.settings_focus(), Some(SettingsAction::Cycle(Setting::FontSize)), "on the font size");
+    set_via_ui(&mut shell, &mut renderer, Setting::FontSize, 3);
+    // Up from the first row wraps to the last: All settings.
+    press(&mut shell, &mut renderer, UP);
+    press(&mut shell, &mut renderer, UP);
+    assert_eq!(shell.settings_focus(), Some(SettingsAction::Groups));
+    assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+    assert_eq!(shell.settings_focus(), Some(SettingsAction::Open(crate::screens::settings::Group::Reading)));
+    assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
+    while shell.idle() {}
+    assert!(shell.top() == Kind::Reader, "applied and back to the book");
+    let (_, large) = shell.reading_position().unwrap();
+    assert!(large > total, "laid out again in the large font: {large} pages, {total} before");
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }

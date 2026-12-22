@@ -223,7 +223,6 @@ impl ListState {
                 renderer.fill_rect(left + MARGIN / 2, y, area.width - MARGIN, row_height, theme.ink);
             }
             let text_y = y + ROW_PADDING / 2;
-            renderer.draw_text(ui, left + MARGIN, text_y, &row.label, ink_black, Style::Regular);
             let mark_width = match row.mark {
                 Mark::None => 0,
                 Mark::Check => renderer.line_height(ui),
@@ -232,6 +231,15 @@ impl ListState {
             let note_width = if row.note.is_empty() { 0 } else { renderer.text_width(ui, &row.note, Style::Regular) };
             let gap = if note_width > 0 && mark_width > 0 { MARK_GAP } else { 0 };
             let end_width = note_width + gap + mark_width;
+            // On a sheet a long label ends before its border; a list as wide as the screen runs
+            // off it.
+            let room = area.width - 2 * MARGIN - if end_width > 0 { end_width + 8 } else { 0 };
+            if left > 0 && renderer.text_width(ui, &row.label, Style::Regular) > room {
+                let label = renderer.truncated_text(ui, &row.label, room, Style::Regular);
+                renderer.draw_text(ui, left + MARGIN, text_y, &label, ink_black, Style::Regular);
+            } else {
+                renderer.draw_text(ui, left + MARGIN, text_y, &row.label, ink_black, Style::Regular);
+            }
             if end_width > 0 {
                 // The note sits at the right edge on a cleared patch, over a long label, which
                 // the patch hides up to the edge of the area past the selection.
