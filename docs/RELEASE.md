@@ -138,6 +138,14 @@ answering nothing or an old manifest, but not change it or offer an older versio
    address above serves the latest release that is neither a draft nor a prerelease.
 4. Copy the files to `firmware/` of the mirror: both images first, `paperust-release.txt`
    last, so that a manifest never names an image that is not there yet.
+   The mirror is the R2 bucket `paperust-dl`; `no-cache` keeps Cloudflare from serving the image
+   of the release before under the same name:
+
+   ```sh
+   for f in paperust-x4pro.bin paperust-xteink-c3.bin paperust-release.txt; do
+     wrangler r2 object put "paperust-dl/firmware/$f" --file "out/release/$f" --cache-control no-cache --remote
+   done
+   ```
 
 The images keep their names from release to release. A device that read the manifest of one release
 and downloads the image of the next refuses it, and finds the new release at its next check.
