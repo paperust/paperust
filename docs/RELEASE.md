@@ -115,7 +115,7 @@ places, each a folder with the same three files:
 | Place | Address | Read by |
 | --- | --- | --- |
 | GitHub Releases | `https://github.com/paperust/paperust/releases/latest/download/` | the X4 Pro, first |
-| the mirror on Cloudflare | `http://dl.paperust.com/firmware/` | the X3 and X4; the X4 Pro when GitHub does not answer |
+| the mirror on Cloudflare | `http://dl.paperust.com/firmware/` | the X3 and X4; the X4 Pro when GitHub fails |
 
 The C3 has no memory for TLS, so the mirror must answer plain HTTP: "Always Use HTTPS" is off for
 that host. The files need no secrecy, and the signatures make the way they came irrelevant.
