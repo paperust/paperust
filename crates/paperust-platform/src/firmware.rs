@@ -36,6 +36,7 @@
 //! confirmation on the device, so that the card can go back to PapyriX, whose releases we do
 //! not sign (owner's decision, 2026-12-16).
 
+pub mod release;
 mod sha256;
 pub mod signature;
 
