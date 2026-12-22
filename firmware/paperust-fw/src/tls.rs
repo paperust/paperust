@@ -3,22 +3,26 @@
 //! check the dates of certificates (`CONFIG_MBEDTLS_HAVE_TIME_DATE` is off), so a clock that
 //! was never set, or runs on local time, does not stop an update; what is downloaded is
 //! trusted by its own signature. The ESP32-C3 has no memory for TLS and reads the mirror.
+//!
+//! The socket never blocks, and every wait, those of the handshake too, sees the stop and a
+//! deadline ([`Tcp::pause`]); the blocking calls of esp-tls see neither.
 
 use std::io::{self, ErrorKind};
-use std::mem::ManuallyDrop;
 use std::net::TcpStream;
-use std::os::fd::AsRawFd;
-use std::sync::Arc;
+use std::os::fd::{AsRawFd, IntoRawFd};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
-use esp_idf_svc::sys::{self, EspError};
-use esp_idf_svc::tls::{Config, EspTls, Socket};
+use esp_idf_svc::hal::task::block_on;
+use esp_idf_svc::sys::{ESP_ERR_TIMEOUT, EspError};
+use esp_idf_svc::tls::{Config, EspAsyncTls, PollableSocket, Socket};
 use paperust_net::fetch::{self, Connect, Plain, Url};
 use paperust_net::http_core::Transport;
 
-/// The longest the handshake waits for the server.
-const HANDSHAKE_WAIT: Duration = Duration::from_secs(15);
+/// The longest the whole handshake takes.
+const HANDSHAKE_WAIT: Duration = Duration::from_secs(20);
 /// A connection with nothing to read or no room to write is looked at again after this.
 const PAUSE: Duration = Duration::from_millis(5);
 
@@ -31,82 +35,110 @@ impl Connect for Https {
             return Plain.connect(url, stop);
         }
         let stream = fetch::open(url, stop)?;
-        stream.set_read_timeout(Some(HANDSHAKE_WAIT))?;
-        stream.set_write_timeout(Some(HANDSHAKE_WAIT))?;
-        let stream = Arc::new(ManuallyDrop::new(stream));
-        let mut tls = EspTls::adopt(Tcp(Arc::clone(&stream))).map_err(io::Error::other)?;
-        let config = Config {
-            common_name: Some(&url.host),
-            use_crt_bundle_attach: true,
-            timeout_ms: HANDSHAKE_WAIT.as_millis() as u32,
-            ..Config::new()
-        };
-        tls.negotiate(&url.host, &config).map_err(io::Error::other)?;
-        // mbedTLS tells a wait from a failure only on a socket that does not block.
         stream.set_nonblocking(true)?;
-        Ok(Box::new(Tls { tls, stop: Arc::clone(stop) }))
+        let limits = Limits { stop: Arc::clone(stop), deadline: Arc::new(Mutex::new(Instant::now() + HANDSHAKE_WAIT)) };
+        let socket = Tcp { stream: Some(stream), limits: limits.clone() };
+        let mut tls = EspAsyncTls::adopt(socket).map_err(io::Error::other)?;
+        let config = Config { common_name: Some(&url.host), use_crt_bundle_attach: true, ..Config::new() };
+        block_on(tls.negotiate(&url.host, &config)).map_err(|error| limits.error(error))?;
+        Ok(Box::new(Tls { tls, limits }))
     }
 }
 
-/// The TCP connection. esp-tls closes it with its own state, so it is never closed from here.
-struct Tcp(Arc<ManuallyDrop<TcpStream>>);
-
-impl Socket for Tcp {
-    fn handle(&self) -> i32 {
-        self.0.as_raw_fd()
-    }
-
-    fn release(&mut self) -> Result<(), EspError> {
-        Ok(())
-    }
-}
-
-struct Tls {
-    tls: EspTls<Tcp>,
+/// What ends a wait: the stop of the service, or the deadline of the call.
+#[derive(Clone)]
+struct Limits {
     stop: Arc<AtomicBool>,
+    deadline: Arc<Mutex<Instant>>,
 }
 
-/// Nothing to read, or no room to write.
-fn is_wait(error: &EspError) -> bool {
-    matches!(error.code(), sys::ESP_TLS_ERR_SSL_WANT_READ | sys::ESP_TLS_ERR_SSL_WANT_WRITE)
-}
+impl Limits {
+    fn set(&self, wait: Duration) {
+        *self.deadline.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now() + wait;
+    }
 
-impl Tls {
-    /// Repeats `step` until it moves bytes, `wait` passed or the service stops.
-    fn retry(
-        &mut self,
-        wait: Duration,
-        mut step: impl FnMut(&mut EspTls<Tcp>) -> Result<usize, EspError>,
-    ) -> io::Result<usize> {
-        let started = Instant::now();
-        loop {
-            if self.stop.load(Ordering::Relaxed) {
-                return Err(ErrorKind::ConnectionAborted.into());
-            }
-            match step(&mut self.tls) {
-                Ok(count) => return Ok(count),
-                Err(error) if is_wait(&error) && started.elapsed() < wait => std::thread::sleep(PAUSE),
-                Err(error) if is_wait(&error) => return Err(ErrorKind::TimedOut.into()),
-                Err(error) => return Err(io::Error::other(error)),
-            }
+    fn is_past(&self) -> bool {
+        Instant::now() >= *self.deadline.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
+
+    /// `error` of a call, or what ended its wait.
+    fn error(&self, error: EspError) -> io::Error {
+        if self.is_stopped() {
+            ErrorKind::ConnectionAborted.into()
+        } else if error.code() == ESP_ERR_TIMEOUT {
+            ErrorKind::TimedOut.into()
+        } else {
+            io::Error::other(error)
         }
     }
 }
 
+/// The TCP connection, closed by esp-tls with its own state once that took it over.
+struct Tcp {
+    stream: Option<TcpStream>,
+    limits: Limits,
+}
+
+impl Tcp {
+    /// A short wait before the connection is tried again, on the thread of the update, which
+    /// has nothing else to do; an error once the service stops or the time is up.
+    fn pause(&self) -> Poll<Result<(), EspError>> {
+        if self.limits.is_stopped() || self.limits.is_past() {
+            return Poll::Ready(Err(EspError::from_infallible::<ESP_ERR_TIMEOUT>()));
+        }
+        std::thread::sleep(PAUSE);
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl Socket for Tcp {
+    fn handle(&self) -> i32 {
+        self.stream.as_ref().map_or(-1, AsRawFd::as_raw_fd)
+    }
+
+    fn release(&mut self) -> Result<(), EspError> {
+        if let Some(stream) = self.stream.take() {
+            let _ = stream.into_raw_fd();
+        }
+        Ok(())
+    }
+}
+
+impl PollableSocket for Tcp {
+    fn poll_readable(&self, _: &mut Context) -> Poll<Result<(), EspError>> {
+        self.pause()
+    }
+
+    fn poll_writable(&self, _: &mut Context) -> Poll<Result<(), EspError>> {
+        self.pause()
+    }
+}
+
+struct Tls {
+    tls: EspAsyncTls<Tcp>,
+    limits: Limits,
+}
+
 impl Transport for Tls {
     fn read_within(&mut self, buf: &mut [u8], wait: Duration) -> io::Result<usize> {
-        self.retry(wait, |tls| tls.read(buf))
+        self.limits.set(wait);
+        block_on(self.tls.read(buf)).map_err(|error| self.limits.error(error))
     }
 
     fn write_within(&mut self, mut data: &[u8], wait: Duration) -> io::Result<()> {
+        self.limits.set(wait);
         while !data.is_empty() {
-            let count = self.retry(wait, |tls| tls.write(data))?;
+            let count = block_on(self.tls.write(data)).map_err(|error| self.limits.error(error))?;
             data = data.get(count..).unwrap_or_default();
         }
         Ok(())
     }
 
     fn is_stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
+        self.limits.is_stopped()
     }
 }

@@ -35,7 +35,7 @@ const PROGRESS_STEP: u64 = 50;
 /// An update the settings ask of the platform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpdateRequest {
-    /// The image, `/firmware.bin`.
+    /// The image: `/firmware.bin`, or the one downloaded over Wi-Fi.
     pub image: PathBuf,
     /// The user held Power for [`UNSIGNED_HOLD_MS`] to install an image that is neither
     /// signed nor Paperust's ([`FirmwareResult::UnsignedForeign`]).

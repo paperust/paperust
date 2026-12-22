@@ -64,6 +64,7 @@ fn options(name: &str, sources: &[&str]) -> Options {
         running: "0.1.0",
         folder,
         stack_size: 256 * 1024,
+        at_end: None,
     }
 }
 
@@ -190,9 +191,50 @@ fn a_download_without_a_check_does_not_start_and_leaving_stops_one() {
     // A server that takes the connection and says nothing.
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let silent = Options { sources: vec![format!("http://{}/", listener.local_addr().unwrap())], ..options };
-    assert_eq!(driver.step(Some(Service::ReleaseCheck), || silent.clone()), None);
+    // The threads of the other tests end first.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !driver.running() && Instant::now() < deadline {
+        assert_eq!(driver.step(Some(Service::ReleaseCheck), || silent.clone()), None);
+        std::thread::sleep(Duration::from_millis(5));
+    }
     assert!(driver.running());
     let started = Instant::now();
     assert_eq!(driver.step(Some(Service::Time), || silent.clone()), None);
     assert!(!driver.running() && started.elapsed() < Duration::from_secs(1));
+}
+
+#[test]
+fn a_check_waits_for_the_thread_of_the_one_before() {
+    static ENTERED: AtomicUsize = AtomicUsize::new(0);
+    static OPEN: AtomicBool = AtomicBool::new(false);
+    /// Name resolution that a stop does not end.
+    struct Stuck;
+    impl Connect for Stuck {
+        fn connect(&self, _: &Url, _: &Arc<AtomicBool>) -> io::Result<Box<dyn paperust_net::http_core::Transport>> {
+            ENTERED.fetch_add(1, Ordering::SeqCst);
+            while !OPEN.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(io::ErrorKind::TimedOut.into())
+        }
+    }
+    let options = Options { connect: Arc::new(Stuck), ..options("stuck", &["http://127.0.0.1:1/"]) };
+    let mut driver = Driver::default();
+    let until = |driver: &mut Driver, entered| {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while ENTERED.load(Ordering::SeqCst) < entered {
+            driver.step(Some(Service::ReleaseCheck), || options.clone());
+            std::thread::sleep(Duration::from_millis(5));
+            assert!(Instant::now() < deadline);
+        }
+    };
+    until(&mut driver, 1);
+    driver.step(None, || options.clone());
+    assert!(!driver.running() && threads_running() > 0, "stopped, its thread is still there");
+    for _ in 0..20 {
+        assert_eq!(driver.step(Some(Service::ReleaseCheck), || options.clone()), None);
+        assert!(!driver.running());
+    }
+    OPEN.store(true, Ordering::SeqCst);
+    until(&mut driver, 2);
 }

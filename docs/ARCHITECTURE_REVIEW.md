@@ -1409,7 +1409,7 @@ both images.
 | G8 | Correct RTL and mixed text (bidi), kinsoku for CJK (done with B7, minimal: no explicit embeddings or bracket pairs) | B7 |
 | G9 | Hyphenation patterns from the card (pl, cs, nl, pt…) (done 2026-12-21: pattern files of paperust-hyphen in `/.config/paperust/hyphen`, a converter from hyph-utf8, seven languages shipped; see below) | — |
 | G10 | Layout on a background thread on the S3 (cooperative on the C3) (done 2026-12-22; see below) | A1, D3 |
-| G11 | Firmware update over Wi-Fi, signed | D6, N2 |
+| G11 | Firmware update over Wi-Fi, signed (done 2026-12-22; see below) | D6, N2 |
 | G12 | An OPDS client; LocalSend over HTTPS (mbedTLS, S3 only) | N2 |
 | G13 | Language files from the card, more interface languages | A3 |
 | G14 | New formats as IR producers: DOCX, Mobi/AZW3, RTF | D4 |
@@ -1673,6 +1673,20 @@ thread with `--layout-thread`, in the window and in the remote image; a script w
 the same in every run. Not checked on a device: the stack left (the log line `layout: thread
 ends`), the watchdog of the second core during a long picture, and reading and writing the card
 from both cores.
+
+G11 was done on 2026-12-22. Settings → Device → Update over Wi-Fi joins a network, reads the
+signed manifest of the latest release and, after a press, downloads the image into the data
+folder; the update from the card installs it with all its checks and the image is deleted
+([RELEASE.md](RELEASE.md)). Nothing is looked for without that press. `paperust-update` does the
+work on a thread that ends with it, `paperust_net::fetch` is the HTTP client (redirects, a size limit, a floor
+for the speed), and TLS is a transport the board gives it. The X4 Pro reads GitHub over TLS and falls back to
+the mirror; the C3 reads the mirror over HTTP (D8). The certificate is checked against the host
+and the roots of ESP-IDF; ESP-IDF does not check its dates, so the system clock, local or
+unset, does not matter. The manifest needs a release key even on a local build. The runtime now
+starts an update the news of the radio asked for in the same pass, with the radio off; before,
+one waited for the next input. Not checked on a device: the handshake with GitHub, the stack left
+(the log line `update: thread ends`), the heap of the C3 during the download, and the whole way
+from the button to the restart.
 
 ## 7. Owner's decisions and open questions
 

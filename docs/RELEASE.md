@@ -3,7 +3,7 @@
 Every firmware update of Paperust checks an Ed25519 signature before anything is written: the
 card's `/firmware.bin` (Settings → Firmware Update), `/force_update.bin` at start, an upload on
 the Firmware tab of the web file manager (checked as soon as it arrives, before it replaces
-`/firmware.bin`), and the update of the remote image. The code is
+`/firmware.bin`), an image downloaded over Wi-Fi, and the update of the remote image. The code is
 `paperust_platform::firmware::signature`; the check is the last step of `verify_image`, after
 size, magic, chip, segments, checksum, SHA-256 and board.
 
@@ -106,6 +106,41 @@ settings screen's rules).
 A local build trusts the release keys as well as the development key, so a device running one
 takes a release from the card like any update; a release build refuses images signed only with
 the development key. To retire a key, release an image whose `RELEASE_KEYS` no longer holds it.
+
+## Publishing a release
+
+The update over Wi-Fi (Settings → Device → Update over Wi-Fi, `crates/paperust-update`) reads two
+places, each a folder with the same three files:
+
+| Place | Address | Read by |
+| --- | --- | --- |
+| GitHub Releases | `https://github.com/paperust/paperust/releases/latest/download/` | the X4 Pro, first |
+| the mirror on Cloudflare | `http://dl.paperust.com/firmware/` | the X3 and X4; the X4 Pro when GitHub does not answer |
+
+The C3 has no memory for TLS, so the mirror must answer plain HTTP: "Always Use HTTPS" is off for
+that host. The files need no secrecy, and the signatures make the way they came irrelevant.
+
+`paperust-release.txt` is the signed manifest (`paperust_platform::firmware::release`): the
+version, and for each board the size, the SHA-256 and the file name of its image. It is signed with
+a release key over its own domain string, so no other signature passes for it. A device
+accepts the manifest only with a release key, a local build too: the development key, which everyone has, would let
+anyone on the network offer firmware. It offers only a higher version than its own, and takes the
+image only with the size and the SHA-256 of the manifest; then the image goes through the update
+from the card with all its checks. Whoever answers for the mirror can hold an update back, by
+answering nothing or an old manifest, but not change it or offer an older version.
+
+1. Set the version in `firmware/paperust-fw/Cargo.toml` (three numbers, higher than the last
+   release) and commit it.
+2. Build and sign: `PAPERUST_RELEASE=1 PAPERUST_SIGNING_KEY=~/.paperust/release-1.pem nix develop
+   -c just release-files VERSION`. The files are in `out/release`; the manifest tool refuses an
+   image of another version or board.
+3. Create the GitHub release `vVERSION` with the three files, as a draft first: the
+   address above serves the latest release that is neither a draft nor a prerelease.
+4. Copy the files to `firmware/` of the mirror: both images first, `paperust-release.txt`
+   last, so that a manifest never names an image that is not there yet.
+
+The images keep their names from release to release. A device that read the manifest of one release
+and downloads the image of the next refuses it, and finds the new release at its next check.
 
 ## Randomness
 
