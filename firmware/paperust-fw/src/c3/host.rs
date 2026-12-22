@@ -30,10 +30,10 @@ const WORKERS_WAIT: Duration = Duration::from_secs(5);
 /// Waits up to [`WORKERS_WAIT`] for the receiver threads to end; whether they did.
 fn wait_for_workers() -> bool {
     let waited = Instant::now();
-    while paperust_net::workers_running() > 0 && waited.elapsed() < WORKERS_WAIT {
+    while crate::net::workers_running() > 0 && waited.elapsed() < WORKERS_WAIT {
         std::thread::sleep(Duration::from_millis(10));
     }
-    paperust_net::workers_running() == 0
+    crate::net::workers_running() == 0
 }
 
 /// The board. `Card` is the mounted SD card, unmounted before the sleep.

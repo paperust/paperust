@@ -12,7 +12,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -66,6 +66,30 @@ enum News {
     Found(Found, ReleaseStatus),
 }
 
+static THREADS: AtomicUsize = AtomicUsize::new(0);
+
+/// How many threads of the update still run, stopped or not: the platform waits for 0 before it
+/// unmounts the card, as for `paperust_net::workers_running`.
+pub fn threads_running() -> usize {
+    THREADS.load(Ordering::Acquire)
+}
+
+/// Counts a thread until it ends.
+struct Counted;
+
+impl Counted {
+    fn enter() -> Self {
+        THREADS.fetch_add(1, Ordering::AcqRel);
+        Counted
+    }
+}
+
+impl Drop for Counted {
+    fn drop(&mut self) {
+        THREADS.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 /// A check or a download on its thread.
 struct Job {
     service: Service,
@@ -79,8 +103,10 @@ impl Job {
         let stop = Arc::new(AtomicBool::new(false));
         let (sender, news) = sync_channel(4);
         let flag = Arc::clone(&stop);
+        let counted = Counted::enter();
         let thread =
             std::thread::Builder::new().name("update".into()).stack_size(options.stack_size).spawn(move || {
+                let _counted = counted;
                 let last = match found {
                     None => check(&options, &flag),
                     Some(found) => download(&options, &found, &flag, &sender),

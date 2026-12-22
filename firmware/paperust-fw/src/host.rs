@@ -103,10 +103,10 @@ impl<Card> Host for X4Pro<Card> {
         log::info!("panel deep sleep: {slept:?}, bus fault={}", self.bus.faulted());
         // Unmount the card before its rail goes off, once no receiver writes to it.
         let waited = Instant::now();
-        while paperust_net::workers_running() > 0 && waited.elapsed() < WORKERS_WAIT {
+        while crate::net::workers_running() > 0 && waited.elapsed() < WORKERS_WAIT {
             std::thread::sleep(Duration::from_millis(10));
         }
-        if paperust_net::workers_running() > 0 {
+        if crate::net::workers_running() > 0 {
             log::warn!("net: a receiver still runs at sleep");
         }
         drop(self.card.take());

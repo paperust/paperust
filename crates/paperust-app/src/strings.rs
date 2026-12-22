@@ -228,6 +228,7 @@ texts! {
     NewVersion => "New version", "Новая версия";
     ThisVersion => "Installed", "Установлена";
     Downloading => "Downloading...", "Загрузка...";
+    Megabytes => "MB", "МБ";
     ReleaseUnreachable => "Could not reach the update server", "Сервер обновлений недоступен";
     ReleaseNotTrusted => "The update is not signed by Paperust", "Обновление не подписано Paperust";
     ReleaseNotStored => "Could not write the update to the card", "Не удалось записать обновление на карту";
@@ -572,6 +573,10 @@ mod tests {
     fn no_interface_literals_outside_the_table() {
         const TECHNICAL: &[&str] = &[
             "__MACOSX",
+            // The update over Wi-Fi: its name in the log, and a size in megabytes.
+            "update check",
+            "update download",
+            "{}.{} {}",
             // The layout thread: its feature, its files, its name and a line of the log.
             "layout-thread",
             "worker/none.rs",

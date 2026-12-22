@@ -40,6 +40,8 @@ struct Args {
     plugged: Option<i64>,
     /// The NTP servers of a time sync.
     ntp: Vec<String>,
+    /// The folders an update over Wi-Fi is looked for in.
+    updates: Vec<String>,
     /// The remote image on this port instead of a script.
     remote: Option<u16>,
     remote_mode: Option<Mode>,
@@ -47,7 +49,7 @@ struct Args {
 }
 
 const USAGE: &str =
-    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--layout-thread] [--window] [--web PORT] [--web-code CODE] [--mdns PORT]
+    "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--updates URL] [--layout-thread] [--window] [--web PORT] [--web-code CODE] [--mdns PORT]
        paperust-sim [--board x4pro|x4|x3] [--sd DIR] --remote PORT [--remote-mode remote|display] [--remote-code CODE]
   --sd DIR         directory used as the SD card (default: out/sdcard)
   --script STEPS   comma-separated steps: up, down, power, back, confirm, left, right (short
@@ -61,6 +63,7 @@ const USAGE: &str =
   --plugged UTC    external power connected, the time of day UTC seconds at the start:
                    sleep shows the clock
   --ntp SERVER     an NTP server a time sync asks for real (repeatable); without one it fails
+  --updates URL    a folder with a release, for the update over Wi-Fi (repeatable; `http`, ends in `/`)
   --layout-thread  lay out books on a thread in idle time, as the X4 Pro does; always with
                    --window and --remote on that board. Without it a script lays out on the
                    thread of the loop, so that its frames are the same in every run
@@ -93,6 +96,7 @@ fn parse_args() -> Result<Args, String> {
         mdns: None,
         plugged: None,
         ntp: Vec::new(),
+        updates: Vec::new(),
         remote: None,
         remote_mode: None,
         remote_code: None,
@@ -115,6 +119,7 @@ fn parse_args() -> Result<Args, String> {
             "--window" => parsed.window = true,
             "--layout-thread" => parsed.layout_thread = true,
             "--ntp" => parsed.ntp.push(value("--ntp")?),
+            "--updates" => parsed.updates.push(value("--updates")?),
             "--web" => {
                 let port = value("--web")?;
                 parsed.web = Some(port.parse().map_err(|_| format!("not a port: {port}"))?);
@@ -163,6 +168,7 @@ fn parse_args() -> Result<Args, String> {
 fn run_headless(args: &Args) -> Result<Device, String> {
     let mut device = Device::new_at(args.board, &args.sd, 0, args.layout_thread);
     device.set_ntp_servers(args.ntp.clone());
+    device.set_update_sources(args.updates.clone());
     if let Some(utc) = args.plugged {
         device.set_wall_clock(utc, true);
     }
@@ -223,6 +229,7 @@ fn run_headless(args: &Args) -> Result<Device, String> {
                     drop(device);
                     device = Device::new_at(args.board, &args.sd, clock, args.layout_thread);
                     device.set_ntp_servers(args.ntp.clone());
+                    device.set_update_sources(args.updates.clone());
                     if let Some(utc) = args.plugged {
                         device.set_wall_clock(utc, true);
                     }
@@ -260,6 +267,7 @@ fn main() -> ExitCode {
             let layout_thread = args.layout_thread || args.board.profile() == paperust_platform::Profile::Full;
             let mut device = Device::new_at(args.board, &args.sd, 0, layout_thread);
             device.set_ntp_servers(args.ntp.clone());
+            device.set_update_sources(args.updates.clone());
             window::run(device)
         }
         #[cfg(not(feature = "window"))]

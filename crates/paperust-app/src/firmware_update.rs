@@ -106,19 +106,21 @@ pub struct UpdateScreen {
     phase: Phase,
     /// The update asked of the platform, until it takes it.
     request: Option<UpdateRequest>,
+    /// The image came over Wi-Fi: it goes once the update ended, and the screen with it.
+    downloaded: bool,
 }
 
 impl UpdateScreen {
     pub fn new(storage: Arc<dyn Storage>, sd_root: &Path) -> Self {
         let file = sd_root.join(FILE);
         let found = storage.is_file(&file);
-        Self { storage, file, phase: Phase::Ready { found }, request: None }
+        Self { storage, file, phase: Phase::Ready { found }, request: None, downloaded: false }
     }
 
     /// The screen of an update already asked for with `request`: the image came over Wi-Fi.
     pub fn started(storage: Arc<dyn Storage>, request: &UpdateRequest) -> Self {
         let phase = Phase::Updating { done: 0, total: 0, shown: 0 };
-        Self { storage, file: request.image.clone(), phase, request: None }
+        Self { storage, file: request.image.clone(), phase, request: None, downloaded: true }
     }
 
     /// The image to update from, once Power asked for it.
@@ -154,6 +156,7 @@ impl UpdateScreen {
         }
         let run = matches!(event, InputEvent::Release { button: Button::Power | Button::Confirm, .. });
         match self.phase {
+            Phase::Ended(_) | Phase::NoFile if self.downloaded => return Transition::Pop,
             // Any button goes on after a failure (`PRESS_ANY_BUTTON`).
             Phase::Ended(_) | Phase::NoFile => self.ready(),
             Phase::Ready { found: true } if run => self.start(false),
@@ -224,7 +227,13 @@ impl UpdateScreen {
     }
 
     pub fn finished(&mut self, result: FirmwareResult) {
+        if self.downloaded {
+            // Written to the spare slot, or refused: not needed any more.
+            let _ = self.storage.remove_file(&self.file);
+        }
         self.phase = match result {
+            // Only Paperust comes over Wi-Fi.
+            FirmwareResult::UnsignedForeign if self.downloaded => Phase::Ended(FirmwareResult::Unsigned),
             FirmwareResult::UnsignedForeign => Phase::ConfirmUnsigned { held_since: None },
             result => Phase::Ended(result),
         };

@@ -51,6 +51,7 @@ paperust-hal = { path = "../../crates/paperust-hal" }
 paperust-platform = { path = "../../crates/paperust-platform" }
 paperust-remote = { path = "../../crates/paperust-remote", optional = true }
 paperust-runtime = { path = "../../crates/paperust-runtime" }
+paperust-update = { path = "../../crates/paperust-update" }
 paperust-web = { path = "../../crates/paperust-web" }
 # Libraries of the sibling repositories: a tag or rev is pinned when they are published. The
 # Docker build mounts them read-only with the `[patch]` of tools/siblings/config.toml (`just fw`).
