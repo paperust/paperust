@@ -1296,8 +1296,18 @@ fn the_library_starts_at_the_books_folder() {
     // A books folder the card does not have: the whole card.
     std::fs::write(root.join(crate::DATA_DIR).join("settings.txt"), "books_folder=/missing\n").unwrap();
     drop(shell);
-    let shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     assert!(shell.ctx.browser.row_names().contains(&"book.txt".to_string()));
+    // Its list offers it, marked, after the card's: Power keeps it.
+    start(&mut shell, &mut renderer);
+    press(&mut shell, &mut renderer, Button::Back);
+    press(&mut shell, &mut renderer, UP);
+    focus_in_settings(&mut shell, &mut renderer, SettingsAction::BooksFolder);
+    assert_eq!(shell.ctx.folders_available, ["books", "missing"]);
+    press(&mut shell, &mut renderer, POWER);
+    assert_eq!(shell.settings_sheet(), Some(2));
+    press(&mut shell, &mut renderer, POWER);
+    assert_eq!(shell.ctx.edited.as_ref().map(Settings::books_folder), Some("missing"));
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }

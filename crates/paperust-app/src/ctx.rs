@@ -46,9 +46,9 @@ pub(crate) struct Ctx {
     pub(crate) card_font: Option<(String, Option<ReaderFont>)>,
     /// The counts of the glyph cache of the last family from the card that was let go.
     pub(crate) last_glyph_cache: Option<paperust_fonts::CacheStats>,
-    /// Families on the card, listed when the settings screen opens.
+    /// Families on the card and those in use, listed when the settings screen opens.
     pub(crate) fonts_available: Vec<String>,
-    /// Folders at the top of the card, listed when the settings screen opens.
+    /// Folders at the top of the card and the one in use, listed when the settings screen opens.
     pub(crate) folders_available: Vec<String>,
     pub(crate) footer: String,
     /// Battery charge from the platform: `None` without a gauge, `Some(None)` while unknown.
@@ -383,6 +383,16 @@ impl Ctx {
     pub(crate) fn prepare_settings(&mut self) {
         self.fonts_available = fonts::list(&*self.storage, &self.data_root);
         self.folders_available = card_folders(&*self.storage, &self.sd_root);
+        // A value in use that the card does not have, or a folder inside another, is offered
+        // too: the list opens on it, and it can be kept.
+        for family in self.settings.font_families() {
+            if !family.is_empty() && !self.fonts_available.contains(family) {
+                self.fonts_available.push(family.clone());
+            }
+        }
+        if self.settings.books_folder_index(&self.folders_available).is_none() {
+            self.folders_available.push(self.settings.books_folder().to_string());
+        }
         // A family that did not load may have been fixed on the card: try it again.
         if self.card_font.as_ref().is_some_and(|(_, font)| font.is_none()) {
             self.card_font = None;

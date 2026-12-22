@@ -1,7 +1,7 @@
 //! The settings, from home or from the book menu, in two levels: the groups ([`Group`]: reading,
 //! display, clock and time, device, network), each with a summary of its values, and the rows of
 //! a group. From the book menu the settings open on the reading group, whose last row leads to
-//! all the groups. A row of two values switches in place; any other value opens a list over the
+//! all the groups. A row of two values but the language switches in place; any other opens a list over the
 //! rows, a level of the front light a stepper ([`sheet`]); actions open their screens. The first
 //! row of the groups is "Back" (or "Apply" once something changed), of a group "‹ Settings". The
 //! settings being edited are [`Ctx::edited`]; they apply when the screen is left.

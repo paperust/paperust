@@ -688,6 +688,11 @@ impl Settings {
         &self.families[self.font_size.index()]
     }
 
+    /// The families of the four font sizes; empty for the built-in one.
+    pub(crate) fn font_families(&self) -> &[String] {
+        &self.families
+    }
+
     /// The place of the family of the current font size in the list of the settings screen:
     /// 0 for the built-in font, then `available` from 1; `None` for a family that is gone.
     pub fn font_index(&self, available: &[String]) -> Option<usize> {
