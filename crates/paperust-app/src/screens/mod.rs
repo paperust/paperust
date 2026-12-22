@@ -216,6 +216,8 @@ pub(crate) enum Transition {
     Redraw(RefreshMode),
     /// Open a screen over this one, drawn with this refresh.
     Push(Box<dyn Screen>, RefreshMode),
+    /// Open a screen in place of this one, drawn with this refresh.
+    Replace(Box<dyn Screen>, RefreshMode),
     /// Back to the screen below.
     Pop,
     /// Back to the screen at the bottom: the page of the open book.

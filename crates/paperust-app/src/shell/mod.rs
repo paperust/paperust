@@ -569,6 +569,11 @@ impl Shell {
                 self.nav.push(screen);
                 self.redraw(renderer, mode)
             }
+            Transition::Replace(screen, mode) => {
+                self.nav.pop();
+                self.nav.push(screen);
+                self.redraw(renderer, mode)
+            }
             Transition::Pop => {
                 let transfer = self.nav.holds(Kind::Transfer);
                 self.nav.pop();

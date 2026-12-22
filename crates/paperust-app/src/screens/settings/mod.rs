@@ -55,7 +55,7 @@ impl Group {
     /// Its rows; the front light only on a board with one, last of the display.
     fn rows(self, light: bool) -> &'static [SettingsAction] {
         use SettingsAction::{
-            BooksFolder, CalibrePassword, Cycle, FirmwareUpdate, Font, Light, Networks, SyncTime, TimeZone,
+            BooksFolder, CalibrePassword, Cycle, FirmwareUpdate, Font, Light, Networks, SyncTime, TimeZone, WifiUpdate,
         };
         const READING: [SettingsAction; 9] = [
             Cycle(Setting::FontSize),
@@ -79,7 +79,7 @@ impl Group {
         ];
         const CLOCK: [SettingsAction; 5] =
             [TimeZone, SyncTime, Cycle(Setting::Clock), Cycle(Setting::DateFormat), Cycle(Setting::BatteryClock)];
-        const DEVICE: [SettingsAction; 3] = [Cycle(Setting::AutoSleep), BooksFolder, FirmwareUpdate];
+        const DEVICE: [SettingsAction; 4] = [Cycle(Setting::AutoSleep), BooksFolder, WifiUpdate, FirmwareUpdate];
         const NETWORK: [SettingsAction; 2] = [Networks, CalibrePassword];
         match self {
             Group::Reading => &READING,
@@ -163,6 +163,8 @@ pub(crate) enum SettingsAction {
     Networks,
     CalibrePassword,
     /// `Firmware Update` of the C++ settings menu.
+    /// Look for a newer release over Wi-Fi.
+    WifiUpdate,
     FirmwareUpdate,
     /// A row of the front light, on a board with one.
     Light(LightRow),
@@ -230,6 +232,7 @@ fn step_value(
         | SettingsAction::SyncTime
         | SettingsAction::Networks
         | SettingsAction::CalibrePassword
+        | SettingsAction::WifiUpdate
         | SettingsAction::FirmwareUpdate => return false,
     }
     true
@@ -351,6 +354,11 @@ impl SettingsScreen {
             SettingsAction::CalibrePassword => {
                 let screen = PasswordScreen::new(Arc::clone(&ctx.storage), &ctx.data_root);
                 return Transition::Push(Box::new(screen), RefreshMode::Half);
+            }
+            SettingsAction::WifiUpdate => {
+                let transfer =
+                    Transfer::new(Arc::clone(&ctx.storage), &ctx.sd_root, &ctx.data_root, Service::ReleaseCheck);
+                return Transition::Push(Box::new(transfer), RefreshMode::Half);
             }
             SettingsAction::FirmwareUpdate => {
                 let screen = UpdateScreen::new(Arc::clone(&ctx.storage), &ctx.sd_root);
@@ -517,6 +525,10 @@ impl RowSource for SettingsRows<'_> {
                 row.mark = Mark::Chevron;
                 value.push_str(t(if ctx.calibre_password.is_set() { Text::PasswordSet } else { Text::PasswordNotSet }));
                 t(Text::CalibrePassword)
+            }
+            SettingsAction::WifiUpdate => {
+                row.mark = Mark::Chevron;
+                t(Text::WifiUpdate)
             }
             SettingsAction::FirmwareUpdate => {
                 row.mark = Mark::Chevron;

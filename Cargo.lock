@@ -573,6 +573,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "paperust-update"
+version = "0.0.0"
+dependencies = [
+ "ed25519-compact",
+ "log",
+ "paperust-app",
+ "paperust-net",
+ "paperust-platform",
+]
+
+[[package]]
 name = "paperust-web"
 version = "0.0.0"
 dependencies = [

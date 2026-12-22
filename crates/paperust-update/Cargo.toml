@@ -1,0 +1,23 @@
+[package]
+name = "paperust-update"
+description = "The firmware update over Wi-Fi: the signed release manifest, then its image to the card"
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+# A product crate of this repository: not published.
+publish = false
+
+[dependencies]
+log = "0.4"
+paperust-app.workspace = true
+paperust-net.workspace = true
+paperust-platform.workspace = true
+
+[dev-dependencies]
+ed25519-compact = { version = "2.6", default-features = false, features = ["opt_size"] }
+
+[lints]
+workspace = true
