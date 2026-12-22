@@ -4,19 +4,48 @@
 
 use paperust_fonts::Style;
 use paperust_gfx::Canvas;
+use paperust_platform::Color;
 
-use crate::Theme;
+use crate::{Rect, Theme};
 
 /// Margin of the list at the sides and above the title; screens laid out like a list use it.
 pub const MARGIN: i32 = 12;
 const ROW_PADDING: i32 = 6;
 
-/// The text of a row: a label on the left and an optional note at the right edge. A
-/// [`RowSource`] writes into it.
+/// The text of a row: a label on the left, an optional note at the right edge and a mark after
+/// it. A [`RowSource`] writes into it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Row {
     pub label: String,
     pub note: String,
+    pub mark: Mark,
+}
+
+/// What a row shows at its right edge, after its note.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Mark {
+    #[default]
+    None,
+    /// The value in use, in a list of values: a check mark.
+    Check,
+    /// The row opens a list or a screen: `›`.
+    Chevron,
+}
+
+/// The chevron of [`Mark::Chevron`]: in the UI font.
+const CHEVRON: &str = "›";
+/// Room between the note and the mark.
+const MARK_GAP: i32 = 6;
+
+/// Draws a check mark in a box of `size` pixels whose top left corner is at `x`, `y`: two
+/// strokes, two pixels thick (the UI font has no `✓`).
+pub fn draw_check(renderer: &mut Canvas, x: i32, y: i32, size: i32, color: Color) {
+    let (left, middle, right) = (x + size / 8, x + size * 3 / 8, x + size - size / 8);
+    let (top, mid, bottom) = (y + size / 4, y + size / 2, y + size * 3 / 4);
+    for thickness in 0..2 {
+        renderer.draw_line(left, mid + thickness, middle, bottom + thickness, color);
+        renderer.draw_line(middle, bottom + thickness, right, top + thickness, color);
+    }
 }
 
 /// The rows of a list.
@@ -152,42 +181,86 @@ impl ListState {
         y += 8;
 
         let footer_height = renderer.line_height(small) + MARGIN;
-        let row_height = renderer.line_height(ui) + ROW_PADDING;
-        let visible = (((height - footer_height - y) / row_height).max(1)) as usize;
+        self.draw_rows(renderer, theme, Rect { x: 0, y, width, height: height - footer_height - y }, rows, empty);
+
+        renderer.draw_text(small, MARGIN, height - footer_height, footer, theme.ink_black(), Style::Regular);
+    }
+
+    /// The height of a row of a list.
+    pub fn row_height(view: &paperust_gfx::View, theme: &Theme) -> i32 {
+        view.line_height(theme.metrics.ui_font) + ROW_PADDING
+    }
+
+    /// Draws the rows that fit `area` (at least one), from its top, or `empty` when there are
+    /// none; the selected one inverted. A row spans the area less [`MARGIN`] at each side for its
+    /// text and half of it for the selection.
+    pub fn draw_rows(&mut self, renderer: &mut Canvas, theme: &Theme, area: Rect, rows: &dyn RowSource, empty: &str) {
+        let ui = theme.metrics.ui_font;
+        let (left, right) = (area.x, area.x + area.width);
+        let mut y = area.y;
+        let row_height = Self::row_height(renderer, theme);
+        let visible = ((area.height / row_height).max(1)) as usize;
         let count = rows.len();
         let top = self.scroll(count, visible);
         (self.rows_y, self.row_height, self.visible, self.count) = (y, row_height, visible, count);
 
         if count == 0 {
-            renderer.draw_text(ui, MARGIN, y, empty, theme.ink_black(), Style::Regular);
+            renderer.draw_text(ui, left + MARGIN, y, empty, theme.ink_black(), Style::Regular);
         }
         let mut row = std::mem::take(&mut self.row);
         for index in top..count.min(top + visible) {
             row.label.clear();
             row.note.clear();
+            row.mark = Mark::None;
             rows.row(index, &mut row);
             let selected = index == self.selected;
-            let (paper, ink_black) =
-                if selected { (theme.ink, theme.paper_black()) } else { (theme.paper, theme.ink_black()) };
+            let (ink, paper, ink_black) = if selected {
+                (theme.paper, theme.ink, theme.paper_black())
+            } else {
+                (theme.ink, theme.paper, theme.ink_black())
+            };
             if selected {
-                renderer.fill_rect(MARGIN / 2, y, width - MARGIN, row_height, theme.ink);
+                renderer.fill_rect(left + MARGIN / 2, y, area.width - MARGIN, row_height, theme.ink);
             }
             let text_y = y + ROW_PADDING / 2;
-            renderer.draw_text(ui, MARGIN, text_y, &row.label, ink_black, Style::Regular);
-            if !row.note.is_empty() {
+            renderer.draw_text(ui, left + MARGIN, text_y, &row.label, ink_black, Style::Regular);
+            let mark_width = match row.mark {
+                Mark::None => 0,
+                Mark::Check => renderer.line_height(ui),
+                Mark::Chevron => renderer.text_width(ui, CHEVRON, Style::Regular),
+            };
+            let note_width = if row.note.is_empty() { 0 } else { renderer.text_width(ui, &row.note, Style::Regular) };
+            let gap = if note_width > 0 && mark_width > 0 { MARK_GAP } else { 0 };
+            let end_width = note_width + gap + mark_width;
+            if end_width > 0 {
                 // The note sits at the right edge on a cleared patch, over a long label, which
-                // the patch hides up to the edge of the screen past the selection.
-                let note_width = renderer.text_width(ui, &row.note, Style::Regular);
-                let note_x = width - MARGIN - note_width;
-                renderer.fill_rect(note_x - 8, y, note_width + 8 + MARGIN / 2, row_height, paper);
-                renderer.fill_rect(width - MARGIN / 2, y, MARGIN / 2, row_height, theme.paper);
-                renderer.draw_text(ui, note_x, text_y, &row.note, ink_black, Style::Regular);
+                // the patch hides up to the edge of the area past the selection.
+                let note_x = right - MARGIN - end_width;
+                renderer.fill_rect(note_x - 8, y, end_width + 8 + MARGIN / 2, row_height, paper);
+                renderer.fill_rect(right - MARGIN / 2, y, MARGIN / 2, row_height, theme.paper);
+                if note_width > 0 {
+                    renderer.draw_text(ui, note_x, text_y, &row.note, ink_black, Style::Regular);
+                }
+                let mark_x = right - MARGIN - mark_width;
+                match row.mark {
+                    Mark::None => {}
+                    Mark::Check => draw_check(renderer, mark_x, text_y, mark_width, ink),
+                    Mark::Chevron => renderer.draw_text(ui, mark_x, text_y, CHEVRON, ink_black, Style::Regular),
+                }
             }
             y += row_height;
         }
         self.row = row;
+    }
 
-        renderer.draw_text(small, MARGIN, height - footer_height, footer, theme.ink_black(), Style::Regular);
+    /// The first row on the screen.
+    pub fn top(&self) -> usize {
+        self.top
+    }
+
+    /// How many rows fit where the list was drawn last; 0 before it was drawn.
+    pub fn visible(&self) -> usize {
+        self.visible
     }
 }
 

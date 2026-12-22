@@ -19,7 +19,15 @@ every screen from these elements.
 - The list (`list`): `ListState` keeps the selected row and the scroll, and draws a full-screen
   list with a title and a footer from a `RowSource` (`len()` and `row(index, &mut Row)`), asking
   only for the rows on the screen and writing them into one `Row` buffer it keeps; the row under
-  a tap, paging by a screenful. Arrays and slices of `&str` are row sources of labels alone.
+  a tap, paging by a screenful. Arrays and slices of `&str` are row sources of labels alone. A
+  row may end in a `Mark`: a drawn check mark (`draw_check`; the UI font has no `✓`) or a
+  chevron `›`. `draw_rows` draws the rows into any area, as the list and the picker do.
+- Sheets over a screen (`modal`): `ModalFrame` (a bordered box with a title), `Picker` (a list
+  of values over the screen, opened on one, with steps, a sheet of values at a time and the
+  value under a tap; it keeps room below its rows for a sample of the value) and `Stepper` (a
+  level set with `−` and `+`, a tap on a segment of its bar, and `Done`, its targets at least
+  `TARGET` = 80 px). A tap outside a sheet is told apart, to cancel it. Snapshots of the sheets
+  on 480 and 528 wide screens, light and dark, are in `testdata/snapshots` (`just bless`).
 - Elements the screens of the app draw: `draw_title`, `draw_enum_value` (a label with its value
   on the right), `draw_centered_text` (at most two centred lines), `draw_progress`, and
   `centered_rect` to fit a cover into a viewport.
