@@ -115,6 +115,12 @@ impl UpdateScreen {
         Self { storage, file, phase: Phase::Ready { found }, request: None }
     }
 
+    /// The screen of an update already asked for with `request`: the image came over Wi-Fi.
+    pub fn started(storage: Arc<dyn Storage>, request: &UpdateRequest) -> Self {
+        let phase = Phase::Updating { done: 0, total: 0, shown: 0 };
+        Self { storage, file: request.image.clone(), phase, request: None }
+    }
+
     /// The image to update from, once Power asked for it.
     pub fn take_request(&mut self) -> Option<UpdateRequest> {
         self.request.take()

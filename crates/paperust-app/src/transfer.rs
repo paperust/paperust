@@ -128,6 +128,10 @@ pub enum Service {
     /// The time from NTP servers, for the clock; the network joined is a station, never the
     /// hotspot.
     Time,
+    /// The manifest of the latest release, on a network joined.
+    ReleaseCheck,
+    /// The image of the release that [`Service::ReleaseCheck`] found, into the data folder.
+    ReleaseDownload,
 }
 
 /// Why a Calibre session failed, as the screen tells it.
@@ -200,6 +204,33 @@ pub enum TimeStatus {
     Failed,
 }
 
+/// Why an update over Wi-Fi went no further.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseFailure {
+    /// No server gave the whole manifest or image.
+    Network,
+    /// The manifest is not signed by a trusted key, or the image is not the one it lists.
+    NotTrusted,
+    /// The image could not be written to the card.
+    Card,
+}
+
+/// News of an update over Wi-Fi, from the platform.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReleaseStatus {
+    /// The running version is the latest, or the release has no image for this board.
+    Current { running: String },
+    /// A newer release, whose image takes `size` bytes. The check is over.
+    Found { running: String, version: String, size: u64 },
+    /// Bytes of the image received so far.
+    Receiving { received: u64, total: u64 },
+    /// The image arrived and is the one of the manifest: the path of the file. The download is
+    /// over.
+    Ready { image: std::path::PathBuf },
+    /// The check or the download is over.
+    Failed(ReleaseFailure),
+}
+
 /// What the radio did, from the platform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NetEvent {
@@ -231,6 +262,9 @@ pub enum NetEvent {
     /// The result of the sync the platform runs while [`crate::Shell::service`] is
     /// [`Service::Time`].
     Time(TimeStatus),
+    /// News of the check or the download the platform runs while [`crate::Shell::service`] is
+    /// [`Service::ReleaseCheck`] or [`Service::ReleaseDownload`].
+    Release(ReleaseStatus),
 }
 
 /// A row of the mode list.
@@ -502,6 +536,40 @@ struct TimeScreen {
     clock: Clock,
 }
 
+/// Where an update over Wi-Fi stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Update {
+    Checking,
+    Current {
+        running: String,
+    },
+    Found {
+        running: String,
+        version: String,
+        size: u64,
+    },
+    /// `shown`: the progress last drawn, in thousandths.
+    Downloading {
+        received: u64,
+        total: u64,
+        shown: u64,
+    },
+    Failed(ReleaseFailure),
+}
+
+/// The screen of the update over Wi-Fi.
+#[derive(Debug)]
+struct ReleaseScreen {
+    network: String,
+    ip: String,
+    /// False after the link was lost.
+    link: bool,
+    update: Update,
+}
+
+/// The bar of a download is drawn again after this many thousandths more.
+const DOWNLOAD_STEP: u64 = 50;
+
 /// How the time set is shown: the clock settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClockFormat {
@@ -649,6 +717,7 @@ enum Phase {
     Calibre(CalibreScreen),
     LocalSend(LocalSendScreen),
     Printer(PrinterScreen),
+    Release(ReleaseScreen),
     Time(TimeScreen),
 }
 
@@ -735,6 +804,11 @@ impl Transfer {
             Phase::LocalSend(screen) if screen.link && !screen.failed => Some(Service::LocalSend),
             Phase::Printer(screen) if screen.link && !screen.failed => Some(Service::Printer),
             Phase::Time(screen) if screen.link && screen.clock == Clock::Syncing => Some(Service::Time),
+            Phase::Release(screen) if screen.link => match screen.update {
+                Update::Checking => Some(Service::ReleaseCheck),
+                Update::Downloading { .. } => Some(Service::ReleaseDownload),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -750,6 +824,7 @@ impl Transfer {
             Phase::LocalSend(screen) => screen.link,
             Phase::Printer(screen) => screen.link,
             Phase::Time(screen) => screen.link,
+            Phase::Release(screen) => screen.link,
             _ => false,
         }
     }
@@ -763,7 +838,8 @@ impl Transfer {
         // Calibre is found on the network joined, and the time beyond it; a hotspot has
         // neither ("hotspot is useless for NTP"). LocalSend senders join the hotspot as the
         // web browser does.
-        if !matches!(self.service, Service::Calibre | Service::Time) {
+        if !matches!(self.service, Service::Calibre | Service::Time | Service::ReleaseCheck | Service::ReleaseDownload)
+        {
             modes.push(Mode::Hotspot);
         }
         modes
@@ -792,6 +868,10 @@ impl Transfer {
             (Service::Time, typed) => {
                 self.keep(&ssid, typed);
                 self.phase = Phase::Time(TimeScreen { network, ip, link: true, clock: Clock::Syncing });
+            }
+            (Service::ReleaseCheck | Service::ReleaseDownload, typed) => {
+                self.keep(&ssid, typed);
+                self.phase = Phase::Release(ReleaseScreen { network, ip, link: true, update: Update::Checking });
             }
             (Service::Calibre, typed) => {
                 self.keep(&ssid, typed);
@@ -825,6 +905,18 @@ impl Transfer {
             return self.back();
         }
         screen.clock = Clock::Syncing;
+        Transition::Redraw(RefreshMode::Half)
+    }
+
+    /// Power on the screen of the update over Wi-Fi: downloads the release found, checks again
+    /// after a failure, and otherwise leaves as Back does.
+    fn release_power(&mut self) -> Transition {
+        let Phase::Release(screen) = &mut self.phase else { return Transition::Stay };
+        screen.update = match screen.update {
+            Update::Found { size, .. } if screen.link => Update::Downloading { received: 0, total: size, shown: 0 },
+            Update::Failed(_) if screen.link => Update::Checking,
+            _ => return self.back(),
+        };
         Transition::Redraw(RefreshMode::Half)
     }
 
@@ -1041,6 +1133,7 @@ impl Transfer {
             Phase::Calibre(_) if short_power => self.calibre_power(),
             Phase::LocalSend(_) if short_power => self.localsend_power(),
             Phase::Time(_) if short_power => self.time_power(),
+            Phase::Release(_) if short_power => self.release_power(),
             Phase::Printer(_) => match event {
                 InputEvent::Press(Button::Up | Button::Left) => self.printer_step(false),
                 InputEvent::Press(Button::Down | Button::Right) => self.printer_step(true),
@@ -1067,7 +1160,8 @@ impl Transfer {
             | Phase::Calibre(_)
             | Phase::LocalSend(_)
             | Phase::Printer(_)
-            | Phase::Time(_) => Transition::Pop,
+            | Phase::Time(_)
+            | Phase::Release(_) => Transition::Pop,
             Phase::Networks(_) => self.back_to_modes(Mode::Join),
             Phase::Password { ssid, .. } | Phase::JoinFailed { ssid } => {
                 let ssid = std::mem::take(ssid);
@@ -1111,6 +1205,7 @@ impl Transfer {
             Phase::LocalSend(_) => self.localsend_power(),
             Phase::Printer(_) => self.printer_power(),
             Phase::Time(_) => self.time_power(),
+            Phase::Release(_) => self.release_power(),
             _ => Transition::Stay,
         }
     }
@@ -1273,6 +1368,17 @@ impl Transfer {
                 screen.link = true;
                 Transition::Redraw(RefreshMode::Half)
             }
+            // A check or a download cut by the link starts anew when it is back.
+            (Phase::Release(screen), NetEvent::Lost) if screen.link => {
+                screen.link = false;
+                Transition::Redraw(RefreshMode::Half)
+            }
+            (Phase::Release(screen), NetEvent::Connected { ip }) if !screen.link => {
+                screen.ip = ip;
+                screen.link = true;
+                Transition::Redraw(RefreshMode::Half)
+            }
+            (Phase::Release(screen), NetEvent::Release(status)) => release_status(screen, status),
             // The clock is set even if the screen let go of the sync meanwhile.
             (Phase::Time(screen), NetEvent::Time(status)) if screen.clock == Clock::Syncing => {
                 screen.clock = match status {
@@ -1378,6 +1484,7 @@ impl Transfer {
             Phase::Calibre(screen) => draw_calibre(canvas, theme, language, screen),
             Phase::LocalSend(screen) => draw_localsend(canvas, theme, language, screen),
             Phase::Printer(screen) => draw_printer(canvas, theme, language, screen),
+            Phase::Release(screen) => draw_release(canvas, theme, language, screen),
             Phase::Time(screen) => draw_time(canvas, theme, language, screen, self.clock_format),
         }
     }
@@ -1418,6 +1525,83 @@ fn draw_time(canvas: &mut Canvas, theme: &Theme, language: Language, screen: &Ti
         }
         Clock::Failed => {
             text(canvas, t(Text::TimeSyncFailed));
+            Text::HintRestartCalibre
+        }
+    };
+    let footer_y = height - canvas.line_height(builtin::SMALL) - MARGIN;
+    canvas.draw_text(builtin::SMALL, MARGIN, footer_y, t(hint), true, Style::Regular);
+}
+
+/// News of the check or the download; [`ReleaseStatus::Ready`] is the screen's, which leaves.
+fn release_status(screen: &mut ReleaseScreen, status: ReleaseStatus) -> Transition {
+    screen.update = match (&screen.update, status) {
+        (Update::Checking, ReleaseStatus::Current { running }) => Update::Current { running },
+        (Update::Checking, ReleaseStatus::Found { running, version, size }) => Update::Found { running, version, size },
+        (Update::Downloading { shown, .. }, ReleaseStatus::Receiving { received, total }) => {
+            let now = received.min(total).saturating_mul(1000).checked_div(total).unwrap_or(0);
+            // A download that began again after a lost link starts its bar again.
+            let moved = now >= shown + DOWNLOAD_STEP || now < *shown;
+            let shown = if moved { now } else { *shown };
+            screen.update = Update::Downloading { received, total, shown };
+            return if moved { Transition::Redraw(RefreshMode::Fast) } else { Transition::Stay };
+        }
+        (Update::Checking | Update::Downloading { .. }, ReleaseStatus::Failed(failure)) => Update::Failed(failure),
+        _ => return Transition::Stay,
+    };
+    Transition::Redraw(RefreshMode::Half)
+}
+
+fn draw_release(canvas: &mut Canvas, theme: &Theme, language: Language, screen: &ReleaseScreen) {
+    let t = |text: Text| text.get(language);
+    canvas.clear_screen(Color::White);
+    let (width, height) = (canvas.screen_width(), canvas.screen_height());
+    canvas.draw_text(builtin::UI, MARGIN, MARGIN, t(Text::WifiUpdate), true, Style::Bold);
+    let line = canvas.line_height(builtin::UI);
+    canvas.fill_rect(MARGIN, MARGIN + line + 4, width - 2 * MARGIN, 1, Color::Black);
+
+    let mut y = height / 2 - 80;
+    let mut text = |canvas: &mut Canvas, words: &str| {
+        let lines = paperust_ui::draw_centered_text(canvas, theme, y, words);
+        y += (lines.max(1) * line).max(30) + 10;
+        y
+    };
+    let hint = match &screen.update {
+        Update::Current { running } => {
+            text(canvas, t(Text::UpToDate));
+            text(canvas, running);
+            Text::HintReturn
+        }
+        _ if !screen.link => {
+            text(canvas, t(Text::LinkLost));
+            Text::HintReturn
+        }
+        Update::Checking => {
+            text(canvas, t(Text::CheckingUpdate));
+            text(canvas, &format!("{} {}", screen.network, screen.ip));
+            Text::HintStopCalibre
+        }
+        Update::Found { running, version, size } => {
+            let megabytes = size.div_ceil(100_000);
+            text(canvas, &format!("{}: {version}", t(Text::NewVersion)));
+            text(canvas, &format!("{}.{} MB", megabytes / 10, megabytes % 10));
+            text(canvas, &format!("{}: {running}", t(Text::ThisVersion)));
+            Text::HintDownload
+        }
+        Update::Downloading { received, total, .. } => {
+            let y = text(canvas, t(Text::Downloading));
+            let done = received.min(total).saturating_mul(1000).checked_div(*total).unwrap_or(0) as i32;
+            paperust_ui::draw_progress(canvas, theme, y, done, 1000);
+            Text::HintStopCalibre
+        }
+        Update::Failed(failure) => {
+            text(
+                canvas,
+                t(match failure {
+                    ReleaseFailure::Network => Text::ReleaseUnreachable,
+                    ReleaseFailure::NotTrusted => Text::ReleaseNotTrusted,
+                    ReleaseFailure::Card => Text::ReleaseNotStored,
+                }),
+            );
             Text::HintRestartCalibre
         }
     };
@@ -1800,6 +1984,8 @@ impl screens::Screen for Transfer {
             Some(Service::LocalSend) => "localsend",
             Some(Service::Printer) => "printer",
             Some(Service::Time) => "time sync",
+            Some(Service::ReleaseCheck) => "update check",
+            Some(Service::ReleaseDownload) => "update download",
         }
     }
 
@@ -1809,6 +1995,17 @@ impl screens::Screen for Transfer {
             Event::Button(event) => self.handle(event, language),
             Event::Back => self.back(),
             Event::Tap { x, y } => self.tap(view, &ctx.theme, x, y, language),
+            // The image is here: the radio goes off and the platform installs it, with the checks
+            // and the screen of an update from the card.
+            Event::Net(NetEvent::Release(ReleaseStatus::Ready { image }))
+                if self.service() == Some(Service::ReleaseDownload) =>
+            {
+                let request = crate::UpdateRequest { image, unsigned_confirmed: false };
+                let screen = crate::firmware_update::UpdateScreen::started(Arc::clone(&self.storage), &request);
+                ctx.firmware_request = Some(request);
+                ctx.net_request = Some(NetRequest::Stop);
+                return Transition::Replace(Box::new(screen), RefreshMode::Half);
+            }
             Event::Net(event) => {
                 // The code of the web server is drawn when the link is up, as the radio's being
                 // on makes the device's generator truly random; it holds for the rest of the

@@ -221,6 +221,17 @@ texts! {
     FirmwareUpdateInProgress => "Firmware update in progress", "Идёт обновление прошивки";
     DoNotPowerOff => "Do not power off", "Не выключайте устройство";
     ForcedFileKept => "Could not remove /force_update.bin: the current firmware stays. Remove the file on a computer.", "Не удалось удалить /force_update.bin: остаётся текущая прошивка. Удалите файл на компьютере.";
+    // The update over Wi-Fi.
+    WifiUpdate => "Update over Wi-Fi", "Обновление по Wi-Fi";
+    CheckingUpdate => "Checking for an update...", "Проверка обновления...";
+    UpToDate => "This is the latest version", "Установлена последняя версия";
+    NewVersion => "New version", "Новая версия";
+    ThisVersion => "Installed", "Установлена";
+    Downloading => "Downloading...", "Загрузка...";
+    ReleaseUnreachable => "Could not reach the update server", "Сервер обновлений недоступен";
+    ReleaseNotTrusted => "The update is not signed by Paperust", "Обновление не подписано Paperust";
+    ReleaseNotStored => "Could not write the update to the card", "Не удалось записать обновление на карту";
+    HintDownload => "Power: download and install, Back: leave", "Power: загрузить и установить, Назад: выйти";
     // LocalSend.
     LocalSend => "LocalSend", "LocalSend";
     WaitingForFiles => "Waiting for files...", "Ожидание файлов...";

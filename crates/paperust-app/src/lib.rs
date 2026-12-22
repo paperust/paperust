@@ -72,7 +72,8 @@ pub use sleep_image::{
 pub use time_zone::Zone;
 pub use transfer::{
     CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,
-    NetEvent, NetRequest, PRINTER_FOLDER, PRINTER_PORT, PrinterStatus, ScannedNetwork, Service, TimeStatus,
+    NetEvent, NetRequest, PRINTER_FOLDER, PRINTER_PORT, PrinterStatus, ReleaseFailure, ReleaseStatus, ScannedNetwork,
+    Service, TimeStatus,
 };
 
 #[cfg(test)]
