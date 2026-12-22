@@ -224,7 +224,7 @@ texts! {
     // The update over Wi-Fi.
     WifiUpdate => "Update over Wi-Fi", "Обновление по Wi-Fi";
     CheckingUpdate => "Checking for an update...", "Проверка обновления...";
-    UpToDate => "This is the latest version", "Установлена последняя версия";
+    UpToDate => "No newer version found", "Новой версии нет";
     NewVersion => "New version", "Новая версия";
     ThisVersion => "Installed", "Установлена";
     Downloading => "Downloading...", "Загрузка...";

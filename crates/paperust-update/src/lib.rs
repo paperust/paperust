@@ -51,6 +51,8 @@ pub struct Options {
     /// The data folder of the card.
     pub folder: PathBuf,
     pub stack_size: usize,
+    /// Called on the thread as it ends, such as to log its stack.
+    pub at_end: Option<fn()>,
 }
 
 /// A release found by a check, for the download after it.
@@ -114,6 +116,9 @@ impl Job {
                 if !flag.load(Ordering::Relaxed) {
                     let _ = sender.send(last);
                 }
+                if let Some(at_end) = options.at_end {
+                    at_end();
+                }
             })?;
         Ok(Job { service, news, stop, thread: Some(thread) })
     }
@@ -157,6 +162,10 @@ impl Driver {
         }
         let service = service.filter(|_| self.ended.is_none())?;
         let Some(job) = &self.job else {
+            if threads_running() > 0 {
+                // A stopped thread that outlived `JOIN_WAIT` may still hold the part file.
+                return None;
+            }
             let found = if service == Service::ReleaseDownload { Some(self.found.clone()?) } else { None };
             match Job::start(service, options(), found) {
                 Ok(job) => self.job = Some(job),
@@ -184,7 +193,8 @@ impl Driver {
         Some(status)
     }
 
-    /// Whether a thread of the update may still use the card.
+    /// Whether a check or a download is under way; a stopped thread may still end
+    /// ([`threads_running`]).
     pub fn running(&self) -> bool {
         self.job.is_some()
     }
@@ -204,6 +214,10 @@ fn worse(old: ReleaseFailure, new: ReleaseFailure) -> ReleaseFailure {
 }
 
 fn check(options: &Options, stop: &Arc<AtomicBool>) -> News {
+    // Left by a power cut during a download or its update.
+    for name in [PART_FILE, IMAGE_FILE] {
+        let _ = fs::remove_file(options.folder.join(name));
+    }
     let mut failure = ReleaseFailure::Network;
     for (source, base) in options.sources.iter().enumerate() {
         match manifest(options, base, stop) {

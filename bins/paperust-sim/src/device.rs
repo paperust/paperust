@@ -136,8 +136,9 @@ impl SimBoard {
             keys: paperust_platform::firmware::signature::TRUSTED_KEYS,
             board: if self.board == Board::X4Pro { "x4pro" } else { "xteink_c3" },
             running: env!("CARGO_PKG_VERSION"),
-            folder: self.sd_root.join(".paperust"),
+            folder: self.sd_root.join(paperust_app::DATA_DIR),
             stack_size: 256 * 1024,
+            at_end: None,
         };
         loop {
             if let Some(status) = self.update.step(service, options) {

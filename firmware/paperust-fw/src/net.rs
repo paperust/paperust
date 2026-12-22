@@ -228,6 +228,11 @@ fn log_web_stack() {
     log::info!("web: thread ends, {free} B of its {} B stack never used", paperust_web::SERVER_STACK);
 }
 
+/// Logs how much of its stack the thread of the update used, as it ends.
+fn log_update_stack() {
+    log::info!("update: thread ends, {} B of its stack never used", crate::esp_sys_ext::system::stack_high_water_mark());
+}
+
 /// The threads of the network services that may still use the card or the radio.
 pub fn workers_running() -> usize {
     paperust_net::workers_running() + paperust_update::threads_running()
@@ -248,11 +253,14 @@ fn release_options(card: &str) -> paperust_update::Options {
     paperust_update::Options {
         sources,
         connect,
-        keys: paperust_platform::firmware::signature::TRUSTED_KEYS,
+        // Never the development key, which everyone has: on the network it would let anyone
+        // offer firmware to a local build.
+        keys: paperust_platform::firmware::signature::RELEASE_KEYS,
         board: if cfg!(feature = "esp32c3") { "xteink_c3" } else { "x4pro" },
         running: crate::app_desc::version!(),
-        folder: std::path::Path::new(card).join(".paperust"),
+        folder: std::path::Path::new(card).join(paperust_app::DATA_DIR),
         stack_size,
+        at_end: Some(log_update_stack),
     }
 }
 

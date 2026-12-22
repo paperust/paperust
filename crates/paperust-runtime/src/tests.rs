@@ -49,6 +49,8 @@ struct Scripted {
     failing: bool,
     events: VecDeque<InputEvent>,
     news: VecDeque<NetEvent>,
+    /// What a scan finds.
+    networks: Vec<paperust_app::ScannedNetwork>,
     power: Power,
     /// The local time given last ([`Host::local_time`]).
     local_time: Option<i64>,
@@ -77,6 +79,7 @@ impl Scripted {
             failing: false,
             events: VecDeque::new(),
             news: VecDeque::new(),
+            networks: Vec::new(),
             power: Power::default(),
             local_time: None,
             screens: Vec::new(),
@@ -183,7 +186,7 @@ impl Host for Scripted {
                 Some(NetEvent::HotspotStarted { ssid: "Paperust".into(), ip: "10.0.0.1".into() })
             }
             NetRequest::Connect { .. } => Some(NetEvent::Connected { ip: "10.0.0.2".into() }),
-            NetRequest::Scan => Some(NetEvent::ScanDone(Vec::new())),
+            NetRequest::Scan => Some(NetEvent::ScanDone(self.networks.clone())),
             NetRequest::Stop => None,
         }
     }
@@ -517,7 +520,7 @@ fn a_pass_of_the_radio_takes_a_bounded_number_of_news() {
 fn to_firmware_update(runtime: &mut Runtime<Scripted>) {
     use Button::{Down, Power, Up};
     // The groups open on the first one, "Reading"; a group on its first setting.
-    for button in [Up, Down, Down, Down, Power, Down, Down, Power] {
+    for button in [Up, Down, Down, Down, Power, Down, Down, Down, Power] {
         pass(runtime, &press(button));
     }
 }
@@ -581,7 +584,9 @@ fn the_progress_of_long_work_comes_between_the_frame_of_its_event_and_an_update(
     // "Go to" lays the book out to its end as long work. An update waiting at the same time
     // (set here by hand: the settings ask for it from a screen of their own) comes after it.
     runtime.core.update = Some(UpdateRequest { image: card.0.join("firmware.bin"), unsigned_confirmed: false });
-    let calls = pass(&mut runtime, &[InputEvent::Release { button: Button::Power, long: false }]);
+    runtime.host_mut().calls.clear();
+    runtime.handle(InputEvent::Release { button: Button::Power, long: false });
+    let calls = runtime.host().calls.clone();
     assert!(runtime.app().book_is_complete(), "laid out: {calls:?}");
     let shown = shown(&calls);
     let ota = shown.iter().position(|call| *call == Call::Ota).expect("updated");
@@ -625,7 +630,7 @@ fn a_request_of_a_step_without_a_radio_pass_is_carried_out_first_in_the_next_pas
 }
 
 #[test]
-fn an_update_asked_for_outside_an_input_event_waits_for_the_next_one() {
+fn an_update_asked_for_outside_an_input_event_runs_in_the_next_pass() {
     let card = Card::new("late-update", "");
     std::fs::write(card.0.join("firmware.bin"), vec![0u8; 100_000]).unwrap();
     let mut runtime = card.runtime(Scripted::new(), false);
@@ -634,12 +639,39 @@ fn an_update_asked_for_outside_an_input_event_waits_for_the_next_one() {
     let now_ms = runtime.host().now_ms;
     runtime.show(Step::Input { event: InputEvent::Release { button: Button::Power, long: false }, now_ms });
     assert!(runtime.core.update.is_some(), "asked for");
-    // A pass without input does not update.
     let calls = pass(&mut runtime, &[]);
-    assert!(!calls.contains(&Call::Ota), "{calls:?}");
-    let calls = pass(&mut runtime, &[InputEvent::Press(Button::Down)]);
     assert_eq!(shown(&calls).iter().filter(|call| **call == Call::Ota).count(), 1, "{calls:?}");
     assert!(runtime.core.update.is_none());
+}
+
+#[test]
+fn an_image_that_came_over_wi_fi_is_installed_without_input_after_the_radio_stopped() {
+    use Button::{Down, Power, Up};
+    use paperust_app::{ReleaseStatus, ScannedNetwork};
+    let card = Card::new("wifi-update", "");
+    let image = card.0.join("update.bin");
+    std::fs::write(&image, vec![0u8; 100_000]).unwrap();
+    let mut host = Scripted::new();
+    host.networks = vec![ScannedNetwork { ssid: b"Cafe".to_vec(), rssi: -40, secured: false }];
+    let mut runtime = card.runtime(host, false);
+    // The settings, "Device", "Update over Wi-Fi", "Join Network", the network.
+    for button in [Up, Down, Down, Down, Power, Down, Down, Power, Power, Power] {
+        pass(&mut runtime, &press(button));
+    }
+    let news = |runtime: &mut Runtime<Scripted>, event: NetEvent| {
+        runtime.host_mut().news.push_back(event);
+        pass(runtime, &[])
+    };
+    let found = ReleaseStatus::Found { running: "0.1.0".into(), version: "0.2.0".into(), size: 100_000 };
+    news(&mut runtime, NetEvent::Release(found));
+    pass(&mut runtime, &press(Power));
+    let calls = news(&mut runtime, NetEvent::Release(ReleaseStatus::Ready { image: image.clone() }));
+    let at = |wanted: Call| calls.iter().rposition(|call| *call == wanted);
+    let ota = at(Call::Ota).expect("installed in the same pass");
+    assert!(at(Call::Radio(NetRequest::Stop)).is_some_and(|stop| stop < ota), "{calls:?}");
+    assert!(at(Call::Demand(false)).is_some_and(|gone| gone < ota), "{calls:?}");
+    assert!(calls[ota..].contains(&Call::Restart), "{calls:?}");
+    assert!(!image.exists());
 }
 
 /// On Lite with a saved network, from the second page of the book to "Sync time" in its

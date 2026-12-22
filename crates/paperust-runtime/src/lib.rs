@@ -169,7 +169,8 @@ struct Core {
     renderer: Renderer<'static>,
     /// The request to the radio not carried out yet: a newer one replaces it.
     request: Option<NetRequest>,
-    /// The firmware image an update was asked from, carried out after the input that asked.
+    /// The firmware image an update was asked from, carried out after the input or the news of the
+    /// radio that asked.
     update: Option<UpdateRequest>,
 }
 
@@ -390,18 +391,24 @@ impl<H: Host> Runtime<H> {
         self.core.apply(&mut self.host, news);
         self.core.apply(&mut self.host, shown);
         self.settle();
-        // An update the settings asked for: written with its progress on the screen, then a
-        // restart after the result was shown.
-        if let Some(request) = self.core.update.take() {
-            self.update(&request);
-        }
+        self.run_update();
         self.note_screen();
     }
 
-    /// Carries out the request to the radio that waits and shows the news of the radio.
+    /// Carries out the request to the radio that waits and shows the news of the radio, then
+    /// installs an image that came over it, with the radio off.
     pub fn drive_radio(&mut self) {
         let news = self.radio_pass();
         self.core.apply(&mut self.host, news);
+        self.run_update();
+    }
+
+    /// The firmware update the application asked for, if any: written with its progress on the
+    /// screen, then a restart after the result was shown.
+    fn run_update(&mut self) {
+        if let Some(request) = self.core.update.take() {
+            self.update(&request);
+        }
     }
 
     /// Gives the application the battery, the time and external power; while the clock shows,

@@ -162,9 +162,9 @@ pub(crate) enum SettingsAction {
     /// The saved Wi-Fi networks.
     Networks,
     CalibrePassword,
-    /// `Firmware Update` of the C++ settings menu.
     /// Look for a newer release over Wi-Fi.
     WifiUpdate,
+    /// `Firmware Update` of the C++ settings menu.
     FirmwareUpdate,
     /// A row of the front light, on a board with one.
     Light(LightRow),
@@ -723,7 +723,7 @@ mod tests {
             for setting in Setting::ALL {
                 assert!(actions.contains(&SettingsAction::Cycle(*setting)), "{setting:?}");
             }
-            assert_eq!(count, Setting::ALL.len() + 7 + if light { 4 } else { 0 });
+            assert_eq!(count, Setting::ALL.len() + 8 + if light { 4 } else { 0 });
         }
     }
 }
