@@ -45,6 +45,12 @@ pub(crate) trait Screen: Any {
     /// Which screen this is, for what the platform asks of the shell.
     fn kind(&self) -> Kind;
 
+    /// Its name for the log of a board ([`Shell::screen_name`](crate::Shell::screen_name)); a
+    /// screen that shares its kind with others has its own.
+    fn name(&self) -> &'static str {
+        self.kind().name()
+    }
+
     /// Acts on an event; `view` is the frame on the panel, in the orientation it was drawn in,
     /// for the touch areas.
     fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition;
@@ -125,6 +131,29 @@ pub(crate) enum Kind {
     /// A notice over the screen that asked for something it cannot have now.
     Notice,
     ImportQuestion,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Home => "home",
+            Kind::Library => "library",
+            Kind::Reader => "reader",
+            Kind::BookMenu => "book menu",
+            Kind::GoTo => "go to",
+            Kind::Statistics => "statistics",
+            Kind::Settings => "settings",
+            Kind::Page => "settings page",
+            Kind::Apps => "apps",
+            Kind::App => "app",
+            Kind::Transfer => "transfer",
+            Kind::Working => "working",
+            Kind::Note => "note",
+            Kind::Message => "message",
+            Kind::Notice => "notice",
+            Kind::ImportQuestion => "import question",
+        }
+    }
 }
 
 /// What happens to the screen on top.

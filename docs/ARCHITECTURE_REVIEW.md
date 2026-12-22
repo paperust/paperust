@@ -1414,7 +1414,7 @@ both images.
 | G12 | An OPDS client; LocalSend over HTTPS (mbedTLS, S3 only) | N2 |
 | G13 | Language files from the card, more interface languages | A3 |
 | G14 | New formats as IR producers: DOCX, Mobi/AZW3, RTF | D4 |
-| G15 | A heap high-water mark per screen on the C3 | D3 |
+| G15 | A heap high-water mark per screen on the C3 (done 2026-12-22: in the log, by the name of the screen; see below; the numbers wait for a device) | D3 |
 | G16 | New boards as a descriptor plus a panel driver | P3, P6 |
 | G17 | A `no_std` build (esp-hal) for the C3, once the app depends only on HAL traits | P3, D7 |
 
@@ -1632,6 +1632,22 @@ runs in 60 s, nothing found. Images: C3 5,137,504 B (+43.3 KB), X4 Pro 5,115,520
 zone table and its names the larger part. Peak heap (`just heap`,
 `main` measured beside): the exact peak of the process is the same in every scenario of a book,
 and 1 KiB lower in those that sync the time from the settings of a book.
+
+**G15, a heap mark per screen on the C3 (2026-12-22).** ESP-IDF counts the least free heap since
+start; `heap_caps_monitor_local_minimum_free_size_start` starts the count anew, and may be called
+again without a stop. The C3 image reads and restarts it each time the loop tells it the screen on
+top (`Host::screen`: after the first screen, the radio's part of a pass, every input event and
+every pass). `HeapMarks` of paperust-runtime, tested on the PC, keeps two numbers of a screen, of
+the visit and of all visits: the least free heap while it was open, and the least while it was
+opened. The second counts from the memory of the screen it replaced (a book is dropped only after
+home is read), so it is a peak of the change and not of the screen alone. The log has `heap screen
+<name>: …` as a screen is left, the same `so far` every 30 s for the screen on top, and `heap mark
+<name>: …` for every screen before the sleep (the sleep screen among them) or the restart after an
+update. The remote image, display only on the C3, logs none. `lowest` of the other heap lines is
+now the least of the sums taken at each look, no longer the sum of the least of each heap region,
+so it can be higher than in logs of earlier images. The C3 image is 3.1 KB larger (5,140,608 B), the X4 Pro image 0.9 KB (5,116,448 B).
+Left for a device: the marks themselves, with the C3 memory measurement of the site's
+Verification page.
 
 ## 7. Owner's decisions and open questions
 

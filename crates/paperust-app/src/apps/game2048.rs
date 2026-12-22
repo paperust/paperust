@@ -659,6 +659,10 @@ impl Screen for Game2048App {
         Kind::App
     }
 
+    fn name(&self) -> &'static str {
+        "2048"
+    }
+
     fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
         match super::input(&event) {
             Some(input) => self.handle_input(input, view, &ctx.app_context()),

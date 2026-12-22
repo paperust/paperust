@@ -68,6 +68,7 @@ use paperust_platform::board::Pins;
 use paperust_platform::power::{BatterySource, ExternalSign};
 use paperust_platform::xteink_c3;
 use paperust_platform::{Board, Chip, Framebuffer};
+use paperust_runtime::HeapMarks;
 #[cfg(not(feature = "remote"))]
 use paperust_runtime::Runtime;
 use probe_io::{GpioProbeIo, ProbePins};
@@ -124,7 +125,7 @@ fn heap() -> (usize, usize, usize) {
     use esp_sys_ext::heap;
     (
         heap::free_size(sys::MALLOC_CAP_8BIT),
-        heap::minimum_free_size(sys::MALLOC_CAP_8BIT),
+        heap::lowest_free_size(),
         heap::largest_free_block(sys::MALLOC_CAP_8BIT),
     )
 }
@@ -346,6 +347,7 @@ fn main() -> Result<(), sys::EspError> {
         shown_at: Instant::now(),
         last_report: Instant::now(),
         book_open: false,
+        heap_marks: HeapMarks::default(),
     };
     // The remote image, display mode only: the radio once the update at start is done, so that
     // the two never compete for memory, for the link it holds (docs/REMOTE.md). Display mode
@@ -387,6 +389,8 @@ fn main() -> Result<(), sys::EspError> {
         host.read = host.sensors.read(boot.elapsed().as_millis() as u32);
         let battery = host.read.0.percentage;
         runtime.app_mut().set_battery(battery);
+        // The first screen is opened from here: the boot before it is not its use.
+        esp_sys_ext::heap::take_lowest();
         runtime.start();
         // A new image is confirmed a while after its first screen.
         runtime.host().confirmation.first_screen();

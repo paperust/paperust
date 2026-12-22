@@ -161,6 +161,9 @@ impl<Card> Host for X4Pro<Card> {
         crate::local_time::keep(seconds);
     }
 
+    /// 8 MB of PSRAM: only the C3 keeps the heap by screen.
+    fn screen(&mut self, _: &'static str) {}
+
     fn radio(&mut self, request: NetRequest, app: &mut Shell) -> Option<NetEvent> {
         net::request(self.radio.as_mut(), request, app)
     }

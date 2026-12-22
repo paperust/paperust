@@ -7,6 +7,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+use esp_idf_svc::sys;
 use paperust_app::{ClockFrame, FirmwareResult, Light, NetEvent, NetRequest, Shell, UpdateRequest};
 use paperust_epd::{AnyPanel, FrameRef, Panel, PanelError};
 use paperust_gfx::Orientation;
@@ -15,8 +16,9 @@ use paperust_platform::battery::Status;
 use paperust_platform::firmware::ImageRules;
 use paperust_platform::power::PowerSigns;
 use paperust_platform::{Board, InputEvent};
-use paperust_runtime::{Host, Power, Screen};
+use paperust_runtime::{HeapMark, HeapMarks, Host, Power, Screen};
 
+use crate::esp_sys_ext::heap;
 use crate::{C3Clock, SD_ROOT, buttons, clock_wake, log_heap, net, panel, power, spi, supply, update};
 
 /// How often the heap is logged: the measurements of RAM on the device.
@@ -70,6 +72,21 @@ pub struct XteinkC3<Card> {
     pub last_report: Instant,
     /// A book was open at the last pass: its opening and closing are logged with the heap.
     pub book_open: bool,
+    /// The least free heap of each screen.
+    pub heap_marks: HeapMarks,
+}
+
+/// Logs the least free heap of a screen, `when` after its name.
+fn log_mark(when: &str, mark: &HeapMark) {
+    let (visit, lowest) = (mark.visit, mark.lowest);
+    log::info!(
+        "heap screen {}{when}: lowest {} B, opening it {} B; since start {} B, {} B",
+        mark.screen,
+        visit.open,
+        visit.opening,
+        lowest.open,
+        lowest.opening
+    );
 }
 
 impl<Card> Clock for XteinkC3<Card> {
@@ -105,6 +122,24 @@ impl<Card> Screen for XteinkC3<Card> {
 }
 
 impl<Card> XteinkC3<Card> {
+    /// Counts the least free heap since the last look for `screen`, on top now, and logs that
+    /// of the screen it replaced.
+    fn note_heap(&mut self, screen: &'static str) {
+        let lowest = heap::take_lowest();
+        if let Some(left) = self.heap_marks.note(screen, lowest, heap::free_size(sys::MALLOC_CAP_8BIT)) {
+            log_mark("", &left);
+        }
+    }
+
+    /// Logs the least free heap of every screen since start, `last` among them: before a sleep
+    /// or a restart, which start anew.
+    fn log_marks(&mut self, last: &'static str) {
+        self.note_heap(last);
+        for (screen, lowest) in self.heap_marks.lowest() {
+            log::info!("heap mark {screen}: lowest {} B, opening it {} B", lowest.open, lowest.opening);
+        }
+    }
+
     /// Logs the heap when a book opened or closed since the last look, with the counts of the
     /// glyph cache of a family from the card.
     fn note_book(&mut self, app: &Shell) {
@@ -134,6 +169,9 @@ impl<Card> Host for XteinkC3<Card> {
     fn sleep(&mut self, clock: Option<ClockFrame>) {
         // A deep sleep is a start: a new image past its first screen is confirmed first.
         self.confirmation.before_restart();
+        // The sleep screen, whose cover may need more than the screen under it, then the least
+        // of every screen.
+        self.log_marks("sleep");
         let slept = self.panel.deep_sleep(&mut self.bus);
         self.window.close();
         log::info!("panel deep sleep: {slept:?}, bus fault={}", self.bus.faulted());
@@ -183,6 +221,10 @@ impl<Card> Host for XteinkC3<Card> {
         crate::local_time::keep(seconds);
     }
 
+    fn screen(&mut self, name: &'static str) {
+        self.note_heap(name);
+    }
+
     fn power(&mut self, _: bool) -> Power {
         let now_ms = self.boot.elapsed().as_millis() as u32;
         // One short step of the gauge's capacity load per pass (X3).
@@ -193,6 +235,10 @@ impl<Card> Host for XteinkC3<Card> {
         let utc_seconds = self.wall_clock.as_mut().and_then(|clock| clock.now());
         if self.last_report.elapsed() >= REPORT_EVERY {
             self.last_report = Instant::now();
+            // The screen on top, of which nothing is logged until it is left.
+            if let Some(mark) = self.heap_marks.current() {
+                log_mark(" so far", &mark);
+            }
             log_heap(&format!(
                 "alive {}s, battery {:?}% {:?} mV, utc {utc_seconds:?}, power {signs:?}",
                 self.boot.elapsed().as_secs(),
@@ -271,6 +317,7 @@ impl<Card> Host for XteinkC3<Card> {
     }
 
     fn restart(&mut self) {
+        self.log_marks("restart");
         std::thread::sleep(update::UPDATED_WAIT);
         esp_idf_svc::hal::reset::restart();
     }

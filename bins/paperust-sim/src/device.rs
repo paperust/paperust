@@ -239,6 +239,9 @@ impl Host for SimBoard {
     /// The card is a directory of the PC, whose files the PC stamps.
     fn local_time(&mut self, _: i64) {}
 
+    /// The heap of the PC is measured by `tools/heap`.
+    fn screen(&mut self, _: &'static str) {}
+
     /// The simulated radio answers every request at once, on 127.0.0.1, and hears three fixed
     /// networks; it has nothing to stop.
     fn radio(&mut self, request: NetRequest, app: &mut Shell) -> Option<NetEvent> {

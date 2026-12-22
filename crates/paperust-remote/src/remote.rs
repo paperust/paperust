@@ -454,6 +454,10 @@ impl<H: Host> Host for Remote<H> {
         self.inner.local_time(seconds);
     }
 
+    fn screen(&mut self, name: &'static str) {
+        self.inner.screen(name);
+    }
+
     /// The link stays up while the board's radio does what the application asks: the services
     /// on it start and stop as usual.
     fn radio_demand(&mut self, _: bool, app: &Shell) {

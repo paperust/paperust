@@ -23,6 +23,10 @@ radio rules are written once, here, and tested on the PC.
   then the event's own frame, then the long work it announced with its progress, then a
   firmware update it asked for (`Host::ota`, with the progress on the screen, and
   `Host::restart` after a written image).
+- The host hears the local time of the zone of the settings after each look at the clock
+  (`Host::local_time`, for the time stamps of its files) and the screen on top after the first
+  screen, every input event and every pass (`Host::screen`). `HeapMarks` keeps the least free
+  heap of each screen for a host that measures it (the ESP32-C3).
 - Frames: the front light gets `Shell::front_light` before every frame but the sleep screen
   (`Screen::light`); a page with anti-aliased text goes to a panel with grayscale waveforms as
   `FrameRef::Gray4` of paperust-epd, its planes drawn by the application when the panel asks

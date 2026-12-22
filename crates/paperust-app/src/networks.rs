@@ -446,6 +446,10 @@ impl screens::Screen for Networks {
         Kind::Page
     }
 
+    fn name(&self) -> &'static str {
+        "networks"
+    }
+
     fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
         let language = ctx.shown_settings().language();
         match event {

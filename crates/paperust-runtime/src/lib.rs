@@ -21,6 +21,9 @@ use paperust_platform::InputEvent;
 /// LocalSend progress cannot hold the loop. Requests of the application always go through.
 pub const MAX_NET_EVENTS: usize = 8;
 
+mod heap_marks;
+pub use heap_marks::{HeapLow, HeapMark, HeapMarks};
+
 /// The panel and the front light of a board: what a frame of the application needs. Every
 /// [`Host`] is one; the progress of a firmware update is drawn on it ([`Host::ota`]).
 pub trait Screen {
@@ -92,6 +95,11 @@ pub trait Host: Clock + Screen {
     /// file system stamps files with the system clock keeps that clock on it. Without a default,
     /// so that a host around another one forwards it.
     fn local_time(&mut self, seconds: i64);
+
+    /// The screen on top ([`Shell::screen_name`]) after the first screen, after every input
+    /// event and after every pass: a board short of memory keeps the least free heap of each
+    /// ([`HeapMarks`]). Without a default, as [`Host::local_time`].
+    fn screen(&mut self, name: &'static str);
 
     /// Before and after each pass of the radio ([`Runtime::drive_radio`]): `wanted` tells
     /// whether a request other than [`NetRequest::Stop`] waits. A host that starts its radio
@@ -324,10 +332,12 @@ impl<H: Host> Runtime<H> {
     pub fn pass(&mut self) {
         self.host.pass();
         self.drive_radio();
+        self.note_screen();
         if self.core.app.resume_pending() {
             // The book closed for the radio, its message on the screen, opens once the driver
             // is gone; input waits until then.
             self.settle();
+            self.note_screen();
             if self.core.app.resume_pending() {
                 self.host.rest();
                 return;
@@ -341,9 +351,16 @@ impl<H: Host> Runtime<H> {
         }
         self.auto_sleep();
         // Time without input goes to laying out the open book, one short step at a time.
-        if !handled && !self.idle() {
+        let more = handled || self.idle();
+        self.note_screen();
+        if !more {
             self.host.rest();
         }
+    }
+
+    /// Tells the host the screen on top ([`Host::screen`]).
+    fn note_screen(&mut self) {
+        self.host.screen(self.core.app.screen_name());
     }
 
     /// Draws and shows the first screen, also after waking from sleep, and the long work it
@@ -353,6 +370,7 @@ impl<H: Host> Runtime<H> {
         let shown = self.core.step(Step::Start { now_ms });
         self.core.apply(&mut self.host, shown);
         self.settle();
+        self.note_screen();
     }
 
     /// Draws a screen outside the loop and shows it: the notices of the update at start
@@ -377,6 +395,7 @@ impl<H: Host> Runtime<H> {
         if let Some(request) = self.core.update.take() {
             self.update(&request);
         }
+        self.note_screen();
     }
 
     /// Carries out the request to the radio that waits and shows the news of the radio.

@@ -288,6 +288,10 @@ impl screens::Screen for PasswordScreen {
         Kind::Page
     }
 
+    fn name(&self) -> &'static str {
+        "calibre password"
+    }
+
     fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
         let language = ctx.shown_settings().language();
         let transition = match event {

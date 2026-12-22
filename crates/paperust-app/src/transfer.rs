@@ -1791,6 +1791,18 @@ impl screens::Screen for Transfer {
         Kind::Transfer
     }
 
+    /// Joining a network, or the service that runs: they differ in the memory they take.
+    fn name(&self) -> &'static str {
+        match Transfer::service(self) {
+            None => "network",
+            Some(Service::Web) => "web server",
+            Some(Service::Calibre) => "calibre",
+            Some(Service::LocalSend) => "localsend",
+            Some(Service::Printer) => "printer",
+            Some(Service::Time) => "time sync",
+        }
+    }
+
     fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
         let language = ctx.shown_settings().language();
         let transition = match event {

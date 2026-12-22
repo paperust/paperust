@@ -159,6 +159,10 @@ impl Screen for LinkNotice {
         Kind::Notice
     }
 
+    fn name(&self) -> &'static str {
+        "link notice"
+    }
+
     fn event(&mut self, event: Event, _: &View, _: &mut Ctx) -> Transition {
         match event {
             Event::Button(InputEvent::Press(Button::Up | Button::Down)) | Event::Back | Event::Tap { .. } => {
@@ -254,6 +258,10 @@ impl RowSource for LinkRows<'_> {
 impl Screen for LinksList {
     fn kind(&self) -> Kind {
         Kind::BookMenu
+    }
+
+    fn name(&self) -> &'static str {
+        "links"
     }
 
     fn event(&mut self, event: Event, _: &View, ctx: &mut Ctx) -> Transition {

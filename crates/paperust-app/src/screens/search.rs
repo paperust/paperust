@@ -424,6 +424,10 @@ impl Screen for SearchScreen {
         Kind::BookMenu
     }
 
+    fn name(&self) -> &'static str {
+        "search"
+    }
+
     fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
         if let Mode::Keyboard(keyboard) = &mut self.mode {
             let input = match event {

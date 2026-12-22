@@ -316,6 +316,10 @@ impl screens::Screen for UpdateScreen {
         Kind::Page
     }
 
+    fn name(&self) -> &'static str {
+        "firmware update"
+    }
+
     fn event(&mut self, event: Event, _: &View, ctx: &mut Ctx) -> Transition {
         let transition = match event {
             Event::Button(event) => self.handle_at(event, ctx.now_ms),

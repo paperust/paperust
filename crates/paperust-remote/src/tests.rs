@@ -40,6 +40,8 @@ pub(crate) struct Fake {
     pub power: Power,
     /// The local time given last ([`Host::local_time`]).
     pub local_time: Option<i64>,
+    /// The screen told last ([`Host::screen`]).
+    pub screen: Option<&'static str>,
     pub calls: Vec<Call>,
 }
 
@@ -52,6 +54,7 @@ impl Fake {
             events: VecDeque::new(),
             power: Power::default(),
             local_time: None,
+            screen: None,
             calls: Vec::new(),
         }
     }
@@ -109,6 +112,10 @@ impl Host for Fake {
 
     fn local_time(&mut self, seconds: i64) {
         self.local_time = Some(seconds);
+    }
+
+    fn screen(&mut self, name: &'static str) {
+        self.screen = Some(name);
     }
 
     fn radio_demand(&mut self, wanted: bool, _: &Shell) {
@@ -308,13 +315,14 @@ fn sleep_is_emulated_and_a_long_power_press_restarts() {
 }
 
 #[test]
-fn the_board_gets_the_local_time_through_the_remote() {
+fn the_board_gets_the_local_time_and_the_screen_through_the_remote() {
     let card = Card::new("local-time", "time_zone=Asia/Kolkata\n");
     let mut fake_board = Fake::new();
     fake_board.power = Power { battery: Some(Some(80)), utc_seconds: Some(1_797_206_400), external: false };
     let mut runtime = card.runtime(Board::X4Pro, fake_board);
     pass(&mut runtime);
     assert_eq!(fake(&mut runtime).local_time, Some(1_797_206_400 + 19_800));
+    assert_eq!(fake(&mut runtime).screen, Some("home"));
 }
 
 #[test]

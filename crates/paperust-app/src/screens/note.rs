@@ -184,6 +184,10 @@ impl Screen for NotesList {
         Kind::BookMenu
     }
 
+    fn name(&self) -> &'static str {
+        "notes"
+    }
+
     fn event(&mut self, event: Event, _: &View, ctx: &mut Ctx) -> Transition {
         match event {
             _ if event.is_short(Button::Power) => self.choose(ctx, self.list.selected),

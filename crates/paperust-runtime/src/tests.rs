@@ -52,6 +52,8 @@ struct Scripted {
     power: Power,
     /// The local time given last ([`Host::local_time`]).
     local_time: Option<i64>,
+    /// The screens told ([`Host::screen`]), each once in a row.
+    screens: Vec<&'static str>,
     ota: FirmwareResult,
     /// What [`Host::keeps_awake`] answers.
     awake: bool,
@@ -77,6 +79,7 @@ impl Scripted {
             news: VecDeque::new(),
             power: Power::default(),
             local_time: None,
+            screens: Vec::new(),
             ota: FirmwareResult::Updated,
             awake: false,
             calls: Vec::new(),
@@ -146,6 +149,12 @@ impl Host for Scripted {
 
     fn local_time(&mut self, seconds: i64) {
         self.local_time = Some(seconds);
+    }
+
+    fn screen(&mut self, name: &'static str) {
+        if self.screens.last() != Some(&name) {
+            self.screens.push(name);
+        }
     }
 
     fn keeps_awake(&self) -> bool {
@@ -433,6 +442,19 @@ fn the_clock_on_external_power_ticks_each_minute() {
     let calls = pass(&mut runtime, &[]);
     let asleep = [Call::Show { mode: RefreshMode::Full, gray: None }, Call::Sleep { clock: false }];
     assert!(calls.windows(2).any(|calls| calls == asleep), "{calls:?}");
+}
+
+/// The host hears of every screen shown, and of those opened within one pass.
+#[test]
+fn the_host_hears_of_every_screen() {
+    let card = Card::new("screens", "");
+    let mut runtime = card.runtime(Scripted::new(), false);
+    assert_eq!(runtime.host().screens, ["home"], "from the start");
+    open_book(&mut runtime);
+    assert_eq!(runtime.host().screens, ["home", "library", "reader"]);
+    let events = [press(Button::Power), press(Button::Down), press(Button::Down), press(Button::Power)].concat();
+    pass(&mut runtime, &events);
+    assert_eq!(runtime.host().screens[3..], ["book menu", "settings"]);
 }
 
 /// The host gets the local time of the zone of the settings, for the stamps of its files; none

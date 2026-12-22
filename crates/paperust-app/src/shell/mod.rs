@@ -179,6 +179,12 @@ impl Shell {
         self.ctx.has_front_light = present;
     }
 
+    /// The name of the screen on top, or of the clock asleep on external power over it, for the
+    /// log of a board.
+    pub fn screen_name(&self) -> &'static str {
+        if self.shows_clock() { "clock" } else { self.nav.top().name() }
+    }
+
     /// The local time at the UTC moment `utc` in the time zone of the settings, as Unix seconds
     /// of a clock without a zone.
     pub fn local_seconds(&self, utc: i64) -> i64 {
