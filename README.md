@@ -365,8 +365,7 @@ there is no `unwrap` or unchecked index on file data. Work is split into tasks i
 ## CI
 
 [.github/workflows/check.yaml](.github/workflows/check.yaml) runs on every push to `main` and on
-pull requests. The library repositories are private, so both jobs check them out next to this one
-with `SIBLINGS_TOKEN` (a fine-grained token with read access to their contents):
+pull requests. Both jobs check the library repositories out next to this one:
 
 - `host`: `nix develop -c sh -c 'just siblings && just check'`;
 - `firmware`: `just fw` and `just fw-remote` for `x4pro` and `xteink-c3` in Docker, each image

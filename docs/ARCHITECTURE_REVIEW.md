@@ -65,8 +65,7 @@ a driver) keeps a repository of its own.
 What the current split costs:
 - 13 justfiles and 13 `flake.nix` files that differ only in comments;
 - 12 identical `rustfmt.toml` files and 9 variants of `check.yaml`;
-- about 80 of the 188 lines of the main CI exist only to check out the siblings with
-  `SIBLINGS_TOKEN`;
+- about 80 of the 188 lines of the main CI exist only to check out the siblings;
 - the lock files are repaired by hand (PLAN 4.8);
 - the git dependencies are untagged, so a release cannot be rebuilt from its manifests;
 - a refactor across the product layers means N pull requests with no atomic CI.
