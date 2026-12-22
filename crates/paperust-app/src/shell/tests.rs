@@ -5083,3 +5083,83 @@ fn the_interface_font_has_every_key_of_the_search_keyboard() {
     // The ellipsis before a piece of text cut to show its match.
     assert!(family.glyph(0x2026, paperust_fonts::Style::Regular).is_some());
 }
+
+/// Every text of the settings fits its place on the narrowest screen, 480 pixels in portrait,
+/// in both languages: a row with the widest value of every setting, the summaries of the groups
+/// with the widest values (the longest city, eight networks), every value of the lists in its
+/// sheet, and the hints of the footer and of the sheets.
+#[test]
+fn the_settings_texts_fit_their_places() {
+    use crate::strings::{Language, Text};
+    use paperust_fonts::Style;
+    let root = card("settings-fit");
+    let mut renderer = renderer();
+    let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
+    start(&mut shell, &mut renderer);
+    shell.ctx.has_front_light = true;
+    let view = renderer.view(Orientation::Portrait);
+    assert_eq!(view.screen_width(), 480);
+    let theme = paperust_ui::Theme::light();
+    let (ui, small) = (theme.metrics.ui_font, theme.metrics.small_font);
+    let width = |text: &str, font| view.text_width(font, text, Style::Regular);
+    // The room of a row, of a value in a sheet, and of the hints: the margins of the list
+    // (paperust_ui::list), the sheet 12 pixels narrower with a border of 2.
+    let (row_room, sheet_room) = (480 - 2 * 12, 480 - 12 - 4 - 2 * 12);
+    for language in [Language::English, Language::Russian] {
+        let mut widest = Settings::default();
+        widest.set_index(Setting::Language, usize::from(language == Language::Russian));
+        for setting in Setting::ALL.iter().copied().filter(|setting| *setting != Setting::Language) {
+            let index =
+                (0..setting.value_count()).max_by_key(|index| width(setting.value_text(*index, language), ui)).unwrap();
+            widest.set_index(setting, index);
+        }
+        let zone = (0..crate::Zone::COUNT)
+            .filter_map(crate::Zone::at)
+            .max_by_key(|zone| {
+                let mut city = String::new();
+                zone.write_city(&mut city);
+                width(&city, ui)
+            })
+            .unwrap();
+        widest.set_time_zone(zone);
+        shell.ctx.edited = Some(widest.clone());
+        for row in SettingsScreen::every_row(&shell.ctx, 8) {
+            // The mark and its gap, and the patch of 8 pixels left of the note (paperust_ui::list).
+            let mark = match row.mark {
+                paperust_ui::Mark::None => 0,
+                paperust_ui::Mark::Check => view.line_height(ui) + 6,
+                paperust_ui::Mark::Chevron => width("›", ui) + 6,
+            };
+            let used = width(&row.label, ui) + 8 + width(&row.note, ui) + mark;
+            assert!(used <= row_room, "{language:?}: {row:?} takes {used} of {row_room} pixels");
+        }
+        for setting in Setting::ALL {
+            for index in 0..setting.value_count() {
+                let value = setting.value_text(index, language);
+                assert!(width(value, ui) + 30 <= sheet_room, "{language:?}: {value}");
+            }
+            assert!(width(setting.label_text(language), ui) <= sheet_room);
+        }
+        for hint in [Text::HintSettingsButtons, Text::HintSettingsTouch, Text::HintChange] {
+            let text = hint.get(language);
+            assert!(width(text, small) <= row_room, "{language:?}: {text} in the footer");
+        }
+        for hint in [
+            Text::HintPickButtons,
+            Text::HintPickTouch,
+            Text::HintPickPower,
+            Text::HintLevelButtons,
+            Text::HintLevelTouch,
+            Text::HintLevelPower,
+        ] {
+            let text = hint.get(language);
+            assert!(width(text, small) <= sheet_room, "{language:?}: {text} in a sheet");
+        }
+        for region in crate::time_zone::Region::ALL {
+            let text = region.text().get(language);
+            assert!(width(text, ui) + 30 <= sheet_room, "{language:?}: {text}");
+        }
+    }
+    drop(shell);
+    std::fs::remove_dir_all(&root).unwrap();
+}

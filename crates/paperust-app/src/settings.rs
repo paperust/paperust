@@ -748,9 +748,12 @@ impl Settings {
         Text::BooksFolder
     }
 
-    /// The time zone row of the settings screen: its label; the zone is written into `value`.
+    /// The time zone row of the settings screen: its label; the place of the zone is written
+    /// into `value`, the last part of its city ("New Salem" of "North Dakota/New Salem").
     pub fn time_zone_row(&self, value: &mut String) -> Text {
-        self.time_zone.write_city(value);
+        let mut city = String::new();
+        self.time_zone.write_city(&mut city);
+        value.push_str(city.rsplit('/').next().unwrap_or_default());
         Text::TimeZone
     }
 

@@ -247,7 +247,7 @@ texts! {
     ApplyAndReturn => "Apply and return to the book", "Применить и вернуться к книге";
     // The hints of a list of values over the settings: the X3 and the X4, the X4 Pro with its
     // touch screen, and without it (no Back key: Power on the marked value keeps it).
-    HintPickButtons => "Up/Down: move, Left/Right: page, Confirm: set, Back: cancel", "Вверх/вниз: выбор, влево/вправо: листать, Confirm: задать, Back: отмена";
+    HintPickButtons => "Left/Right: page, Confirm: set, Back: cancel", "Влево/вправо: листать, Confirm: задать, Back: отмена";
     HintPickTouch => "Tap a value to set it, Back: cancel", "Коснитесь значения, Back: отмена";
     HintPickPower => "Up/Down: move, hold: page, Power: set", "Вверх/вниз: выбор, удерж.: листать, Power: задать";
     // The hints of the level of the front light.

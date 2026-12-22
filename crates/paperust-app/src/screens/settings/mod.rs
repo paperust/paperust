@@ -631,6 +631,23 @@ impl SettingsScreen {
         }
     }
 
+    /// The rows of every page, as `ctx` shows them with `saved_networks`: the groups, every
+    /// group, and the reading group opened from a book.
+    pub(crate) fn every_row(ctx: &Ctx, saved_networks: usize) -> Vec<Row> {
+        let mut pages = vec![Page::Groups, Page::Group { group: Group::Reading, direct: true }];
+        pages.extend(Group::ALL.map(|group| Page::Group { group, direct: false }));
+        let mut every = Vec::new();
+        for page in pages {
+            let rows = SettingsRows { page, ctx, saved_networks };
+            for index in 0..rows.len() {
+                let mut row = Row::default();
+                rows.row(index, &mut row);
+                every.push(row);
+            }
+        }
+        every
+    }
+
     /// Where to tap the value at `index` in the list open over the rows.
     pub(crate) fn value_point(&self, view: &View, index: usize) -> Option<(i32, i32)> {
         self.sheet.as_ref().and_then(|sheet| sheet.value_point(view, index))
