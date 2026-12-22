@@ -49,8 +49,9 @@ bookmark, holding `Back` leaves the page, `Left`/`Right` turn pages, holding `Le
 list moves a screen of the list (`references/xteink/x3-user-guide-eng/X3-ENG-User-Guide.txt`,
 `references/xteink/firmware-page/release-notes.md`).
 
-Compared with the current code: `Confirm` selects everywhere (now only in apps, the keyboard,
-the network, the update), `Left`/`Right` turn pages and change values, `Power` stops being
+Compared with the current code: `Confirm` selects everywhere (now only in the settings,
+apps, the keyboard, the network, the update), `Left`/`Right` turn pages (they already change the
+values of the settings), `Power` stops being
 "select". During the transition, `Power` still selects in lists, while the hints already show
 `Confirm`.
 
@@ -141,7 +142,8 @@ thumb.
 
 Groups are a list; `Confirm` opens a group. Inside: `Up`/`Down` — the row, `Left`/`Right` — the
 value back/forward without wrapping, hold — repeat, `Confirm` — a switch, the value picker or a
-sub-screen, `Back` — to the groups. Moving the time zone back an hour is one press of `Left`.
+sub-screen, `Back` — to the groups. In a list of values `Left`/`Right` move a sheet at a time.
+This is in the code.
 
 ## 8. Other screens
 
@@ -169,11 +171,10 @@ start. A network from the scan fills in the name; the password shows its length.
 
 | Now | Proposed |
 |---|---|
-| `Confirm` does nothing in the book, library, menus, settings | `Select` everywhere; in a book — the menu |
-| `Left`/`Right` do not turn pages | they turn pages; in settings — the value |
+| `Confirm` does nothing in the book, library, menus | `Select` everywhere; in a book — the menu |
+| `Left`/`Right` do not turn pages | they turn pages (in settings they change the value already) |
 | selecting is `Power` on the edge of the case | `Confirm` under the thumb; `Power` — the quick panel and sleep |
 | `Back` on the page — the book menu | `Back` — the library, hold — home |
 | apps — holding `Down` on the home screen | four visible items, focus with the arrows |
 | no hints | a bar above the bottom row, `Buttons guide` |
-| values only forward, wrapping | `Left`/`Right` both ways, without wrapping |
 | error: `Confirm` does nothing, `Up`/`Down` close it | `Confirm` — `Retry`, `Back` — `Library` |

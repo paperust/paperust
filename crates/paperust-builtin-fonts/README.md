@@ -82,7 +82,7 @@ Used by [paperust-app](../paperust-app), [paperust-ui](../paperust-ui), the test
 ## Documentation
 
 - [Architecture: repositories](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
-- [Settings: books and fonts](https://paperust-site.paperust.workers.dev/guides/settings/#books-and-fonts)
+- [Settings: reading](https://paperust-site.paperust.workers.dev/guides/settings/#reading)
 
 ## License
 

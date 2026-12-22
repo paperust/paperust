@@ -1,14 +1,14 @@
 # Graph of screens and controls (as is)
 
 The full graph of the firmware's screens and of every way of input on each of them — a snapshot
-of the code on 2026-12-15 (branch `images-on-page`). Source of truth:
+of the code on 2026-12-15 (branch `images-on-page`), the settings as of 2026-12-22. Source of truth:
 
 | What | Where in the code |
 |---|---|
 | Screens and the stack of the shell | `crates/paperust-app/src/screens/`: a module per screen, `Screen::event` and the `Transition` it returns; `shell/mod.rs`: `Shell::handle`, `Shell::apply` |
-| Screens behind settings rows | `screens/settings.rs`: `SettingsScreen::choose`; `networks.rs`, `calibre_password.rs`, `firmware_update.rs` |
+| Screens behind settings rows | `screens/settings/mod.rs`: `SettingsScreen::choose`; `networks.rs`, `calibre_password.rs`, `firmware_update.rs` |
 | Network and services | `transfer.rs`: `enum Phase`, `Transfer::handle`, `Transfer::back` |
-| Settings rows | `settings.rs`: `CHOICES`, `LIGHT_ROWS` |
+| Settings rows | `screens/settings/mod.rs`: `Group::rows`, `SettingsAction`; `screens/settings/sheet.rs`: the lists of values and the stepper |
 | Buttons and gestures | `crates/paperust-platform/src/input.rs`: `Button`, `InputEvent` |
 
 Detailed transition tables of the main screens are in [`../NAVIGATION.md`](../NAVIGATION.md). Here
@@ -60,7 +60,7 @@ Globally, on every screen: `Power⏵` → **Sleep**; in clock mode (`standby`) o
 | Library | `Browser` | books folder, `Recent/`, `..`, folders, archives, books |
 | Book | `Reader` | the page, the status line |
 | Book menu | `BookMenu` | `Continue reading`, `Library`, `Settings`, `Go to...`, `Statistics`, [`Brightness`, `Warmth`], `Add/Remove bookmark`, bookmarks, chapters |
-| Settings | `Settings` | `Back`/`Apply…`, 14 cycling settings, `Font`, `Books folder`, `Time zone`, `Sync time`, `Wi-Fi networks`, `Calibre password`, `Firmware update`, [4 light rows] |
+| Settings | `Settings` | the groups `Reading`, `Display`, `Clock & time`, `Device`, `Network` with `Back`/`Apply…`; the rows of a group; a list of values or a stepper over them |
 | Settings sub-screen | `Page` | `Networks` / `CalibrePassword` / `FirmwareUpdate` |
 | Go to | `GoTo` | `0 %` … `100 %` in steps of 5 % |
 | Statistics | `Statistics` | progress, time, sessions, pages |
@@ -109,7 +109,7 @@ stateDiagram-v2
     GoTo --> BookMenu: Back
     Statistics --> BookMenu: Power, Back, Tap
 
-    Settings --> Settings: Power/Tap — next value
+    Settings --> Settings: a group, a value, All settings
     Settings --> Home: Back / Apply (opened from home)
     Settings --> BookMenu: Back without changes
     Settings --> Book: Apply, layout does not change
@@ -142,34 +142,29 @@ the sleep screen — the **clock** (`standby`); only `Power⏵` wakes from the c
 ### Settings subgraph
 
 ```
-Settings
-├─ [0]  Back  /  Apply and return [to the book]
-├─ [1]  Font size            Extra small · Small · Medium · Large            ┐
-├─ [2]  Alignment            Justified · Left                                │
-├─ [3]  Line spacing         Tight · Normal · Wide                           │
-├─ [4]  First-line indent    None · Small · Normal · Large                   │ 14 rows
-├─ [5]  Hyphenation          On · Off                                        │ CHOICES:
-├─ [6]  Page margins         Narrow · Normal · Wide                          │ Power/Tap —
-├─ [7]  Text smoothing       Off · On                                        │ next
-├─ [8]  Reading orientation  Portrait · Landscape CW · Inverted · Landscape CCW│ value,
-├─ [9]  Language             English · Russian                               │ wrapping,
-├─ [10] Sleep screen         Cover · Text                                    │ no way
-├─ [11] Clock                24h · 12h                                       │ back
-├─ [12] Date format          YYYY/MM/DD · DD/MM/YYYY · MM/DD/YYYY · DD.MM.YYYY│
-├─ [13] Auto sleep           5 · 10 · 15 · 30 min · Never                    │
-├─ [14] Clock on battery     Normal · Power saving                           ┘
-├─ [15] Font                 Built-in, families from the card
-├─ [16] Books folder         folders of the card root, /
-├─ [17] Time zone            UTC−12 … UTC+14 (27 values, wrapping)
-├─ [18] Sync time        ──► Network (Service::Time) ──► Settings
-├─ [19] Wi-Fi networks   ──► Wi-Fi networks ─┬─ Add ──► keyboard: name ──► password
-│                                            └─ network ──► Edit / Move up / Move down / Forget (Yes/No)
-├─ [20] Calibre password ──► password keyboard
-├─ [21] Firmware update  ──► /firmware.bin: Power — start ──► progress ──► result / restart
-└─ [22–25] Brightness · Warmth · Light timer · Smooth light   (X4 Pro only)
+Settings (from home)
+├─ Back  /  Apply and return
+├─ Reading ›       Font size* · Font* · Line spacing* · Page margins* · First-line indent* · Alignment ·
+│                  Hyphenation · Text smoothing · Reading orientation*
+├─ Display ›       Theme · Language* · Sleep screen* · [Brightness± · Warmth± · Light timer* · Smooth light]
+├─ Clock & time ›  Time zone* · Sync time › · Clock · Date format* · Clock on battery
+├─ Device ›        Auto sleep* · Books folder* · Firmware update ›
+└─ Network ›       Wi-Fi networks › · Calibre password ›
+
+Settings (from the book menu) = Reading, with  Back / Apply and return to the book  first and  All settings ›  last
 ```
 
-In total 22 rows without the front light, 26 with it — in one flat list.
+`*` opens the list of the values, `±` the stepper, the others switch in place; `[…]` on the X4 Pro
+only. On the X3 and X4 `Left`/`Right` change a value in place, without wrapping. The time zone list
+has the zones of a region, with `‹ All regions` first.
+
+```
+Sync time        ──► Network (Service::Time) ──► Settings
+Wi-Fi networks   ──► Wi-Fi networks ─┬─ Add ──► keyboard: name ──► password
+                                     └─ network ──► Edit / Move up / Move down / Forget (Yes/No)
+Calibre password ──► password keyboard
+Firmware update  ──► /firmware.bin: Power — start ──► progress ──► result / restart
+```
 
 ### Book menu subgraph
 
@@ -235,7 +230,9 @@ books), `LocalSend` (receiving files), `Printer` (IPP printer, viewing printouts
 | Library | selection | repeat | open | up / Home | — | — | row | ↑↓ a page of the list |
 | Book | page | chapter | Book menu | Book menu | — | — | thirds: ← menu → | ←→ page |
 | Book menu | selection | repeat | choose | Continue | — | — | row | ↑↓ page |
-| Settings | selection | repeat | next value / open | Back / Apply | — | — | row | ↑↓ page |
+| Settings | selection | repeat | choose | a level up; Back / Apply | choose | value ∓ | row | ↑↓ page |
+| Settings: list of values | selection | a page | set | cancel | set | a page | value; outside: cancel | ↑↓ page |
+| Settings: stepper | ±10 % | repeat | done | cancel | done | ∓10 % | − + bar, `Done`; outside: cancel | — |
 | Go to | selection | repeat | go | Book menu | — | — | row | ↑↓ page |
 | Statistics | — | — | Book menu | Book menu | — | — | Book menu | — |
 | Apps | selection | — | open | Home | open | — | row | — |
@@ -250,7 +247,7 @@ Findings that the interface variants rest on ([`README.md`](README.md)):
 
 1. **The seven buttons of the X3/X4 are used as three.** `Confirm` works only in apps, the
    keyboard, the network and the update; `Left`/`Right` only in 2048, the keyboard and the
-   network. In the book, the library, menus and settings the selection is made with `Power` (on
+   network, and in the settings. In the book, the library and menus the selection is made with `Power` (on
    the X4 it is on the right edge, on the X3 on the top edge), and `Left`/`Right` do not turn
    pages. The stock firmware of the same boards selects with `Confirm` and turns pages with
    `Left`/`Right`.
@@ -259,12 +256,11 @@ Findings that the interface variants rest on ([`README.md`](README.md)):
 3. **`Back` means different things.** On the home screen `Back` opens the book, in the book — the
    menu, in the menu it returns to the book; on service screens `Power` duplicates `Back` and
    stops the service.
-4. **Settings are a flat list of 22–26 rows**: reading, display, clock, network, firmware and
-   light all mixed. A value changes only forward, wrapping: to move the time zone back by one
-   hour you have to go through 26 values.
-5. **Settings from the book also open the device settings**, and `Apply` may start a
-   minute-long re-layout; there is no separate "quick" font/light from the book (apart from the
-   two light rows in the book menu, which also only grow, wrapping).
+4. **The settings were a flat list of 22–26 rows** with values that changed only forward,
+   wrapping; since 2026-12-22 they are in groups, with lists of values.
+5. **Changed settings may start a minute-long re-layout** when the book's are left; there is no
+   separate "quick" font/light from the book (apart from the two light rows in the book menu,
+   which only grow, wrapping).
 6. **The book menu mixes actions, light, bookmarks and the contents** in one list; in a book
    with a hundred chapters the bookmarks and actions scroll off the screen.
 7. **Without touch the X4 Pro also loses `Back`** (the key is part of the touch controller). Then

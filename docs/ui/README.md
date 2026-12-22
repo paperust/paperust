@@ -1,8 +1,9 @@
 # Paperust interface: screen graph and control variants
 
 Interface design, version 2 (2026-12-15): revised against the Xteink documents, Material Design 3
-and the US Army guides ([`research.md`](research.md)). Status — **proposal**: nothing in the
-"Variants" documents is in the code yet. How it works today is in [`screen-graph.md`](screen-graph.md)
+and the US Army guides ([`research.md`](research.md)). Status — **proposal**: of the
+"Variants" documents only the settings are in the code (groups, lists of values, the stepper,
+`Left`/`Right` on a value; [`../NAVIGATION.md`](../NAVIGATION.md), 4.4, says how they differ from § 3). How it works today is in [`screen-graph.md`](screen-graph.md)
 and [`../NAVIGATION.md`](../NAVIGATION.md).
 
 | Document | About |
@@ -39,7 +40,7 @@ the tables are in the variant documents.
 |---|---|---|
 | `Prev` / `Next` | neighbouring item | row of a list, page, key |
 | `PrevBig` / `NextBig` | large step | a screen of a list, a chapter of a book, a row of the keyboard |
-| `Dec` / `Inc` | a value in place, without wrapping | font, light, time zone |
+| `Dec` / `Inc` | a value in place, without wrapping | font size, light |
 | `Select` | do what has the focus | open a book, press a key |
 | `Context` | actions on what has the focus | bookmark on the page, file details |
 | `Menu` | menu of the current place | book panel |
@@ -110,8 +111,8 @@ Apps — 2048, File transfer, Calibre, LocalSend, Printer
 | on/off | Hyphenation, Smoothing | an `On`/`Off` switch or ✓ | `Select` toggles in place |
 | two choices | 24h/12h, Alignment | segments, both choices visible | `Dec`/`Inc` or `Select` |
 | list of up to 5 | Font size, Line spacing, Margins | segments on their own line under the label | `Dec`/`Inc`; without `Left`/`Right` — the value picker |
-| long list | Font, Books folder, Date format | the value on the right, `›` | the value picker: open on the current value |
-| number | Time zone, Brightness | the value and `−`/`+` | `Dec`/`Inc`, repeating while held, without wrapping |
+| long list | Font, Books folder, Date format, Time zone | the value on the right, `›` | the value picker: open on the current value |
+| number | Brightness, Warmth | the value and `−`/`+` | `Dec`/`Inc`, repeating while held, without wrapping |
 
 Device settings apply at once. Only "Appearance" has `Apply`, because it may lay the book out
 again.
@@ -179,7 +180,9 @@ warning. Touch lock — a 🔒 icon. Network screens show the network name and s
    on every screen (variant B, § 2).
 2. `‹ Home` at the root of the library; `Back` on the page goes to the library.
 3. A first-repeat delay of 0.6 s; the hint bar on boards without touch.
-4. `Dec`/`Inc` and the value picker; settings groups.
+4. `Dec`/`Inc` and the value picker; settings groups. **Done** (2026-12-22), with five groups
+   (Reading, Display, Clock & time, Device, Network) in place of the seven of § 3 and the changes
+   applied on leaving the settings.
 5. The book panel, "Appearance", "Light", "back to where you were".
 6. Bookmark by `Context`; file details with delete.
 7. `Cancel` for long work; questions and errors by the rules of § 4.

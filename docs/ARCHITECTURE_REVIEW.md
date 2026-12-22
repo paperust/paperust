@@ -1607,6 +1607,32 @@ manager (the hidden `.config` folder is refused; a card reader is needed), the h
 in the book information, plain text and Markdown in languages other than en, ru and uk (their
 detection names only those).
 
+**The settings in groups (2026-12-22; owner's decisions of the redesign).** The 22 to 26 rows of
+one list became five groups, Reading, Display, Clock & time, Device and Network, with the rows
+inside; the book menu opens Reading, whose last row leads to the groups. A setting of two values
+but the language switches in place, any other opens a list of its values (with a sample paragraph for the layout),
+brightness and warmth a stepper with targets for a finger; Left and Right of the X3 and X4 change
+a value in place without wrapping, Confirm acts as Power. Edits apply on leaving, Back cancels a
+sheet.
+
+The offsets from UTC became the 434 zones of tzdata 2026f with their POSIX TZ rules
+(`tools/tz/generate.py`), chosen as a region and a city; `utc_offset` is read once as the
+`Etc/GMT` zone of the same offset (`settings.txt` `v=2`). paperust-platform (`tz`) evaluates the
+rules for the screens, the clock asleep on battery and the time stamps of files; the tests compare
+them with Python's zoneinfo. The C library of ESP-IDF stays in UTC and the system clock keeps the
+local time: with the zone in `TZ`, `mktime` moves the time read back for an untouched file, and
+the page caches kept by it are lost. A TLS client that checks certificates (G11) must account for
+a system clock that is not in UTC. A city far down the longest region takes 12 presses at most
+with the list paged by holding a button, against 72 step by step.
+
+Golden trace against `465ad0f`: 904 scripts in common, 763 the same; the other 141 first differ
+in the frame that opens the settings (10 distinct frames, looked at one by one). 135 scripts that
+walked the old list were rewritten or removed and 161 added. Fuzz target `settings`: 1,189,650
+runs in 60 s, nothing found. Images: C3 5,137,504 B (+43.3 KB), X4 Pro 5,115,520 B (+43.7 KB), the
+zone table and its names the larger part. Peak heap (`just heap`,
+`main` measured beside): the exact peak of the process is the same in every scenario of a book,
+and 1 KiB lower in those that sync the time from the settings of a book.
+
 ## 7. Owner's decisions and open questions
 
 Decided on 2026-12-15:

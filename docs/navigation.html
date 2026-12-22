@@ -154,7 +154,7 @@
 <script>
 "use strict";
 const NAMES = { sleep: "Sleep", home: "Home screen", library: "Library", recent: "Recent", folder: "Folder / archive", reader: "Book", menu: "Book menu",
-  settings: "Reading settings", applying: "Applying settings", goto: "Go to", stats: "Statistics", going: "Go to: layout", error: "Error",
+  settings: "Settings", applying: "Applying settings", goto: "Go to", stats: "Statistics", going: "Go to: layout", error: "Error",
   apps: "Apps", game: "2048" };
 const TREE = [["sleep", [["home", [["apps", [["game", []]]], ["library", [["recent", []], ["folder", []], ["reader", [["menu", [["settings", [["applying", []]]], ["goto", [["going", []]]], ["stats", []]]]]]]]]]]], ["error", []]];
 const KEYS = { up: "Up", down: "Down", power: "Power", upHold: "Up⏵", downHold: "Down⏵", powerHold: "Power⏵", back: "Back",
@@ -163,12 +163,21 @@ const TOUCH = new Set(["back", "tap", "swipeLeft", "swipeRight", "swipeUp", "swi
 const CHAPTERS = [["Chapter 1. The Artifact", 0], ["Chapter 2. The Terms", 20], ["Chapter 3. Ours and Theirs", 40], ["Chapter 4. Results", 63]];
 const PAGES = 85;
 // The second Language value is the Russian language's own name, as the device shows it (escaped).
-const SETTINGS = [["Font size", ["Extra small", "Small", "Medium", "Large"], 1], ["Alignment", ["Justified", "Left"], 0],
-  ["Line spacing", ["Tight", "Normal", "Wide"], 1], ["First-line indent", ["None", "Small", "Normal", "Large"], 0],
-  ["Hyphenation", ["On", "Off"], 0], ["Page margins", ["Narrow", "Normal", "Wide"], 1], ["Text smoothing", ["Off", "On"], 0],
-  ["Reading orientation", ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"], 0], ["Language", ["English", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"], 0], ["Sleep screen", ["Cover", "Text"], 0], ["Font", ["Built-in", "Literata", "PT Serif"], 0], ["Books folder", ["/books", "/Comics", "/"], 0],
+// [name, values, default, group, "list" (opens the list of its values) or "switch" (in place)].
+const GROUPS = ["Reading", "Display", "Clock & time", "Device", "Network"];
+const SETTINGS = [["Font size", ["Extra small", "Small", "Medium", "Large"], 1, 0], ["Alignment", ["Justified", "Left"], 0, 0],
+  ["Line spacing", ["Tight", "Normal", "Wide"], 1, 0], ["First-line indent", ["None", "Small", "Normal", "Large"], 0, 0],
+  ["Hyphenation", ["On", "Off"], 0, 0], ["Page margins", ["Narrow", "Normal", "Wide"], 1, 0], ["Text smoothing", ["Off", "On"], 0, 0],
+  ["Reading orientation", ["Portrait", "Landscape CW", "Inverted", "Landscape CCW"], 0, 0], ["Language", ["English", "\u0420\u0443\u0441\u0441\u043a\u0438\u0439"], 0, 1], ["Sleep screen", ["Cover", "Text", "Custom image"], 0, 1], ["Font", ["Built-in", "Literata", "PT Serif"], 0, 0], ["Books folder", ["/", "/books", "/Comics"], 1, 3],
+  ["Theme", ["Light", "Dark"], 0, 1], ["Clock", ["24-hour", "12-hour"], 0, 2], ["Date format", ["YYYY/MM/DD", "DD/MM/YYYY", "MM/DD/YYYY", "DD.MM.YYYY"], 0, 2],
+  // The device lists the zones of tzdata by region (NAVIGATION.md 4.4); the mock has a few.
+  ["Time zone", ["UTC", "Berlin", "Kyiv", "London", "New York", "Tokyo"], 0, 2], ["Clock on battery", ["Off", "Power saving"], 0, 2],
+  ["Auto sleep", ["5 min", "10 min", "15 min", "30 min", "Never"], 1, 3],
   // Opens the saved Wi-Fi networks (NAVIGATION.md 4.4.1); the mock shows only the count.
-  ["Wi-Fi networks", ["2"], 0]];
+  ["Wi-Fi networks", ["2"], 0, 4]];
+// The rows of each group, in the order of the device: places in SETTINGS.
+const GROUP_ROWS = [[0, 10, 2, 5, 3, 1, 4, 6, 7], [12, 8, 9], [15, 13, 14, 16], [17, 11], [18]];
+const inPlace = i => SETTINGS[i][1].length === 2 && SETTINGS[i][0] !== "Language";
 const ROOT = [["Sci-fi/", "folder"], ["library.zip/", "folder"], ["notes.md", "book"], ["Psionic 2.fb2", "book"], ["broken.fb2.zip", "bad"]];
 const INNER = [["..", "up"], ["Psionic 1.fb2", "book"], ["Psionic 3.fb2.zip", "book"]];
 
@@ -182,7 +191,7 @@ const SCREENS = {
   home: { desc: "The name Paperust, the battery, the card of the last book read (a cover or a placeholder, the title and the author) and four buttons at the bottom: Read, Library, Apps, Settings. Without a book: a frame with \"No book open\" and a hint, and no Read button.", rows: [
     ["power", "there is a book: open it", "reader", "half"], ["power", "there is no book: the library", "library", "half"],
     ["back", "there is a book: open it; there is none: nothing", "reader", "half"],
-    ["down", "the library", "library", "half"], ["up", "the reading settings", "settings", "half"],
+    ["down", "the library", "library", "half"], ["up", "the settings", "settings", "half"],
     ["tap", "on Read or the card: open the book", "reader", "half"], ["tap", "on Library: the library", "library", "half"],
     ["downHold", "the apps", "apps", "half"],
     ["tap", "on Apps: the apps", "apps", "half"], ["tap", "on Settings: the settings", "settings", "half"],
@@ -241,12 +250,13 @@ const SCREENS = {
     ["swipeUp", "the list one screen down", null, "fast"], ["swipeDown", "the list one screen up", null, "fast"],
     ["swipeLeft", "nothing", null, "—"], ["swipeRight", "nothing", null, "—"], ["powerHold", "sleep; it wakes in the book", "sleep", "full"] ],
     notes: ["A chapter without a title is shown as \"Section N\".", "While the book is being laid out, only the chapters found so far are visible."] },
-  settings: { desc: "Twelve rows of settings, shared by all books; the orientation affects only the book page. The first row is Back; after a change, \"Apply and return to the book\".", rows: [
+  settings: { desc: "Settings in five groups, shared by all books. From home the groups open; from a book the reading group, whose last row All settings leads to the groups. The first row is Back; after a change, Apply and return.", rows: [
     ["up", "selection up, wrapping", null, "fast"], ["down", "selection down, wrapping", null, "fast"],
-    ["power", "on a setting: the next value", null, "fast"], ["power", "on Back, no changes: to the menu, Settings selected", "menu", "half"],
+    ["power", "on a group: its rows", null, "half"], ["power", "on a setting of two values: the other one", null, "fast"], ["power", "on another setting: the list of its values; there, sets the value", null, "fast"],
+    ["power", "on Back, no changes: to the menu, Settings selected", "menu", "half"],
     ["power", "on Apply, there are changes: save and lay out again", "applying", "fast"],
     ["power", "on Apply, only Text smoothing changed: to the book without a new layout", "reader", "half"],
-    ["back", "the same as Power on the first row", "menu", "half"], ["tap", "on a row: the same as Power on it", null, "fast"],
+    ["back", "one level up: a list of values without a change, a group to the groups, then the same as Power on Back", "menu", "half"], ["tap", "on a row: the same as Power on it", null, "fast"],
     ["swipeUp", "nothing: all rows fit", null, "—"], ["swipeDown", "nothing", null, "—"],
     ["powerHold", "sleep; changes not applied are lost", "sleep", "full"] ],
     notes: ["A value returned to the original does not count as a change."] },
@@ -291,7 +301,7 @@ const menuRows = () => [["Continue reading", S.page + 1], ["Library", ""], ["Set
 const rootRows = () => S.recent.length ? [["Recent/", "recent"], ...ROOT] : ROOT;
 const recentRows = () => [["..", "up"], ...S.recent.map(r => [r[0], "book"])];
 const listOf = () => S.screen === "library" ? rootRows() : S.screen === "recent" ? recentRows() : S.screen === "folder" ? INNER : S.screen === "menu" ? menuRows() : S.screen === "goto" ? goToRows()
-  : S.screen === "settings" ? [0, ...SETTINGS] : S.screen === "apps" ? [["Back"], ["2048"]] : [];
+  : S.screen === "settings" ? settingsRows() : S.screen === "apps" ? [["Back"], ["2048"]] : [];
 const changed = () => !!S.edited && S.edited.some((v, i) => v !== S.values[i]);
 
 function go(screen, text, refresh) {
@@ -330,10 +340,23 @@ function openMenu() {
   const c = chapterOf(S.page); S.sel = c < 0 ? 0 : firstChapterRow() + c;
   go("menu", "The book menu is open on the current chapter.", "half");
 }
+function openSettings(fromHome) {
+  S.edited = [...S.values]; S.sel = 1; S.fromHome = fromHome; S.pick = null; S.direct = !fromHome; S.group = fromHome ? null : 0;
+}
+function openGroup(g) { S.group = g; S.direct = false; S.sel = 1; return stay(`The group ${GROUPS[g]}.`, "half"); }
+function closeGroup() { S.sel = S.group + 1; S.group = null; S.direct = false; return stay("The groups of the settings.", "half"); }
+function closePick() { S.sel = GROUP_ROWS[S.group].indexOf(S.pick) + 1; S.pick = null; }
+function settingsRows() {
+  const value = k => SETTINGS[k][1][S.edited[k]];
+  if (S.pick !== null) return SETTINGS[S.pick][1].map((v, i) => [v, i === S.edited[S.pick] ? "✓" : ""]);
+  const leave = [changed() ? (S.fromHome ? "Apply and return" : "Apply and return to the book") : "Back", ""];
+  if (S.group === null) return [leave, ...[`${value(0)}, ${value(10)}`, `${value(12)}, ${value(8)}`, `${value(15)}, ${value(13)}`, `Auto sleep: ${value(17)}`, `Wi-Fi: ${value(18)}`].map((v, g) => [GROUPS[g], `${v} ›`])];
+  return [S.direct ? leave : ["‹ Settings", ""], ...GROUP_ROWS[S.group].map(k => [SETTINGS[k][0], value(k) + (SETTINGS[k][1].length === 1 ? " ›" : "")]), ...(S.direct ? [["All settings", "›"]] : [])];
+}
 function leaveSettings() {
   if (S.fromHome) { S.fromHome = false; if (changed()) S.values = S.edited; S.edited = null; return go("home", "The home screen; the changes are saved.", "half"); }
   if (!changed()) { S.edited = null; S.sel = 2; return go("menu", "No changes: back to the menu, Settings selected.", "half"); }
-  const layout = S.edited.some((v, i) => v !== S.values[i] && !["Text smoothing", "Language"].includes(SETTINGS[i][0]));
+  const layout = S.edited.some((v, i) => v !== S.values[i] && !(SETTINGS[i][3] !== 0 || SETTINGS[i][0] === "Text smoothing"));
   S.values = S.edited; S.edited = null;
   if (!layout) return go("reader", "Only the look changed (smoothing or language): the pages are as before, the same page.", "half");
   S.complete = false;
@@ -360,7 +383,7 @@ function activate(i) {
       S.lastBook = false; rememberRecent(); endSession(); S.sel = S.place === "recent" ? 1 : 0;
       return go(S.place, "The position is saved; the book is no longer the \"last\" one, and in Recent it has become first with its page. The browser is where the book was opened from.", "half");
     }
-    if (i === 2) { S.edited = [...S.values]; S.sel = 1; return go("settings", "The reading settings, Font size selected.", "half"); }
+    if (i === 2) { openSettings(false); return go("settings", "The reading group of the settings, Font size selected.", "half"); }
     if (i === 3) {
       if (S.complete) return openGoTo("The percent scale, the current place selected.");
       go("going", "The book is being laid out to the end…", "fast");
@@ -381,9 +404,18 @@ function activate(i) {
     S.page = Math.round((PAGES - 1) * i / 20); credit(); return go("reader", `${i * 5} %: page ${S.page + 1}.`, "half");
   }
   if (sc === "settings") {
-    if (i === 0) return leaveSettings();
-    const s = SETTINGS[i - 1]; S.edited[i - 1] = (S.edited[i - 1] + 1) % s[1].length;
-    return stay(`${s[0]}: ${s[1][S.edited[i - 1]]}.`, "fast");
+    if (S.pick !== null) {
+      const k = S.pick, s = SETTINGS[k]; S.edited[k] = i; closePick();
+      return stay(`${s[0]}: ${s[1][i]}.`, "fast");
+    }
+    if (S.group === null) return i === 0 ? leaveSettings() : openGroup(i - 1);
+    if (i === 0) return S.direct ? leaveSettings() : closeGroup();
+    const rows = GROUP_ROWS[S.group];
+    if (i > rows.length) return closeGroup();
+    const k = rows[i - 1], s = SETTINGS[k];
+    if (s[1].length === 1) return stay("The saved Wi-Fi networks: not in this mock.");
+    if (inPlace(k)) { S.edited[k] = 1 - S.edited[k]; return stay(`${s[0]}: ${s[1][S.edited[k]]}.`, "fast"); }
+    S.pick = k; S.sel = S.edited[k]; return stay(`The values of ${s[0]}, on the one in use.`, "fast");
   }
 }
 // A session with time read counts once, when it ends: leaving to the library, sleep.
@@ -406,7 +438,7 @@ function input(key, arg) {
     const book = S.recent.length ? S.recent[0][0] : null;
     const read = () => book ? openBook(book) : stay("There is no book yet: Read is not shown.");
     const library = () => { S.sel = 0; return go("library", "The library: the books folder.", "half"); };
-    const settings = () => { S.edited = [...S.values]; S.sel = 1; S.fromHome = true; return go("settings", "The reading settings from the home screen.", "half"); };
+    const settings = () => { openSettings(true); return go("settings", "The groups of the settings, from the home screen.", "half"); };
     if (key === "power") return book ? read() : library();
     if (key === "back") return read();
     if (key === "down") return library();
@@ -454,6 +486,8 @@ function input(key, arg) {
       if (sc === "folder" || sc === "recent") { S.sel = 0; return go("library", "One level up.", "fast"); }
       if (sc === "menu") return go("reader", "Back on the same page.", "half");
       if (sc === "goto") { S.sel = 3; return go("menu", "Back to the menu, Go to selected.", "half"); }
+      if (S.pick !== null) { closePick(); return stay("The list is closed, nothing changed.", "fast"); }
+      if (S.group !== null && !S.direct) return closeGroup();
       return leaveSettings();
     case "swipeUp": case "swipeDown":
       if (sc === "goto") return stay("The list one screen down / up.", "fast");
@@ -495,8 +529,7 @@ function screenHtml() {
     case "recent": return `<div class="title">Recent</div>${rowsHtml([["..", ""], ...S.recent.map(r => [r[0], r[2] ? `${r[1]} / ${r[2]}` : r[1]])])}${HINT}`;
     case "folder": return `<div class="title">Sci-fi</div>${rowsHtml(INNER.map(r => [r[0], ""]))}${HINT}`;
     case "menu": return `<div class="title">${esc(S.book)}</div>${rowsHtml(menuRows())}${HINT}`;
-    case "settings": return `<div class="title">Reading settings</div>${rowsHtml([[changed() ? (S.fromHome ? "Apply and return" : "Apply and return to the book") : "Back", ""],
-      ...SETTINGS.map((s, i) => [s[0], s[1][S.edited[i]]])])}<div class="foot"><span>Up/Down: move, Power: change, hold: sleep</span></div>`;
+    case "settings": return `<div class="title">${S.pick !== null ? SETTINGS[S.pick][0] : S.group === null ? "Settings" : esc(GROUPS[S.group])}</div>${rowsHtml(settingsRows())}<div class="foot"><span>${S.pick !== null ? "Tap a value to set it, Back: cancel" : "Tap a row to choose it, Back: back"}</span></div>`;
     default: {
       const c = chapterOf(S.page), size = [9, 11, 13, 15][S.values[0]], align = S.values[1] ? "left" : "justify";
       const head = c >= 0 && CHAPTERS[c][1] === S.page ? `<b>${esc(CHAPTERS[c][0])}</b><br>` : "";
@@ -526,7 +559,7 @@ function render() {
 }
 function show(id) {
   // Jump straight to a screen to study it.
-  S.sel = id === "settings" ? 1 : 0; S.edited = id === "settings" ? [...S.values] : null;
+  S.sel = 0; S.edited = null; if (id === "settings") openSettings(false);
   if (["reader", "menu", "settings", "applying", "goto", "going"].includes(id)) S.lastBook = true;
   go(id, `The "${NAMES[id]}" screen is shown.`); said[1] = true;
 }

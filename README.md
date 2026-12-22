@@ -208,9 +208,10 @@ firmware/paperust-fw           ESP-IDF firmware: the boards under the runtime (s
 bins/paperust-sim              PC simulator: a simulated board under the runtime
 bins/paperust-sign             signs firmware images and makes signing keys (`just sign`, `just keygen`)
 tools/fatlock                  the file locking of FatFs on the PC, under the tests, the simulator and the golden trace
-tools/golden                   the golden trace: every screen of 973 simulator scripts against a commit of main
+tools/golden                   the golden trace: every screen of 1065 simulator scripts against a commit of main
 tools/heap                     heap measurements under valgrind
 tools/otadata.py               builds and decodes the OTA boot-slot selector
+tools/tz                       generates the time zone table from a pinned tzdata release
 tools/web                      HTTP limit and load checks of the web server on a reader
 tools/remote                   a Python client of the remote API and an example test
 tools/siblings                 the shared Cargo [patch] and [env] configuration for side-by-side checkouts
@@ -340,7 +341,7 @@ nix develop -c just remote-smoke            # tools/remote/example_test.py again
   the shown frame do not count. The table goes to `out/heap/heap.txt`. The app's peak is the
   largest app share among the snapshots, so it is sampled, not exact: compare `main` and a
   change measured with the same tool, and do not cite an `out/heap/heap.txt` of an older run.
-- **Golden trace.** `tools/golden` runs 973 scripts in the simulator and records every frame,
+- **Golden trace.** `tools/golden` runs 1065 scripts in the simulator and records every frame,
   for a build of `main` and for the checkout, and lists the screens that differ
   ([tools/golden/README.md](tools/golden/README.md)).
 - **File locking.** The firmware builds FatFs with `CONFIG_FATFS_FS_LOCK`: a file open for

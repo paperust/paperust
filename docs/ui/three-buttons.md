@@ -73,16 +73,16 @@ Tabs need left and right arrows, so the menu is one short list (≤ 10 rows, WSH
 ┌──────────────────────────────┐
 │ Time zone                    │
 ├──────────────────────────────┤
-│  ‹ Cancel                    │
-│  UTC+2                       │
-│▶ UTC+3                    ✓  │
-│  UTC+4                       │
+│  ‹ All regions               │
+│  Athens               UTC+2  │
+│▶ Berlin               UTC+1 ✓│
+│  Brussels             UTC+1  │
 └──────────────────────────────┘
 ```
 
-`Up`/`Down` — the neighbouring value, hold — repeat, `Power` — accept and return to the row,
-`‹ Cancel` or the `Back` key — cancel. `On/Off` switches do not open the picker screen:
-`Power` toggles in place. Moving the time zone back an hour is `Power`, `Up`, `Power`.
+`Up`/`Down` — the neighbouring value, hold — a sheet of values, `Power` — accept and return to the
+row, the `Back` key — cancel; without it, `Power` on the value with the check mark keeps it. `On/Off` switches do not open the picker screen:
+`Power` toggles in place. This is in the code.
 
 ## 5. Hints
 
@@ -97,7 +97,6 @@ the full list is `More › Buttons guide`.
 | Home | `Up` → Settings, `Down` → Library, `Down⏵` → Apps, `Power` → Read | focus over four items, `Power` — open; nothing is hidden behind a hold |
 | Library | without `Back` there is no way home from the root | the first row of the root is `‹ Home`, in a folder — `..` |
 | Files | open only | `Folder actions ›` at the end of the list: `Details`, `Delete` for a file chosen in a second list |
-| Settings | 26 rows, the value wraps | groups of ≤ 10 rows; the value picker |
 | Question | — | buttons as rows, the safe one (`Cancel`) first |
 | Keyboard | `Up`/`Down` — a key, hold — a row, `Power` — press | the same; the control row first |
 | Network service | `Power` = `Back`, stops it | rows `‹ Back` and `Stop`; while receiving — a question |

@@ -77,6 +77,8 @@ traits the application uses (`Clock`, the refresh mode) are in [paperust-hal](..
   - `battery_estimate::AdcBattery`: the X4 battery voltage on the ADC (`adc_battery_millivolts`
     undoes the halving divider, `adc_percentage` is the curve of the cell), read at most every
     `ADC_POLL_MS` and smoothed by a `RetainedEstimate` kept across deep sleep.
+- Time zones: `tz` evaluates POSIX TZ rules (`CET-1CEST,M3.5.0,M10.5.0/3`) without the C library:
+  the offset from UTC of a moment, daylight saving time included.
 - Clock time: `rtc::DateTime` with Unix-time conversions (re-exported from the real-time clock
   drivers of paperust-drivers) and `EARLIEST_VALID_UTC`.
 - Front light (X4 Pro): `frontlight::duties` maps brightness and warmth (percent) to the duties of

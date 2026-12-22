@@ -165,17 +165,25 @@ of the paperust repository drive the same `Shell`.
   `just heap`, with room to spare), and marks the load in `hyphen-loading.txt` until the layout
   has finished a batch: after a restart that cut a load short the file is not loaded again until
   it changes (`Limits::hyphen_files`, `hyphen_file_bytes`, `hyphen_reserve`).
-- **Settings**: font size, alignment, line spacing, indent, hyphenation, margins, text
+- **Settings** in five groups (`screens/settings`: `Group`; from a book the reading group opens
+  first): a setting of two values switches in place, the language and any other opens a list of its values (a
+  `Picker` of paperust-ui, with a sample paragraph for the layout), a level of the front light a
+  `Stepper`; Left and Right step a value in place. The settings: font size, alignment, line spacing, indent, hyphenation, margins, text
   smoothing, orientation, language, sleep screen (cover, text, custom image), clock and date
   format, time zone, auto-sleep, clock on battery, theme (light or dark; a switch is a full
   refresh), books folder, reader fonts, front light (brightness, warmth, timer, fades;
   `Shell::front_light` gives the level to set), Wi-Fi networks, the Calibre password, firmware
   update. Kept in `/.config/paperust/settings.txt`: `key=value` lines after a version line
-  `v=1`, which the release before it ignores as it ignores any key it does not know. A file
-  with a newer `v=` is read as version 1 and saved as version 1, without the keys it does not
-  know. Every
+  `v=2`; unknown keys are ignored. The `utc_offset` of version 1 is read as the `Etc/GMT` zone of
+  the same offset. A file with a newer `v=` is read as version 2 and saved as version 2, without
+  the keys it does not know. Every
   setting is a typed field (`FontSize`, `Orientation`, `SleepScreen`, `Theme`, …), and one table
   of keys says how each is read and written.
+- **Time zones** (`time_zone`): a static table of the 434 zones of tzdata 2026f and their POSIX TZ
+  rules, by region and city, made by `tools/tz/generate.py` (a pinned download, `zic`), with the
+  listed changes of the zones that have some from 2026 on. paperust-platform (`tz`) evaluates the
+  rules; the tests compare the offsets with those of Python's zoneinfo
+  (`testdata/time_zones.txt`).
 - **Strings**: every text of the interface in English and Russian.
 - **Apps**: the 2048 game (`apps::game2048`, a screen like any other), and the entries File transfer, Calibre
   Sync, LocalSend and Printer.
@@ -359,7 +367,8 @@ writes itself (the books, the archive entries it unpacks, the copies of a cover 
   parts of every kind or none, with the input appended or written over it, with the hashes of
   the records and the slots set right so that the input reaches the parsers behind them, or a
   single record; every page is loaded and its words walked, the starts searched, the parts
-  before a resumed layout read, and a page appended and committed.
+  before a resumed layout read, and a page appended and committed. `settings` reads the text of a
+  `settings.txt`, writes it and reads it again: the same settings.
 - `unsafe_code = "forbid"` for the whole workspace; there is no `unwrap` or `expect` outside the
   tests.
 

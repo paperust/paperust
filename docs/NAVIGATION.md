@@ -27,8 +27,9 @@ Home screen (Paperust, battery, card of the last book with its cover)
 ├─ Read (Power, Back, tap on the card) ──► Book         (only if there is a book)
 ├─ Library (Down) ──► Library (books folder); Back at its root ──► Home screen
 ├─ Apps (Down⏵) ────► Apps ──► 2048 (Back: to the list; Back in the list: home)
-└─ Settings (Up) ───► Reading settings ──► Back / Apply and return ──► Home screen
-                       └─ Wi-Fi networks ──► Wi-Fi networks ─┬─ Add ──► Network name ──► Password ──► Wi-Fi networks
+└─ Settings (Up) ───► Settings (groups) ──► Back / Apply and return ──► Home screen
+                       ├─ Reading, Display, Clock & time, Device ──► the rows of the group ──► a list of values or a stepper
+                       └─ Network ──► Wi-Fi networks ────────┬─ Add ──► Network name ──► Password ──► Wi-Fi networks
                                                              └─ Network ──► Edit / Move up / Move down / Forget
 
 Library
@@ -40,7 +41,7 @@ Library
    └─ Book menu
       ├─ Continue reading ──► Book (the same page)
       ├─ Library ───────────► Library
-      ├─ Settings ──────────► Reading settings
+      ├─ Settings ──────────► Settings, the reading group ──► All settings ──► Settings (groups)
       │                        └─ Apply ──► "Applying settings" ──► Book (the same place)
       ├─ Go to... ──► (layout to the end) ──► Go to: 0 % … 100 % ──► Book
       ├─ Statistics ──► Reading statistics ──► Book menu
@@ -216,7 +217,7 @@ to the home screen, and the book is removed from `Recent`.
 | `Power` | there is a book: open it → **Book**; there is none: → **Library** | half |
 | `Back` | there is a book: open it; there is none: nothing | half |
 | `Down` | → **Library** (the root of the books folder) | half |
-| `Up` | → **Reading settings**; `Back` or `Apply and return` come back here | half |
+| `Up` | → **Settings**, the groups; `Back` or `Apply and return` come back here | half |
 | `Down⏵` (hold) | → **Apps** (three buttons leave no button of its own for `Apps`) | half |
 | `Tap` on `Read` or on the card | open the book | half |
 | `Tap` on `Library` / `Apps` / `Settings` | → **Library** / **Apps** / **Settings** | half |
@@ -347,7 +348,7 @@ remembers the new page. In a book without chapters only the page number remains.
 | `Up` / `Down` | selection up / down, wrapping | fast |
 | `Power` on `Continue reading` | → **Book**, the same page | half |
 | `Power` on `Library` | the position is saved, the book is no longer the "last" one → **Library** | half |
-| `Power` on `Settings` | → **Reading settings** | half |
+| `Power` on `Settings` | → **Settings**, the reading group | half |
 | `Power` on `Statistics` | → **Reading statistics** | half |
 | `Power` on `Go to...` | the book is not fully laid out: the message "Go to / Laying out the book to its end", layout to the end; → **Go to** | fast, then half |
 | `Power` on a chapter | → **Book**, the first page of the chapter | half |
@@ -458,27 +459,51 @@ the book on the X3 and X4), the book menu has `Search results` and `Next match` 
 match`, which show the match after or before the one shown last; `Next match` past the matches
 kept goes on with the search.
 
-### 4.4. Reading settings
+### 4.4. Settings
 
-It opens on the `Font size` row. The first row is `Back`; after any change it is called
-`Apply and return to the book`.
+Two levels: the groups, each with a summary of its main values on the right, and the rows of a
+group. From the home screen the groups open, on `Reading`; from the book menu the reading group
+opens at once, on `Font size`, with a last row `All settings ›` that leads to the groups. The first
+row of the groups, and of the reading group opened from a book, is `Back`; after any change it is
+called `Apply and return` (`Apply and return to the book` from a book). The first row of any other
+group is `‹ Settings`.
 
-| Setting | Values (wrapping) | Default |
-|---|---|---|
-| Font size | Extra small, Small, Medium, Large | Small |
-| Alignment | Justified, Left | Justified |
-| Line spacing | Tight, Normal, Wide | Normal |
-| First-line indent | None, Small, Normal, Large | None |
-| Hyphenation | On, Off | On |
-| Page margins | Narrow, Normal, Wide (side margins of 4, 8, 16 pixels) | Normal |
-| Text smoothing | Off, On (smoothed text: grey edges of the letters) | Off |
-| Reading orientation | Portrait, Landscape CW, Inverted, Landscape CCW (only the book page; lists, menus and messages are always portrait) | Portrait |
-| Language | English, Russian (the interface language; the Russian value is shown under its own name) | English |
-| Sleep screen | Cover (the cover of the last book over the whole screen; without a cover, the text), Text ("Sleeping"), Custom image (the picture of the web file manager's Sleep tab over the whole screen; without a usable one, as Cover) | Cover |
-| Theme | Light, Dark (every screen but the sleep screen white on black; shown at once while the settings are open) | Light |
-| Font | Built-in, then the families from the card in alphabetical order (its own for each font size) | Built-in |
-| Books folder | the folders at the root of the card in alphabetical order, then `/` (the whole card); hidden ones are not offered | `/books` |
-| Wi-Fi networks | opens **Wi-Fi networks** (on the right, how many networks are saved) | — |
+A setting of two values switches in place, except the language. Any other opens the list of its values over the rows,
+on the value in use, which has a check mark; the lists of the font size, line spacing, margins
+and first-line indent show a sample paragraph as the focused value lays it out. The brightness
+and the warmth open a stepper. A row with `›` opens a screen of its own.
+
+| Group | Setting | Values | Changed with | Default |
+|---|---|---|---|---|
+| Reading | Font size | Extra small, Small, Medium, Large | list | Small |
+| | Font | Built-in, then the families from the card in alphabetical order (its own for each font size) | list | Built-in |
+| | Line spacing | Tight, Normal, Wide | list | Normal |
+| | Page margins | Narrow, Normal, Wide (side margins of 4, 8, 16 pixels) | list | Normal |
+| | First-line indent | None, Small, Normal, Large | list | None |
+| | Alignment | Justified, Left | in place | Justified |
+| | Hyphenation | On, Off | in place | On |
+| | Text smoothing | Off, On (smoothed text: grey edges of the letters) | in place | Off |
+| | Reading orientation | Portrait, Landscape CW, Inverted, Landscape CCW (only the book page; lists, menus and messages are always portrait) | list | Portrait |
+| Display | Theme | Light, Dark (every screen but the sleep screen white on black; shown at once while the settings are open) | in place | Light |
+| | Language | English, Russian (the interface language; the Russian value is shown under its own name) | list | English |
+| | Sleep screen | Cover (the cover of the last book over the whole screen; without a cover, the text), Text ("Sleeping"), Custom image (the picture of the web file manager's Sleep tab over the whole screen; without a usable one, as Cover) | list | Cover |
+| | Brightness, Warmth (X4 Pro) | 0 % to 100 % by 10 % | stepper | 0 %, 50 % |
+| | Light timer (X4 Pro) | Off, 30 s, 1 min, 2 min, 5 min | list | Off |
+| | Smooth light (X4 Pro) | Off, On | in place | Off |
+| Clock & time | Time zone | the zones of tzdata by region, with daylight saving time, and the fixed offsets UTC−12 to UTC+14 | list | UTC |
+| | Sync time | opens the time sync | `›` | — |
+| | Clock | 24-hour, 12-hour | in place | 24-hour |
+| | Date format | YYYY/MM/DD, DD/MM/YYYY, MM/DD/YYYY, DD.MM.YYYY | list | YYYY/MM/DD |
+| | Clock on battery | Off, Power saving | in place | Off |
+| Device | Auto sleep | 5 min, 10 min, 15 min, 30 min, Never | list | 10 min |
+| | Books folder | `/` (the whole card), then the folders at its root in alphabetical order, hidden ones not offered, then the folder in use if it is not among them | list | `/books` |
+| | Firmware update | opens the update from `/firmware.bin` | `›` | — |
+| Network | Wi-Fi networks | opens **Wi-Fi networks** (on the right, how many networks are saved) | `›` | — |
+| | Calibre password | opens its keyboard | `›` | — |
+
+**The time zone** list opens on the zones of the region of the zone in use, each with its offset
+from UTC now (before the clock is set, as in January 1970); its first row, `‹ All regions`, and
+`Back` lead to the regions, and a region opens its zones. `Back` from the regions closes the list without a change.
 
 **Fonts from the card** work as in C++: a family is a folder in `/.config/paperust/fonts/` with
 the file `regular.epdfont` and, optionally, `bold.epdfont` (italic is taken from regular). The
@@ -487,18 +512,34 @@ the file `regular.epdfont` and, optionally, `bold.epdfont` (italic is taken from
 book out again. A family that did not load (a broken file, larger than 4 MiB) is silently
 replaced by the built-in font.
 
-| Input | What happens | Refresh |
+| Input on the rows | What happens | Refresh |
 |---|---|---|
 | `Up` / `Down` | selection up / down, wrapping | fast |
-| `Power` on a setting | the next value | fast |
-| `Power` on `Theme` | the next value, the screen in the new colours | full |
-| `Power` on `Back` (nothing was changed) | → **Book menu**, `Settings` selected | half |
-| `Power` on `Apply…` (there are changes) | the settings are saved → **Applying** → **Book** | fast, then half |
-| `Power` on `Apply…` (only `Text smoothing`, `Language` or a 180° rotation changed) | the settings are saved → **Book**, the same page, without a new layout | half |
-| `Back` | the same as `Power` on the first row | — |
-| `Tap` on a row | the same as `Power` on that row | — |
+| `Power`, `Confirm` or a tap on a group | → the rows of the group | half |
+| the same on a setting of two values (not the language) | the other value | fast (`Theme`: full) |
+| the same on another setting | its list or stepper | fast; half for a list as high as the screen |
+| `Left` / `Right` (X3, X4) | the value before / after in place, without wrapping | fast (`Theme`: full) |
+| `Back` in a group, or its first row `‹ Settings` | → the groups, on the row of the group | half |
+| `Back` in the groups, or in the reading group of a book, nothing was changed | → **Home screen**, or **Book menu** on `Settings` | half |
+| the same after changes | the settings are saved → **Home screen**, or **Applying** → **Book** | half; fast, then half |
+| the same, only settings that keep the layout changed (`Text smoothing`, `Language`, a 180° rotation, the display, clock and device groups) | the settings are saved → **Book**, the same page, without a new layout | half |
 | `Swipe ↑` / `Swipe ↓` | the list by one screen (now everything fits: nothing) | — |
 | `Power⏵` | → **Sleep**; changes not applied are lost | full |
+
+| Input in a list of values | What happens |
+|---|---|
+| `Up` / `Down` | the value before / after, wrapping |
+| `Left` / `Right` (X3, X4), `Up⏵` / `Down⏵`, a swipe | a sheet of values at a time |
+| `Power`, `Confirm`, a tap on a value | sets it and closes the list, the selection on its row |
+| `Back`, a tap outside the sheet | closes the list without a change |
+
+| Input in the stepper | What happens |
+|---|---|
+| `Up` / `Right`, a tap on `+` | 10 % more; the light follows at once |
+| `Down` / `Left`, a tap on `−` | 10 % less |
+| a tap on a segment of the bar | that level |
+| `Power`, `Confirm`, a tap on `Done` | keeps the level |
+| `Back`, a tap outside the sheet | the level before |
 
 The settings are shared by all books. A value returned to the original does not count as a change.
 
@@ -636,7 +677,8 @@ The `/.paperust/` folder of earlier versions is moved to `/.config/paperust/` at
 | Follow a link and return | `Power`, select `Links on this page`, `Power`, the link, `Power`; then `Power`, `Return` | tap the link; then `Back` |
 | Return from the menu | `Power` on `Continue reading` | `Back` |
 | Leave the book | `Power`, select `Library`, `Power` | the middle → `Library` |
-| Change the font | `Power` → `Settings` → `Font size` → the first row | the same with taps |
+| Change the font size | `Power` → `Settings`, `Power` (the list of sizes), the size, `Power`, `Back` | the middle → `Settings` → `Font size`, tap the size, `Back` |
+| Set the time zone | home, `Up` → `Clock & time` → `Time zone`; in another region `Back` → the region; the city | the same with taps |
 | One folder up | `Power` on `..` | `Back` |
 | A recent book | at the root, `Power` on `Recent/`, `Power` | tap `Recent/`, tap the book |
 | Turn off | `Power⏵` | — |
