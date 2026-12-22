@@ -500,6 +500,8 @@ impl<H: Host> Runtime<H> {
     /// restart into it.
     fn update(&mut self, request: &UpdateRequest) {
         let Self { host, core } = self;
+        // The update reads the card and ends in a restart: nothing else is on the card meanwhile.
+        core.app.stop_layout();
         let result = host.ota(request, &mut |screen, done, total| {
             let shown = core.step(Step::FirmwareProgress { done, total });
             // A progress frame never sleeps; a failed one is logged by the host.

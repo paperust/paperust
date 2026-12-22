@@ -119,6 +119,8 @@ impl Shell {
             self.nav.pop();
             self.nav.top_mut().resume(&mut self.ctx);
         }
+        // The card may go down with the device; and the place is saved with its files closed.
+        self.stop_layout();
         // A book closed for the radio has its place saved, and opens again at the wake.
         let sleeping_book = match (&self.ctx.book, &self.parked) {
             (Some(reader), _) => {
@@ -128,10 +130,6 @@ impl Shell {
             (None, Some(parked)) => Some(parked.clone()),
             (None, None) => self.ctx.home.as_ref().map(|book| book.source.clone()),
         };
-        if let Some(reader) = &mut self.ctx.book {
-            // The card may go down with the device.
-            reader.stop_layout();
-        }
         if self.ctx.book.is_some() || self.parked.is_some() {
             self.ctx.end_session();
         }

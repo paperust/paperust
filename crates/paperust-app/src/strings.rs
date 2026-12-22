@@ -561,6 +561,12 @@ mod tests {
     fn no_interface_literals_outside_the_table() {
         const TECHNICAL: &[&str] = &[
             "__MACOSX",
+            // The layout thread: its feature, its files, its name and a line of the log.
+            "layout-thread",
+            "worker/none.rs",
+            "only the thread reads them",
+            "layout",
+            "layout: no thread ({error})",
             // Saves of the applications.
             "apps",
             "bak",

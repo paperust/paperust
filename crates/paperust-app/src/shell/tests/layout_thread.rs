@@ -142,3 +142,31 @@ fn a_note_opens_while_a_batch_is_out() {
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_layout_that_keeps_failing_lets_the_device_sleep() {
+    let mut renderer = renderer();
+    for thread in [false, true] {
+        let root = card_with("thread-fails", "reference.epub");
+        let book = root.join("reference.epub");
+        write_epub(&book, 30);
+        let mut shell = shell_on(&root, thread, &mut renderer);
+        press(&mut shell, &mut renderer, POWER);
+        assert!(shell.idle());
+        // The file is cut under the open book, by another process: the card emulation of the
+        // tests (tools/fatlock) keeps this one from writing an open file.
+        assert!(std::process::Command::new("cp").arg("/dev/null").arg(&book).status().unwrap().success());
+        while shell.idle() {}
+        assert!(!shell.book_is_complete(), "the layout stops where the book does not read");
+        let mut slept = false;
+        for _ in 0..60 {
+            wait(60_000);
+            slept |= shell.idle_sleep(&mut renderer, clock()) == Action::Sleep;
+            shell.idle();
+        }
+        assert!(slept, "thread: {thread}");
+        assert!(!lays_out(&shell), "asleep, the thread does not start again");
+        drop(shell);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}

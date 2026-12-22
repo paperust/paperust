@@ -1650,18 +1650,19 @@ Left for a device: the marks themselves, with the C3 memory measurement of the s
 Verification page.
 
 G10 was done on 2026-12-22. In idle time the X4 Pro lays a book out on a thread
-(`reader/worker.rs`, `Shell::set_layout_thread`), at the main task's priority; the main task is
-on the first core, so the thread takes the second. The rule is the one of the C++ firmware
+(`reader/worker.rs`, `Shell::set_layout_thread`), at the main task's priority; the main task
+is pinned to the first core and the thread to none, so the second core is free for it. The rule is the one of the C++ firmware
 ([PLAN.md](PLAN.md) 2), ownership transfer: a batch of two pages gives the thread the parser, and gives it
 back with the pages; the main thread puts them into the page file and writes the notes, the
 chapters and the state, by the same code as for a batch of its own. One batch is out at a time.
 What needs pages at once (a turn past the pages laid out, a jump, a search's place) waits for that
-batch and goes on by itself; a note waits for it too, as both convert pictures into one folder.
+batch and goes on by itself; a note opens beside it. After a batch that failed the reader tries by
+itself until one succeeds, so a failing card or book does not keep the device awake.
 `Shell::idle` waits for the batch for up to one sample of the buttons, in place of the rest of the
-loop. Sleep, closing the book and new settings stop the batch (`should_abort`) and wait for the thread;
+loop. Sleep, a firmware update, closing the book and new settings stop the batch (`should_abort`) and wait for the thread;
 the layout then goes on after the last part that ended, as after a restart. The thread ends with
 the layout, so its 20 KiB of internal stack (that of the main task, which did this work before)
-are taken only meanwhile; without memory for it the reader lays out as on the C3. Before, a
+are taken only meanwhile, and the card is mounted for 12 open files, not 8; without memory for it the reader lays out as on the C3. Before, a
 press waited for the batch, a converted picture included.
 
 For it the parser is `Send`: `ImageSink` (paperust-doc), `BookEvents` (paperust-formats) and the

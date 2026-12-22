@@ -131,6 +131,10 @@ const BUTTON_SAMPLE_MS: u64 = 10;
 
 /// Mount point of the SD card; `std::fs` works below it.
 const SD_ROOT: &str = "/sd";
+/// Files open at once on the card. A book in a font from the card with a picture being converted
+/// takes 7, and the layout thread lets the main loop open its own beside them: the place saved, a
+/// note, a search, an upload. Within `CONFIG_FATFS_FS_LOCK` of sdkconfig.
+const SD_OPEN_FILES: usize = 12;
 
 /// Logs the capacity and the first entries of the SD card root.
 fn report_sd() {
@@ -330,7 +334,7 @@ fn main() -> Result<(), sys::EspError> {
     )
     .and_then(|host| SdCardDriver::new_mmc(host, &SdCardConfiguration::new()))
     .and_then(|card| Fatfs::new_sdcard(0, card))
-    .and_then(|fatfs| MountedFatfs::mount(fatfs, SD_ROOT, 8));
+    .and_then(|fatfs| MountedFatfs::mount(fatfs, SD_ROOT, SD_OPEN_FILES));
     let sd = match sd {
         Ok(mounted) => {
             report_sd();

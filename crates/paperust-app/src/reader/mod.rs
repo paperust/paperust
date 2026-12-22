@@ -289,6 +289,8 @@ pub struct Reader {
     store: PageStore,
     /// Where the idle time lays out: `None` on the thread of the reader itself.
     layout_thread: Option<LayoutThread>,
+    /// The last idle step failed.
+    batch_failed: bool,
     /// The layout thread, while there is something to lay out. It has the parser while a batch
     /// is out. Before the pattern files, which it uses until it ends.
     worker: Option<Worker>,
@@ -449,6 +451,7 @@ impl Reader {
             files,
             store,
             layout_thread: None,
+            batch_failed: false,
             worker: None,
             patterns: ReleaseOnClose(patterns.clone()),
             parser: None,
@@ -1333,10 +1336,6 @@ impl Reader {
     /// [`crate::book::MAX_NOTE_PAGES`]: none if the book has no such note. Neither the place of
     /// the reader nor the layout of the book changes.
     pub fn note_pages(&mut self, note: NoteId) -> Result<NotePages, AppError> {
-        // The note and the book convert pictures into one folder: not both at once.
-        if self.batch_is_out() {
-            self.extend_step(IDLE_BATCH_PAGES)?;
-        }
         self.check_font()?;
         let (_, _, height) = self.sheet();
         let config = RenderConfig { viewport_height: height.max(1) as u16, ..self.config.clone() };
@@ -1431,23 +1430,25 @@ impl Reader {
     /// Uses idle time to lay out more of the book. Returns whether there is more to do. With a
     /// layout thread, this keeps the batch it made and gives it the next one, or waits a moment
     /// ([`BATCH_WAIT`]) while it works.
+    ///
+    /// After a batch that failed (the card gone or full, a book that does not read), the reader
+    /// tries by itself until one succeeds: a batch given out would count as work each time, and
+    /// keep the device awake for ever.
     pub fn idle(&mut self) -> Result<bool, AppError> {
-        if self.layout_thread.is_some() && !self.complete {
-            if self.batch_is_out() {
-                match self.take_batch(Some(BATCH_WAIT))? {
-                    Some(batch) => {
-                        if !self.keep_batch(batch)? {
-                            return Ok(false);
-                        }
-                    }
-                    None => return Ok(true),
-                }
-            }
-            if self.begin_batch()? {
-                return Ok(true);
+        let on_thread = self.layout_thread.is_some() && !self.batch_failed && !self.complete;
+        let done = if on_thread { self.idle_on_thread() } else { self.extend_step(IDLE_BATCH_PAGES) };
+        self.batch_failed = done.is_err();
+        done
+    }
+
+    fn idle_on_thread(&mut self) -> Result<bool, AppError> {
+        if self.batch_is_out() {
+            let Some(batch) = self.take_batch(Some(BATCH_WAIT))? else { return Ok(true) };
+            if !self.keep_batch(batch)? {
+                return Ok(false);
             }
         }
-        self.extend_step(IDLE_BATCH_PAGES)
+        if self.begin_batch()? { Ok(true) } else { self.extend_step(IDLE_BATCH_PAGES) }
     }
 
     pub fn page_index(&self) -> usize {

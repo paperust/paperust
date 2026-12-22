@@ -138,6 +138,14 @@ impl Shell {
         self.ctx.layout_thread = Some(options);
     }
 
+    /// Ends the layout thread of the open book, if there is one: before the card goes down or
+    /// the device restarts. The next idle time starts it again.
+    pub fn stop_layout(&mut self) {
+        if let Some(reader) = &mut self.ctx.book {
+            reader.stop_layout();
+        }
+    }
+
     /// The hotspot password kept on the card, if there is one.
     pub fn stored_hotspot_password(&self) -> Option<String> {
         crate::secrets::load_hotspot_password(&*self.ctx.storage, &self.ctx.data_root)
@@ -299,6 +307,10 @@ impl Shell {
         if self.ctx.limits.note_block.is_some()
             && self.ctx.search.as_deref().is_some_and(|search| search.scan.is_some())
         {
+            return false;
+        }
+        // A board that only shows sleep (the remote image) goes on with its loop.
+        if matches!(self.power, Power::Asleep { .. }) {
             return false;
         }
         let Some(reader) = self.ctx.book.as_deref_mut() else { return false };
