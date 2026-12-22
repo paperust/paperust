@@ -68,6 +68,9 @@ pub struct Descriptor {
     pub panel_size: (u16, u16),
     /// A touch screen (GT911).
     pub touch: bool,
+    /// The row of buttons below the screen: Back, Confirm, Left and Right (the X3 and the X4;
+    /// the X4 Pro has a touch Back key there).
+    pub button_row: bool,
     /// A front light (`hasFrontLight` of the C++ profile).
     pub front_light: bool,
     /// The real-time clock that keeps time while the device is off, if any.
@@ -217,6 +220,7 @@ const X4PRO: Descriptor = Descriptor {
     firmware_tag: "x4pro",
     panel_size: (800, 480),
     touch: true,
+    button_row: false,
     front_light: true,
     rtc: Some(Rtc::Bm8563),
     profile: Profile::Full,
@@ -254,6 +258,7 @@ const X4: Descriptor = Descriptor {
     firmware_tag: "xteink_c3",
     panel_size: (800, 480),
     touch: false,
+    button_row: true,
     front_light: false,
     rtc: None,
     profile: Profile::Lite,
@@ -283,6 +288,7 @@ const X3: Descriptor = Descriptor {
     firmware_tag: "xteink_c3",
     panel_size: (792, 528),
     touch: false,
+    button_row: true,
     front_light: false,
     rtc: Some(Rtc::Ds3231),
     profile: Profile::Lite,
@@ -336,6 +342,11 @@ impl Board {
     /// The board has a touch screen.
     pub const fn has_touch(self) -> bool {
         self.descriptor().touch
+    }
+
+    /// The board has the row of buttons below the screen: Back, Confirm, Left and Right.
+    pub const fn has_button_row(self) -> bool {
+        self.descriptor().button_row
     }
 
     /// The board has a front light (`hasFrontLight` of the C++ profile).

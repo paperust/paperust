@@ -30,8 +30,8 @@ const BLOCK_DIGITS: [[u8; 7]; 10] = [
 #[derive(Debug, Clone, Copy)]
 pub struct ClockView<'a> {
     pub utc_seconds: i64,
-    /// Hours east of UTC.
-    pub utc_offset: i8,
+    /// Seconds east of UTC at `utc_seconds`, in the time zone of the clock.
+    pub offset_seconds: i32,
     pub use_24h: bool,
     /// 0 `YYYY/MM/DD`, 1 `DD/MM/YYYY`, 2 `MM/DD/YYYY`, 3 `DD.MM.YYYY`.
     pub date_format: u8,
@@ -111,7 +111,7 @@ fn local_time(view: &ClockView) -> Option<DateTime> {
     if view.utc_seconds < EARLIEST_VALID_UTC {
         return None;
     }
-    DateTime::from_unix_seconds(view.utc_seconds.checked_add(i64::from(view.utc_offset) * 3600)?)
+    DateTime::from_unix_seconds(view.utc_seconds.checked_add(i64::from(view.offset_seconds))?)
 }
 
 /// `renderFrame` of a standby frame: clears the screen and draws the clock, the battery and the

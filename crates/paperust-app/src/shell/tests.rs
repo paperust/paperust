@@ -73,9 +73,12 @@ impl Shell {
 
     /// A row of the settings on top, as if chosen there.
     fn choose_in_settings(&mut self, renderer: &mut Renderer, row: usize) -> Action {
-        let screen =
-            (self.nav.top_mut() as &mut dyn Any).downcast_mut::<SettingsScreen>().expect("not in the settings");
-        let transition = screen.choose(&mut self.ctx, row);
+        let transition = {
+            let view = renderer.view(self.shown);
+            let screen =
+                (self.nav.top_mut() as &mut dyn Any).downcast_mut::<SettingsScreen>().expect("not in the settings");
+            screen.choose(&mut self.ctx, &view, row)
+        };
         self.apply(renderer, transition)
     }
 
@@ -2859,7 +2862,7 @@ fn asleep_on_external_power_the_clock_shows() {
     let mut expected = super::tests::renderer();
     let view = paperust_ui::ClockView {
         utc_seconds: 1_772_892_309,
-        utc_offset: 0,
+        offset_seconds: 0,
         use_24h: true,
         date_format: 0,
         battery_percent: -1,
@@ -2903,8 +2906,11 @@ fn asleep_on_battery_in_power_saving_the_clock_sleeps_with_a_timer() {
     let root = card("clock-battery");
     let data = root.join(crate::DATA_DIR);
     std::fs::create_dir_all(&data).unwrap();
-    std::fs::write(data.join("settings.txt"), "clock_on_battery=Power saving\nlanguage=Russian\nutc_offset=3\n")
-        .unwrap();
+    std::fs::write(
+        data.join("settings.txt"),
+        "clock_on_battery=Power saving\nlanguage=Russian\ntime_zone=Europe/Moscow\n",
+    )
+    .unwrap();
     let mut renderer = renderer();
     let mut shell = Shell::new(Rc::new(StdStorage), &root, "test");
     start(&mut shell, &mut renderer);
@@ -2924,7 +2930,7 @@ fn asleep_on_battery_in_power_saving_the_clock_sleeps_with_a_timer() {
         frame,
         crate::ClockFrame {
             utc_seconds: 1_772_892_309,
-            utc_offset: 3,
+            zone: crate::time_zone::Zone::by_name("Europe/Moscow").unwrap(),
             use_24h: true,
             date_format: 0,
             russian: true,
@@ -2969,15 +2975,56 @@ fn the_time_zone_is_a_setting() {
     while shell.menu_selection() != Some(row) {
         press(&mut shell, &mut renderer, DOWN);
     }
+    let zone = |shell: &Shell| shell.ctx.shown_settings().time_zone().name();
+    // The zones of its region open on UTC, a full sheet: UTC+3 three rows down.
+    assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
     for _ in 0..3 {
-        press(&mut shell, &mut renderer, POWER);
+        assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Fast));
     }
+    // Back goes to the regions, and from them to the settings, without a change.
+    assert_eq!(
+        shell.handle(&mut renderer, InputEvent::Release { button: Button::Back, long: false }, clock()),
+        Action::Refresh(RefreshMode::Half)
+    );
+    assert_eq!(
+        shell.handle(&mut renderer, InputEvent::Release { button: Button::Back, long: false }, clock()),
+        Action::Refresh(RefreshMode::Fast)
+    );
+    assert_eq!((shell.top(), zone(&shell)), (Kind::Settings, "Etc/UTC"));
+    // Again, and chosen.
+    press(&mut shell, &mut renderer, POWER);
+    for _ in 0..3 {
+        press(&mut shell, &mut renderer, DOWN);
+    }
+    assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
+    assert_eq!(zone(&shell), "Etc/GMT-3");
+    assert_eq!(shell.menu_selection(), Some(row), "back on the row");
+    // Through the regions: the first row of the zones, then Europe, then its zones.
+    use crate::time_zone::{Region, Zone};
+    press(&mut shell, &mut renderer, POWER);
+    while shell.menu_selection() != Some(0) {
+        press(&mut shell, &mut renderer, UP);
+    }
+    press(&mut shell, &mut renderer, POWER);
+    assert_eq!(shell.menu_selection(), Some(Region::Etc.index()), "the regions, on that of the zone");
+    while shell.menu_selection() != Some(Region::Europe.index()) {
+        press(&mut shell, &mut renderer, UP);
+    }
+    press(&mut shell, &mut renderer, POWER);
+    assert_eq!(shell.menu_selection(), Some(1), "on the first zone of another region");
+    let berlin = 1 + Zone::by_name("Europe/Berlin").unwrap().index() - Region::Europe.zones().start;
+    while shell.menu_selection() != Some(berlin) {
+        press(&mut shell, &mut renderer, DOWN);
+    }
+    press(&mut shell, &mut renderer, POWER);
+    assert_eq!(zone(&shell), "Europe/Berlin");
     while shell.menu_selection() != Some(SETTINGS_BACK) {
         press(&mut shell, &mut renderer, UP);
     }
     press(&mut shell, &mut renderer, POWER);
-    assert_eq!(shell.ctx.settings.utc_offset(), 3);
-    assert_eq!(Settings::load(&StdStorage, &shell.ctx.data_root).utc_offset(), 3);
+    assert_eq!(shell.ctx.settings.time_zone().name(), "Europe/Berlin");
+    assert_eq!(Settings::load(&StdStorage, &shell.ctx.data_root).time_zone().name(), "Europe/Berlin");
+    assert_eq!(shell.time_zone_rule(), "CET-1CEST,M3.5.0,M10.5.0/3");
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }

@@ -27,12 +27,20 @@ mod screens;
 mod search;
 pub mod secrets;
 mod settings;
+/// The text of `settings.txt` and its time zone, read from `text`, for the fuzz target
+/// `settings`.
+#[doc(hidden)]
+pub fn fuzz_settings(text: &str) -> (String, Zone) {
+    let settings = settings::Settings::parse(text);
+    (settings.text(), settings.time_zone())
+}
 mod shell;
 mod sleep_image;
 mod stats;
 #[cfg(test)]
 mod storage_tests;
 mod strings;
+mod time_zone;
 mod transfer;
 pub mod wifi;
 
@@ -60,6 +68,7 @@ pub use shell::Shell;
 pub use sleep_image::{
     FRAME_FILE as SLEEP_FRAME_FILE, IMAGE_FILE as SLEEP_IMAGE_FILE, SLEEP_DIR, STAMP_FILE as SLEEP_STAMP_FILE,
 };
+pub use time_zone::Zone;
 pub use transfer::{
     CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,
     NetEvent, NetRequest, PRINTER_FOLDER, PRINTER_PORT, PrinterStatus, ScannedNetwork, Service, TimeStatus,

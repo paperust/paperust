@@ -12,6 +12,7 @@ mod host;
 mod i2c;
 mod kept_frame;
 mod light;
+mod local_time;
 mod net;
 mod power;
 mod probe_io;
@@ -405,6 +406,7 @@ fn main() -> Result<(), sys::EspError> {
         waiting: None,
         shown_at: Instant::now(),
         last_report: Instant::now(),
+        local_time: local_time::LocalTime::default(),
     };
     // The remote image: the radio once the update at start is done, for the link it holds
     // (docs/REMOTE.md).

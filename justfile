@@ -51,7 +51,7 @@ siblings:
     cp tools/siblings/config.toml "$target"
     echo "$target"
 
-fuzz_targets := "bmp epdfont shape http firmware remote_rle remote_script book_txt book_markdown book_fb2 book_html book_epub book_fb2_images book_epub_images book_pages search"
+fuzz_targets := "bmp epdfont shape http firmware remote_rle remote_script book_txt book_markdown book_fb2 book_html book_epub book_fb2_images book_epub_images book_pages search settings"
 
 # cargo-fuzz wants nightly; RUSTC_BOOTSTRAP lets the stable rustc of the dev shell take its flags.
 # Without a sanitizer: the crates have no unsafe code, the fuzzer looks for panics, hangs and
@@ -69,7 +69,8 @@ fuzz_targets := "bmp epdfont shape http firmware remote_rle remote_script book_t
 # book_fb2_images and book_epub_images (the same with the pictures converted), book_pages
 # (the page cache read from damaged files) and search (a query and a text through the folded
 # search of paperust-text, against a plain search of the folded text) in
-# crates/paperust-app/fuzz. The network parsers of the libraries are fuzzed in paperust-net. A
+# crates/paperust-app/fuzz, as is settings (the text of `settings.txt` read, written and read
+# again, and the offset of its time zone at a moment). The network parsers of the libraries are fuzzed in paperust-net. A
 # fuzz directory with a seeds.py has it write seeds/<target>, read after corpus/<target>.
 # Findings land in <crate>/fuzz/artifacts/<target>, logs in <crate>/fuzz/logs.
 # Fuzz every target for SECONDS in parallel, or only the named ones (`just fuzz 60 bmp`).
@@ -90,6 +91,8 @@ fuzz seconds="300" *targets=fuzz_targets:
         book_*) dir=crates/paperust-app/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books {{siblings}}/paperust-formats/testdata/books/hostile {{siblings}}/paperust-formats/fuzz/seeds seeds/languages" ;;
         # The plain test books seed the search: their first byte is the length of the query.
         search) dir=crates/paperust-app/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books" ;;
+        # The samples of the settings of the tests seed their reading.
+        settings) dir=crates/paperust-app/fuzz; seeds="$root/crates/paperust-app/testdata/settings" ;;
         # The plain test books, in several scripts, seed the shaper.
         shape) dir=crates/paperust-gfx/fuzz; seeds="{{siblings}}/paperust-formats/testdata/books" ;;
         # The test images of paperust-image, the built-in fonts (version 2, the reader faces

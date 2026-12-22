@@ -179,6 +179,19 @@ impl Shell {
         self.ctx.has_front_light = present;
     }
 
+    /// The POSIX TZ rule of the time zone of the settings now, for the C library of the
+    /// platform (`setenv("TZ")`), which keeps the local time of the files it writes; before the
+    /// clock is set, the rule of the start of 2026.
+    pub fn time_zone_rule(&self) -> &'static str {
+        self.ctx.settings.time_zone().rule_text_at(self.ctx.utc_now.unwrap_or(0))
+    }
+
+    /// Tells whether the board has the row of buttons below the screen (Back, Confirm, Left and
+    /// Right): the hints name Confirm and Left/Right then.
+    pub fn set_button_row(&mut self, present: bool) {
+        self.ctx.has_button_row = present;
+    }
+
     /// Takes a step: what the platform tells the shell, or asks it to go on with. Returns what
     /// the platform must do, in order: the request to the radio the step made, the frame it
     /// drew, the firmware update it asked for.

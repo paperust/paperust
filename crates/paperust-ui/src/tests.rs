@@ -155,13 +155,13 @@ fn home_view(title: &str, author: &str, has_book: bool, battery: i32, recents: b
 fn clock(
     r: &mut Canvas,
     t: &Theme,
-    (utc_seconds, utc_offset): (i64, i8),
+    (utc_seconds, hours_east): (i64, i8),
     (use_24h, date_format): (bool, u8),
     (battery, usb): (i32, bool),
 ) {
     let view = ClockView {
         utc_seconds,
-        utc_offset,
+        offset_seconds: i32::from(hours_east) * 3600,
         use_24h,
         date_format,
         battery_percent: battery,

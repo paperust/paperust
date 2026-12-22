@@ -17,6 +17,7 @@ pub mod profile;
 pub mod rtc;
 pub mod testcard;
 pub mod touch;
+pub mod tz;
 pub mod xteink_c3;
 
 pub use board::{Board, Chip, Descriptor};

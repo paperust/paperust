@@ -59,6 +59,8 @@ pub struct X4Pro<Card> {
     /// before it.
     pub shown_at: Instant,
     pub last_report: Instant,
+    /// The time zone and the system clock the C library was given.
+    pub local_time: crate::local_time::LocalTime,
 }
 
 impl<Card> Clock for X4Pro<Card> {
@@ -153,11 +155,13 @@ impl<Card> Host for X4Pro<Card> {
 
     fn power(&mut self, clock_shown: bool) -> Power {
         let battery = battery::last().percentage;
-        Power {
-            battery: Some(battery),
-            external: self.external_power.connected(battery, clock_shown),
-            utc_seconds: self.wall_clock.now(),
-        }
+        let utc_seconds = self.wall_clock.now();
+        self.local_time.clock(utc_seconds);
+        Power { battery: Some(battery), external: self.external_power.connected(battery, clock_shown), utc_seconds }
+    }
+
+    fn time_zone(&mut self, rule: &'static str) {
+        self.local_time.zone(rule);
     }
 
     fn radio(&mut self, request: NetRequest, app: &mut Shell) -> Option<NetEvent> {

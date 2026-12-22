@@ -63,6 +63,11 @@ pub(crate) struct Ctx {
     pub(crate) input_waiting: bool,
     /// The board has a front light: its settings show, and so do its rows in the book menu.
     pub(crate) has_front_light: bool,
+    /// The board has Back, Confirm, Left and Right below the screen (the X3 and the X4).
+    pub(crate) has_button_row: bool,
+    /// UTC seconds of the platform's clock at the last pass, once it was set: the offsets of the
+    /// time zones shown are those of now.
+    pub(crate) utc_now: Option<i64>,
     /// A request to the radio, for [`crate::Shell::take_net_request`].
     pub(crate) net_request: Option<NetRequest>,
     /// Calibre changed the books folder since the library was last listed: it is listed
@@ -150,6 +155,8 @@ impl Ctx {
             has_touch: false,
             input_waiting: false,
             has_front_light: false,
+            has_button_row: false,
+            utc_now: None,
             net_request: None,
             library_stale: false,
             calibre_password,

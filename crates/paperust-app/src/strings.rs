@@ -246,6 +246,11 @@ texts! {
     ImportedFromPapyrix => "Imported from PapyriX", "Импорт из PapyriX";
     ErasePapyrixFiles => "Erase the imported PapyriX files from the card?", "Удалить импортированные файлы PapyriX с карты?";
     ApplyAndReturn => "Apply and return to the book", "Применить и вернуться к книге";
+    // The hints of a list of values over the settings: the X3 and the X4, the X4 Pro with its
+    // touch screen, and without it (no Back key: Power on the marked value keeps it).
+    HintPickButtons => "Up/Down: move, Left/Right: page, Confirm: set, Back: cancel", "Вверх/вниз: выбор, влево/вправо: листать, Confirm: задать, Back: отмена";
+    HintPickTouch => "Tap a value to set it, Back: cancel", "Коснитесь значения, Back: отмена";
+    HintPickPower => "Up/Down: move, hold: page, Power: set", "Вверх/вниз: выбор, удерж.: листать, Power: задать";
     HintChange => "Up/Down: move, Power: change, hold: sleep", "Вверх/вниз: выбор, Power: изменить, удерж.: сон";
     FontSize => "Font size", "Размер шрифта";
     ExtraSmall => "Extra small", "Очень мелкий";
@@ -335,6 +340,15 @@ texts! {
     DateMdy => "MM/DD/YYYY", "ММ/ДД/ГГГГ";
     DateDmyDots => "DD.MM.YYYY", "ДД.ММ.ГГГГ";
     TimeZone => "Time zone", "Часовой пояс";
+    // The regions of the time zone picker; the cities keep the English names of tzdata.
+    AllRegions => "All regions", "Все регионы";
+    RegionEurope => "Europe", "Европа";
+    RegionAsia => "Asia", "Азия";
+    RegionAmerica => "America", "Америка";
+    RegionAfrica => "Africa", "Африка";
+    RegionAustraliaPacific => "Australia and Pacific", "Австралия и Океания";
+    RegionAtlanticIndian => "Atlantic and Indian Ocean", "Атлантика и Индийский океан";
+    RegionUtc => "UTC and fixed offsets", "UTC и постоянные смещения";
     TimeNotSet => "Time not synced", "Время не установлено";
     SyncTime => "Sync time", "Синхронизировать время";
     SyncingTime => "Syncing time...", "Синхронизация времени...";
@@ -690,18 +704,21 @@ mod tests {
                     // The stored names of the settings' values, the file formats of the Wi-Fi
                     // networks, the Calibre password, the page cache and the notes, the PapyriX
                     // settings read by the import, and the pattern files of hyphenation with
-                    // their lines in the log (no interface text).
-                    let stored_value = [
-                        "hyphen.rs",
-                        "settings.rs",
-                        "wifi.rs",
-                        "calibre_password.rs",
-                        "import.rs",
-                        "secrets.rs",
-                        "page_store.rs",
-                        "note_index.rs",
-                    ]
-                    .contains(&name.as_str());
+                    // their lines in the log, and the time zones of tzdata with their rules and
+                    // the abbreviation UTC, the same in every language (no interface text).
+                    let time_zone = path.parent().is_some_and(|dir| dir.ends_with("time_zone"));
+                    let stored_value = time_zone
+                        || [
+                            "hyphen.rs",
+                            "settings.rs",
+                            "wifi.rs",
+                            "calibre_password.rs",
+                            "import.rs",
+                            "secrets.rs",
+                            "page_store.rs",
+                            "note_index.rs",
+                        ]
+                        .contains(&name.as_str());
                     if words > 0 && !TECHNICAL.contains(&literal.as_str()) && !stored_value {
                         found.push(format!("{name}: {literal:?}"));
                     }

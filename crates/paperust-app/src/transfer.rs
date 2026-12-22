@@ -505,8 +505,7 @@ struct TimeScreen {
 /// How the time set is shown: the clock settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClockFormat {
-    /// Hours east of UTC.
-    pub utc_offset: i8,
+    pub zone: crate::time_zone::Zone,
     pub use_24h: bool,
     /// As [`paperust_ui::ClockView::date_format`].
     pub date_format: u8,
@@ -514,13 +513,13 @@ pub struct ClockFormat {
 
 impl Default for ClockFormat {
     fn default() -> Self {
-        Self { utc_offset: 0, use_24h: true, date_format: 0 }
+        Self { zone: crate::time_zone::Zone::utc(), use_24h: true, date_format: 0 }
     }
 }
 
 /// The local time and date of `utc` as the clock settings show it; `None` out of range.
 fn clock_text(utc: i64, format: ClockFormat, language: Language) -> Option<(String, String)> {
-    let local = utc.checked_add(i64::from(format.utc_offset) * 3600)?;
+    let local = utc.checked_add(i64::from(format.zone.offset_at(utc)))?;
     let time = paperust_platform::rtc::DateTime::from_unix_seconds(local)?;
     let clock = if format.use_24h {
         format!("{:02}:{:02}", time.hour, time.minute)
@@ -1875,12 +1874,19 @@ mod tests {
     #[test]
     fn the_time_set_shows_in_the_clock_settings() {
         let at = 1_797_242_700; // 2026-12-14 10:05 UTC, a Monday.
-        let format = ClockFormat { utc_offset: 3, use_24h: true, date_format: 3 };
+        let zone = |hours| crate::time_zone::Zone::fixed(hours).unwrap();
+        let format = ClockFormat { zone: zone(3), use_24h: true, date_format: 3 };
         let shown = clock_text(at, format, Language::English);
         assert_eq!(shown, Some(("13:05".into(), "MON 14.12.2026".into())));
-        let format = ClockFormat { utc_offset: -12, use_24h: false, date_format: 0 };
+        let format = ClockFormat { zone: zone(-12), use_24h: false, date_format: 0 };
         assert_eq!(clock_text(at, format, Language::Russian), Some(("10:05 PM".into(), "ВС 2026/12/13".into())));
-        let format = ClockFormat { utc_offset: 14, use_24h: false, date_format: 0 };
+        // In its zone, with daylight saving time in the summer.
+        let sydney = crate::time_zone::Zone::by_name("Australia/Sydney").unwrap();
+        let format = ClockFormat { zone: sydney, use_24h: true, date_format: 3 };
+        assert_eq!(clock_text(at, format, Language::English).map(|(clock, _)| clock), Some("21:05".into()));
+        let winter = at - 183 * 86_400;
+        assert_eq!(clock_text(winter, format, Language::English).map(|(clock, _)| clock), Some("20:05".into()));
+        let format = ClockFormat { zone: zone(14), use_24h: false, date_format: 0 };
         assert_eq!(clock_text(at, format, Language::English).map(|(clock, _)| clock), Some("12:05 AM".into()));
         assert_eq!(clock_text(i64::MAX, format, Language::English), None);
     }

@@ -4,6 +4,8 @@
 //! light. A row switches its setting to the next value or opens a screen over the settings. The
 //! settings being edited are [`Ctx::edited`]; they apply when the screen is left.
 
+mod sheet;
+
 use std::fmt::Write;
 use std::rc::Rc;
 
@@ -23,6 +25,7 @@ use crate::settings::{LIGHT_STEP, LightRow, Setting, Settings};
 use crate::shell::Work;
 use crate::strings::Text;
 use crate::transfer::{ClockFormat, Service, Transfer};
+use sheet::{Outcome, Sheet};
 
 /// What a row of the settings screen does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +37,7 @@ pub(crate) enum SettingsAction {
     /// The font family of the current font size.
     Font,
     BooksFolder,
-    /// The time zone of the clock.
+    /// The time zone of the clock, chosen in a list of the zones of its region.
     TimeZone,
     /// The time sync over the network (the "Sync Now" of the C++ clock app, which has no
     /// counterpart here).
@@ -148,6 +151,8 @@ pub(crate) struct SettingsScreen {
     /// Networks saved in `wifi.txt`: read when the screen opens and when it is on top again
     /// after a page over it, which may have changed them, not at every draw.
     saved_networks: usize,
+    /// The sheet open over the rows, which takes every event.
+    sheet: Option<Sheet>,
 }
 
 impl SettingsScreen {
@@ -157,20 +162,20 @@ impl SettingsScreen {
         ctx.prepare_settings();
         ctx.edited = Some(ctx.settings.clone());
         let saved_networks = crate::wifi::saved_count(Rc::clone(&ctx.storage), &ctx.data_root);
-        Self { list: ListState::at(1), saved_networks }
+        Self { list: ListState::at(1), saved_networks, sheet: None }
     }
 
-    /// Acts on a row.
-    pub(crate) fn choose(&mut self, ctx: &mut Ctx, row: usize) -> Transition {
+    /// Acts on a row; `view` is the frame on the panel, which a sheet opens over.
+    pub(crate) fn choose(&mut self, ctx: &mut Ctx, view: &View, row: usize) -> Transition {
         match action_at(row, ctx.has_front_light) {
-            Some(action) => self.act(ctx, action),
+            Some(action) => self.act(ctx, view, action),
             None => Transition::Stay,
         }
     }
 
-    /// Acts on an action: leaves the screen, switches a setting to its next value, or opens a
-    /// screen over the settings.
-    fn act(&mut self, ctx: &mut Ctx, action: SettingsAction) -> Transition {
+    /// Acts on an action: leaves the screen, switches a setting to its next value, opens a
+    /// sheet of values or a screen over the settings.
+    fn act(&mut self, ctx: &mut Ctx, view: &View, action: SettingsAction) -> Transition {
         if action == SettingsAction::Leave {
             return SettingsScreen::leave(ctx);
         }
@@ -181,11 +186,16 @@ impl SettingsScreen {
             SettingsAction::Cycle(setting) => edited.cycle(setting),
             SettingsAction::Font => edited.cycle_font(&ctx.fonts_available),
             SettingsAction::BooksFolder => edited.cycle_books_folder(&ctx.folders_available),
-            SettingsAction::TimeZone => edited.cycle_time_zone(),
+            SettingsAction::TimeZone => {
+                let sheet = Sheet::time_zone(edited);
+                let mode = sheet.refresh(view, ctx);
+                self.sheet = Some(sheet);
+                return Transition::Redraw(mode);
+            }
             SettingsAction::SyncTime => {
                 // The networks to join for the time sync.
                 let format = ClockFormat {
-                    utc_offset: edited.utc_offset(),
+                    zone: edited.time_zone(),
                     use_24h: edited.use_24h(),
                     date_format: edited.date_format(),
                 };
@@ -321,10 +331,20 @@ impl Screen for SettingsScreen {
         Kind::Settings
     }
 
-    fn event(&mut self, event: Event, _: &View, ctx: &mut Ctx) -> Transition {
+    fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
+        if let Some(sheet) = self.sheet.as_mut() {
+            return match sheet.event(&event, view, ctx) {
+                Outcome::Stay => Transition::Stay,
+                Outcome::Redraw(mode) => Transition::Redraw(mode),
+                Outcome::Close(mode) => {
+                    self.sheet = None;
+                    Transition::Redraw(mode)
+                }
+            };
+        }
         match event {
             _ if event.is_short(Button::Power) || event.is_short(Button::Confirm) => {
-                self.choose(ctx, self.list.selected)
+                self.choose(ctx, view, self.list.selected)
             }
             Event::Button(
                 InputEvent::Press(button @ (Button::Left | Button::Right))
@@ -334,7 +354,7 @@ impl Screen for SettingsScreen {
             Event::Tap { y, .. } => match self.list.row_at(y) {
                 Some(row) => {
                     self.list.selected = row;
-                    self.choose(ctx, row)
+                    self.choose(ctx, view, row)
                 }
                 None => Transition::Stay,
             },
@@ -353,6 +373,9 @@ impl Screen for SettingsScreen {
         let t = |text: Text| text.get(ctx.shown_settings().language());
         let rows = SettingsRows { ctx, saved_networks: self.saved_networks };
         self.list.draw(canvas, &ctx.theme, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
+        if let Some(sheet) = self.sheet.as_mut() {
+            sheet.draw(canvas, ctx);
+        }
         Ok(Drawn::Frame)
     }
 
@@ -363,9 +386,10 @@ impl Screen for SettingsScreen {
         self.saved_networks = crate::wifi::saved_count(Rc::clone(&ctx.storage), &ctx.data_root);
     }
 
+    /// The selected row of the sheet open over the list, or of the list.
     #[cfg(test)]
     fn selected_row(&self) -> Option<usize> {
-        Some(self.list.selected)
+        Some(self.sheet.as_ref().map_or(self.list.selected, Sheet::selected))
     }
 }
 

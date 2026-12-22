@@ -3,8 +3,10 @@
 //! The file is `key=value` lines. Every setting is a typed field of [`Settings`]; the keys, in
 //! the order they are written, are one table ([`Key::ALL`]) with how each is read and written.
 //! A value is stored under its English name and shown in the language of the interface. The
-//! first line, `v=1`, gives the version of the format; a reader that does not know a key or a
-//! value ignores it, so the release before the line reads the file as well.
+//! first line, `v=2`, gives the version of the format; a reader that does not know a key or a
+//! value ignores it, so the release before the line reads the file as well. Version 2 keeps the
+//! time zone by its name in tzdata (`time_zone`) instead of whole hours east of UTC
+//! (`utc_offset`), which is still read: once, into the fixed zone of those hours.
 
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
@@ -15,6 +17,7 @@ use paperust_hal::storage::Storage;
 use paperust_layout::BlockStyle;
 
 use crate::strings::{Language, Text};
+use crate::time_zone::Zone;
 
 /// A setting with a fixed list of values.
 trait Choice: Copy + PartialEq + 'static {
@@ -347,7 +350,10 @@ enum Key {
     Setting(Setting),
     /// `books_folder`, from the card's root: `/` for the whole card.
     BooksFolder,
-    /// `utc_offset`, hours east of UTC: an integer without a plus sign, clamped.
+    /// `time_zone`: the name of a zone of tzdata ([`crate::time_zone`]).
+    TimeZone,
+    /// `utc_offset`, hours east of UTC: an integer without a plus sign, clamped; written by
+    /// version 1 and read for a file without `time_zone`, never written.
     UtcOffset,
     /// `light_brightness` and `light_warmth`, percents.
     Brightness,
@@ -360,11 +366,11 @@ enum Key {
 }
 
 /// The version of the format the `v=` line gives.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 impl Key {
     /// Every key, in the order of the file.
-    const ALL: [Key; 26] = [
+    const ALL: [Key; 27] = [
         Key::Version,
         Key::Setting(Setting::FontSize),
         Key::Setting(Setting::Alignment),
@@ -382,6 +388,7 @@ impl Key {
         Key::Setting(Setting::BatteryClock),
         Key::Setting(Setting::Theme),
         Key::BooksFolder,
+        Key::TimeZone,
         Key::UtcOffset,
         Key::Brightness,
         Key::Warmth,
@@ -398,6 +405,7 @@ impl Key {
             Key::Version => "v",
             Key::Setting(setting) => setting.key(),
             Key::BooksFolder => "books_folder",
+            Key::TimeZone => "time_zone",
             Key::UtcOffset => "utc_offset",
             Key::Brightness => "light_brightness",
             Key::Warmth => "light_warmth",
@@ -449,12 +457,20 @@ pub const LIGHT_STEP: u8 = 10;
 /// How many values the light timer has.
 pub const LIGHT_TIMER_VALUES: usize = LightTimer::VALUES.len();
 
-pub const MIN_UTC_OFFSET: i8 = -12;
-pub const MAX_UTC_OFFSET: i8 = 14;
+/// The range of `utc_offset` of version 1.
+const MIN_UTC_OFFSET: i8 = -12;
+const MAX_UTC_OFFSET: i8 = 14;
 
 /// The books folder of a new card.
 const DEFAULT_BOOKS_FOLDER: &str = "books";
 const MAX_BOOKS_FOLDER_BYTES: usize = 255;
+
+/// The hours of `utc_offset` of version 1, clamped as the C++ clock reads them: an `int`
+/// without a plus sign.
+fn read_utc_offset(value: &str) -> Option<i8> {
+    let hours = value.parse::<i32>().ok().filter(|_| !value.starts_with('+'))?;
+    Some(hours.clamp(MIN_UTC_OFFSET.into(), MAX_UTC_OFFSET.into()) as i8)
+}
 
 /// True for a folder of the card given relative to it: plain visible names, no way out.
 pub fn valid_books_folder(folder: &str) -> bool {
@@ -463,15 +479,6 @@ pub fn valid_books_folder(folder: &str) -> bool {
             std::path::Component::Normal(name) => name.to_str().is_some_and(crate::fonts::valid_name_part),
             _ => false,
         })
-}
-
-/// `UTC+3`, `UTC-5`, `UTC`.
-fn write_utc_offset(hours: i8, text: &mut String) {
-    let _ = match hours {
-        0 => write!(text, "UTC"),
-        hours if hours > 0 => write!(text, "UTC+{hours}"),
-        hours => write!(text, "UTC{hours}"),
-    };
 }
 
 /// The chosen value of every setting.
@@ -496,8 +503,8 @@ pub struct Settings {
     families: [String; 4],
     /// Folder of the books, relative to the card; empty for the whole card.
     books_folder: String,
-    /// Hours east of UTC of the clock, from [`MIN_UTC_OFFSET`] to [`MAX_UTC_OFFSET`].
-    utc_offset: i8,
+    /// The time zone of the clock and of the files written.
+    time_zone: Zone,
     light: Light,
 }
 
@@ -523,7 +530,7 @@ impl Default for Settings {
             theme: Theme::Light,
             families: Default::default(),
             books_folder: DEFAULT_BOOKS_FOLDER.to_string(),
-            utc_offset: 0,
+            time_zone: Zone::utc(),
             light: Light::default(),
         }
     }
@@ -543,13 +550,26 @@ impl Settings {
     /// value a key does not have are ignored; of a key given twice, the last value counts.
     pub fn parse(text: &str) -> Self {
         let mut settings = Self::default();
+        // The hours of version 1 and whether a zone was read: the hours count only without one.
+        let (mut hours, mut zone) = (None, false);
         for line in text.lines() {
             let Some((key, value)) = line.split_once('=') else { continue };
-            if let Some(key) = Key::ALL.into_iter().find(|known| known.name() == key.trim()) {
-                settings.read(key, value.trim());
+            let Some(key) = Key::ALL.into_iter().find(|known| known.name() == key.trim()) else { continue };
+            match key {
+                Key::UtcOffset => hours = read_utc_offset(value.trim()).or(hours),
+                Key::TimeZone => zone |= settings.read_time_zone(value.trim()),
+                key => settings.read(key, value.trim()),
             }
         }
+        if let Some(hours) = hours.filter(|_| !zone) {
+            settings.time_zone = Zone::fixed(hours).unwrap_or(settings.time_zone);
+        }
         settings
+    }
+
+    /// Reads the zone of a name; whether it is one.
+    fn read_time_zone(&mut self, name: &str) -> bool {
+        Zone::by_name(name).map(|zone| self.time_zone = zone).is_some()
     }
 
     /// Reads the value of a key, trimmed.
@@ -567,14 +587,11 @@ impl Settings {
                     self.books_folder = parts.join("/");
                 }
             }
-            Key::UtcOffset => {
-                // Clamped, as the C++ clock reads it: an `int` without a plus sign.
-                if let Ok(hours) = value.parse::<i32>()
-                    && !value.starts_with('+')
-                {
-                    self.utc_offset = hours.clamp(MIN_UTC_OFFSET.into(), MAX_UTC_OFFSET.into()) as i8;
-                }
+            Key::TimeZone => {
+                self.read_time_zone(value);
             }
+            // Read by `parse`, after the other keys.
+            Key::UtcOffset => {}
             Key::Brightness => self.light.brightness = percent().unwrap_or(self.light.brightness),
             Key::Warmth => self.light.warmth = percent().unwrap_or(self.light.warmth),
             Key::LightTimer => self.light.timer = from_name(value).unwrap_or(self.light.timer),
@@ -598,7 +615,8 @@ impl Settings {
             Key::Version => VERSION.to_string(),
             Key::Setting(setting) => self.value_of(setting).0.to_string(),
             Key::BooksFolder => format!("/{}", self.books_folder),
-            Key::UtcOffset => self.utc_offset.to_string(),
+            Key::TimeZone => self.time_zone.name().to_string(),
+            Key::UtcOffset => return None,
             Key::Brightness => self.light.brightness.to_string(),
             Key::Warmth => self.light.warmth.to_string(),
             Key::LightTimer => entry(self.light.timer).1.to_string(),
@@ -717,24 +735,31 @@ impl Settings {
 
     /// The time zone row of the settings screen: its label; the zone is written into `value`.
     pub fn time_zone_row(&self, value: &mut String) -> Text {
-        write_utc_offset(self.utc_offset, value);
+        self.time_zone.write_city(value);
         Text::TimeZone
     }
 
-    /// Moves the time zone an hour east, from the last one back to the first.
-    pub fn cycle_time_zone(&mut self) {
-        self.utc_offset = if self.utc_offset >= MAX_UTC_OFFSET { MIN_UTC_OFFSET } else { self.utc_offset + 1 };
+    /// The time zone of the clock and of the files written.
+    pub fn time_zone(&self) -> Zone {
+        self.time_zone
     }
 
-    /// Moves the time zone an hour east or west, not past the first or the last one; whether
-    /// it moved.
-    pub fn step_time_zone(&mut self, east: bool) -> bool {
-        let next = if east { self.utc_offset + 1 } else { self.utc_offset - 1 };
-        let moved = (MIN_UTC_OFFSET..=MAX_UTC_OFFSET).contains(&next);
-        if moved {
-            self.utc_offset = next;
+    pub fn set_time_zone(&mut self, zone: Zone) {
+        self.time_zone = zone;
+    }
+
+    /// Moves the time zone to the next zone of the table or the one before it (by region and
+    /// city), not past the first or the last one; whether it moved.
+    pub fn step_time_zone(&mut self, forward: bool) -> bool {
+        let index = self.time_zone.index();
+        let next = if forward { index.checked_add(1) } else { index.checked_sub(1) };
+        match next.and_then(Zone::at) {
+            Some(zone) => {
+                self.time_zone = zone;
+                true
+            }
+            None => false,
         }
-        moved
     }
 
     /// The label of a front light row; its value is written into `value`.
@@ -827,11 +852,6 @@ impl Settings {
     /// The light fades on and off (`smoothFrontLight`).
     pub fn smooth_light(&self) -> bool {
         self.light.smooth
-    }
-
-    /// Hours east of UTC of the clock.
-    pub fn utc_offset(&self) -> i8 {
-        self.utc_offset
     }
 
     /// The clock shows 24 hours rather than AM and PM.
@@ -951,7 +971,7 @@ impl Settings {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     /// The value a row writes.
@@ -1341,37 +1361,78 @@ mod tests {
 
     #[test]
     fn the_clock_settings_read_as_the_cpp_clock_does() {
+        let zone = |settings: &Settings| settings.time_zone().name();
         let settings = Settings::default();
-        assert_eq!((settings.utc_offset(), settings.use_24h(), settings.date_format()), (0, true, 0));
+        assert_eq!((zone(&settings), settings.use_24h(), settings.date_format()), ("Etc/UTC", true, 0));
         assert_eq!(value_of(|value| settings.time_zone_row(value)), "UTC");
-        let settings = Settings::parse("utc_offset=3\nclock=12h\ndate_format=DD.MM.YYYY\n");
-        assert_eq!((settings.utc_offset(), settings.use_24h(), settings.date_format()), (3, false, 3));
+        let settings = Settings::parse("clock=12h\ndate_format=DD.MM.YYYY\ntime_zone=Europe/Berlin\n");
+        assert_eq!((zone(&settings), settings.use_24h(), settings.date_format()), ("Europe/Berlin", false, 3));
+        assert_eq!(value_of(|value| settings.time_zone_row(value)), "Berlin");
         assert_eq!(Settings::parse(&settings.text()), settings);
-        // Out of range clamps, as `decodeSettings`; anything else keeps the default.
-        assert_eq!(Settings::parse("utc_offset=-30").utc_offset(), MIN_UTC_OFFSET);
-        assert_eq!(Settings::parse("utc_offset=99999999999999999999").utc_offset(), 0);
-        assert_eq!(Settings::parse("utc_offset=15").utc_offset(), MAX_UTC_OFFSET);
-        assert_eq!(Settings::parse("utc_offset=+5").utc_offset(), 0);
-        assert_eq!(Settings::parse("utc_offset=3000000000").utc_offset(), 0);
-        assert_eq!(Settings::parse("utc_offset=3h").utc_offset(), 0);
-
-        let mut stepped = Settings::parse("utc_offset=13");
-        assert!(stepped.step_time_zone(true));
-        assert!(!stepped.step_time_zone(true), "not past the last one");
-        assert_eq!(stepped.utc_offset(), MAX_UTC_OFFSET);
-        assert!(stepped.step_time_zone(false));
-        assert_eq!(stepped.utc_offset(), 13);
-        let mut settings = Settings::parse("utc_offset=13");
-        settings.cycle_time_zone();
-        assert_eq!(value_of(|value| settings.time_zone_row(value)), "UTC+14");
-        settings.cycle_time_zone();
-        assert_eq!(value_of(|value| settings.time_zone_row(value)), "UTC-12");
-        // The clock does not change the pages.
+        assert!(settings.text().contains("time_zone=Europe/Berlin\n") && !settings.text().contains("utc_offset"));
+        // A zone tzdata does not have keeps the default.
+        assert_eq!(zone(&Settings::parse("time_zone=Mars/Olympus\n")), "Etc/UTC");
+        // The changes of the clock do not lay the pages out again.
         let mut changed = settings.clone();
         changed.cycle(Setting::Clock);
         changed.cycle(Setting::DateFormat);
-        changed.cycle_time_zone();
+        changed.set_time_zone(Zone::fixed(3).unwrap());
         assert!(!changed.changes_layout(&settings));
+    }
+
+    /// `utc_offset` of version 1 is read once, into the fixed zone of its hours, unless the
+    /// file names a zone: then the hours are ignored. Out of range clamps, as `decodeSettings`;
+    /// anything else keeps the default.
+    #[test]
+    fn hours_east_of_utc_become_a_fixed_zone() {
+        let zone = |text: &str| Settings::parse(text).time_zone().name();
+        assert_eq!(zone("utc_offset=3\n"), "Etc/GMT-3");
+        assert_eq!(zone("utc_offset=-5\n"), "Etc/GMT+5");
+        assert_eq!(zone("utc_offset=0\n"), "Etc/UTC");
+        assert_eq!(zone("utc_offset=-30"), "Etc/GMT+12");
+        assert_eq!(zone("utc_offset=15"), "Etc/GMT-14");
+        for kept in ["utc_offset=99999999999999999999", "utc_offset=+5", "utc_offset=3000000000", "utc_offset=3h"] {
+            assert_eq!(zone(kept), "Etc/UTC", "{kept}");
+        }
+        assert_eq!(zone("utc_offset=3\ntime_zone=Asia/Tokyo\n"), "Asia/Tokyo");
+        assert_eq!(zone("time_zone=Asia/Tokyo\nutc_offset=3\n"), "Asia/Tokyo", "in any order");
+        assert_eq!(zone("time_zone=Nowhere\nutc_offset=3\n"), "Etc/GMT-3", "no zone read");
+        let migrated = Settings::parse("utc_offset=3\n");
+        let mut value = String::new();
+        migrated.time_zone_row(&mut value);
+        assert_eq!(value, "UTC+3", "shown as before");
+        assert!(migrated.text().contains("time_zone=Etc/GMT-3\n"));
+        assert_eq!(Settings::parse(&migrated.text()), migrated);
+        // Stepped through the table, not past its ends.
+        let mut stepped = migrated.clone();
+        assert!(stepped.step_time_zone(true));
+        assert_ne!(stepped, migrated);
+        assert!(stepped.step_time_zone(false));
+        assert_eq!(stepped, migrated);
+        let mut last = Settings::default();
+        last.set_time_zone(Zone::at(Zone::COUNT - 1).unwrap());
+        assert!(!last.step_time_zone(true));
+        last.set_time_zone(Zone::at(0).unwrap());
+        assert!(!last.step_time_zone(false));
+    }
+
+    /// The text a settings file of version 1 is written as now: the version line, and the zone
+    /// of its hours in place of them.
+    pub(crate) fn as_written_now(before: &str) -> String {
+        let mut text = format!("v={VERSION}\n");
+        for line in before.lines() {
+            match line.strip_prefix("utc_offset=") {
+                Some(hours) => {
+                    let zone = Zone::fixed(read_utc_offset(hours).unwrap()).unwrap();
+                    text.push_str(&format!("time_zone={}\n", zone.name()));
+                }
+                None => {
+                    text.push_str(line);
+                    text.push('\n');
+                }
+            }
+        }
+        text
     }
 
     /// The samples of `testdata/settings`: files written by hand or by a release.
@@ -1388,7 +1449,7 @@ mod tests {
 
     /// Every sample loads as the release before the typed settings and the `v=` line loaded it:
     /// `unversioned/` holds what that release (dd92e4a) wrote back for it. The same values, so
-    /// the text is the same after the version line.
+    /// the text is the same after the version line, but for the time zone, now named.
     #[test]
     fn files_load_as_the_release_before_loaded_them() {
         let (dir, names) = samples();
@@ -1400,7 +1461,7 @@ mod tests {
             std::fs::copy(dir.join(name), card.join("settings.txt")).unwrap();
             let loaded = Settings::load(&StdStorage, &card);
             let before = std::fs::read_to_string(dir.join("unversioned").join(name)).unwrap();
-            assert_eq!(loaded.text(), format!("v=1\n{before}"), "{name}");
+            assert_eq!(loaded.text(), as_written_now(&before), "{name}");
             assert_eq!(Settings::parse(&before), loaded, "{name}: what that release wrote reads the same");
         }
         std::fs::remove_dir_all(&card).unwrap();
@@ -1409,7 +1470,7 @@ mod tests {
     #[test]
     fn the_version_line_comes_first_and_reads_as_nothing() {
         let text = Settings::default().text();
-        assert!(text.starts_with("v=1\nfont_size=Small\n"), "{text}");
+        assert!(text.starts_with("v=2\nfont_size=Small\n"), "{text}");
         assert_eq!(Settings::parse("v=2\nfont_size=Large\n"), Settings::parse("font_size=Large\n"));
         assert_eq!(Settings::parse("v=x\n"), Settings::default());
     }

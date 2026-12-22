@@ -87,6 +87,11 @@ pub trait Host: Clock + Screen {
     /// clock is on the screen (asleep on external power).
     fn power(&mut self, clock_shown: bool) -> Power;
 
+    /// The POSIX TZ rule of the time zone of the settings ([`Shell::time_zone_rule`]), given
+    /// before every look at the clock: a board whose C library keeps local time (the time stamps
+    /// of the files it writes) takes it when it changes.
+    fn time_zone(&mut self, _rule: &'static str) {}
+
     /// Before and after each pass of the radio ([`Runtime::drive_radio`]): `wanted` tells
     /// whether a request other than [`NetRequest::Stop`] waits. A host that starts its radio
     /// driver only when it is needed and drops it when nothing uses it (the ESP32-C3) does so
@@ -383,6 +388,7 @@ impl<H: Host> Runtime<H> {
     /// keeps it current (a new minute, or sleep once external power is gone).
     pub fn clock(&mut self) {
         let app = &mut self.core.app;
+        self.host.time_zone(app.time_zone_rule());
         let power = self.host.power(app.shows_clock());
         // Shown from the next drawing of a page.
         if let Some(battery) = power.battery {

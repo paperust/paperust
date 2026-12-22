@@ -214,6 +214,7 @@ impl Shell {
     /// the sleep screen and the device stays awake: see [`crate::Step::Tick`].
     pub fn set_clock(&mut self, utc_seconds: Option<i64>, external_power: bool) {
         self.wall_clock = utc_seconds;
+        self.ctx.utc_now = utc_seconds.filter(|utc| *utc >= paperust_platform::rtc::EARLIEST_VALID_UTC);
         self.external_power = external_power;
     }
 
@@ -244,7 +245,7 @@ impl Shell {
     fn clock_frame(&self, utc: i64) -> crate::ClockFrame {
         let frame = crate::ClockFrame {
             utc_seconds: utc,
-            utc_offset: self.ctx.settings.utc_offset(),
+            zone: self.ctx.settings.time_zone(),
             use_24h: self.ctx.settings.use_24h(),
             date_format: self.ctx.settings.date_format(),
             russian: self.ctx.settings.language() == crate::strings::Language::Russian,

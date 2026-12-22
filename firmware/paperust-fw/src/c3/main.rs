@@ -21,6 +21,8 @@ mod esp_sys_ext;
 mod i2c;
 #[path = "../kept_frame.rs"]
 mod kept_frame;
+#[path = "../local_time.rs"]
+mod local_time;
 #[path = "../net.rs"]
 mod net;
 #[path = "../probe_io.rs"]
@@ -306,6 +308,7 @@ fn main() -> Result<(), sys::EspError> {
     let mut app = Shell::new(std::rc::Rc::new(StdStorage), SD_ROOT, footer);
     app.set_touch_screen(false);
     app.set_front_light(false);
+    app.set_button_row(true);
     app.set_profile(board.profile());
     app.set_random(crate::esp_sys_ext::system::HardwareRng);
     // No PSRAM: the custom sleep image is converted only with a block of the profile's limit.
@@ -343,6 +346,7 @@ fn main() -> Result<(), sys::EspError> {
         shown_at: Instant::now(),
         last_report: Instant::now(),
         book_open: false,
+        local_time: local_time::LocalTime::default(),
     };
     // The remote image, display mode only: the radio once the update at start is done, so that
     // the two never compete for memory, for the link it holds (docs/REMOTE.md). Display mode

@@ -606,7 +606,7 @@ mod tests {
                 .join("testdata/settings/unversioned")
                 .join(format!("papyrix-{}.txt", name.trim_end_matches(".bin")));
             let before = std::fs::read_to_string(before).unwrap();
-            assert_eq!(written, format!("v=1\n{before}"), "{name}");
+            assert_eq!(written, crate::settings::tests::as_written_now(&before), "{name}");
             std::fs::remove_dir_all(root).unwrap();
         }
     }

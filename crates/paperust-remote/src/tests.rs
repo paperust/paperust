@@ -168,6 +168,7 @@ impl Card {
         }
         let mut app = Shell::new(Rc::new(StdStorage), &self.0, "remote test");
         app.set_touch_screen(board.has_touch());
+        app.set_button_row(board.has_button_row());
         let mut remote = Remote::new(fake, State::new(facts(board), profile));
         if let Some(server) = server {
             remote = remote.with_server(server);
