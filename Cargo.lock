@@ -553,6 +553,7 @@ dependencies = [
  "paperust-platform",
  "paperust-remote",
  "paperust-runtime",
+ "paperust-update",
  "paperust-web",
 ]
 

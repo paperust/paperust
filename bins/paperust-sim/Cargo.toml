@@ -19,6 +19,7 @@ paperust-fonts.workspace = true
 paperust-gfx.workspace = true
 paperust-hal.workspace = true
 paperust-net.workspace = true
+paperust-update.workspace = true
 paperust-web.workspace = true
 # The simulator checks images as a local build does: the development key is trusted.
 paperust-platform = { workspace = true, features = ["dev-key"] }

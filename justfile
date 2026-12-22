@@ -225,6 +225,18 @@ _fw board features suffix:
     cargo run -q -p paperust-platform {{ if release == "" { "--features dev-key " } else { "" } }}--example verify_image -- {{ if board == "x4pro" { "x4pro" } else { "x4" } }} out/fw/paperust-{{board}}{{suffix}}.bin
     ls -l out/fw/paperust-{{board}}{{suffix}}.bin
 
+# The files of a release in out/release: both normal images signed with the release key at
+# PAPERUST_SIGNING_KEY, and the signed manifest the update over Wi-Fi reads. VERSION must be the
+# one of firmware/paperust-fw/Cargo.toml. Nothing is published (docs/RELEASE.md).
+release-files version:
+    {{ if release == "" { error("set PAPERUST_RELEASE=1 and PAPERUST_SIGNING_KEY (docs/RELEASE.md)") } else { "" } }}
+    just fw x4pro
+    just fw xteink-c3
+    rm -rf out/release
+    mkdir -p out/release
+    cp out/fw/paperust-x4pro.bin out/fw/paperust-xteink-c3.bin out/release/
+    cargo run -q -p paperust-sign -- manifest "{{version}}" "{{signing_key}}" out/release/paperust-release.txt x4pro=out/release/paperust-x4pro.bin xteink_c3=out/release/paperust-xteink-c3.bin
+
 # Sign a firmware image in place for the updater (paperust_platform::firmware::signature):
 # with KEY, else PAPERUST_SIGNING_KEY, else the development key, which only local builds
 # trust. The release key stays outside the repository (docs/RELEASE.md).

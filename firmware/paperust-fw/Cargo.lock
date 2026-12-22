@@ -1087,6 +1087,7 @@ dependencies = [
  "paperust-platform",
  "paperust-remote",
  "paperust-runtime",
+ "paperust-update",
  "paperust-web",
 ]
 
@@ -1195,6 +1196,16 @@ dependencies = [
  "paperust-image",
  "paperust-platform",
  "qrcodegen",
+]
+
+[[package]]
+name = "paperust-update"
+version = "0.0.0"
+dependencies = [
+ "log",
+ "paperust-app",
+ "paperust-net",
+ "paperust-platform",
 ]
 
 [[package]]

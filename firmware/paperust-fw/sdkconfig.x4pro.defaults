@@ -7,3 +7,7 @@ CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 # Wi-Fi and lwIP buffers in PSRAM where they can be, so internal RAM stays for DMA and the panel.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+# HTTPS for the update over Wi-Fi (src/tls.rs): the root certificates in common use, and the
+# buffers of TLS in PSRAM.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

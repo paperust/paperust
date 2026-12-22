@@ -48,6 +48,10 @@ pub(crate) struct SimBoard {
     wall_clock: Option<(i64, bool)>,
     /// The NTP servers a time sync asks; none: the sync fails.
     ntp_servers: Vec<String>,
+    /// The folders an update over Wi-Fi is looked for in; none: no server answers.
+    update_sources: Vec<String>,
+    update: paperust_update::Driver,
+    sd_root: std::path::PathBuf,
     /// Asleep on battery in "Power saving": the clock on the panel, which a timer wake moves
     /// on at every new minute, as the firmware does without the shell.
     sleep_clock: Option<ClockFrame>,
@@ -121,6 +125,28 @@ impl SimBoard {
                 TimeStatus::Synced { utc_seconds }
             }
             paperust_net::sntp::Update::Failed => TimeStatus::Failed,
+        }
+    }
+
+    /// The next news of the update over Wi-Fi, waited for while its thread runs.
+    fn release_news(&mut self, service: Option<Service>) -> Option<NetEvent> {
+        let options = || paperust_update::Options {
+            sources: self.update_sources.clone(),
+            connect: Arc::new(paperust_net::fetch::Plain),
+            keys: paperust_platform::firmware::signature::TRUSTED_KEYS,
+            board: if self.board == Board::X4Pro { "x4pro" } else { "xteink_c3" },
+            running: env!("CARGO_PKG_VERSION"),
+            folder: self.sd_root.join(".paperust"),
+            stack_size: 256 * 1024,
+        };
+        loop {
+            if let Some(status) = self.update.step(service, options) {
+                return Some(NetEvent::Release(status));
+            }
+            if !self.update.running() {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
 
@@ -271,7 +297,7 @@ impl Host for SimBoard {
         match app.service() {
             Some(Service::Calibre) => Some(NetEvent::Calibre(CalibreStatus::NotFound)),
             Some(Service::Time) => Some(NetEvent::Time(self.sync_time())),
-            _ => None,
+            service => self.release_news(service),
         }
     }
 
@@ -323,6 +349,9 @@ pub(crate) fn parts(
         passed: Vec::new(),
         wall_clock: None,
         ntp_servers: Vec::new(),
+        update_sources: Vec::new(),
+        update: paperust_update::Driver::default(),
+        sd_root: sd_root.to_path_buf(),
         sleep_clock: None,
         remote_image: false,
     };
@@ -430,6 +459,11 @@ impl Device {
     /// The NTP servers a time sync asks, for real, as the firmware does.
     pub fn set_ntp_servers(&mut self, servers: Vec<String>) {
         self.host().ntp_servers = servers;
+    }
+
+    /// The folders an update over Wi-Fi is looked for in, over `http`, each ending in `/`.
+    pub fn set_update_sources(&mut self, sources: Vec<String>) {
+        self.host().update_sources = sources;
     }
 
     /// Disconnects external power.

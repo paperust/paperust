@@ -18,6 +18,8 @@ mod power;
 mod probe_io;
 #[cfg(feature = "remote")]
 mod remote;
+#[cfg(feature = "esp32s3")]
+mod tls;
 mod touch;
 mod update;
 mod wall_clock;

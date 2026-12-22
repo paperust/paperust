@@ -22,7 +22,7 @@ use esp_idf_svc::wifi::config::ScanConfig;
 use esp_idf_svc::wifi::{AccessPointConfiguration, AuthMethod, ClientConfiguration, Configuration, EspWifi};
 use paperust_app::{
     CalibreFailure, CalibreStatus, HOTSPOT_SSID, LOCALSEND_ALIAS, LOCALSEND_FOLDER, LocalSendStatus, MAX_SCANNED,
-    NetEvent, NetRequest, PRINTER_FOLDER, PrinterStatus, ScannedNetwork, Service, Shell, TimeStatus,
+    NetEvent, NetRequest, PRINTER_FOLDER, PrinterStatus, ReleaseStatus, ScannedNetwork, Service, Shell, TimeStatus,
 };
 use paperust_net::calibre;
 use paperust_net::calibre::net::{End, Options, Update};
@@ -79,6 +79,7 @@ pub fn news(radio: Option<&mut Radio>, app: &Shell, set_time: impl FnOnce(i64) -
         .calibre(calibre, || (app.books_folder(), app.calibre_password().clone()))
         .or_else(|| radio.localsend(localsend))
         .or_else(|| radio.printer(printer))
+        .or_else(|| radio.release(service).map(NetEvent::Release))
         .or_else(|| {
             let status = match radio.time(time)? {
                 sntp::Update::Synced { unix_ms } => TimeStatus::Synced { utc_seconds: set_time(unix_ms) },
@@ -227,6 +228,34 @@ fn log_web_stack() {
     log::info!("web: thread ends, {free} B of its {} B stack never used", paperust_web::SERVER_STACK);
 }
 
+/// The threads of the network services that may still use the card or the radio.
+pub fn workers_running() -> usize {
+    paperust_net::workers_running() + paperust_update::threads_running()
+}
+
+/// The sources of an update and how this board reads them: GitHub over TLS and the mirror on
+/// the S3, the mirror alone on the C3, which has no memory for TLS (D8).
+fn release_options(card: &str) -> paperust_update::Options {
+    #[cfg(feature = "esp32c3")]
+    let (sources, connect, stack_size) =
+        (vec![paperust_update::MIRROR.to_string()], Arc::new(paperust_net::fetch::Plain), 12 * 1024);
+    #[cfg(not(feature = "esp32c3"))]
+    let (sources, connect, stack_size) = (
+        vec![paperust_update::GITHUB.to_string(), paperust_update::MIRROR.to_string()],
+        Arc::new(crate::tls::Https),
+        20 * 1024,
+    );
+    paperust_update::Options {
+        sources,
+        connect,
+        keys: paperust_platform::firmware::signature::TRUSTED_KEYS,
+        board: if cfg!(feature = "esp32c3") { "xteink_c3" } else { "x4pro" },
+        running: crate::app_desc::version!(),
+        folder: std::path::Path::new(card).join(".paperust"),
+        stack_size,
+    }
+}
+
 pub struct Radio {
     wifi: EspWifi<'static>,
     link: Link,
@@ -239,6 +268,8 @@ pub struct Radio {
     /// The printer's uuid, for its DNS-SD record, once it started.
     printer_uuid: Option<String>,
     time: sntp::Driver,
+    /// The check for a release and its download.
+    release: paperust_update::Driver,
     /// The mDNS responder while something is advertised; dropping it says goodbye.
     mdns: Option<Mdns>,
     /// When the responder could not start, to try again later.
@@ -296,6 +327,7 @@ impl Radio {
             printer: ipp::net::Driver::default(),
             printer_uuid: None,
             time: sntp::Driver::default(),
+            release: paperust_update::Driver::default(),
             mdns: None,
             mdns_failed: None,
             page,
@@ -488,6 +520,7 @@ impl Radio {
         self.localsend.stop();
         self.printer.stop();
         self.time.stop();
+        self.release = paperust_update::Driver::default();
         // The remote image keeps its link: only the services stop.
         #[cfg(feature = "remote")]
         if self.held.is_some() {
@@ -505,7 +538,7 @@ impl Radio {
     /// image drops its driver; X4 Pro keeps it.
     #[cfg(feature = "esp32c3")]
     pub fn is_off(&self) -> bool {
-        self.is_stopped() && paperust_net::workers_running() == 0
+        self.is_stopped() && workers_running() == 0
     }
 
     /// True when the link is down and the web server gone; a receiver thread may still end.
@@ -707,6 +740,14 @@ impl Radio {
         let update = self.time.step(wanted && up, sntp::Options::default)?;
         log::info!("sntp: {update:?}");
         Some(update)
+    }
+
+    /// Looks for a release or downloads it while the shell wants that `service` and the station
+    /// is up; the next news of it.
+    pub fn release(&mut self, service: Option<Service>) -> Option<ReleaseStatus> {
+        let up = matches!(self.link, Link::Station { lost_at: None, .. });
+        let card = self.card;
+        self.release.step(service.filter(|_| up), || release_options(card))
     }
 
     /// Runs the LocalSend receiver while `wanted` (the shell wants LocalSend) and the station

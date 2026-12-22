@@ -4386,6 +4386,7 @@ fn the_printer_serves_on_the_hotspot() {
 
 mod layout_thread;
 mod radio;
+mod wifi_update;
 
 /// A card with one FB2 book whose first page refers to two notes, the second long.
 fn notes_card(name: &str) -> PathBuf {

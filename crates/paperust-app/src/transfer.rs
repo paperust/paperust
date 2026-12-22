@@ -1581,9 +1581,9 @@ fn draw_release(canvas: &mut Canvas, theme: &Theme, language: Language, screen: 
             Text::HintStopCalibre
         }
         Update::Found { running, version, size } => {
-            let megabytes = size.div_ceil(100_000);
+            let tenths = size.div_ceil(100_000);
             text(canvas, &format!("{}: {version}", t(Text::NewVersion)));
-            text(canvas, &format!("{}.{} MB", megabytes / 10, megabytes % 10));
+            text(canvas, &format!("{}.{} {}", tenths / 10, tenths % 10, t(Text::Megabytes)));
             text(canvas, &format!("{}: {running}", t(Text::ThisVersion)));
             Text::HintDownload
         }
