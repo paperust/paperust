@@ -12,7 +12,7 @@ use std::rc::Rc;
 use paperust_gfx::{Canvas, View};
 use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
-use paperust_ui::{ListState, Row, RowSource};
+use paperust_ui::{ListState, Mark, Row, RowSource};
 
 use crate::browser::Browser;
 use crate::calibre_password::PasswordScreen;
@@ -21,18 +21,19 @@ use crate::error::AppError;
 use crate::firmware_update::UpdateScreen;
 use crate::networks::Networks;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
-use crate::settings::{LIGHT_STEP, LightRow, Setting, Settings};
+use crate::settings::{Control, LIGHT_STEP, LightRow, Setting, Settings};
 use crate::shell::Work;
 use crate::strings::Text;
 use crate::transfer::{ClockFormat, Service, Transfer};
-use sheet::{Outcome, Sheet};
+use sheet::{Outcome, Pick, Sheet};
 
 /// What a row of the settings screen does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SettingsAction {
     /// Leaves the screen: "Back", or "Apply" once something changed.
     Leave,
-    /// Switches a setting to its next value.
+    /// A setting of a fixed list of values: one of two switches to the other in place, any
+    /// other opens the list of its values.
     Cycle(Setting),
     /// The font family of the current font size.
     Font,
@@ -179,19 +180,30 @@ impl SettingsScreen {
         if action == SettingsAction::Leave {
             return SettingsScreen::leave(ctx);
         }
+        let sheet = match action {
+            SettingsAction::Cycle(setting) if setting.control() == Control::Picker => {
+                Some(Sheet::pick(Pick::Value(setting), ctx))
+            }
+            SettingsAction::Font => Some(Sheet::pick(Pick::Font, ctx)),
+            SettingsAction::BooksFolder => Some(Sheet::pick(Pick::BooksFolder, ctx)),
+            SettingsAction::TimeZone => Some(Sheet::time_zone(ctx)),
+            SettingsAction::Light(LightRow::Timer) => Some(Sheet::pick(Pick::LightTimer, ctx)),
+            SettingsAction::Light(row @ (LightRow::Brightness | LightRow::Warmth)) => {
+                Some(Sheet::level(row, view, ctx))
+            }
+            _ => None,
+        };
+        if let Some(sheet) = sheet {
+            let mode = sheet.refresh(view, ctx);
+            self.sheet = Some(sheet);
+            return Transition::Redraw(mode);
+        }
         let Some(edited) = ctx.edited.as_mut() else { return Transition::Stay };
         let dark = edited.dark();
         match action {
-            SettingsAction::Leave => return Transition::Stay,
+            // A setting of two values, and the smoothing of the light: switched in place.
             SettingsAction::Cycle(setting) => edited.cycle(setting),
-            SettingsAction::Font => edited.cycle_font(&ctx.fonts_available),
-            SettingsAction::BooksFolder => edited.cycle_books_folder(&ctx.folders_available),
-            SettingsAction::TimeZone => {
-                let sheet = Sheet::time_zone(edited);
-                let mode = sheet.refresh(view, ctx);
-                self.sheet = Some(sheet);
-                return Transition::Redraw(mode);
-            }
+            SettingsAction::Light(row) => edited.step_light(row),
             SettingsAction::SyncTime => {
                 // The networks to join for the time sync.
                 let format = ClockFormat {
@@ -215,7 +227,9 @@ impl SettingsScreen {
                 let screen = UpdateScreen::new(Rc::clone(&ctx.storage), &ctx.sd_root);
                 return Transition::Push(Box::new(screen), RefreshMode::Half);
             }
-            SettingsAction::Light(row) => edited.step_light(row),
+            SettingsAction::Leave | SettingsAction::Font | SettingsAction::BooksFolder | SettingsAction::TimeZone => {
+                return Transition::Stay;
+            }
         }
         // The theme shows at once; the whole screen changes, so the refresh is full.
         let mode = if edited.dark() != dark { RefreshMode::Full } else { RefreshMode::Fast };
@@ -310,16 +324,24 @@ impl RowSource for SettingsRows<'_> {
             SettingsAction::Font => edited.font_row(language, value),
             SettingsAction::BooksFolder => t(edited.books_row(value)),
             SettingsAction::TimeZone => t(edited.time_zone_row(value)),
-            SettingsAction::SyncTime => t(Text::SyncTime),
+            SettingsAction::SyncTime => {
+                row.mark = Mark::Chevron;
+                t(Text::SyncTime)
+            }
             SettingsAction::Networks => {
+                row.mark = Mark::Chevron;
                 let _ = write!(value, "{}", self.saved_networks);
                 t(Text::WifiNetworks)
             }
             SettingsAction::CalibrePassword => {
+                row.mark = Mark::Chevron;
                 value.push_str(t(if ctx.calibre_password.is_set() { Text::PasswordSet } else { Text::PasswordNotSet }));
                 t(Text::CalibrePassword)
             }
-            SettingsAction::FirmwareUpdate => t(Text::FirmwareUpdate),
+            SettingsAction::FirmwareUpdate => {
+                row.mark = Mark::Chevron;
+                t(Text::FirmwareUpdate)
+            }
             SettingsAction::Light(row) => edited.light_row(row, language, value),
         };
         label.push_str(shown);
@@ -390,6 +412,25 @@ impl Screen for SettingsScreen {
     #[cfg(test)]
     fn selected_row(&self) -> Option<usize> {
         Some(self.sheet.as_ref().map_or(self.list.selected, Sheet::selected))
+    }
+}
+
+/// What the tests look at.
+#[cfg(test)]
+impl SettingsScreen {
+    /// The action of the row with the focus; `None` while a sheet is open.
+    pub(crate) fn focused(&self, ctx: &Ctx) -> Option<SettingsAction> {
+        if self.sheet.is_some() { None } else { action_at(self.list.selected, ctx.has_front_light) }
+    }
+
+    /// Where to tap the value at `index` in the list open over the rows.
+    pub(crate) fn value_point(&self, view: &View, index: usize) -> Option<(i32, i32)> {
+        self.sheet.as_ref().and_then(|sheet| sheet.value_point(view, index))
+    }
+
+    /// The value with the focus in the sheet open over the rows.
+    pub(crate) fn sheet_selected(&self) -> Option<usize> {
+        self.sheet.as_ref().map(Sheet::selected)
     }
 }
 

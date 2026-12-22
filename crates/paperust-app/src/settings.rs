@@ -270,6 +270,20 @@ macro_rules! settings_of_the_screen {
                     $(Setting::$setting => <$ty as Choice>::VALUES.len(),)*
                 }
             }
+
+            /// The text of its value at `index` in the order of the screen; empty past the
+            /// last one.
+            pub fn value_text(self, index: usize, language: Language) -> &'static str {
+                let text = match self {
+                    $(Setting::$setting => <$ty as Choice>::VALUES.get(index).map(|(_, _, text)| *text),)*
+                };
+                text.map_or("", |text| text.get(language))
+            }
+
+            /// Its label on the settings screen.
+            pub fn label_text(self, language: Language) -> &'static str {
+                self.label().get(language)
+            }
         }
 
         impl Settings {
@@ -340,6 +354,23 @@ settings_of_the_screen! {
     AutoSleep: auto_sleep: AutoSleep, "auto_sleep", AutoSleep;
     BatteryClock: battery_clock: BatteryClock, "clock_on_battery", ClockOnBattery;
     Theme: theme: Theme, "theme", Theme;
+}
+
+/// How a setting is changed on the settings screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Control {
+    /// Switched between its two values in place.
+    Toggle,
+    /// Chosen in a list of its values over the screen.
+    Picker,
+}
+
+impl Setting {
+    /// How the settings screen changes it: a setting of two values toggles, unless its list
+    /// can grow (the languages); any other opens the list of its values.
+    pub fn control(self) -> Control {
+        if self.value_count() == 2 && self != Setting::Language { Control::Toggle } else { Control::Picker }
+    }
 }
 
 /// A key of `settings.txt`: what it reads into the settings and writes from them.
@@ -660,19 +691,6 @@ impl Settings {
         &self.families[self.font_size.index()]
     }
 
-    /// Switches the family of the current font size to the next one of `available`, after them
-    /// back to the built-in font.
-    pub fn cycle_font(&mut self, available: &[String]) {
-        let current = self.font_family();
-        let next = match available.iter().position(|name| name == current) {
-            Some(index) => available.get(index + 1).cloned().unwrap_or_default(),
-            None if current.is_empty() => available.first().cloned().unwrap_or_default(),
-            // A family that is gone: back to the built-in font.
-            None => String::new(),
-        };
-        self.families[self.font_size.index()] = next;
-    }
-
     /// The place of the family of the current font size in the list of the settings screen:
     /// 0 for the built-in font, then `available` from 1; `None` for a family that is gone.
     pub fn font_index(&self, available: &[String]) -> Option<usize> {
@@ -818,6 +836,11 @@ impl Settings {
         }
     }
 
+    /// The text of the light timer's value at `index`; empty past the last one.
+    pub fn light_timer_text(index: usize, language: Language) -> &'static str {
+        LightTimer::VALUES.get(index).map_or("", |(_, _, text)| text.get(language))
+    }
+
     /// The place of the light timer among its values ([`Settings::light_timer_text`]).
     pub fn light_timer_index(&self) -> usize {
         index_of(self.light.timer)
@@ -868,18 +891,6 @@ impl Settings {
     /// `dateFmt` of the C++ clock: 0 `YYYY/MM/DD`, 1 `DD/MM/YYYY`, 2 `MM/DD/YYYY`, 3 `DD.MM.YYYY`.
     pub fn date_format(&self) -> u8 {
         self.date_format as u8
-    }
-
-    /// Switches the books folder to the next of `available` (folders at the top of the card),
-    /// after them to the whole card.
-    pub fn cycle_books_folder(&mut self, available: &[String]) {
-        // The card's file system ignores case: `Books` on the card is the folder `books`.
-        let current = self.books_folder.to_lowercase();
-        self.books_folder = match available.iter().position(|name| name.to_lowercase() == current) {
-            Some(index) => available.get(index + 1).cloned().unwrap_or_default(),
-            None if current.is_empty() => available.first().cloned().unwrap_or_default(),
-            None => String::new(),
-        };
     }
 
     /// Identifier of the built-in reader font of the current size.
@@ -1124,13 +1135,14 @@ pub(crate) mod tests {
         assert_eq!(settings.books_folder(), "books");
         assert_eq!(value_of(|value| settings.books_row(value)), "/books");
         let available = ["books".to_string(), "Комиксы".to_string()];
-        settings.cycle_books_folder(&available);
+        assert_eq!(settings.books_folder_index(&available), Some(1));
+        settings.set_books_folder_index(&available, 2);
         assert_eq!(settings.books_folder(), "Комиксы");
-        let mut upper = Settings::default();
-        upper.cycle_books_folder(&["Books".to_string(), "Комиксы".to_string()]);
-        assert_eq!(upper.books_folder(), "Комиксы", "the folder is found whatever its case");
+        let upper = Settings::default();
+        assert_eq!(upper.books_folder_index(&["Books".to_string()]), Some(1), "the folder is found whatever its case");
+        assert_eq!(upper.books_folder_index(&["Comics".to_string()]), None, "a folder that is gone");
         let before = settings.clone();
-        settings.cycle_books_folder(&available);
+        settings.set_books_folder_index(&available, 0);
         assert_eq!(value_of(|value| settings.books_row(value)), "/", "the whole card");
         assert!(!settings.changes_layout(&before));
         settings.save(&StdStorage, &root).unwrap();
@@ -1157,26 +1169,27 @@ pub(crate) mod tests {
         let mut value = String::new();
         assert_eq!(settings.font_row(Language::English, &mut value), "Font");
         assert_eq!(value, "Built-in");
-        settings.cycle_font(&available);
+        settings.set_font_index(&available, 1);
         assert_eq!(settings.font_family(), "Noto");
         let before = settings.clone();
-        settings.cycle_font(&available);
+        settings.set_font_index(&available, 2);
         assert!(settings.changes_layout(&before));
-        settings.cycle_font(&available);
-        assert_eq!(settings.font_family(), "", "after the last family, the built-in font");
-        settings.cycle_font(&available);
+        settings.set_font_index(&available, 3);
+        assert_eq!(settings.font_family(), "Serif", "past the end keeps the family");
+        settings.set_font_index(&available, 0);
+        assert_eq!(settings.font_family(), "", "the built-in font");
+        settings.set_font_index(&available, 1);
         // Another size has its own family.
         settings.cycle(Setting::FontSize);
         assert_eq!(settings.font_family(), "");
         assert!(settings.changes_layout(&before));
-        settings.cycle_font(&available[1..]);
+        settings.set_font_index(&available[1..], 1);
         settings.save(&StdStorage, &root).unwrap();
         let loaded = Settings::load(&StdStorage, &root);
         assert_eq!(loaded, settings);
         assert_eq!(loaded.font_family(), "Serif");
         // A family that is gone is offered no more; a bad name in the file is ignored.
-        settings.cycle_font(&[]);
-        assert_eq!(settings.font_family(), "");
+        assert_eq!(settings.font_index(&[]), None);
         std::fs::write(root.join("settings.txt"), "reader_font_small=../x\nreader_font_medium=.h\n").unwrap();
         assert_eq!(Settings::load(&StdStorage, &root), Settings::default());
         std::fs::remove_dir_all(&root).unwrap();

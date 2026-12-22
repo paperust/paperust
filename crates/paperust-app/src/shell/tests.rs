@@ -7,8 +7,8 @@ use paperust_gfx::{Orientation, View};
 use crate::screens::apps::{APPS_ROWS, CALIBRE_ROW, LOCALSEND_ROW, PRINTER_ROW, TRANSFER_ROW};
 use crate::screens::go_to::GO_TO_ROWS;
 use crate::screens::message::{Return, Working};
-use crate::screens::settings::SettingsScreen;
-use crate::settings::{Setting, Settings, SleepScreen};
+use crate::screens::settings::{SettingsAction, SettingsScreen};
+use crate::settings::{Control, Setting, Settings, SleepScreen};
 use crate::stats;
 use crate::transfer::Transfer;
 
@@ -69,6 +69,22 @@ impl Shell {
     /// The top of the library, as from home.
     fn open_library(&mut self, renderer: &mut Renderer) -> Action {
         self.apply(renderer, Transition::Library { top: true })
+    }
+
+    /// The settings on top.
+    fn settings_screen(&self) -> &SettingsScreen {
+        (self.nav.top() as &dyn Any).downcast_ref::<SettingsScreen>().expect("not in the settings")
+    }
+
+    /// The action of the row with the focus in the settings on top; `None` while a sheet is
+    /// open over them.
+    fn settings_focus(&self) -> Option<SettingsAction> {
+        self.settings_screen().focused(&self.ctx)
+    }
+
+    /// The value with the focus in the sheet open over the settings on top.
+    fn settings_sheet(&self) -> Option<usize> {
+        self.settings_screen().sheet_selected()
     }
 
     /// A row of the settings on top, as if chosen there.
@@ -233,6 +249,15 @@ fn tap_row(shell: &mut Shell, renderer: &mut Renderer, row: usize) -> Action {
     tap(shell, renderer, 200, y)
 }
 
+/// A tap on the value at `index` in the list open over the settings on top.
+fn tap_value(shell: &mut Shell, renderer: &mut Renderer, index: usize) -> Action {
+    let (x, y) = {
+        let view = renderer.view(shell.shown);
+        shell.settings_screen().value_point(&view, index).expect("the value is shown")
+    };
+    tap(shell, renderer, x, y)
+}
+
 #[test]
 fn the_touch_screen_turns_pages_and_opens_rows() {
     let root = card("touch");
@@ -260,11 +285,13 @@ fn the_touch_screen_turns_pages_and_opens_rows() {
     assert_eq!(swipe(&mut shell, &mut renderer, (200, 600), (220, 200)), Action::None);
     assert_eq!(shell.reading_position().unwrap().0, 1);
 
-    // The middle opens the menu; a tap on "Settings" and then on "Font size" changes it.
+    // The middle opens the menu; a tap on "Settings", on "Font size" and on a size changes it.
     assert_eq!(tap(&mut shell, &mut renderer, width / 2, height / 2), Action::Refresh(RefreshMode::Half));
     assert!(shell.in_book_menu());
     tap_row(&mut shell, &mut renderer, MENU_SETTINGS);
     assert_eq!(tap_row(&mut shell, &mut renderer, 1), Action::Refresh(RefreshMode::Fast));
+    assert_eq!(shell.settings_sheet(), Some(1), "the list of sizes, on the size in use");
+    assert_eq!(tap_value(&mut shell, &mut renderer, 2), Action::Refresh(RefreshMode::Fast));
     // "Apply" lays the book out again and returns to it.
     assert_eq!(tap_row(&mut shell, &mut renderer, SETTINGS_BACK), Action::Refresh(RefreshMode::Half));
     assert!(!shell.in_book_menu());
@@ -327,6 +354,10 @@ fn the_back_key_opens_the_menu_and_returns() {
     assert_eq!(shell.menu_selection(), Some(MENU_SETTINGS));
     tap_row(&mut shell, &mut renderer, MENU_SETTINGS);
     tap_row(&mut shell, &mut renderer, 1);
+    // Back closes the list without a change, then applies none.
+    assert_eq!(back(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Fast));
+    tap_row(&mut shell, &mut renderer, 1);
+    tap_value(&mut shell, &mut renderer, 2);
     assert_eq!(back(&mut shell, &mut renderer), Action::Refresh(RefreshMode::Half));
     assert!(!shell.in_book_menu());
     assert_eq!(shell.ctx.settings.row(Setting::FontSize, crate::strings::Language::English).1, "Medium");
@@ -1132,13 +1163,17 @@ fn confirm_chooses_and_left_and_right_step_a_value() {
         press(&mut shell, &mut renderer, Button::Right);
     }
     assert_eq!(size(&shell), Setting::FontSize.value_count() - 1, "not past the last value");
+    // Confirm opens the list of sizes as Power does, and sets a size.
     assert_eq!(press(&mut shell, &mut renderer, Button::Confirm), Action::Refresh(RefreshMode::Fast));
-    assert_eq!(size(&shell), 0, "Confirm switches it as Power does");
+    assert_eq!(shell.settings_sheet(), Some(size(&shell)));
+    press(&mut shell, &mut renderer, Button::Up);
+    assert_eq!(press(&mut shell, &mut renderer, Button::Confirm), Action::Refresh(RefreshMode::Fast));
+    assert_eq!(size(&shell), Setting::FontSize.value_count() - 2);
     // Confirm on "Back" leaves.
     press(&mut shell, &mut renderer, Button::Up);
     press(&mut shell, &mut renderer, Button::Confirm);
     assert_eq!(shell.top(), Kind::Home);
-    assert_eq!(shell.ctx.settings.index_of(Setting::FontSize), 0);
+    assert_eq!(shell.ctx.settings.index_of(Setting::FontSize), Setting::FontSize.value_count() - 2);
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
@@ -1276,8 +1311,11 @@ fn the_library_starts_at_the_books_folder() {
     }
     assert_eq!(shell.ctx.folders_available, ["books"], "hidden folders are not offered");
     press(&mut shell, &mut renderer, POWER);
+    assert_eq!(shell.settings_sheet(), Some(1), "the whole card, then the folder in use");
+    press(&mut shell, &mut renderer, UP);
+    press(&mut shell, &mut renderer, POWER);
     let edited = shell.ctx.edited.as_ref().expect("not in the settings");
-    assert_eq!(edited.books_folder(), "", "after the last folder, the whole card");
+    assert_eq!(edited.books_folder(), "", "the whole card");
     press(&mut shell, &mut renderer, Button::Back);
     leave_book(&mut shell, &mut renderer);
     let names = shell.ctx.browser.row_names();
@@ -1404,6 +1442,9 @@ fn a_font_family_from_the_card_lays_the_book_out() {
     while shell.menu_selection() != Some(SETTINGS_FONT) {
         press(&mut shell, &mut renderer, UP);
     }
+    press(&mut shell, &mut renderer, POWER);
+    assert_eq!(shell.settings_sheet(), Some(0), "the built-in font, then the families");
+    press(&mut shell, &mut renderer, DOWN);
     press(&mut shell, &mut renderer, POWER);
     let edited = shell.ctx.edited.as_ref().expect("not in the settings");
     assert_eq!(edited.font_family(), "Big");
@@ -1909,21 +1950,61 @@ fn the_book_menu_lists_chapters_and_jumps_to_them() {
 }
 
 /// Opens the settings from a book, presses Power on the given rows, and applies.
-fn change_settings(shell: &mut Shell, renderer: &mut Renderer, rows: &[usize]) -> Action {
+fn change_settings(shell: &mut Shell, renderer: &mut Renderer, settings: &[Setting]) -> Action {
     press(shell, renderer, POWER);
     while shell.menu_selection() != Some(MENU_SETTINGS) {
         press(shell, renderer, UP);
     }
     press(shell, renderer, POWER);
-    for row in rows {
-        while shell.menu_selection() != Some(*row) {
-            press(shell, renderer, DOWN);
-        }
-        assert_eq!(press(shell, renderer, POWER), Action::Refresh(RefreshMode::Fast));
+    for setting in settings {
+        next_via_ui(shell, renderer, *setting);
     }
-    while shell.menu_selection() != Some(SETTINGS_BACK) {
+    leave_settings(shell, renderer)
+}
+
+/// Moves the focus of the settings on top to the row of `action` with Down, as the reader does.
+fn focus_in_settings(shell: &mut Shell, renderer: &mut Renderer, action: SettingsAction) {
+    for _ in 0..64 {
+        if shell.settings_focus() == Some(action) {
+            return;
+        }
         press(shell, renderer, DOWN);
     }
+    panic!("no row {action:?} in the settings");
+}
+
+/// Sets `setting` to its value at `index` through the settings on top, as the reader does: on
+/// its row, Power switches a setting of two values in place, or opens the list of its values,
+/// where Down moves to the value and Power sets it. Returns what the last press showed.
+fn set_via_ui(shell: &mut Shell, renderer: &mut Renderer, setting: Setting, index: usize) -> Action {
+    focus_in_settings(shell, renderer, SettingsAction::Cycle(setting));
+    let value = |shell: &Shell| shell.ctx.shown_settings().index_of(setting);
+    let mut last = Action::None;
+    if setting.control() == Control::Toggle {
+        while value(shell) != index {
+            last = press(shell, renderer, POWER);
+        }
+        return last;
+    }
+    press(shell, renderer, POWER);
+    assert!(shell.settings_sheet().is_some(), "{setting:?} opens the list of its values");
+    while shell.settings_sheet() != Some(index) {
+        press(shell, renderer, DOWN);
+    }
+    last = press(shell, renderer, POWER);
+    assert_eq!((shell.settings_sheet(), value(shell)), (None, index), "{setting:?} set, the list closed");
+    last
+}
+
+/// Sets `setting` to its next value, after the last to the first, through the settings on top.
+fn next_via_ui(shell: &mut Shell, renderer: &mut Renderer, setting: Setting) -> Action {
+    let next = (shell.ctx.shown_settings().index_of(setting) + 1) % setting.value_count();
+    set_via_ui(shell, renderer, setting, next)
+}
+
+/// Leaves the settings on top through their first row, "Back" or "Apply", as the reader does.
+fn leave_settings(shell: &mut Shell, renderer: &mut Renderer) -> Action {
+    focus_in_settings(shell, renderer, SettingsAction::Leave);
     press(shell, renderer, POWER)
 }
 
@@ -1960,7 +2041,10 @@ fn changing_the_font_size_keeps_the_place_in_the_chapter() {
     assert_eq!(shell.current_chapter(), Some(1));
 
     // Font size is the first setting; two presses go from Small to Large.
-    assert_eq!(change_settings(&mut shell, &mut renderer, &[1, 1]), Action::Refresh(RefreshMode::Half));
+    assert_eq!(
+        change_settings(&mut shell, &mut renderer, &[Setting::FontSize, Setting::FontSize]),
+        Action::Refresh(RefreshMode::Half)
+    );
     assert!(!shell.in_book_menu(), "applying returns to the book");
     while shell.idle() {}
     let (large_page, large_total) = shell.reading_position().unwrap();
@@ -1976,7 +2060,7 @@ fn changing_the_font_size_keeps_the_place_in_the_chapter() {
     assert_eq!(shell.reading_position(), Some((large_page, large_total)));
 
     // Back to Small: Large -> Extra small -> Small. The page is the old one, or next to it.
-    change_settings(&mut shell, &mut renderer, &[1, 1]);
+    change_settings(&mut shell, &mut renderer, &[Setting::FontSize, Setting::FontSize]);
     while shell.idle() {}
     let (small_page, small_total) = shell.reading_position().unwrap();
     assert_eq!(small_total, total);
@@ -2017,7 +2101,7 @@ fn changing_the_margins_keeps_the_place_in_the_chapter() {
     assert_eq!(shell.current_chapter(), Some(1));
 
     // Page margins are the sixth setting: Normal -> Wide makes the text narrower.
-    assert_eq!(change_settings(&mut shell, &mut renderer, &[6]), Action::Refresh(RefreshMode::Half));
+    assert_eq!(change_settings(&mut shell, &mut renderer, &[Setting::Margins]), Action::Refresh(RefreshMode::Half));
     while shell.idle() {}
     let (wide_page, wide_total) = shell.reading_position().unwrap();
     assert!(wide_total > total, "wide margins make more pages: {wide_total} after {total}");
@@ -2026,7 +2110,7 @@ fn changing_the_margins_keeps_the_place_in_the_chapter() {
     assert!(before.abs_diff(after) < 30, "about the same place: {before} and {after} thousandths");
 
     // Wide -> Narrow: 8 pixels wider than at first, so no more pages.
-    change_settings(&mut shell, &mut renderer, &[6]);
+    change_settings(&mut shell, &mut renderer, &[Setting::Margins]);
     while shell.idle() {}
     let (narrow_page, narrow_total) = shell.reading_position().unwrap();
     assert!(narrow_total <= total, "narrow margins make no more pages: {narrow_total} after {total}");
@@ -2082,7 +2166,8 @@ fn every_format_reopens_on_the_page_with_the_saved_word_in_any_layout() {
         // A larger font, then wider margins: each time the page that holds the first word of
         // the page before.
         let mut pages = vec![page];
-        for (rows, change) in [(&[1][..], "a larger font"), (&[6][..], "wider margins")] {
+        for (rows, change) in [(&[Setting::FontSize][..], "a larger font"), (&[Setting::Margins][..], "wider margins")]
+        {
             change_settings(&mut shell, &mut renderer, rows);
             let context = format!("{book} after {change}");
             assert_holds(&shell, pos, &context);
@@ -2122,7 +2207,7 @@ fn unchanged_settings_return_to_the_menu() {
     press(&mut shell, &mut renderer, DOWN);
     let page = shell.reading_position().unwrap();
     // Change a setting and change it back: alignment has two values.
-    change_settings(&mut shell, &mut renderer, &[2, 2]);
+    change_settings(&mut shell, &mut renderer, &[Setting::Alignment, Setting::Alignment]);
     assert!(shell.in_book_menu());
     assert_eq!(shell.menu_selection(), Some(MENU_SETTINGS));
     assert_eq!(shell.reading_position().unwrap(), page);
@@ -2249,7 +2334,7 @@ fn a_bookmark_finds_its_words_again_after_the_font_changes() {
     // A larger font: the bookmark finds the same words by its chapter and its distance
     // into it.
     hold(&mut shell, &mut renderer, DOWN);
-    change_settings(&mut shell, &mut renderer, &[1]);
+    change_settings(&mut shell, &mut renderer, &[Setting::FontSize]);
     press(&mut shell, &mut renderer, POWER);
     tap_row(&mut shell, &mut renderer, MENU_FIRST_BOOKMARK);
     let (text, _) = shell.page_and_bookmarks();
@@ -2278,7 +2363,7 @@ fn a_bookmark_without_a_chapter_is_found_again_and_can_be_removed() {
     tap_row(&mut shell, &mut renderer, MENU_BOOKMARK);
     // Another layout: the page is a guess until the bookmark is used, then it is exact
     // again and the menu offers to remove it.
-    change_settings(&mut shell, &mut renderer, &[1]);
+    change_settings(&mut shell, &mut renderer, &[Setting::FontSize]);
     press(&mut shell, &mut renderer, POWER);
     tap_row(&mut shell, &mut renderer, MENU_FIRST_BOOKMARK);
     press(&mut shell, &mut renderer, POWER);
@@ -2301,7 +2386,7 @@ fn a_bookmark_leads_to_the_page_with_its_word_in_any_layout() {
     let (pos, _) = shell.page_bounds();
     menu_row(&mut shell, &mut renderer, MENU_BOOKMARK);
     // Back to the start in a larger font; the bookmark's page is found when it is used.
-    change_settings(&mut shell, &mut renderer, &[1]);
+    change_settings(&mut shell, &mut renderer, &[Setting::FontSize]);
     for _ in 0..20 {
         press(&mut shell, &mut renderer, UP);
     }
@@ -2461,7 +2546,7 @@ fn text_smoothing_asks_for_gray_planes_without_a_new_layout() {
     // Text smoothing is the seventh setting; it changes no page, so the book is not laid
     // out again and no message is shown.
     assert_eq!(
-        change_settings(&mut shell, &mut renderer, &[7]),
+        change_settings(&mut shell, &mut renderer, &[Setting::TextSmoothing]),
         Action::RefreshGray { mode: RefreshMode::Half, pictures: false }
     );
     assert!(!shell.in_book_menu());
@@ -2563,7 +2648,7 @@ fn a_landscape_book_turns_by_touch_and_its_menu_stays_portrait() {
 
     // Reading orientation is the eighth setting: Portrait -> Landscape CW. The book is laid
     // out again for a screen 800 wide, near the same place.
-    assert_eq!(change_settings(&mut shell, &mut renderer, &[8]), Action::Refresh(RefreshMode::Half));
+    assert_eq!(change_settings(&mut shell, &mut renderer, &[Setting::Orientation]), Action::Refresh(RefreshMode::Half));
     assert!(!shell.in_book_menu());
     assert_eq!((shown(&shell, &renderer).screen_width(), shown(&shell, &renderer).screen_height()), (800, 480));
     let page = shell.reading_position().unwrap().0;
@@ -2587,7 +2672,7 @@ fn a_landscape_book_turns_by_touch_and_its_menu_stays_portrait() {
     assert_eq!(shown(&shell, &renderer).screen_width(), 800);
 
     // Landscape CCW is the panel's own layout: a touch point is a screen point.
-    change_settings(&mut shell, &mut renderer, &[8, 8]);
+    change_settings(&mut shell, &mut renderer, &[Setting::Orientation, Setting::Orientation]);
     assert_eq!(shell.shown_orientation(), Orientation::LandscapeCounterClockwise);
     let page = shell.reading_position().unwrap().0;
     assert_eq!(
@@ -2617,7 +2702,7 @@ fn russian_is_chosen_without_a_new_layout() {
     press(&mut shell, &mut renderer, Button::Back);
 
     // Language is the ninth setting; it changes no page.
-    assert_eq!(change_settings(&mut shell, &mut renderer, &[9]), Action::Refresh(RefreshMode::Half));
+    assert_eq!(change_settings(&mut shell, &mut renderer, &[Setting::Language]), Action::Refresh(RefreshMode::Half));
     assert!(!shell.in_book_menu());
     assert_eq!(shell.reading_position().unwrap(), position);
     assert_eq!(shell.ctx.settings.language(), crate::strings::Language::Russian);
@@ -3122,13 +3207,24 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
     while shell.menu_selection() != Some(first) {
         press(&mut shell, &mut renderer, DOWN);
     }
-    press(&mut shell, &mut renderer, POWER);
+    // A level: Up steps it, Power keeps it.
+    assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Fast));
+    assert_eq!(press(&mut shell, &mut renderer, UP), Action::Refresh(RefreshMode::Fast));
     assert_eq!(shell.front_light().brightness, 40, "shown while edited");
-    for row in 1..4 {
-        press(&mut shell, &mut renderer, DOWN);
-        assert_eq!(shell.menu_selection(), Some(first + row));
-        press(&mut shell, &mut renderer, POWER);
-    }
+    press(&mut shell, &mut renderer, POWER);
+    assert_eq!(shell.menu_selection(), Some(first), "back on the row");
+    press(&mut shell, &mut renderer, DOWN);
+    press(&mut shell, &mut renderer, POWER);
+    press(&mut shell, &mut renderer, UP);
+    press(&mut shell, &mut renderer, POWER);
+    // The timer: a list; smoothing: switched in place.
+    press(&mut shell, &mut renderer, DOWN);
+    press(&mut shell, &mut renderer, POWER);
+    press(&mut shell, &mut renderer, DOWN);
+    press(&mut shell, &mut renderer, POWER);
+    press(&mut shell, &mut renderer, DOWN);
+    assert_eq!(shell.menu_selection(), Some(first + 3));
+    press(&mut shell, &mut renderer, POWER);
     // The last row: down wraps to the top.
     press(&mut shell, &mut renderer, DOWN);
     assert_eq!(shell.menu_selection(), Some(SETTINGS_BACK));

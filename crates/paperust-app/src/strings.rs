@@ -251,6 +251,13 @@ texts! {
     HintPickButtons => "Up/Down: move, Left/Right: page, Confirm: set, Back: cancel", "Вверх/вниз: выбор, влево/вправо: листать, Confirm: задать, Back: отмена";
     HintPickTouch => "Tap a value to set it, Back: cancel", "Коснитесь значения, Back: отмена";
     HintPickPower => "Up/Down: move, hold: page, Power: set", "Вверх/вниз: выбор, удерж.: листать, Power: задать";
+    // The hints of the level of the front light.
+    HintLevelButtons => "Left/Right: −/+, Confirm: done, Back: cancel", "Влево/вправо: −/+, Confirm: готово, Back: отмена";
+    HintLevelTouch => "Tap −/+ or the bar, Back: cancel", "Коснитесь −/+ или шкалы, Back: отмена";
+    HintLevelPower => "Up/Down: −/+, Power: done", "Вверх/вниз: −/+, Power: готово";
+    Done => "Done", "Готово";
+    // The sample under the values of the layout.
+    Sample => "It was a bright cold day in April, and the clocks were striking thirteen. The hallway smelt of boiled cabbage and old rag mats.", "Был яркий холодный апрельский день, и часы пробили тринадцать. В вестибюле пахло варёной капустой и старыми половиками.";
     HintChange => "Up/Down: move, Power: change, hold: sleep", "Вверх/вниз: выбор, Power: изменить, удерж.: сон";
     FontSize => "Font size", "Размер шрифта";
     ExtraSmall => "Extra small", "Очень мелкий";
