@@ -1668,7 +1668,7 @@ press waited for the batch, a converted picture included.
 For it the parser is `Send`: `ImageSink` (paperust-doc), `BookEvents` (paperust-formats) and the
 callbacks of the paginator (paperust-layout) require it, `Storage` is `Send + Sync` and shared by
 `Arc`, and the pattern files of hyphenation are behind a lock. The C3 image is built without the
-feature `layout-thread` of paperust-app: 0.8 KB larger, 5,141,456 B (30 KB with the thread); the X4 Pro image is 28.2 KB larger, 5,144,672 B. The tests compare every file both
+feature `layout-thread` of paperust-app: 0.9 KB larger, 5,141,536 B (30 KB with the thread); the X4 Pro image is 28.2 KB larger, 5,144,688 B. The tests compare every file both
 ways leave on the card for five books, pictures and notes included. The simulator lays out on the
 thread with `--layout-thread`, in the window and in the remote image; a script without it stays
 the same in every run. Not checked on a device: the stack left (the log line `layout: thread
