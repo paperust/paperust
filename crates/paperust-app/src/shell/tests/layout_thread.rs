@@ -46,6 +46,7 @@ fn the_thread_leaves_the_files_the_loop_does() {
             // And the same time of the book, which `cache.txt` keeps.
             let copy = std::fs::File::options().write(true).open(root.join(book)).unwrap();
             copy.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)).unwrap();
+            drop(copy);
             let mut shell = shell_on(&root, thread, &mut renderer);
             press(&mut shell, &mut renderer, POWER);
             let mut seen = shell.book_is_complete();
