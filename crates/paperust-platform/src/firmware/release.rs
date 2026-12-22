@@ -11,7 +11,7 @@
 //! ```
 //!
 //! The signature is Ed25519 over [`DOMAIN`] and every byte before the `signature` line, by a
-//! key of [`super::signature::TRUSTED_KEYS`]. So a mirror read over plain HTTP can hold an
+//! key the caller trusts ([`super::signature::RELEASE_KEYS`] on a device). So a mirror read over plain HTTP can hold an
 //! update back, but can neither change one nor offer an older version as new: the reader takes
 //! only a version above its own ([`Version`]), and only the bytes whose SHA-256 is here. The
 //! image carries its own signature besides, checked when it is written.
