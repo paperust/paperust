@@ -1,7 +1,9 @@
-//! The reading settings, from the book menu or from home: "Back" (or "Apply" once something
-//! changed), the settings, the font family, the books folder, the time zone, the time sync, the
-//! saved networks, the Calibre password, the firmware update and, on a board with one, the front
-//! light. A row switches its setting to the next value or opens a screen over the settings. The
+//! The settings, from home or from the book menu, in two levels: the groups ([`Group`]: reading,
+//! display, clock and time, device, network), each with a summary of its values, and the rows of
+//! a group. From the book menu the settings open on the reading group, whose last row leads to
+//! all the groups. A row of two values switches in place; any other value opens a list over the
+//! rows, a level of the front light a stepper ([`sheet`]); actions open their screens. The first
+//! row of the groups is "Back" (or "Apply" once something changed), of a group "‹ Settings". The
 //! settings being edited are [`Ctx::edited`]; they apply when the screen is left.
 
 mod sheet;
@@ -27,11 +29,125 @@ use crate::strings::Text;
 use crate::transfer::{ClockFormat, Service, Transfer};
 use sheet::{Outcome, Pick, Sheet};
 
+/// A group of settings, a row of the first level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Group {
+    Reading,
+    Display,
+    Clock,
+    Device,
+    Network,
+}
+
+impl Group {
+    const ALL: [Group; 5] = [Group::Reading, Group::Display, Group::Clock, Group::Device, Group::Network];
+
+    fn text(self) -> Text {
+        match self {
+            Group::Reading => Text::GroupReading,
+            Group::Display => Text::GroupDisplay,
+            Group::Clock => Text::GroupClock,
+            Group::Device => Text::GroupDevice,
+            Group::Network => Text::GroupNetwork,
+        }
+    }
+
+    /// Its rows; the front light only on a board with one, last of the display.
+    fn rows(self, light: bool) -> &'static [SettingsAction] {
+        use SettingsAction::{
+            BooksFolder, CalibrePassword, Cycle, FirmwareUpdate, Font, Light, Networks, SyncTime, TimeZone,
+        };
+        const READING: [SettingsAction; 9] = [
+            Cycle(Setting::FontSize),
+            Font,
+            Cycle(Setting::LineSpacing),
+            Cycle(Setting::Margins),
+            Cycle(Setting::Indent),
+            Cycle(Setting::Alignment),
+            Cycle(Setting::Hyphenation),
+            Cycle(Setting::TextSmoothing),
+            Cycle(Setting::Orientation),
+        ];
+        const DISPLAY: [SettingsAction; 7] = [
+            Cycle(Setting::Theme),
+            Cycle(Setting::Language),
+            Cycle(Setting::SleepScreen),
+            Light(LightRow::Brightness),
+            Light(LightRow::Warmth),
+            Light(LightRow::Timer),
+            Light(LightRow::Smooth),
+        ];
+        const CLOCK: [SettingsAction; 5] =
+            [TimeZone, SyncTime, Cycle(Setting::Clock), Cycle(Setting::DateFormat), Cycle(Setting::BatteryClock)];
+        const DEVICE: [SettingsAction; 3] = [Cycle(Setting::AutoSleep), BooksFolder, FirmwareUpdate];
+        const NETWORK: [SettingsAction; 2] = [Networks, CalibrePassword];
+        match self {
+            Group::Reading => &READING,
+            Group::Display if light => &DISPLAY,
+            Group::Display => &DISPLAY[..3],
+            Group::Clock => &CLOCK,
+            Group::Device => &DEVICE,
+            Group::Network => &NETWORK,
+        }
+    }
+}
+
+/// What the screen shows: the groups, or the rows of one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Groups,
+    /// The rows of a group; `direct` when the settings opened on it from the book menu: its
+    /// first row leaves the settings and its last leads to the groups.
+    Group {
+        group: Group,
+        direct: bool,
+    },
+}
+
+impl Page {
+    /// The action of a row; `None` past the last row.
+    fn action(self, row: usize, light: bool) -> Option<SettingsAction> {
+        match self {
+            Page::Groups => match row {
+                0 => Some(SettingsAction::Leave),
+                _ => Group::ALL.get(row - 1).map(|group| SettingsAction::Open(*group)),
+            },
+            Page::Group { group, direct } => {
+                let rows = group.rows(light);
+                match row {
+                    0 if direct => Some(SettingsAction::Leave),
+                    0 => Some(SettingsAction::Groups),
+                    _ if direct && row == rows.len() + 1 => Some(SettingsAction::Groups),
+                    _ => rows.get(row - 1).copied(),
+                }
+            }
+        }
+    }
+
+    /// How many rows it has.
+    fn len(self, light: bool) -> usize {
+        match self {
+            Page::Groups => 1 + Group::ALL.len(),
+            Page::Group { group, direct } => 1 + group.rows(light).len() + usize::from(direct),
+        }
+    }
+
+    /// The row of an action, if it has one.
+    fn row_of(self, action: SettingsAction, light: bool) -> Option<usize> {
+        (0..self.len(light)).find(|row| self.action(*row, light) == Some(action))
+    }
+}
+
 /// What a row of the settings screen does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SettingsAction {
     /// Leaves the screen: "Back", or "Apply" once something changed.
     Leave,
+    /// Opens a group.
+    Open(Group),
+    /// Back to the groups from a group: "‹ Settings", or "All settings" of the reading group
+    /// opened from the book menu.
+    Groups,
     /// A setting of a fixed list of values: one of two switches to the other in place, any
     /// other opens the list of its values.
     Cycle(Setting),
@@ -50,31 +166,6 @@ pub(crate) enum SettingsAction {
     FirmwareUpdate,
     /// A row of the front light, on a board with one.
     Light(LightRow),
-}
-
-/// The rows after "Back" and the settings with a fixed list of values ([`Setting::ALL`]); the
-/// front light ([`LightRow::ALL`]) follows them on a board with one.
-const OTHER_ROWS: [SettingsAction; 7] = [
-    SettingsAction::Font,
-    SettingsAction::BooksFolder,
-    SettingsAction::TimeZone,
-    SettingsAction::SyncTime,
-    SettingsAction::Networks,
-    SettingsAction::CalibrePassword,
-    SettingsAction::FirmwareUpdate,
-];
-
-/// The action of a row; `None` past the last row.
-fn action_at(row: usize, light: bool) -> Option<SettingsAction> {
-    let Some(row) = row.checked_sub(1) else { return Some(SettingsAction::Leave) };
-    if let Some(setting) = Setting::ALL.get(row) {
-        return Some(SettingsAction::Cycle(*setting));
-    }
-    let row = row - Setting::ALL.len();
-    if let Some(action) = OTHER_ROWS.get(row) {
-        return Some(*action);
-    }
-    LightRow::ALL.get(row - OTHER_ROWS.len()).filter(|_| light).map(|row| SettingsAction::Light(*row))
 }
 
 /// The place after `index` among `count` values, or before it; `None` past either end: values
@@ -132,6 +223,8 @@ fn step_value(
             settings.set_smooth_light(forward);
         }
         SettingsAction::Leave
+        | SettingsAction::Open(_)
+        | SettingsAction::Groups
         | SettingsAction::SyncTime
         | SettingsAction::Networks
         | SettingsAction::CalibrePassword
@@ -140,14 +233,10 @@ fn step_value(
     true
 }
 
-/// Rows of the settings screen.
-fn rows(light: bool) -> usize {
-    1 + Setting::ALL.len() + OTHER_ROWS.len() + if light { LightRow::ALL.len() } else { 0 }
-}
-
 /// The settings screen, over home or over the book menu.
 #[derive(Debug)]
 pub(crate) struct SettingsScreen {
+    page: Page,
     list: ListState,
     /// Networks saved in `wifi.txt`: read when the screen opens and when it is on top again
     /// after a page over it, which may have changed them, not at every draw.
@@ -157,28 +246,66 @@ pub(crate) struct SettingsScreen {
 }
 
 impl SettingsScreen {
-    /// Opens the settings on their first setting: the fonts and folders to choose from are
-    /// listed, and the settings in use are copied to be edited.
+    /// Opens the settings: from a book on the first row of the reading group, from home on
+    /// the reading group among the groups. The fonts and folders to choose from are listed, and
+    /// the settings in use are copied to be edited.
     pub(crate) fn open(ctx: &mut Ctx) -> Self {
         ctx.prepare_settings();
         ctx.edited = Some(ctx.settings.clone());
         let saved_networks = crate::wifi::saved_count(Rc::clone(&ctx.storage), &ctx.data_root);
-        Self { list: ListState::at(1), saved_networks, sheet: None }
+        let page = if ctx.book.is_some() { Page::Group { group: Group::Reading, direct: true } } else { Page::Groups };
+        Self { page, list: ListState::at(1), saved_networks, sheet: None }
+    }
+
+    /// The action of the row with the focus.
+    fn focused_action(&self, ctx: &Ctx) -> Option<SettingsAction> {
+        self.page.action(self.list.selected, ctx.has_front_light)
     }
 
     /// Acts on a row; `view` is the frame on the panel, which a sheet opens over.
     pub(crate) fn choose(&mut self, ctx: &mut Ctx, view: &View, row: usize) -> Transition {
-        match action_at(row, ctx.has_front_light) {
+        match self.page.action(row, ctx.has_front_light) {
             Some(action) => self.act(ctx, view, action),
             None => Transition::Stay,
+        }
+    }
+
+    /// Shows `page` with the focus on `row`.
+    fn show(&mut self, page: Page, row: usize) -> Transition {
+        self.page = page;
+        self.list = ListState::at(row);
+        Transition::Redraw(RefreshMode::Half)
+    }
+
+    /// Back: from a group opened among the groups to them, on its row; from the groups, or the
+    /// reading group opened from the book menu, out of the settings.
+    fn back(&mut self, ctx: &mut Ctx) -> Transition {
+        match self.page {
+            Page::Group { group, direct: false } => {
+                let row = Page::Groups.row_of(SettingsAction::Open(group), ctx.has_front_light).unwrap_or(1);
+                self.show(Page::Groups, row)
+            }
+            Page::Groups | Page::Group { direct: true, .. } => SettingsScreen::leave(ctx),
         }
     }
 
     /// Acts on an action: leaves the screen, switches a setting to its next value, opens a
     /// sheet of values or a screen over the settings.
     fn act(&mut self, ctx: &mut Ctx, view: &View, action: SettingsAction) -> Transition {
-        if action == SettingsAction::Leave {
-            return SettingsScreen::leave(ctx);
+        match action {
+            SettingsAction::Leave => return SettingsScreen::leave(ctx),
+            SettingsAction::Open(group) => return self.show(Page::Group { group, direct: false }, 1),
+            SettingsAction::Groups => {
+                let opened = match self.page {
+                    // "All settings": the groups, on the reading group.
+                    Page::Group { direct: true, .. } => Group::Reading,
+                    Page::Group { group, .. } => group,
+                    Page::Groups => return Transition::Stay,
+                };
+                let row = Page::Groups.row_of(SettingsAction::Open(opened), ctx.has_front_light).unwrap_or(1);
+                return self.show(Page::Groups, row);
+            }
+            _ => {}
         }
         let sheet = match action {
             SettingsAction::Cycle(setting) if setting.control() == Control::Picker => {
@@ -227,9 +354,12 @@ impl SettingsScreen {
                 let screen = UpdateScreen::new(Rc::clone(&ctx.storage), &ctx.sd_root);
                 return Transition::Push(Box::new(screen), RefreshMode::Half);
             }
-            SettingsAction::Leave | SettingsAction::Font | SettingsAction::BooksFolder | SettingsAction::TimeZone => {
-                return Transition::Stay;
-            }
+            SettingsAction::Leave
+            | SettingsAction::Open(_)
+            | SettingsAction::Groups
+            | SettingsAction::Font
+            | SettingsAction::BooksFolder
+            | SettingsAction::TimeZone => return Transition::Stay,
         }
         // The theme shows at once; the whole screen changes, so the refresh is full.
         let mode = if edited.dark() != dark { RefreshMode::Full } else { RefreshMode::Fast };
@@ -238,7 +368,7 @@ impl SettingsScreen {
 
     /// Moves the value of the selected row one step back or forward, without wrapping.
     fn step(&mut self, ctx: &mut Ctx, forward: bool) -> Transition {
-        let Some(action) = action_at(self.list.selected, ctx.has_front_light) else { return Transition::Stay };
+        let Some(action) = self.focused_action(ctx) else { return Transition::Stay };
         let Some(edited) = ctx.edited.as_mut() else { return Transition::Stay };
         let dark = edited.dark();
         if !step_value(edited, action, forward, &ctx.fonts_available, &ctx.folders_available) {
@@ -295,17 +425,52 @@ impl SettingsScreen {
 /// The rows of the settings screen, each written from its action, in the language being
 /// chosen.
 struct SettingsRows<'a> {
+    page: Page,
     ctx: &'a Ctx,
     saved_networks: usize,
 }
 
+impl SettingsRows<'_> {
+    /// The summary of a group: its main values, in `value`.
+    fn summary(&self, group: Group, value: &mut String) {
+        let edited = self.ctx.shown_settings();
+        let language = edited.language();
+        let shown = |setting: Setting| edited.row(setting, language).1;
+        match group {
+            Group::Reading => {
+                value.push_str(shown(Setting::FontSize));
+                value.push_str(", ");
+                edited.font_row(language, value);
+            }
+            Group::Display => {
+                value.push_str(shown(Setting::Theme));
+                value.push_str(", ");
+                value.push_str(shown(Setting::Language));
+            }
+            Group::Clock => {
+                edited.time_zone_row(value);
+                value.push_str(", ");
+                value.push_str(shown(Setting::Clock));
+            }
+            Group::Device => {
+                value.push_str(Text::AutoSleep.get(language));
+                value.push_str(": ");
+                value.push_str(shown(Setting::AutoSleep));
+            }
+            Group::Network => {
+                let _ = write!(value, "{}: {}", Text::WifiShort.get(language), self.saved_networks);
+            }
+        }
+    }
+}
+
 impl RowSource for SettingsRows<'_> {
     fn len(&self) -> usize {
-        rows(self.ctx.has_front_light)
+        self.page.len(self.ctx.has_front_light)
     }
 
     fn row(&self, index: usize, row: &mut Row) {
-        let Some(action) = action_at(index, self.ctx.has_front_light) else { return };
+        let Some(action) = self.page.action(index, self.ctx.has_front_light) else { return };
         let ctx = self.ctx;
         let edited = ctx.shown_settings();
         let language = edited.language();
@@ -315,6 +480,19 @@ impl RowSource for SettingsRows<'_> {
             SettingsAction::Leave => {
                 let apply = if ctx.book.is_some() { Text::ApplyAndReturn } else { Text::ApplyAndReturnHome };
                 t(if *edited != ctx.settings { apply } else { Text::Back })
+            }
+            SettingsAction::Open(group) => {
+                row.mark = Mark::Chevron;
+                self.summary(group, value);
+                t(group.text())
+            }
+            SettingsAction::Groups if matches!(self.page, Page::Group { direct: true, .. }) => {
+                row.mark = Mark::Chevron;
+                t(Text::AllSettings)
+            }
+            SettingsAction::Groups => {
+                label.push_str("‹ ");
+                t(Text::Settings)
             }
             SettingsAction::Cycle(setting) => {
                 let (label, shown) = edited.row(setting, language);
@@ -372,7 +550,7 @@ impl Screen for SettingsScreen {
                 InputEvent::Press(button @ (Button::Left | Button::Right))
                 | InputEvent::Repeat(button @ (Button::Left | Button::Right)),
             ) => self.step(ctx, button == Button::Right),
-            Event::Back => SettingsScreen::leave(ctx),
+            Event::Back => self.back(ctx),
             Event::Tap { y, .. } => match self.list.row_at(y) {
                 Some(row) => {
                     self.list.selected = row;
@@ -382,7 +560,7 @@ impl Screen for SettingsScreen {
             },
             _ => {
                 let moved = match (event.list_step(), event.list_page()) {
-                    (Some(down), _) => self.list.step(down, rows(ctx.has_front_light)),
+                    (Some(down), _) => self.list.step(down, self.page.len(ctx.has_front_light)),
                     (_, Some(down)) => self.list.page(down),
                     _ => false,
                 };
@@ -393,8 +571,21 @@ impl Screen for SettingsScreen {
 
     fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
         let t = |text: Text| text.get(ctx.shown_settings().language());
-        let rows = SettingsRows { ctx, saved_networks: self.saved_networks };
-        self.list.draw(canvas, &ctx.theme, t(Text::ReadingSettings), &rows, "", t(Text::HintChange));
+        let title = match self.page {
+            Page::Groups => Text::Settings,
+            Page::Group { group, .. } => group.text(),
+        };
+        // The keys of the board: Confirm and Left/Right on the X3 and the X4, a tap on the X4
+        // Pro, Power without its touch controller.
+        let hint = if ctx.has_button_row {
+            Text::HintSettingsButtons
+        } else if ctx.has_touch {
+            Text::HintSettingsTouch
+        } else {
+            Text::HintChange
+        };
+        let rows = SettingsRows { page: self.page, ctx, saved_networks: self.saved_networks };
+        self.list.draw(canvas, &ctx.theme, t(title), &rows, "", t(hint));
         if let Some(sheet) = self.sheet.as_mut() {
             sheet.draw(canvas, ctx);
         }
@@ -420,7 +611,24 @@ impl Screen for SettingsScreen {
 impl SettingsScreen {
     /// The action of the row with the focus; `None` while a sheet is open.
     pub(crate) fn focused(&self, ctx: &Ctx) -> Option<SettingsAction> {
-        if self.sheet.is_some() { None } else { action_at(self.list.selected, ctx.has_front_light) }
+        if self.sheet.is_some() { None } else { self.focused_action(ctx) }
+    }
+
+    /// Whether the page shown has a row of `action`.
+    pub(crate) fn has_row(&self, ctx: &Ctx, action: SettingsAction) -> bool {
+        self.page.row_of(action, ctx.has_front_light).is_some()
+    }
+
+    /// The row to choose on the way to the row of `action`, which the page shown does not
+    /// have: among the groups its group, in a group the way back to the groups.
+    pub(crate) fn way_to(&self, ctx: &Ctx, action: SettingsAction) -> SettingsAction {
+        match self.page {
+            Page::Groups => Group::ALL
+                .into_iter()
+                .find(|group| group.rows(ctx.has_front_light).contains(&action))
+                .map_or(SettingsAction::Leave, SettingsAction::Open),
+            Page::Group { .. } => SettingsAction::Groups,
+        }
     }
 
     /// Where to tap the value at `index` in the list open over the rows.
@@ -438,19 +646,34 @@ impl SettingsScreen {
 mod tests {
     use super::*;
 
-    /// The rows stay where they were when they were numbered: the light rows last, only on a
-    /// board with a front light.
+    /// The groups lead to their rows, the reading group opened from a book to the groups; the
+    /// front light only on a board with one.
     #[test]
-    fn the_rows_keep_their_places() {
-        assert_eq!((rows(false), rows(true)), (23, 27));
-        assert_eq!(action_at(0, false), Some(SettingsAction::Leave));
-        assert_eq!(action_at(1, false), Some(SettingsAction::Cycle(Setting::FontSize)));
-        assert_eq!(action_at(15, false), Some(SettingsAction::Cycle(Setting::Theme)));
-        assert_eq!(action_at(16, false), Some(SettingsAction::Font));
-        assert_eq!(action_at(22, false), Some(SettingsAction::FirmwareUpdate));
-        assert_eq!(action_at(23, false), None);
-        assert_eq!(action_at(23, true), Some(SettingsAction::Light(LightRow::Brightness)));
-        assert_eq!(action_at(26, true), Some(SettingsAction::Light(LightRow::Smooth)));
-        assert_eq!(action_at(27, true), None);
+    fn the_groups_hold_every_row_once() {
+        assert_eq!(Page::Groups.action(0, false), Some(SettingsAction::Leave));
+        assert_eq!(Page::Groups.action(1, false), Some(SettingsAction::Open(Group::Reading)));
+        assert_eq!(Page::Groups.len(false), 6);
+        let reading = Page::Group { group: Group::Reading, direct: false };
+        assert_eq!(reading.action(0, false), Some(SettingsAction::Groups));
+        assert_eq!(reading.action(1, false), Some(SettingsAction::Cycle(Setting::FontSize)));
+        assert_eq!(reading.action(10, false), None);
+        let direct = Page::Group { group: Group::Reading, direct: true };
+        assert_eq!(direct.action(0, false), Some(SettingsAction::Leave));
+        assert_eq!(direct.action(10, false), Some(SettingsAction::Groups), "All settings, last");
+        assert_eq!(direct.len(false), 11);
+        let display = |light| Page::Group { group: Group::Display, direct: false }.len(light);
+        assert_eq!((display(false), display(true)), (4, 8));
+        // Every setting, and every other row, in exactly one group.
+        for light in [false, true] {
+            let mut actions: Vec<SettingsAction> =
+                Group::ALL.iter().flat_map(|group| group.rows(light).iter().copied()).collect();
+            let count = actions.len();
+            actions.dedup();
+            assert_eq!(actions.len(), count);
+            for setting in Setting::ALL {
+                assert!(actions.contains(&SettingsAction::Cycle(*setting)), "{setting:?}");
+            }
+            assert_eq!(count, Setting::ALL.len() + 7 + if light { 4 } else { 0 });
+        }
     }
 }

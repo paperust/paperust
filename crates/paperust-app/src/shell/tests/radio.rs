@@ -47,9 +47,7 @@ fn join_from_the_book(shell: &mut Shell, renderer: &mut Renderer) -> Action {
         press(shell, renderer, DOWN);
     }
     press(shell, renderer, POWER);
-    while shell.menu_selection() != Some(SETTINGS_SYNC_TIME) {
-        press(shell, renderer, DOWN);
-    }
+    focus_in_settings(shell, renderer, SettingsAction::SyncTime);
     press(shell, renderer, POWER);
     assert!(shell.top() == Kind::Transfer);
     assert!(!shell.wants_radio(), "the radio stays off on the mode list");
@@ -105,13 +103,14 @@ fn on_lite_the_book_closes_while_the_radio_is_on_and_opens_again_on_its_page() {
     assert_eq!(settle(&mut shell, &mut renderer, left), Action::Refresh(RefreshMode::Half));
     assert!(shell.top() == Kind::Settings);
     assert!(shell.in_book_menu());
-    assert_eq!(shell.menu_selection(), Some(SETTINGS_SYNC_TIME), "on the row");
+    assert_eq!(shell.settings_focus(), Some(SettingsAction::SyncTime), "on the row");
     assert!(matches!(&shell.ctx.card_font, Some((name, Some(_))) if name == "Big"));
     // The pages were read from the cache: none laid out again, the book still complete.
     assert_eq!(shell.reading_position(), Some((3, known)));
     assert!(shell.book_is_complete());
 
-    // Back to the page: the same one.
+    // Back to the page: the same one; the first Back goes from the clock group to the groups.
+    press(&mut shell, &mut renderer, Button::Back);
     press(&mut shell, &mut renderer, Button::Back);
     assert!(shell.top() == Kind::BookMenu);
     press(&mut shell, &mut renderer, Button::Back);
@@ -139,8 +138,10 @@ fn on_full_the_book_stays_while_the_radio_is_on() {
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
     assert!(shell.top() == Kind::Settings);
-    press(&mut shell, &mut renderer, Button::Back);
-    press(&mut shell, &mut renderer, Button::Back);
+    // To the groups, out of the settings, out of the menu.
+    for _ in 0..3 {
+        press(&mut shell, &mut renderer, Button::Back);
+    }
     assert!(shell.top() == Kind::Reader);
     assert_eq!(shell.page_bounds().0, start);
     assert_eq!(shell.reading_position(), Some((3, known)));

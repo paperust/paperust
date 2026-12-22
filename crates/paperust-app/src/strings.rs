@@ -126,7 +126,6 @@ texts! {
     SearchNoMemory => "Not enough memory for the search", "Не хватает памяти для поиска";
     NoMoreMatches => "No more matches", "Больше совпадений нет";
     // Reading settings.
-    ReadingSettings => "Reading settings", "Настройки чтения";
     Back => "Back", "Назад";
     // Applications and games.
     Apps => "Apps", "Приложения";
@@ -258,6 +257,16 @@ texts! {
     Done => "Done", "Готово";
     // The sample under the values of the layout.
     Sample => "It was a bright cold day in April, and the clocks were striking thirteen. The hallway smelt of boiled cabbage and old rag mats.", "Был яркий холодный апрельский день, и часы пробили тринадцать. В вестибюле пахло варёной капустой и старыми половиками.";
+    // The groups of the settings, and their rows back.
+    GroupReading => "Reading", "Чтение";
+    GroupDisplay => "Display", "Экран";
+    GroupClock => "Clock & time", "Часы и время";
+    GroupDevice => "Device", "Устройство";
+    GroupNetwork => "Network", "Сеть";
+    AllSettings => "All settings", "Все настройки";
+    WifiShort => "Wi-Fi", "Wi-Fi";
+    HintSettingsButtons => "Confirm: choose, Left/Right: change, Back: back", "Confirm: выбрать, влево/вправо: изменить, Back: назад";
+    HintSettingsTouch => "Tap a row to choose it, Back: back", "Коснитесь строки, Back: назад";
     HintChange => "Up/Down: move, Power: change, hold: sleep", "Вверх/вниз: выбор, Power: изменить, удерж.: сон";
     FontSize => "Font size", "Размер шрифта";
     ExtraSmall => "Extra small", "Очень мелкий";
@@ -386,9 +395,9 @@ mod tests {
 
     #[test]
     fn russian_texts_are_russian() {
-        // Except the names of the buttons, of the languages and of LocalSend, the name of an
-        // application, every Russian text has Cyrillic letters.
-        for text in Text::ALL.iter().filter(|text| !matches!(text, Text::English | Text::LocalSend)) {
+        // Except the names of the buttons, of the languages, of LocalSend, the name of an
+        // application, and of Wi-Fi, every Russian text has Cyrillic letters.
+        for text in Text::ALL.iter().filter(|text| !matches!(text, Text::English | Text::LocalSend | Text::WifiShort)) {
             let russian = text.get(Language::Russian);
             assert!(
                 russian.chars().any(|c| ('а'..='я').contains(&c.to_lowercase().next().unwrap_or(c)) || c == 'ё'),

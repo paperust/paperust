@@ -87,17 +87,6 @@ impl Shell {
         self.settings_screen().sheet_selected()
     }
 
-    /// A row of the settings on top, as if chosen there.
-    fn choose_in_settings(&mut self, renderer: &mut Renderer, row: usize) -> Action {
-        let transition = {
-            let view = renderer.view(self.shown);
-            let screen =
-                (self.nav.top_mut() as &mut dyn Any).downcast_mut::<SettingsScreen>().expect("not in the settings");
-            screen.choose(&mut self.ctx, &view, row)
-        };
-        self.apply(renderer, transition)
-    }
-
     /// Long work on the screen, as after the settings changed, with the open book put aside;
     /// returns the screens and the book it replaced.
     fn put_work(&mut self, work: Work) -> (Nav, Option<Box<crate::reader::Reader>>) {
@@ -128,17 +117,6 @@ const MENU_BRIGHTNESS: usize = 5;
 /// First chapter row of a book without bookmarks.
 const FIRST_CHAPTER: usize = MENU_FIRST_BOOKMARK;
 
-/// The rows of the settings screen as the reader sees them: "Back", the 15 settings with a
-/// fixed list of values, then the others, and the front light last on a board with one.
-const SETTINGS_BACK: usize = 0;
-const SETTINGS_FONT: usize = 16;
-const SETTINGS_BOOKS: usize = 17;
-const SETTINGS_TIME_ZONE: usize = 18;
-const SETTINGS_SYNC_TIME: usize = 19;
-const SETTINGS_WIFI: usize = 20;
-const SETTINGS_CALIBRE: usize = 21;
-const SETTINGS_UPDATE: usize = 22;
-const SETTINGS_LIGHT: usize = 23;
 use paperust_builtin_fonts as builtin;
 use paperust_platform::Framebuffer;
 
@@ -293,7 +271,7 @@ fn the_touch_screen_turns_pages_and_opens_rows() {
     assert_eq!(shell.settings_sheet(), Some(1), "the list of sizes, on the size in use");
     assert_eq!(tap_value(&mut shell, &mut renderer, 2), Action::Refresh(RefreshMode::Fast));
     // "Apply" lays the book out again and returns to it.
-    assert_eq!(tap_row(&mut shell, &mut renderer, SETTINGS_BACK), Action::Refresh(RefreshMode::Half));
+    assert_eq!(tap_row(&mut shell, &mut renderer, 0), Action::Refresh(RefreshMode::Half));
     assert!(!shell.in_book_menu());
     assert_eq!(shell.ctx.settings.row(Setting::FontSize, crate::strings::Language::English).1, "Medium");
 
@@ -579,15 +557,13 @@ fn the_settings_open_the_saved_networks_and_return() {
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, UP);
     assert!(shell.ctx.edited.is_some(), "not in the settings");
-    let row = SETTINGS_WIFI;
-    while shell.menu_selection() != Some(row) {
-        press(&mut shell, &mut renderer, DOWN);
-    }
+    let row = SettingsAction::Networks;
+    focus_in_settings(&mut shell, &mut renderer, row);
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
     assert!(shell.top_is::<crate::networks::Networks>());
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
     assert!((shell.top() == Kind::Settings && shell.ctx.book.is_none()));
-    assert_eq!(shell.menu_selection(), Some(row), "back on the row of the networks");
+    assert_eq!(shell.settings_focus(), Some(row), "back on the row of the networks");
 }
 
 #[test]
@@ -599,10 +575,8 @@ fn the_settings_hand_a_firmware_update_to_the_platform() {
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, UP);
     assert!(shell.ctx.edited.is_some(), "not in the settings");
-    let row = SETTINGS_UPDATE;
-    while shell.menu_selection() != Some(row) {
-        press(&mut shell, &mut renderer, DOWN);
-    }
+    let row = SettingsAction::FirmwareUpdate;
+    focus_in_settings(&mut shell, &mut renderer, row);
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
     assert_eq!(shell.take_firmware_update(), None, "not before Power");
 
@@ -622,7 +596,7 @@ fn the_settings_hand_a_firmware_update_to_the_platform() {
     assert!(shell.top() == Kind::Page);
     assert_eq!(press(&mut shell, &mut renderer, DOWN), Action::Refresh(RefreshMode::Half));
     assert!((shell.top() == Kind::Settings && shell.ctx.book.is_none()));
-    assert_eq!(shell.menu_selection(), Some(row), "back on the row of the update");
+    assert_eq!(shell.settings_focus(), Some(row), "back on the row of the update");
 
     // A success: the screen says so and stays for the restart.
     press(&mut shell, &mut renderer, POWER);
@@ -651,10 +625,8 @@ fn a_step_returns_the_request_before_its_frame_and_the_update_after_it() {
     // The update screen of the settings: Power hands the image over after its frame.
     press(&mut shell, &mut renderer, UP);
     assert!(shell.ctx.edited.is_some(), "not in the settings");
-    let row = SETTINGS_UPDATE;
-    while shell.menu_selection() != Some(row) {
-        press(&mut shell, &mut renderer, DOWN);
-    }
+    let row = SettingsAction::FirmwareUpdate;
+    focus_in_settings(&mut shell, &mut renderer, row);
     press(&mut shell, &mut renderer, POWER);
     let effects = shell.step(&mut renderer, release(POWER));
     assert_eq!(
@@ -692,10 +664,8 @@ fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
     shell.start(&mut renderer, clock());
     press(&mut shell, &mut renderer, UP);
     assert!(shell.ctx.edited.is_some(), "not in the settings");
-    let row = SETTINGS_CALIBRE;
-    while shell.menu_selection() != Some(row) {
-        press(&mut shell, &mut renderer, DOWN);
-    }
+    let row = SettingsAction::CalibrePassword;
+    focus_in_settings(&mut shell, &mut renderer, row);
     // Its page opens on "Set": the masked keyboard.
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
     press(&mut shell, &mut renderer, POWER);
@@ -722,7 +692,7 @@ fn the_calibre_password_is_set_in_the_settings_and_refusal_is_shown() {
     assert_eq!(shell.calibre_password().as_bytes(), b"ab");
     assert_eq!(press(&mut shell, &mut renderer, Button::Back), Action::Refresh(RefreshMode::Half));
     assert!((shell.top() == Kind::Settings && shell.ctx.book.is_none()));
-    assert_eq!(shell.menu_selection(), Some(row), "back on the row of the password");
+    assert_eq!(shell.settings_focus(), Some(row), "back on the row of the password");
     assert_eq!(shell.calibre_password().as_bytes(), b"ab");
     assert!(!format!("{:?}", shell.calibre_password()).contains("ab"));
     assert_eq!(Shell::new(Rc::new(StdStorage), &root, "test").calibre_password().as_bytes(), b"ab", "read at start");
@@ -1154,7 +1124,9 @@ fn confirm_chooses_and_left_and_right_step_a_value() {
     start(&mut shell, &mut renderer);
     shell.go_home(&mut renderer);
     shell.nav.push(Box::new(SettingsScreen::open(&mut shell.ctx)));
-    // Opened on "Font size", Small by default.
+    // From home the groups, on the reading group: Confirm opens it, on "Font size", Small by
+    // default.
+    assert_eq!(press(&mut shell, &mut renderer, Button::Confirm), Action::Refresh(RefreshMode::Half));
     let size = |shell: &Shell| shell.ctx.shown_settings().index_of(Setting::FontSize);
     assert_eq!(press(&mut shell, &mut renderer, Button::Left), Action::Refresh(RefreshMode::Fast));
     assert_eq!(size(&shell), 0);
@@ -1169,7 +1141,11 @@ fn confirm_chooses_and_left_and_right_step_a_value() {
     press(&mut shell, &mut renderer, Button::Up);
     assert_eq!(press(&mut shell, &mut renderer, Button::Confirm), Action::Refresh(RefreshMode::Fast));
     assert_eq!(size(&shell), Setting::FontSize.value_count() - 2);
-    // Confirm on "Back" leaves.
+    // Confirm on "‹ Settings" goes to the groups, on the reading group; there on "Back" it
+    // leaves.
+    press(&mut shell, &mut renderer, Button::Up);
+    press(&mut shell, &mut renderer, Button::Confirm);
+    assert_eq!(shell.settings_focus(), Some(SettingsAction::Open(crate::screens::settings::Group::Reading)));
     press(&mut shell, &mut renderer, Button::Up);
     press(&mut shell, &mut renderer, Button::Confirm);
     assert_eq!(shell.top(), Kind::Home);
@@ -1187,17 +1163,18 @@ fn the_dark_theme_inverts_the_screens_and_switches_with_a_full_refresh() {
     assert!(!shell.inverted(), "light by default");
     shell.go_home(&mut renderer);
     shell.nav.push(Box::new(SettingsScreen::open(&mut shell.ctx)));
-    // The theme row: a full refresh at each switch, shown at once while being edited.
-    assert_eq!(shell.choose_in_settings(&mut renderer, THEME_ROW + 1), Action::Refresh(RefreshMode::Full));
+    // The theme switches in place: a full refresh at each switch, shown at once while being
+    // edited.
+    assert_eq!(set_via_ui(&mut shell, &mut renderer, Setting::Theme, 1), Action::Refresh(RefreshMode::Full));
     assert!(shell.inverted());
     assert!(!shell.ctx.settings.dark(), "not applied yet");
-    assert_eq!(shell.choose_in_settings(&mut renderer, THEME_ROW + 1), Action::Refresh(RefreshMode::Full));
+    assert_eq!(set_via_ui(&mut shell, &mut renderer, Setting::Theme, 0), Action::Refresh(RefreshMode::Full));
     assert!(!shell.inverted());
-    // Another row: fast, as before.
-    assert_eq!(shell.choose_in_settings(&mut renderer, SLEEP_SCREEN_ROW + 1), Action::Refresh(RefreshMode::Fast));
-    assert_eq!(shell.choose_in_settings(&mut renderer, THEME_ROW + 1), Action::Refresh(RefreshMode::Full));
+    // Another setting: fast, as before.
+    assert_eq!(set_via_ui(&mut shell, &mut renderer, Setting::SleepScreen, 1), Action::Refresh(RefreshMode::Fast));
+    assert_eq!(set_via_ui(&mut shell, &mut renderer, Setting::Theme, 1), Action::Refresh(RefreshMode::Full));
     // Applied and saved; the screens stay inverted, asleep they are not.
-    shell.choose_in_settings(&mut renderer, SETTINGS_BACK);
+    leave_settings(&mut shell, &mut renderer);
     assert!(shell.ctx.settings.dark() && shell.inverted());
     assert!(Settings::load(&StdStorage, &shell.ctx.data_root).dark());
     assert_eq!(shell.handle(&mut renderer, InputEvent::LongPress(POWER), clock()), Action::Sleep);
@@ -1208,11 +1185,6 @@ fn the_dark_theme_inverts_the_screens_and_switches_with_a_full_refresh() {
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();
 }
-
-/// Index of the sleep screen among the settings.
-const SLEEP_SCREEN_ROW: usize = 9;
-/// Index of the theme among the settings.
-const THEME_ROW: usize = 14;
 
 #[test]
 fn home_shows_the_cover_of_the_last_book() {
@@ -1306,9 +1278,7 @@ fn the_library_starts_at_the_books_folder() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    while shell.menu_selection() != Some(SETTINGS_BOOKS) {
-        press(&mut shell, &mut renderer, UP);
-    }
+    focus_in_settings(&mut shell, &mut renderer, SettingsAction::BooksFolder);
     assert_eq!(shell.ctx.folders_available, ["books"], "hidden folders are not offered");
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.settings_sheet(), Some(1), "the whole card, then the folder in use");
@@ -1316,7 +1286,7 @@ fn the_library_starts_at_the_books_folder() {
     press(&mut shell, &mut renderer, POWER);
     let edited = shell.ctx.edited.as_ref().expect("not in the settings");
     assert_eq!(edited.books_folder(), "", "the whole card");
-    press(&mut shell, &mut renderer, Button::Back);
+    leave_settings(&mut shell, &mut renderer);
     leave_book(&mut shell, &mut renderer);
     let names = shell.ctx.browser.row_names();
     assert!(names.contains(&"books".to_string()) && names.contains(&"book.txt".to_string()), "{names:?}");
@@ -1439,18 +1409,14 @@ fn a_font_family_from_the_card_lays_the_book_out() {
     }
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.ctx.fonts_available, ["Big", "Broken"]);
-    while shell.menu_selection() != Some(SETTINGS_FONT) {
-        press(&mut shell, &mut renderer, UP);
-    }
+    focus_in_settings(&mut shell, &mut renderer, SettingsAction::Font);
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.settings_sheet(), Some(0), "the built-in font, then the families");
     press(&mut shell, &mut renderer, DOWN);
     press(&mut shell, &mut renderer, POWER);
     let edited = shell.ctx.edited.as_ref().expect("not in the settings");
     assert_eq!(edited.font_family(), "Big");
-    while shell.menu_selection() != Some(SETTINGS_BACK) {
-        press(&mut shell, &mut renderer, UP);
-    }
+    focus_in_settings(&mut shell, &mut renderer, SettingsAction::Leave);
     press(&mut shell, &mut renderer, POWER);
     while shell.idle() {}
     let big_pages = shell.reading_position().unwrap().1;
@@ -1962,13 +1928,23 @@ fn change_settings(shell: &mut Shell, renderer: &mut Renderer, settings: &[Setti
     leave_settings(shell, renderer)
 }
 
-/// Moves the focus of the settings on top to the row of `action` with Down, as the reader does.
+/// Moves the focus of the settings on top to the row of `action`, as the reader does: Down to
+/// it, or to the row on the way (the group it is in, or back to the groups) and Power.
 fn focus_in_settings(shell: &mut Shell, renderer: &mut Renderer, action: SettingsAction) {
-    for _ in 0..64 {
-        if shell.settings_focus() == Some(action) {
+    for _ in 0..8 {
+        let screen = shell.settings_screen();
+        let target = if screen.has_row(&shell.ctx, action) { action } else { screen.way_to(&shell.ctx, action) };
+        for _ in 0..64 {
+            if shell.settings_focus() == Some(target) {
+                break;
+            }
+            press(shell, renderer, DOWN);
+        }
+        if target == action {
+            assert_eq!(shell.settings_focus(), Some(action));
             return;
         }
-        press(shell, renderer, DOWN);
+        press(shell, renderer, POWER);
     }
     panic!("no row {action:?} in the settings");
 }
@@ -3056,10 +3032,8 @@ fn the_time_zone_is_a_setting() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    let row = SETTINGS_TIME_ZONE;
-    while shell.menu_selection() != Some(row) {
-        press(&mut shell, &mut renderer, DOWN);
-    }
+    let row = SettingsAction::TimeZone;
+    focus_in_settings(&mut shell, &mut renderer, row);
     let zone = |shell: &Shell| shell.ctx.shown_settings().time_zone().name();
     // The zones of its region open on UTC, a full sheet: UTC+3 three rows down.
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
@@ -3083,7 +3057,7 @@ fn the_time_zone_is_a_setting() {
     }
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
     assert_eq!(zone(&shell), "Etc/GMT-3");
-    assert_eq!(shell.menu_selection(), Some(row), "back on the row");
+    assert_eq!(shell.settings_focus(), Some(row), "back on the row");
     // Through the regions: the first row of the zones, then Europe, then its zones.
     use crate::time_zone::{Region, Zone};
     press(&mut shell, &mut renderer, POWER);
@@ -3103,9 +3077,7 @@ fn the_time_zone_is_a_setting() {
     }
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(zone(&shell), "Europe/Berlin");
-    while shell.menu_selection() != Some(SETTINGS_BACK) {
-        press(&mut shell, &mut renderer, UP);
-    }
+    focus_in_settings(&mut shell, &mut renderer, SettingsAction::Leave);
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.ctx.settings.time_zone().name(), "Europe/Berlin");
     assert_eq!(Settings::load(&StdStorage, &shell.ctx.data_root).time_zone().name(), "Europe/Berlin");
@@ -3203,16 +3175,14 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    let first = SETTINGS_LIGHT;
-    while shell.menu_selection() != Some(first) {
-        press(&mut shell, &mut renderer, DOWN);
-    }
+    let first = SettingsAction::Light(crate::settings::LightRow::Brightness);
+    focus_in_settings(&mut shell, &mut renderer, first);
     // A level: Up steps it, Power keeps it.
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Fast));
     assert_eq!(press(&mut shell, &mut renderer, UP), Action::Refresh(RefreshMode::Fast));
     assert_eq!(shell.front_light().brightness, 40, "shown while edited");
     press(&mut shell, &mut renderer, POWER);
-    assert_eq!(shell.menu_selection(), Some(first), "back on the row");
+    assert_eq!(shell.settings_focus(), Some(first), "back on the row");
     press(&mut shell, &mut renderer, DOWN);
     press(&mut shell, &mut renderer, POWER);
     press(&mut shell, &mut renderer, UP);
@@ -3223,12 +3193,12 @@ fn the_front_light_follows_its_settings_and_goes_off_to_sleep() {
     press(&mut shell, &mut renderer, DOWN);
     press(&mut shell, &mut renderer, POWER);
     press(&mut shell, &mut renderer, DOWN);
-    assert_eq!(shell.menu_selection(), Some(first + 3));
+    assert_eq!(shell.settings_focus(), Some(SettingsAction::Light(crate::settings::LightRow::Smooth)));
     press(&mut shell, &mut renderer, POWER);
-    // The last row: down wraps to the top.
+    // The last row of the display group: down wraps to the top, back to the groups.
     press(&mut shell, &mut renderer, DOWN);
-    assert_eq!(shell.menu_selection(), Some(SETTINGS_BACK));
-    press(&mut shell, &mut renderer, POWER);
+    assert_eq!(shell.settings_focus(), Some(SettingsAction::Groups));
+    leave_settings(&mut shell, &mut renderer);
     assert!(shell.ctx.settings.smooth_light());
     assert_eq!(shell.ctx.settings.light_timer_ms(), Some(30_000));
     assert_eq!(shell.front_light(), crate::Light { brightness: 40, warmth: 70, smooth: true });
@@ -3356,10 +3326,8 @@ fn the_time_syncs_from_the_settings_over_a_station() {
         press(&mut shell, &mut renderer, DOWN);
     }
     press(&mut shell, &mut renderer, POWER);
-    let row = SETTINGS_SYNC_TIME;
-    while shell.menu_selection() != Some(row) {
-        press(&mut shell, &mut renderer, DOWN);
-    }
+    let row = SettingsAction::SyncTime;
+    focus_in_settings(&mut shell, &mut renderer, row);
     assert_eq!(press(&mut shell, &mut renderer, POWER), Action::Refresh(RefreshMode::Half));
     assert!(!transfer(&mut shell).offers_hotspot(), "the time is beyond a station");
     assert_eq!(shell.take_net_request(), None);
@@ -3401,7 +3369,7 @@ fn the_time_syncs_from_the_settings_over_a_station() {
     // Power leaves for the settings, on the row, with the radio off.
     press(&mut shell, &mut renderer, POWER);
     assert_eq!(shell.take_net_request(), Some(NetRequest::Stop));
-    assert_eq!(shell.menu_selection(), Some(row));
+    assert_eq!(shell.settings_focus(), Some(row));
     assert!(shell.in_book_menu());
     drop(shell);
     std::fs::remove_dir_all(&root).unwrap();

@@ -248,7 +248,8 @@ macro_rules! settings_of_the_screen {
         }
 
         impl Setting {
-            /// Every one, in the order of the screen and of the file.
+            /// Every one, in the order of the file, for the tests.
+            #[cfg(test)]
             pub const ALL: &'static [Setting] = &[$(Setting::$setting,)*];
 
             /// Its key in the file.
@@ -476,10 +477,6 @@ pub enum LightRow {
     Warmth,
     Timer,
     Smooth,
-}
-
-impl LightRow {
-    pub const ALL: [LightRow; 4] = [LightRow::Brightness, LightRow::Warmth, LightRow::Timer, LightRow::Smooth];
 }
 
 /// A press on a light level row adds this many percent, from 100 back to 0.
