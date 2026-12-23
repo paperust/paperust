@@ -179,7 +179,7 @@ a test rig keeps its address. Parked requests are closed when the link drops.
 
 As built (`firmware/paperust-fw/src/remote.rs`, `net.rs`): the update at start from
 `/force_update.bin` runs first, on the wrapped board, so the image can be left even when no
-network comes up; only then is the radio driver created (`remote::run` gets a closure with the
+network comes up; only then is the radio driver created (`remote::prepare` gets a closure with the
 modem), so the update never competes with Wi-Fi for memory on the C3. Then the status screen
 without a code ("No network yet"), then the bring-up. Steps 1 and 2 repeat every 5 s until a
 link is up (with `hotspot=always` the saved networks are not tried; with `hotspot=never` the

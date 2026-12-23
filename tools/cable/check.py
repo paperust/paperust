@@ -181,7 +181,8 @@ class Run:
         self.press("folder-text", "reader", "down, power")
         heap = device.status()["heap"]
         print(f"{self.name}: heap {heap}")
-        unused = heap["stack_unused"]
+        # The mark starts anew with every start, so each step has its own; the simulator has none.
+        unused = min(self.stack)
         assert unused == 0 or unused >= STACK_LEFT, f"only {unused} B of the stack were never used"
 
 

@@ -61,17 +61,22 @@ fn data_root() -> PathBuf {
     Path::new(SD_ROOT).join(paperust_app::DATA_DIR)
 }
 
-/// Runs the remote image: the update at start from `force_update.bin` first, so that the
+/// The image once it is set up; it never returns.
+pub type Running = Box<dyn FnOnce() -> Result<(), sys::EspError>>;
+
+/// Prepares the remote image: the update at start from `force_update.bin` first, so that the
 /// image can always be left, then the radio from `radio` (after the update, so that the two
-/// never compete for memory), the link, then the mode of `remote.txt`.
-pub fn run<H: RemoteBoard>(
+/// never compete for memory), the link, then the mode of `remote.txt`. The result is what runs
+/// for ever then: the frame of this function, 15 KB, is not to stay under the reader.
+#[inline(never)]
+pub fn prepare<H: RemoteBoard + 'static>(
     host: H,
     app: Shell,
     renderer: Renderer<'static>,
     rules: &ImageRules,
     options: Options,
     radio: impl FnOnce() -> Option<net::Radio>,
-) -> ! {
+) -> Running {
     let Options { board, image, remote_mode, planes, card_mounted } = options;
     let profile = board.profile();
     let facts = Facts {
@@ -106,11 +111,11 @@ pub fn run<H: RemoteBoard>(
 
     let Some(mut radio) = radio() else {
         state.notice = Some("No radio".into());
-        without_api(host, app, renderer, state)
+        return without_api(host, app, renderer, state);
     };
     let Some(link) = bring_up(&mut radio, hotspot, card_mounted, &mut host, &mut renderer, &mut state) else {
         *host.radio_slot() = Some(radio);
-        without_api(host, app, renderer, state)
+        return without_api(host, app, renderer, state);
     };
     state.notice = None;
     let storage: Arc<dyn Storage> = Arc::new(StdStorage);
@@ -149,35 +154,41 @@ pub fn run<H: RemoteBoard>(
             if let Some(server) = server {
                 remote = remote.with_server(server);
             }
-            let mut runtime = Runtime::new(remote, app, renderer);
-            runtime.start();
-            runtime.host().inner().first_screen();
-            runtime.run()
+            reader(remote, app, renderer)
         }
         Mode::Display => {
             // Display mode draws with its own renderer.
             drop((app, renderer));
-            let mut display = Display::new(host, state, planes).with_random(Box::new(HardwareRng));
+            let mut display = Box::new(Display::new(host, state, planes).with_random(Box::new(HardwareRng)));
             if let Some(server) = server {
-                display = display.with_server(server);
+                display = Box::new(display.with_server(server));
             }
-            display.start();
-            display.host().first_screen();
-            loop {
-                display.pass();
-            }
+            Box::new(move || {
+                display.start();
+                display.host().first_screen();
+                loop {
+                    display.pass();
+                }
+            })
         }
     }
 }
 
 /// The reader without the API, its radio as on the normal image: no radio, or no network and
 /// a button pressed (or too many rounds) in remote mode. Settings can install another image.
-fn without_api<H: RemoteBoard>(host: H, app: Shell, renderer: Renderer<'static>, state: State) -> ! {
+fn without_api<H: RemoteBoard + 'static>(host: H, app: Shell, renderer: Renderer<'static>, state: State) -> Running {
     log::error!("remote: {}; the reader runs without the API", state.notice.as_deref().unwrap_or("no network"));
-    let mut runtime = Runtime::new(Remote::new(host, state), app, renderer);
-    runtime.start();
-    runtime.host().inner().first_screen();
-    runtime.run()
+    reader(Remote::new(host, state), app, renderer)
+}
+
+/// The reader on `remote`.
+fn reader<H: RemoteBoard + 'static>(remote: Remote<H>, app: Shell, renderer: Renderer<'static>) -> Running {
+    let mut runtime = Box::new(Runtime::new(remote, app, renderer));
+    Box::new(move || {
+        runtime.start();
+        runtime.host().inner().first_screen();
+        runtime.run()
+    })
 }
 
 fn show_status<H: Host>(host: &mut H, renderer: &mut Renderer<'static>, state: &State, code: &str) {
