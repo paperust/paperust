@@ -214,7 +214,7 @@ fn the_status_tells_the_board_the_frame_and_the_state() {
         "\"image\":\"paperust-x4pro\"",
         "\"version\":\"0.0.0+remote\"",
         "\"mode\":\"remote\"",
-        "\"heap\":{\"free\":100,\"largest\":50,\"psram_free\":0}",
+        "\"heap\":{\"free\":100,\"largest\":50,\"psram_free\":0,\"stack_unused\":9}",
         "\"link\":null",
         "\"seq\":1,\"width\":480,\"height\":800,\"panel\":[800,480],\"gray\":false",
         "\"kept\":true",

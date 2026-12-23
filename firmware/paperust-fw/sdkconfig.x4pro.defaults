@@ -11,3 +11,6 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # buffers of TLS in PSRAM.
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# The reader runs on the main task. Measured on the device (docs/CABLE.md): a book with a
+# progressive JPEG takes 32 KB of its stack.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=40960

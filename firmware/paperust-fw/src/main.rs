@@ -120,9 +120,8 @@ static REPEAT_WAITING: AtomicBool = AtomicBool::new(false);
 /// How often the battery thread reads the gauge.
 const BATTERY_POLL_MS: u64 = 30_000;
 
-/// The stack of the layout thread: what the main task has, which did the same work before
-/// (`CONFIG_ESP_MAIN_TASK_STACK_SIZE`). In internal RAM, from the first idle time of a book until
-/// it is laid out.
+/// The stack of the layout thread, in internal RAM from the first idle time of a book until it is
+/// laid out. A chapter with a progressive JPEG left 5 KB of it.
 const LAYOUT_STACK: usize = 20 * 1024;
 
 /// Logs how much of its stack the layout thread used, as it ends.
@@ -191,7 +190,19 @@ fn report_reader_state() {
     }
 }
 
+/// What is left once the board is set up: the application, for ever.
+type Reader = Box<dyn FnOnce() -> Result<(), sys::EspError>>;
+
 fn main() -> Result<(), sys::EspError> {
+    // The frame of `set_up` is over 8 KB. It must be gone from the stack of the main task before
+    // the reader runs, or opening a book overflows what is left of it.
+    let reader = set_up()?;
+    reader()
+}
+
+/// Sets the board up; the result owns all that has to stay.
+#[inline(never)]
+fn set_up() -> Result<Reader, sys::EspError> {
     sys::link_patches();
     let boot = Instant::now();
     esp_idf_svc::log::EspLogger::initialize_default();
@@ -450,29 +461,37 @@ fn main() -> Result<(), sys::EspError> {
             planes: Box::new(paperust_remote::MemoryPlanes::default()),
             card_mounted,
         };
-        remote::run(board, app, renderer, &update_rules, options, radio)
+        Ok(Box::new(move || {
+            // Dropped, the pins would let go the power of the board and of the card.
+            let _kept = (latch, sd_power);
+            remote::run(board, app, renderer, &update_rules, options, radio)
+        }))
     }
     #[cfg(not(feature = "remote"))]
     {
-        let mut runtime = Runtime::new(cable::wrap(board, BOARD, APP_NAME), app, renderer);
+        let mut runtime = Box::new(Runtime::new(cable::wrap(board, BOARD, APP_NAME), app, renderer));
         if card_mounted {
             update::forced_at_start(&mut runtime, std::path::Path::new(SD_ROOT), &update_rules);
         }
         runtime.app_mut().set_battery(battery::last().percentage);
-        // The first screen, and long work at start, such as finding the place in the last book,
-        // with its progress.
-        runtime.start();
-        // The reader is up and drew its first screen; a new image is confirmed a while later.
-        cable::board(runtime.host_mut()).confirmation.first_screen();
+        Ok(Box::new(move || {
+            // Dropped, the pins would let go the power of the board and of the card.
+            let _kept = (latch, sd_power);
+            // The first screen, and long work at start, such as finding the place in the last book,
+            // with its progress.
+            runtime.start();
+            // The reader is up and drew its first screen; a new image is confirmed a while later.
+            cable::board(runtime.host_mut()).confirmation.first_screen();
 
-        // The radio of the file transfer screen; off until the screen asks for it.
-        // The printer's page is the screen in portrait.
-        let page = (i32::from(width.min(height)), i32::from(width.max(height)));
-        match net::Radio::new(peripherals.modem, SD_ROOT, page, boot) {
-            Ok(radio) => cable::board(runtime.host_mut()).radio = Some(radio),
-            Err(error) => log::error!("wifi: no driver: {error}"),
-        }
-        cable::board(runtime.host_mut()).last_report = Instant::now();
-        runtime.run()
+            // The radio of the file transfer screen; off until the screen asks for it.
+            // The printer's page is the screen in portrait.
+            let page = (i32::from(width.min(height)), i32::from(width.max(height)));
+            match net::Radio::new(peripherals.modem, SD_ROOT, page, boot) {
+                Ok(radio) => cable::board(runtime.host_mut()).radio = Some(radio),
+                Err(error) => log::error!("wifi: no driver: {error}"),
+            }
+            cable::board(runtime.host_mut()).last_report = Instant::now();
+            runtime.run()
+        }))
     }
 }

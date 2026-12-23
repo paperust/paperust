@@ -132,7 +132,7 @@ pub(crate) fn status(state: &State) -> String {
     format!(
         concat!(
             "{{\"api\":\"{}\",\"board\":\"{}\",\"image\":{},\"version\":{},\"mode\":\"{}\",\"modes\":{},\"uptime_s\":{},",
-            "\"heap\":{{\"free\":{},\"largest\":{},\"psram_free\":{}}},",
+            "\"heap\":{{\"free\":{},\"largest\":{},\"psram_free\":{},\"stack_unused\":{}}},",
             "\"battery\":{{\"percent\":{},\"external\":{}}},\"link\":{},\"frame\":{},",
             "\"idle\":{},\"asleep\":{},\"light\":{{\"brightness\":{},\"warmth\":{}}},",
             "\"touch\":{},\"buttons\":{},\"queued\":{}}}"
@@ -147,6 +147,7 @@ pub(crate) fn status(state: &State) -> String {
         heap.free,
         heap.largest,
         heap.psram_free,
+        heap.stack_unused,
         battery,
         state.power.external,
         link,

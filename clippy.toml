@@ -1,0 +1,3 @@
+disallowed-methods = [
+    { path = "std::fs::DirEntry::file_type", reason = "on the device it tells neither files nor folders; use DirEntry::metadata" },
+]

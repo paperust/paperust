@@ -31,6 +31,8 @@ pub struct Heap {
     pub largest: u32,
     /// Free PSRAM, 0 without it.
     pub psram_free: u32,
+    /// The fewest bytes of the main task's stack that were ever free, 0 where it is not known.
+    pub stack_unused: u32,
 }
 
 /// What the image tells about itself.

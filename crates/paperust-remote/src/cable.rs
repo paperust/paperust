@@ -51,9 +51,26 @@ const CLEAR: &str = ".clear";
 /// empty after a `clear`, which could not delete the files open in the start before.
 pub fn prepare(card: &Path) -> std::io::Result<()> {
     if card.join(CLEAR).exists() {
-        fs::remove_dir_all(card)?;
+        remove_tree(card)?;
     }
     fs::create_dir_all(card)
+}
+
+/// Deletes `folder` with all in it. Every folder is read to its end and closed before anything in
+/// it goes. Not `fs::remove_dir_all`: `std` for ESP-IDF takes the folders of a card for files.
+fn remove_tree(folder: &Path) -> std::io::Result<()> {
+    let entries = fs::read_dir(folder)?
+        .map(|entry| entry.and_then(|entry| Ok((entry.path(), entry.metadata()?.is_dir()))))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    for (path, is_dir) in entries {
+        if is_dir { remove_tree(&path)? } else { named(&path, fs::remove_file(&path))? }
+    }
+    named(folder, fs::remove_dir(folder))
+}
+
+/// The error of `result` with the path it is about.
+fn named(path: &Path, result: std::io::Result<()>) -> std::io::Result<()> {
+    result.map_err(|error| std::io::Error::new(error.kind(), format!("{}: {error}", path.display())))
 }
 
 /// CRC-32 (IEEE) of `data`, as Python's `zlib.crc32`.
@@ -374,7 +391,7 @@ impl<H: Host> Cable<H> {
                 if path == self.card {
                     return Err("not the card itself".into());
                 }
-                let removed = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
+                let removed = if path.is_dir() { remove_tree(&path) } else { fs::remove_file(&path) };
                 removed.map(|()| String::new()).map_err(|error| error.to_string())
             }
             _ => Err(format!("unknown request: {verb}")),

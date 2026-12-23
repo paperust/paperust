@@ -670,7 +670,7 @@ impl PrinterScreen {
         let mut queue = Vec::new();
         if let Ok(entries) = std::fs::read_dir(&folder) {
             for entry in entries.take(MAX_PRINTOUT_ENTRIES).flatten() {
-                if entry.file_type().is_ok_and(|kind| kind.is_file())
+                if entry.metadata().is_ok_and(|meta| meta.is_file())
                     && let Some(name) = entry.file_name().to_str()
                 {
                     retain_printout(&mut queue, name);
