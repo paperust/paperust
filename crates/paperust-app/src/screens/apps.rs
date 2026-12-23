@@ -1,5 +1,6 @@
 //! The list of applications, from home: "Back", the applications of [`crate::apps::APPS`],
-//! then the network services File transfer, Calibre Sync, LocalSend and Printer.
+//! then the network services File transfer, Calibre Sync, LocalSend and Printer, and the book
+//! catalogs.
 
 use std::sync::Arc;
 
@@ -8,6 +9,7 @@ use paperust_hal::RefreshMode;
 use paperust_platform::{Button, InputEvent};
 use paperust_ui::{ListState, Row, RowSource};
 
+use crate::catalogs::Catalogs;
 use crate::ctx::Ctx;
 use crate::error::AppError;
 use crate::screens::{Drawn, Event, Kind, Screen, Transition};
@@ -23,16 +25,18 @@ pub(crate) const CALIBRE_ROW: usize = TRANSFER_ROW + 1;
 pub(crate) const LOCALSEND_ROW: usize = CALIBRE_ROW + 1;
 /// Row of "Printer", after "LocalSend" as in C++.
 pub(crate) const PRINTER_ROW: usize = LOCALSEND_ROW + 1;
+/// Row of the book catalogs, after "Printer".
+pub(crate) const CATALOGS_ROW: usize = PRINTER_ROW + 1;
 /// Rows of the list of applications.
-pub(crate) const APPS_ROWS: usize = PRINTER_ROW + 1;
+pub(crate) const APPS_ROWS: usize = CATALOGS_ROW + 1;
 
 /// The network services after the applications, in their rows.
-const SERVICES: [Text; 4] = [Text::FileTransfer, Text::CalibreSync, Text::LocalSend, Text::Printer];
+const SERVICES: [Text; 5] = [Text::FileTransfer, Text::CalibreSync, Text::LocalSend, Text::Printer, Text::Catalogs];
 
 /// The rows of the list: "Back", the applications by name, the services.
 struct AppRows<'a> {
     back: &'a str,
-    services: [&'a str; 4],
+    services: [&'a str; 5],
 }
 
 impl RowSource for AppRows<'_> {
@@ -67,6 +71,10 @@ impl Apps {
     fn choose(ctx: &mut Ctx, row: usize) -> Transition {
         if row == 0 {
             return Transition::Pop;
+        }
+        if row == CATALOGS_ROW {
+            let catalogs = Catalogs::new(Arc::clone(&ctx.storage), &ctx.data_root);
+            return Transition::Push(Box::new(catalogs), RefreshMode::Half);
         }
         let service = match row {
             TRANSFER_ROW => Some(Service::Web),

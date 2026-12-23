@@ -31,6 +31,7 @@ use paperust_net::http::server::{Event as WebEvent, Link as WebLink, Options as 
 use paperust_net::ipp;
 use paperust_net::localsend;
 use paperust_net::mdns;
+use paperust_net::opds;
 use paperust_web::{Host, Server, Status};
 use paperust_net::sntp;
 
@@ -63,7 +64,7 @@ pub fn request(radio: Option<&mut Radio>, request: NetRequest, app: &mut Shell) 
 }
 
 /// The next news of the radio, then of the service the shell wants: Calibre, LocalSend, the
-/// printer or a time sync. `set_time` keeps the time of a sync (Unix milliseconds) and returns
+/// printer, a time sync, an update or a book catalog. `set_time` keeps the time of a sync (Unix milliseconds) and returns
 /// it in UTC seconds, before the shell hears of it.
 pub fn news(radio: Option<&mut Radio>, app: &Shell, set_time: impl FnOnce(i64) -> i64) -> Option<NetEvent> {
     let radio = radio?;
@@ -80,6 +81,7 @@ pub fn news(radio: Option<&mut Radio>, app: &Shell, set_time: impl FnOnce(i64) -
         .or_else(|| radio.localsend(localsend))
         .or_else(|| radio.printer(printer))
         .or_else(|| radio.release(service).map(NetEvent::Release))
+        .or_else(|| radio.catalog(app))
         .or_else(|| {
             let status = match radio.time(time)? {
                 sntp::Update::Synced { unix_ms } => TimeStatus::Synced { utc_seconds: set_time(unix_ms) },
@@ -264,6 +266,29 @@ fn release_options(card: &str) -> paperust_update::Options {
     }
 }
 
+/// How a board reaches a book catalog: over TLS too on the S3, over HTTP alone on the C3 (D8).
+fn catalog_options(card: &'static str, app: &Shell, request: &paperust_app::CatalogRequest) -> opds::net::Options {
+    #[cfg(feature = "esp32c3")]
+    let (connect, stack_size) = (Arc::new(paperust_net::fetch::Plain), 12 * 1024);
+    #[cfg(not(feature = "esp32c3"))]
+    let (connect, stack_size) = (Arc::new(crate::tls::Https), 20 * 1024);
+    opds::net::Options {
+        card: card.into(),
+        books_dir: app.books_folder(),
+        free_space: Some(FreeSpace::new(move || free_space(card))),
+        connect,
+        agent: concat!("Paperust/", crate::app_desc::version!()).to_string(),
+        credentials: request.credentials(),
+        stack_size,
+        at_end: Some(log_catalog_stack),
+    }
+}
+
+/// Logs how much of its stack the thread of a catalog request used, as it ends.
+fn log_catalog_stack() {
+    log::info!("catalog: thread ends, {} B of its stack never used", crate::esp_sys_ext::system::stack_high_water_mark());
+}
+
 pub struct Radio {
     wifi: EspWifi<'static>,
     link: Link,
@@ -278,6 +303,8 @@ pub struct Radio {
     time: sntp::Driver,
     /// The check for a release and its download.
     release: paperust_update::Driver,
+    /// The requests to a book catalog.
+    catalog: opds::net::Driver,
     /// The mDNS responder while something is advertised; dropping it says goodbye.
     mdns: Option<Mdns>,
     /// When the responder could not start, to try again later.
@@ -336,6 +363,7 @@ impl Radio {
             printer_uuid: None,
             time: sntp::Driver::default(),
             release: paperust_update::Driver::default(),
+            catalog: opds::net::Driver::default(),
             mdns: None,
             mdns_failed: None,
             page,
@@ -529,6 +557,8 @@ impl Radio {
         self.printer.stop();
         self.time.stop();
         self.release = paperust_update::Driver::default();
+        // A book it still stores is told by `catalog`.
+        self.catalog.stop();
         // The remote image keeps its link: only the services stop.
         #[cfg(feature = "remote")]
         if self.held.is_some() {
@@ -546,7 +576,8 @@ impl Radio {
     /// image drops its driver; X4 Pro keeps it.
     #[cfg(feature = "esp32c3")]
     pub fn is_off(&self) -> bool {
-        self.is_stopped() && workers_running() == 0
+        // A book a catalog request stored at the end is told first, for the library.
+        self.is_stopped() && workers_running() == 0 && !self.catalog.running()
     }
 
     /// True when the link is down and the web server gone; a receiver thread may still end.
@@ -756,6 +787,28 @@ impl Radio {
         let up = matches!(self.link, Link::Station { lost_at: None, .. });
         let card = self.card;
         self.release.step(service.filter(|_| up), || release_options(card))
+    }
+
+    /// Asks a book catalog what the shell wants of it while the station is up; the next news.
+    pub fn catalog(&mut self, app: &Shell) -> Option<NetEvent> {
+        let up = matches!(self.link, Link::Station { lost_at: None, .. });
+        let request = app.catalog_request().filter(|_| up);
+        let card = self.card;
+        let (id, update) = self.catalog.step(request.map(|request| request.id), || {
+            let request = request?;
+            log_heap("before a catalog request");
+            Some((catalog_options(card, app, request), request.job.clone()))
+        })?;
+        match &update {
+            opds::net::Update::Progress { .. } => {}
+            opds::net::Update::Page(page) => {
+                log::info!("catalog: {} entries, {} more", page.entries.len(), page.left);
+                log_heap("with a catalog page");
+            }
+            opds::net::Update::Saved { path } => log::info!("catalog: stored {path}"),
+            opds::net::Update::Failed(failure) => log::warn!("catalog: {failure:?}"),
+        }
+        Some(NetEvent::Catalog { id, update })
     }
 
     /// Runs the LocalSend receiver while `wanted` (the shell wants LocalSend) and the station

@@ -249,6 +249,35 @@ texts! {
     Printouts => "Printouts:", "Отпечатков:";
     PrintFailed => "The last job did not print", "Последнее задание не напечатано";
     PrinterFailed => "Printer start failed", "Не удалось запустить принтер";
+    // Book catalogs (OPDS).
+    Catalogs => "Book catalogs", "Каталоги книг";
+    OpenCatalog => "Open", "Открыть";
+    CatalogAddress => "Catalog address", "Адрес каталога";
+    CatalogUser => "User name, empty for none", "Имя (можно пусто)";
+    InvalidAddress => "Not an address", "Неверный адрес";
+    InvalidUser => "No colon in a user name", "Имя без двоеточия";
+    CatalogKnown => "Already in the list", "Уже в списке";
+    CatalogLimit => "No more catalogs fit", "Больше каталогов не сохранить";
+    CatalogTooLong => "Too long: edit catalogs.txt", "Длинный адрес: правьте catalogs.txt";
+    AddressTooLong => "The address is too long", "Адрес слишком длинный";
+    CatalogsUnreadable => "Cannot read catalogs.txt", "Не читается catalogs.txt";
+    DeleteCatalog => "Forget the catalog?", "Забыть каталог?";
+    MoreEntries => "More", "Ещё";
+    NextPart => "Next page", "Следующая страница";
+    NoFormat => "No format the reader opens", "Нет подходящего формата";
+    LoadingCatalog => "Loading the catalog...", "Загрузка каталога...";
+    BookSaved => "The book is on the card", "Книга на карте памяти";
+    CatalogUnreachable => "Could not reach the catalog", "Каталог недоступен";
+    CatalogNeedsTls => "This address needs HTTPS, which this device does not have", "Адресу нужен HTTPS, которого на этом устройстве нет";
+    CatalogPassword => "The catalog wants another user name or password", "Каталог требует другое имя или пароль";
+    CatalogRefused => "The server answered with an error:", "Сервер ответил ошибкой:";
+    NotACatalog => "No OPDS catalog at this address", "По этому адресу нет каталога OPDS";
+    NotTheBook => "The server sent something else instead of the book", "Вместо книги сервер прислал другое";
+    CatalogTooLarge => "The answer is too large", "Ответ слишком велик";
+    CardFull => "No room on the card", "На карте нет места";
+    BookNotStored => "Could not write to the card", "Не удалось записать на карту";
+    HintDownloadBook => "Power: download, Back: return", "Power: загрузить, Назад: вернуться";
+    HintTryAgain => "Power: try again, Back: return", "Power: ещё раз, Назад: вернуться";
     InvalidImage => "Invalid image", "Неверное изображение";
     HintPrintouts => "Up/Down: pages, Back: return", "Вверх/вниз: листать, Назад: вернуться";
     Yes => "Yes", "Да";
@@ -538,12 +567,35 @@ mod tests {
                 Text::HintStopCalibre,
                 Text::HintRestartCalibre,
                 Text::HintPrintouts,
+                Text::HintDownloadBook,
+                Text::HintTryAgain,
             ] {
                 assert!(width(hint.get(language)) <= room, "{hint:?} in {language:?}");
             }
         }
         let library = format!("Paperust 0.1.0 X4 Pro    {}", Text::HintOpen.get(Language::Russian));
         assert!(width(&library) <= room, "{library}");
+    }
+
+    /// The title over the keyboard keeps the whole of what the fields of a catalog are called.
+    #[test]
+    fn keyboard_titles_are_shown_whole() {
+        for language in [Language::English, Language::Russian] {
+            for title in [
+                Text::CatalogAddress,
+                Text::CatalogUser,
+                Text::EnterPassword,
+                Text::Search,
+                Text::InvalidAddress,
+                Text::InvalidUser,
+                Text::AddressTooLong,
+                Text::CatalogKnown,
+                Text::SaveFailed,
+            ] {
+                let title = title.get(language);
+                assert!(title.len() <= paperust_ui::KeyboardView::MAX_TITLE_LEN, "{title}");
+            }
+        }
     }
 
     /// The question after the PapyriX import fits the two lines of its dialog in portrait.
@@ -734,6 +786,8 @@ mod tests {
             "localsend",
             "printer",
             "time sync",
+            "catalog",
+            "catalog request",
             "clock",
         ];
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -770,7 +824,7 @@ mod tests {
                     let words =
                         text.split(|c: char| !c.is_alphabetic()).filter(|word| word.chars().count() >= 2).count();
                     // The stored names of the settings' values, the file formats of the Wi-Fi
-                    // networks, the Calibre password, the page cache and the notes, the PapyriX
+                    // networks, the Calibre password, the book catalogs, the page cache and the notes, the PapyriX
                     // settings read by the import, and the pattern files of hyphenation with
                     // their lines in the log, and the time zones of tzdata with their rules and
                     // the abbreviation UTC, the same in every language (no interface text).
@@ -781,6 +835,7 @@ mod tests {
                             "settings.rs",
                             "wifi.rs",
                             "calibre_password.rs",
+                            "catalogs.rs",
                             "import.rs",
                             "secrets.rs",
                             "page_store.rs",

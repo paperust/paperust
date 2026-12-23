@@ -92,6 +92,12 @@ pub(crate) trait Screen: Any {
         None
     }
 
+    /// What the screen asks of a book catalog, while [`Screen::service`] is
+    /// [`Service::Catalog`].
+    fn catalog_request(&self) -> Option<&crate::CatalogRequest> {
+        None
+    }
+
     /// The screen keeps the device awake: a joined network or a hotspot is up under it.
     fn keeps_awake(&self) -> bool {
         false

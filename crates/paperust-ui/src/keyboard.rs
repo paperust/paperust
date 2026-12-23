@@ -283,6 +283,8 @@ pub struct KeyboardView {
     pub password: bool,
     /// The characters of the keys.
     pub layout: Layout,
+    /// Characters the text holds past [`KeyboardView::MAX_INPUT_LEN`].
+    pub more_input: usize,
 }
 
 impl std::fmt::Debug for KeyboardView {
@@ -316,14 +318,14 @@ impl KeyboardView {
     }
 
     pub fn append_char(&mut self, c: u8) {
-        if self.input.len() < Self::MAX_INPUT_LEN {
+        if self.input.len() < Self::MAX_INPUT_LEN + self.more_input {
             self.input.push(c);
         }
     }
 
     /// The text of `bytes` (UTF-8) after the text typed, if all of it fits.
     pub fn append_text(&mut self, bytes: &[u8]) {
-        if self.input.len() + bytes.len() <= Self::MAX_INPUT_LEN {
+        if self.input.len() + bytes.len() <= Self::MAX_INPUT_LEN + self.more_input {
             self.input.extend_from_slice(bytes);
         }
     }

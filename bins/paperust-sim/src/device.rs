@@ -51,6 +51,8 @@ pub(crate) struct SimBoard {
     /// The folders an update over Wi-Fi is looked for in; none: no server answers.
     update_sources: Vec<String>,
     update: paperust_update::Driver,
+    /// The requests to a book catalog, asked for real over `http`.
+    catalog: paperust_net::opds::net::Driver,
     sd_root: std::path::PathBuf,
     /// Asleep on battery in "Power saving": the clock on the panel, which a timer wake moves
     /// on at every new minute, as the firmware does without the shell.
@@ -137,6 +139,33 @@ impl SimBoard {
     }
 
     /// The next news of the update over Wi-Fi, waited for while its thread runs.
+    fn catalog_news(&mut self, app: &Shell) -> Option<NetEvent> {
+        let request = app.catalog_request();
+        let job = || {
+            let request = request?;
+            let options = paperust_net::opds::net::Options {
+                card: self.sd_root.clone(),
+                books_dir: app.books_folder(),
+                free_space: None,
+                connect: Arc::new(paperust_net::fetch::Plain),
+                agent: concat!("Paperust/", env!("CARGO_PKG_VERSION")).into(),
+                credentials: request.credentials(),
+                stack_size: 256 * 1024,
+                at_end: None,
+            };
+            Some((options, request.job.clone()))
+        };
+        loop {
+            if let Some((id, update)) = self.catalog.step(request.map(|request| request.id), job) {
+                return Some(NetEvent::Catalog { id, update });
+            }
+            if !self.catalog.running() {
+                return None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     fn release_news(&mut self, service: Option<Service>) -> Option<NetEvent> {
         let options = || paperust_update::Options {
             sources: self.update_sources.clone(),
@@ -306,6 +335,7 @@ impl Host for SimBoard {
         match app.service() {
             Some(Service::Calibre) => Some(NetEvent::Calibre(CalibreStatus::NotFound)),
             Some(Service::Time) => Some(NetEvent::Time(self.sync_time())),
+            Some(Service::Catalog) => self.catalog_news(app),
             service => self.release_news(service),
         }
     }
@@ -366,6 +396,7 @@ pub(crate) fn parts(
         ntp_servers: Vec::new(),
         update_sources: Vec::new(),
         update: paperust_update::Driver::default(),
+        catalog: paperust_net::opds::net::Driver::default(),
         sd_root: sd_root.to_path_buf(),
         sleep_clock: None,
         remote_image: false,
@@ -1014,6 +1045,43 @@ mod tests {
             device.handle(event);
         }
         assert_eq!(device.runtime.app().service(), None);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A book of a catalog served on the loopback comes to the books folder.
+    #[test]
+    fn a_book_comes_from_a_catalog() {
+        use std::io::{BufRead, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let feed = r#"<feed xmlns="http://www.w3.org/2005/Atom"><title>Home</title><entry><title>Tale</title>
+            <author><name>Anna</name></author><link rel="http://opds-spec.org/acquisition" href="/tale.fb2"
+            type="application/fb2+xml"/></entry></feed>"#;
+        let book = "<?xml version=\"1.0\"?><FictionBook><body><section><p>Once</p></section></body></FictionBook>";
+        std::thread::spawn(move || {
+            for stream in server.incoming() {
+                let mut stream = std::io::BufReader::new(stream.unwrap());
+                let mut request = String::new();
+                while !request.ends_with("\r\n\r\n") && stream.read_line(&mut request).is_ok_and(|count| count > 0) {}
+                let body = if request.starts_with("GET /tale.fb2") { book } else { feed };
+                let _ = write!(stream.get_mut(), "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            }
+        });
+        let root = std::env::temp_dir().join(format!("paperust-sim-catalog-{}", std::process::id()));
+        let data = root.join(".config/paperust");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("catalogs.txt"), format!("catalog=http://{address}/opds\n")).unwrap();
+        let mut device = Device::new(Board::X4Pro, &root);
+        // The applications, "Book catalogs"; the catalog, "Open", "Join Network", the open
+        // network; the book, its format.
+        device.handle(InputEvent::LongPress(Button::Down));
+        let (down, power) = (Button::Down, Button::Power);
+        for button in [down, down, down, down, down, power, power, power, power, down, power, power, power] {
+            for event in press(button) {
+                device.handle(event);
+            }
+        }
+        assert_eq!(std::fs::read_to_string(root.join("books/Anna - Tale.fb2")).ok().as_deref(), Some(book));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

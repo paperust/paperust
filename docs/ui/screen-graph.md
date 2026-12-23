@@ -64,7 +64,8 @@ Globally, on every screen: `Power⏵` → **Sleep**; in clock mode (`standby`) o
 | Settings sub-screen | `Page` | `Networks` / `CalibrePassword` / `FirmwareUpdate` |
 | Go to | `GoTo` | `0 %` … `100 %` in steps of 5 % |
 | Statistics | `Statistics` | progress, time, sessions, pages |
-| Apps | `Apps` | `Back`, `2048`, `File transfer`, `Calibre Sync`, `LocalSend`, `Printer` |
+| Apps | `Apps` | `Back`, `2048`, `File transfer`, `Calibre Sync`, `LocalSend`, `Printer`, `Book catalogs` |
+| Book catalogs | `Page` | `Back`, the catalogs, `Add`; of a catalog `Open`, `Edit`, `Forget`; keyboards for the address, user and password |
 | App | `App` | 2048 |
 | Network | `Transfer` | the phases of § 4 |
 | Working | `Working` | "Opening book", "Applying settings", "Go to" with a progress bar |
@@ -126,9 +127,13 @@ stateDiagram-v2
     Apps --> Home: Back, Back row
     Apps --> Game2048: 2048
     Apps --> Network: File transfer, Calibre Sync, LocalSend, Printer
+    Apps --> Catalogs: Book catalogs
+    Catalogs --> Apps: Back
+    Catalogs --> Network: Open
     Game2048 --> Apps: Back from the board
     Network --> Apps: Back (opened from apps)
     Network --> Settings: Back (time sync)
+    Network --> Catalogs: Back (from the first page of a catalog)
 
     Error --> Library: any button, Tap
     Error --> Home: the book was opened from home
@@ -184,7 +189,7 @@ Book menu
 ## 4. Network and services (`Transfer`)
 
 One screen with phases; entered from **Apps** (`File transfer` = web server, `Calibre Sync`,
-`LocalSend`, `Printer`) and from **Settings** (`Sync time`).
+`LocalSend`, `Printer`), from **Book catalogs** (`Open`) and from **Settings** (`Sync time`).
 
 ```mermaid
 stateDiagram-v2
@@ -209,7 +214,8 @@ stateDiagram-v2
 ```
 
 `Service` is one of the phases: `Serving` (the web server address), `Calibre` (waiting, receiving
-books), `LocalSend` (receiving files), `Printer` (IPP printer, viewing printouts), `Time` (sync).
+books), `LocalSend` (receiving files), `Printer` (IPP printer, viewing printouts), `Time` (sync),
+`Catalog` (the pages of a book catalog; the radio stays on until it is left).
 
 | Phase | `Up`/`Down` (`Left`/`Right`) | `Power` / `Confirm` | `Back` | `Tap` |
 |---|---|---|---|---|
@@ -218,6 +224,9 @@ books), `LocalSend` (receiving files), `Printer` (IPP printer, viewing printouts
 | Save password? | `Up`/`Left` — Yes, `Down`/`Right` — No | answer | No | button |
 | Calibre, LocalSend, Time | — | restart after an error, otherwise as `Back` | leave | — |
 | Printer | page through printouts | details / restart / as `Back` | from a printout — to the details, otherwise leave | — |
+| Catalog: a page, the formats of a book | selection | open, download | the page before; from the first one leave | row |
+| Catalog: waiting, a download, a result | — | again after an error, otherwise as `Back` | cancel, back to the list | as `Power` |
+| Catalog: search | key left/right; hold — row | press the key | to the page | key |
 | Connecting, hotspot | — | as `Back` | cancel | — |
 
 ## 5. "Screen × input" matrix

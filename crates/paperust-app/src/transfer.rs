@@ -13,7 +13,8 @@
 //! [`NetEvent::Failed`] and runs the service of [`crate::Shell::service`] while it is given:
 //! the web server, a Calibre session that reports with [`NetEvent::Calibre`], or a LocalSend
 //! receiver that reports with [`NetEvent::LocalSend`], or an IPP printer that reports with
-//! [`NetEvent::Printer`].
+//! [`NetEvent::Printer`]. Entered for a book catalog, they join a network and lead to its pages
+//! ([`crate::catalog::Browser`]), asked for with [`crate::Shell::catalog_request`].
 
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -29,6 +30,8 @@ use paperust_platform::{Button, Color, InputEvent};
 use paperust_ui::list::MARGIN;
 use paperust_ui::{Dialog, KeyboardView, ListState, QR_PADDING, QR_SIZE, Row, RowSource, Theme};
 
+use crate::catalog::{Browser, CatalogRequest, Memory};
+use crate::catalogs::Catalog;
 use crate::ctx::Ctx;
 use crate::error::AppError;
 use crate::networks::{KeyboardInput, draw_keyboard, keyboard, keyboard_button, keyboard_tap};
@@ -132,6 +135,8 @@ pub enum Service {
     ReleaseCheck,
     /// The image of the release that [`Service::ReleaseCheck`] found, into the data folder.
     ReleaseDownload,
+    /// A request to a book catalog: [`crate::Shell::catalog_request`].
+    Catalog,
 }
 
 /// Why a Calibre session failed, as the screen tells it.
@@ -265,6 +270,11 @@ pub enum NetEvent {
     /// News of the check or the download the platform runs while [`crate::Shell::service`] is
     /// [`Service::ReleaseCheck`] or [`Service::ReleaseDownload`].
     Release(ReleaseStatus),
+    /// News of the request `id` of [`crate::Shell::catalog_request`].
+    Catalog {
+        id: u32,
+        update: paperust_net::opds::net::Update,
+    },
 }
 
 /// A row of the mode list.
@@ -719,6 +729,7 @@ enum Phase {
     Printer(PrinterScreen),
     Release(ReleaseScreen),
     Time(TimeScreen),
+    Catalog(Box<Browser>),
 }
 
 /// The screen and the saved networks it tries.
@@ -740,6 +751,8 @@ pub struct Transfer {
     data_root: std::path::PathBuf,
     /// The code the web server asks for, shown on its screen.
     access_code: String,
+    /// The catalog a network is joined for, and how much of it fits the memory.
+    catalog: Option<(Catalog, Memory)>,
 }
 
 impl Transfer {
@@ -764,7 +777,15 @@ impl Transfer {
             access_code: String::new(),
             request: None,
             clock_format: ClockFormat::default(),
+            catalog: None,
         }
+    }
+
+    /// The mode list, to join a network and show `catalog`.
+    pub(crate) fn for_catalog(ctx: &Ctx, catalog: Catalog) -> Self {
+        let memory = Memory { entries: ctx.limits.catalog_entries, kept: ctx.limits.catalog_kept };
+        let transfer = Self::new(Arc::clone(&ctx.storage), &ctx.sd_root, &ctx.data_root, Service::Catalog);
+        Self { catalog: Some((catalog, memory)), ..transfer }
     }
 
     /// The time sync screen shows the time it set as `format` says.
@@ -809,13 +830,15 @@ impl Transfer {
                 Update::Downloading { .. } => Some(Service::ReleaseDownload),
                 _ => None,
             },
+            Phase::Catalog(browser) if browser.request().is_some() => Some(Service::Catalog),
             _ => None,
         }
     }
 
     /// A network is joined or the hotspot is up, with its service screen on it. It keeps the
     /// device awake, as `wifi.isConnected() || wifi.isAPMode()` resets the idle timer of C++;
-    /// scanning, typing a password, joining and a lost link do not.
+    /// scanning, typing a password, joining and a lost link do not, nor does a catalog but while
+    /// it waits for a page or a book.
     pub fn link_up(&self) -> bool {
         match &self.phase {
             Phase::Serving(serving) => serving.running,
@@ -825,6 +848,7 @@ impl Transfer {
             Phase::Printer(screen) => screen.link,
             Phase::Time(screen) => screen.link,
             Phase::Release(screen) => screen.link,
+            Phase::Catalog(browser) => browser.request().is_some(),
             _ => false,
         }
     }
@@ -838,8 +862,7 @@ impl Transfer {
         // Calibre is found on the network joined, and the time beyond it; a hotspot has
         // neither ("hotspot is useless for NTP"). LocalSend senders join the hotspot as the
         // web browser does.
-        if !matches!(self.service, Service::Calibre | Service::Time | Service::ReleaseCheck | Service::ReleaseDownload)
-        {
+        if matches!(self.service, Service::Web | Service::LocalSend | Service::Printer) {
             modes.push(Mode::Hotspot);
         }
         modes
@@ -872,6 +895,11 @@ impl Transfer {
             (Service::ReleaseCheck | Service::ReleaseDownload, typed) => {
                 self.keep(&ssid, typed);
                 self.phase = Phase::Release(ReleaseScreen { network, ip, link: true, update: Update::Checking });
+            }
+            (Service::Catalog, typed) => {
+                self.keep(&ssid, typed);
+                let Some((catalog, memory)) = self.catalog.clone() else { return self.back_to_modes(Mode::Join) };
+                self.phase = Phase::Catalog(Box::new(Browser::new(catalog, memory)));
             }
             (Service::Calibre, typed) => {
                 self.keep(&ssid, typed);
@@ -1155,6 +1183,7 @@ impl Transfer {
                 screen.showing = None;
                 Transition::Redraw(RefreshMode::Half)
             }
+            Phase::Catalog(browser) => browser.back(),
             Phase::Modes(_)
             | Phase::Serving(_)
             | Phase::Calibre(_)
@@ -1379,6 +1408,9 @@ impl Transfer {
                 Transition::Redraw(RefreshMode::Half)
             }
             (Phase::Release(screen), NetEvent::Release(status)) => release_status(screen, status),
+            (Phase::Catalog(browser), NetEvent::Lost) => browser.link(false),
+            (Phase::Catalog(browser), NetEvent::Connected { .. }) => browser.link(true),
+            (Phase::Catalog(browser), NetEvent::Catalog { id, update }) => browser.update(id, update),
             // The clock is set even if the screen let go of the sync meanwhile.
             (Phase::Time(screen), NetEvent::Time(status)) if screen.clock == Clock::Syncing => {
                 screen.clock = match status {
@@ -1486,6 +1518,7 @@ impl Transfer {
             Phase::Printer(screen) => draw_printer(canvas, theme, language, screen),
             Phase::Release(screen) => draw_release(canvas, theme, language, screen),
             Phase::Time(screen) => draw_time(canvas, theme, language, screen, self.clock_format),
+            Phase::Catalog(browser) => browser.draw(canvas, theme, language),
         }
     }
 }
@@ -1978,6 +2011,7 @@ impl screens::Screen for Transfer {
     /// Joining a network, or the service that runs: they differ in the memory they take.
     fn name(&self) -> &'static str {
         match Transfer::service(self) {
+            None if matches!(self.phase, Phase::Catalog(_)) => "catalog",
             None => "network",
             Some(Service::Web) => "web server",
             Some(Service::Calibre) => "calibre",
@@ -1986,12 +2020,17 @@ impl screens::Screen for Transfer {
             Some(Service::Time) => "time sync",
             Some(Service::ReleaseCheck) => "update check",
             Some(Service::ReleaseDownload) => "update download",
+            Some(Service::Catalog) => "catalog request",
         }
     }
 
     fn event(&mut self, event: Event, view: &View, ctx: &mut Ctx) -> Transition {
         let language = ctx.shown_settings().language();
         let transition = match event {
+            event if matches!(self.phase, Phase::Catalog(_)) && !matches!(event, Event::Net(_)) => {
+                let Phase::Catalog(browser) = &mut self.phase else { return Transition::Stay };
+                browser.event(event, view, &ctx.theme, language)
+            }
             Event::Button(event) => self.handle(event, language),
             Event::Back => self.back(),
             Event::Tap { x, y } => self.tap(view, &ctx.theme, x, y, language),
@@ -2044,6 +2083,13 @@ impl screens::Screen for Transfer {
             Some(self.access_code()).filter(|code| !code.is_empty())
         } else {
             None
+        }
+    }
+
+    fn catalog_request(&self) -> Option<&CatalogRequest> {
+        match &self.phase {
+            Phase::Catalog(browser) => browser.request(),
+            _ => None,
         }
     }
 
