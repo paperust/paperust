@@ -387,10 +387,11 @@ fn set_up() -> Result<Reader, sys::EspError> {
             planes: Box::new(paperust_remote::CardPlanes::new(planes)),
             card_mounted,
         };
+        let running = remote::prepare(host, app, renderer, &update_rules, options, radio);
         Ok(Box::new(move || {
             // The latch pin and NVS stay as they are for as long as the reader runs.
             let _kept = (latch, stored);
-            remote::run(host, app, renderer, &update_rules, options, radio)
+            running()
         }))
     }
     #[cfg(not(feature = "remote"))]

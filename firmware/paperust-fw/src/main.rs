@@ -461,10 +461,11 @@ fn set_up() -> Result<Reader, sys::EspError> {
             planes: Box::new(paperust_remote::MemoryPlanes::default()),
             card_mounted,
         };
+        let running = remote::prepare(board, app, renderer, &update_rules, options, radio);
         Ok(Box::new(move || {
             // Dropped, the pins would let go the power of the board and of the card.
             let _kept = (latch, sd_power);
-            remote::run(board, app, renderer, &update_rules, options, radio)
+            running()
         }))
     }
     #[cfg(not(feature = "remote"))]

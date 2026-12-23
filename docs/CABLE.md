@@ -9,8 +9,9 @@ State: the scenario passes on an X4 Pro (2026-12-23): all 25 frames are those of
 through a restart and a sleep. Not yet run on an X3 or X4. What the first runs found, none of which
 the simulator can show:
 
-- The main task had 20 KB of stack and needed 21 KB to open any EPUB for the first time, 25 KB with a
-  baseline JPEG in it and 32 KB with a progressive one, beside the 8 KB that the frame of `main` kept.
+- The main task had 20 KB of stack and needed 21 KB to open any EPUB for the first time, 25 KB with
+  a baseline JPEG in it and 32 KB with a progressive one (25 KB since its tables are built on the
+  heap), beside the 8 KB that the frame of `main` kept.
   The device restarted. `main` now leaves the stack before the reader runs, and the stack is 40 KB on
   the X4 Pro and 28 KB on the X3 and X4, where it is not measured.
 - `DirEntry::file_type` tells neither files nor folders on the device, so the library showed no
@@ -64,8 +65,8 @@ just boot-app0                                     # back to the firmware in app
 `PAPERUST_PORT` names the port for esptool. Only one program can use the port at a time.
 `cable-check` leaves the frames in `out/cable/sim` and `out/cable/device`, and the log of the device
 in `out/cable/device.log`. It fails when a step ends on another screen, a frame differs in one
-pixel, the log shows a panic or a watchdog, or less than 2 KB of the main task's stack was never
-used.
+pixel, the log shows a panic or a watchdog, or a step left less than 2 KB of the main
+task's stack unused.
 
 ## The protocol
 
