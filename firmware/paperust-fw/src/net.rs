@@ -66,7 +66,7 @@ pub fn request(radio: Option<&mut Radio>, request: NetRequest, app: &mut Shell) 
 /// The next news of the radio, then of the service the shell wants: Calibre, LocalSend, the
 /// printer, a time sync, an update or a book catalog. `set_time` keeps the time of a sync (Unix milliseconds) and returns
 /// it in UTC seconds, before the shell hears of it.
-pub fn news(radio: Option<&mut Radio>, app: &Shell, set_time: impl FnOnce(i64) -> i64) -> Option<NetEvent> {
+pub fn news(radio: Option<&mut Radio>, app: &mut Shell, set_time: impl FnOnce(i64) -> i64) -> Option<NetEvent> {
     let radio = radio?;
     if let Some(event) = radio.poll() {
         return Some(event);
@@ -78,7 +78,7 @@ pub fn news(radio: Option<&mut Radio>, app: &Shell, set_time: impl FnOnce(i64) -
     let time = service == Some(Service::Time);
     radio
         .calibre(calibre, || (app.books_folder(), app.calibre_password().clone()))
-        .or_else(|| radio.localsend(localsend))
+        .or_else(|| radio.localsend(localsend, || app.localsend_key()))
         .or_else(|| radio.printer(printer))
         .or_else(|| radio.release(service).map(NetEvent::Release))
         .or_else(|| radio.catalog(app))
@@ -812,8 +812,13 @@ impl Radio {
     }
 
     /// Runs the LocalSend receiver while `wanted` (the shell wants LocalSend) and the station
-    /// or the hotspot is up; the next news of it. Files go to [`LOCALSEND_FOLDER`].
-    pub fn localsend(&mut self, wanted: bool) -> Option<NetEvent> {
+    /// or the hotspot is up; the next news of it. Files go to [`LOCALSEND_FOLDER`]. The S3 takes
+    /// HTTPS with the key `key` gives, HTTP alone without one; the C3 has no memory for TLS (D8).
+    pub fn localsend(
+        &mut self,
+        wanted: bool,
+        key: impl FnOnce() -> Option<[u8; paperust_app::secrets::KEY_LEN]>,
+    ) -> Option<NetEvent> {
         let ip = match self.link {
             Link::Station { ip, lost_at: None } | Link::Hotspot { ip } => Some(ip),
             _ => None,
@@ -829,6 +834,16 @@ impl Radio {
                 options.fingerprint = mac.iter().map(|byte| format!("{byte:02x}")).collect();
             }
             options.free_space = Some(FreeSpace::new(move || free_space(card)));
+            #[cfg(feature = "esp32c3")]
+            let _ = key;
+            #[cfg(not(feature = "esp32c3"))]
+            {
+                options.tls =
+                    key().and_then(|key| crate::tls::Receiver::new(&key, LOCALSEND_ALIAS)).map(|tls| tls as _);
+                if options.tls.is_none() {
+                    log::warn!("localsend: no key, over HTTP only");
+                }
+            }
             log::info!("localsend: on {}:{}", options.listen.ip(), localsend::net::PORT);
             options
         })?;

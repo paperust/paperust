@@ -11,6 +11,11 @@ CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
 # Mozilla, as the common ones leave out that of Project Gutenberg, and the buffers of TLS in PSRAM.
 CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# The handshake of the LocalSend receiver: a sender takes the reader for absent when its first
+# request takes over 500 ms. The tables of the curves in flash (29 KB) and P-256 without X25519,
+# which mbedTLS would prefer, bring it from 510 ms to 330 ms.
+CONFIG_MBEDTLS_ECP_FIXED_POINT_OPTIM=y
+CONFIG_MBEDTLS_ECP_DP_CURVE25519_ENABLED=n
 # The reader runs on the main task. Measured on the device (docs/CABLE.md): an EPUB with
 # a JPEG takes 25 KB of its stack.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=40960

@@ -24,6 +24,7 @@ paperust-app = { path = "crates/paperust-app", default-features = false }
 paperust-builtin-fonts = { path = "crates/paperust-builtin-fonts" }
 paperust-gfx = { path = "crates/paperust-gfx" }
 paperust-hal = { path = "crates/paperust-hal" }
+paperust-identity = { path = "crates/paperust-identity" }
 paperust-platform = { path = "crates/paperust-platform" }
 paperust-remote = { path = "crates/paperust-remote" }
 paperust-runtime = { path = "crates/paperust-runtime" }

@@ -158,6 +158,12 @@ impl Shell {
         crate::secrets::hotspot_password(&*self.ctx.storage, &self.ctx.data_root, &mut *self.ctx.random).ok()
     }
 
+    /// The private key of the LocalSend certificate, made once and kept on the card; `None` when
+    /// it cannot be kept. The platform asks for it with the radio on, so that a new one is random.
+    pub fn localsend_key(&mut self) -> Option<[u8; crate::secrets::KEY_LEN]> {
+        crate::secrets::localsend_key(&*self.ctx.storage, &self.ctx.data_root, &mut *self.ctx.random).ok()
+    }
+
     /// The access code the web server requires while the file transfer screen serves; made
     /// anew for every visit of the screen, when its link comes up.
     pub fn web_access_code(&self) -> Option<&str> {

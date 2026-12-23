@@ -753,6 +753,8 @@ pub struct Transfer {
     access_code: String,
     /// The catalog a network is joined for, and how much of it fits the memory.
     catalog: Option<(Catalog, Memory)>,
+    /// The board receives over HTTPS, so a sender may keep its encryption on.
+    tls: bool,
 }
 
 impl Transfer {
@@ -778,6 +780,7 @@ impl Transfer {
             request: None,
             clock_format: ClockFormat::default(),
             catalog: None,
+            tls: false,
         }
     }
 
@@ -1484,6 +1487,7 @@ impl Transfer {
 
     /// Draws the phase, in portrait as every screen of the radio.
     pub fn draw(&mut self, canvas: &mut Canvas, theme: &Theme, language: Language) {
+        let tls = self.tls;
         debug_assert_eq!(canvas.orientation(), Orientation::Portrait);
         let t = |text: Text| text.get(language);
         let modes = self.modes();
@@ -1514,7 +1518,7 @@ impl Transfer {
             Phase::HotspotFailed => draw_message(canvas, t(Text::HotspotFailed), t(Text::HintReturn)),
             Phase::Serving(serving) => draw_server(canvas, theme, language, serving, &self.access_code),
             Phase::Calibre(screen) => draw_calibre(canvas, theme, language, screen),
-            Phase::LocalSend(screen) => draw_localsend(canvas, theme, language, screen),
+            Phase::LocalSend(screen) => draw_localsend(canvas, theme, language, screen, tls),
             Phase::Printer(screen) => draw_printer(canvas, theme, language, screen),
             Phase::Release(screen) => draw_release(canvas, theme, language, screen),
             Phase::Time(screen) => draw_time(canvas, theme, language, screen, self.clock_format),
@@ -1820,8 +1824,8 @@ fn localsend_status(screen: &mut LocalSendScreen, status: LocalSendStatus) -> Tr
 
 /// The LocalSend screen (`render` of `LocalsendApp`): the title, then the file under way with
 /// its bar, or the files received and the last one, and how to find the reader: the network,
-/// the address, its name, and that LocalSend must not encrypt.
-fn draw_localsend(canvas: &mut Canvas, theme: &Theme, language: Language, screen: &LocalSendScreen) {
+/// the address, its name, and without `tls` that LocalSend must not encrypt.
+fn draw_localsend(canvas: &mut Canvas, theme: &Theme, language: Language, screen: &LocalSendScreen, tls: bool) {
     let t = |text: Text| text.get(language);
     canvas.clear_screen(Color::White);
     let (width, height) = (canvas.screen_width(), canvas.screen_height());
@@ -1861,7 +1865,9 @@ fn draw_localsend(canvas: &mut Canvas, theme: &Theme, language: Language, screen
             text(canvas, &format!("{}: {password}", t(Text::NetworkPassword)));
         }
         text(canvas, &format!("{} {LOCALSEND_ALIAS}", t(Text::DeviceName)));
-        text(canvas, t(Text::EncryptionOff));
+        if !tls {
+            text(canvas, t(Text::EncryptionOff));
+        }
     }
     let hint = if screen.link && screen.failed { Text::HintRestartCalibre } else { Text::HintStopCalibre };
     let footer_y = height - canvas.line_height(builtin::SMALL) - MARGIN;
@@ -2069,6 +2075,7 @@ impl screens::Screen for Transfer {
     }
 
     fn draw(&mut self, canvas: &mut Canvas, ctx: &mut Ctx) -> Result<Drawn, AppError> {
+        self.tls = ctx.limits.tls;
         Transfer::draw(self, canvas, &ctx.theme, ctx.shown_settings().language());
         Ok(Drawn::Frame)
     }
