@@ -14,7 +14,6 @@ use paperust_platform::battery::{Cw2017Monitor, Status, X4PRO_PROFILE};
 
 use crate::i2c::SharedI2c;
 
-const TIMEOUT_MS: u64 = 10;
 /// The last status, packed: charge in the high half, millivolts in the low one, `UNKNOWN` for
 /// a value the gauge has not given.
 static LAST: AtomicU32 = AtomicU32::new(u32::MAX);
@@ -38,7 +37,7 @@ pub type Gauge<'d> = Cw2017Monitor<SharedI2c<'d>, Sleep>;
 
 fn x4pro_gauge(i2c: Arc<Mutex<I2cDriver<'_>>>, allow_configuration: bool) -> Gauge<'_> {
     let config = Config { profile: Some(&X4PRO_PROFILE), allow_configuration };
-    Cw2017Monitor::new(Cw2017::new(SharedI2c::new(i2c, TIMEOUT_MS), Sleep, config))
+    Cw2017Monitor::new(Cw2017::new(SharedI2c::new(i2c), Sleep, config))
 }
 
 /// The gauge of X4 Pro, which may be repaired.

@@ -30,8 +30,6 @@ use crate::esp_sys_ext::retained::{
 };
 use crate::i2c::SharedI2c;
 
-/// The BQ27220 transfer timeout (`kBqTimeoutMs`).
-const GAUGE_TIMEOUT_MS: u64 = 6;
 /// External power counts as gone only after this long without a sign of it, so that a glitch
 /// does not end the clock shown on a charger.
 const POWER_GONE_AFTER: Duration = Duration::from_secs(10);
@@ -103,7 +101,7 @@ impl bq27220::Clock for GaugeTimer {
 type X3Gauge = GaugeMonitor<SharedI2c<'static>, GaugeTimer>;
 
 fn gauge_bus(i2c: Arc<Mutex<I2cDriver<'static>>>) -> SharedI2c<'static> {
-    SharedI2c::new(i2c, GAUGE_TIMEOUT_MS)
+    SharedI2c::new(i2c)
 }
 
 /// A computer on the USB Serial/JTAG port.

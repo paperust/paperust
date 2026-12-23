@@ -132,6 +132,9 @@ and recorded in [docs/PLAN.md](docs/PLAN.md).
 
 ## Installing and flashing
 
+The images of the [releases](https://github.com/paperust/paperust/releases) go to `out/fw/`
+in place of a build of your own; the image for the X3 and X4 has never run on one.
+
 Paperust keeps the PapyriX partition table, and its images carry the PapyriX board tag
 `PAPYRIX-BOARD-V1:<board>;` only so that the PapyriX updater installs them. During development it goes into the
 spare slot `app1` (`0x650000`) and the firmware in `app0` stays intact. Use a USB cable with data

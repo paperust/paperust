@@ -2,25 +2,33 @@
 //! paperust-drivers.
 //!
 //! `I2cDriver` implements the `embedded-hal` traits itself, but waits without a timeout there;
-//! here each transfer locks the shared bus and has the timeout of the chip it talks to.
+//! here each transfer locks the shared bus and has a timeout, [`TIMEOUT_MS`].
 
 use std::sync::{Arc, Mutex};
 
 use embedded_hal::i2c::{self, ErrorKind, ErrorType, NoAcknowledgeSource, Operation};
 use esp_idf_svc::hal::delay::TickType;
 use esp_idf_svc::hal::i2c::I2cDriver;
-use esp_idf_svc::sys::{ESP_FAIL, EspError, TickType_t};
+use esp_idf_svc::sys::{ESP_ERR_TIMEOUT, ESP_FAIL, EspError, TickType_t};
 
-/// The shared bus with the transfer timeout of one chip.
+/// The timeout of a transfer, for a bus that hangs: a chip that does not answer ends it at once.
+///
+/// It must outlast the erase of a flash sector, which holds up the interrupts of the bus for
+/// tens of milliseconds, and 400 ms at worst. After a timeout the driver of ESP-IDF 5.5 resets
+/// the bus: it stops
+/// the clock of the peripheral (`i2c_hw_disable`), and an interrupt that is pending then never
+/// ends, until the watchdog restarts the device. With 10 ms this broke firmware updates.
+const TIMEOUT_MS: u64 = 1000;
+
+/// The shared bus.
 #[derive(Clone)]
 pub struct SharedI2c<'d> {
     i2c: Arc<Mutex<I2cDriver<'d>>>,
-    timeout_ms: u64,
 }
 
 impl<'d> SharedI2c<'d> {
-    pub fn new(i2c: Arc<Mutex<I2cDriver<'d>>>, timeout_ms: u64) -> Self {
-        Self { i2c, timeout_ms }
+    pub fn new(i2c: Arc<Mutex<I2cDriver<'d>>>) -> Self {
+        Self { i2c }
     }
 
     /// Runs one transfer with the bus locked.
@@ -29,7 +37,13 @@ impl<'d> SharedI2c<'d> {
         run: impl FnOnce(&mut I2cDriver<'d>, TickType_t) -> Result<(), EspError>,
     ) -> Result<(), BusError> {
         let mut i2c = self.i2c.lock().map_err(|_| BusError::Poisoned)?;
-        run(&mut i2c, TickType::new_millis(self.timeout_ms).ticks()).map_err(BusError::Esp)
+        let done = run(&mut i2c, TickType::new_millis(TIMEOUT_MS).ticks());
+        if let Err(error) = &done
+            && error.code() == ESP_ERR_TIMEOUT
+        {
+            log::warn!("i2c: a transfer timed out");
+        }
+        done.map_err(BusError::Esp)
     }
 }
 

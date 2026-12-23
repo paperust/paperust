@@ -205,10 +205,7 @@ fn set_up() -> Result<Reader, sys::EspError> {
         BatterySource::Bq27220 { design_capacity_mah } => match board::i2c_bus(i2c0, sda, scl) {
             Ok(driver) => {
                 let i2c = Arc::new(Mutex::new(driver));
-                let clock: C3Clock = wall_clock::WallClock::new(Ds3231::new(i2c::SharedI2c::new(
-                    i2c.clone(),
-                    wall_clock::RTC_TIMEOUT_MS,
-                )));
+                let clock: C3Clock = wall_clock::WallClock::new(Ds3231::new(i2c::SharedI2c::new(i2c.clone())));
                 (supply::Sensors::configured_gauge(i2c, boot, design_capacity_mah), Some(clock), None)
             }
             Err(error) => {

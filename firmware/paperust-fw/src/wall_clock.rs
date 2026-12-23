@@ -5,8 +5,6 @@ use std::time::{Duration, Instant};
 
 use paperust_drivers::rtc::{DateTime, Rtc};
 
-/// The transfer timeout of the clock on its I2C bus.
-pub const RTC_TIMEOUT_MS: u64 = 10;
 /// How often the clock is read again, against drift of the system timer (`RTC_POLL_MS` caches
 /// reads in C++ too).
 const RESYNC: Duration = Duration::from_secs(3600);
