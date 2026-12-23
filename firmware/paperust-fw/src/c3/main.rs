@@ -123,11 +123,7 @@ type C3Clock = wall_clock::WallClock<Ds3231<i2c::SharedI2c<'static>>>;
 /// Free heap, the lowest it has been since start, and the largest free block, in bytes.
 fn heap() -> (usize, usize, usize) {
     use esp_sys_ext::heap;
-    (
-        heap::free_size(sys::MALLOC_CAP_8BIT),
-        heap::lowest_free_size(),
-        heap::largest_free_block(sys::MALLOC_CAP_8BIT),
-    )
+    (heap::free_size(sys::MALLOC_CAP_8BIT), heap::lowest_free_size(), heap::largest_free_block(sys::MALLOC_CAP_8BIT))
 }
 
 fn log_heap(when: &str) {
@@ -135,7 +131,19 @@ fn log_heap(when: &str) {
     log::info!("heap {when}: free {free} B, lowest {lowest} B, largest block {block} B");
 }
 
+/// What is left once the board is set up: the application, for ever.
+type Reader = Box<dyn FnOnce() -> Result<(), sys::EspError>>;
+
 fn main() -> Result<(), sys::EspError> {
+    // The frame of `set_up` is over 8 KB. It must be gone from the stack of the main task before
+    // the reader runs, or opening a book overflows what is left of it.
+    let reader = set_up()?;
+    reader()
+}
+
+/// Sets the board up; the result owns all that has to stay.
+#[inline(never)]
+fn set_up() -> Result<Reader, sys::EspError> {
     sys::link_patches();
     let boot = Instant::now();
     esp_idf_svc::log::EspLogger::initialize_default();
@@ -379,11 +387,15 @@ fn main() -> Result<(), sys::EspError> {
             planes: Box::new(paperust_remote::CardPlanes::new(planes)),
             card_mounted,
         };
-        remote::run(host, app, renderer, &update_rules, options, radio)
+        Ok(Box::new(move || {
+            // The latch pin and NVS stay as they are for as long as the reader runs.
+            let _kept = (latch, stored);
+            remote::run(host, app, renderer, &update_rules, options, radio)
+        }))
     }
     #[cfg(not(feature = "remote"))]
     {
-        let mut runtime = Runtime::new(cable::wrap(host, board, APP_NAME), app, renderer);
+        let mut runtime = Box::new(Runtime::new(cable::wrap(host, board, APP_NAME), app, renderer));
         // The update at start from `force_update.bin`, as on X4 Pro.
         if card_mounted {
             update::forced_at_start(&mut runtime, std::path::Path::new(SD_ROOT), &update_rules);
@@ -392,16 +404,20 @@ fn main() -> Result<(), sys::EspError> {
         host.read = host.sensors.read(boot.elapsed().as_millis() as u32);
         let battery = host.read.0.percentage;
         runtime.app_mut().set_battery(battery);
-        // The first screen is opened from here: the boot before it is not its use.
-        esp_sys_ext::heap::take_lowest();
-        runtime.start();
-        // A new image is confirmed a while after its first screen.
-        cable::board(runtime.host_mut()).confirmation.first_screen();
-        log_heap("with the first screen");
+        Ok(Box::new(move || {
+            // The latch pin and NVS stay as they are for as long as the reader runs.
+            let _kept = (latch, stored);
+            // The first screen is opened from here: the boot before it is not its use.
+            esp_sys_ext::heap::take_lowest();
+            runtime.start();
+            // A new image is confirmed a while after its first screen.
+            cable::board(runtime.host_mut()).confirmation.first_screen();
+            log_heap("with the first screen");
 
-        // For the radio driver, which `esp_sys_ext` lends it each time it starts.
-        esp_sys_ext::peripherals::give_up_modem(peripherals.modem);
-        cable::board(runtime.host_mut()).last_report = Instant::now();
-        runtime.run()
+            // For the radio driver, which `esp_sys_ext` lends it each time it starts.
+            esp_sys_ext::peripherals::give_up_modem(peripherals.modem);
+            cable::board(runtime.host_mut()).last_report = Instant::now();
+            runtime.run()
+        }))
     }
 }

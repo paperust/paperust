@@ -322,7 +322,7 @@ impl<H: Host> Runtime<H> {
     }
 
     /// The loop of the firmware: [`Runtime::pass`] for ever.
-    pub fn run(mut self) -> ! {
+    pub fn run(&mut self) -> ! {
         loop {
             self.pass();
         }

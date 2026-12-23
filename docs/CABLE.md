@@ -5,7 +5,16 @@ computer drive a device over its USB cable: press its buttons, read its frames, 
 card, let it sleep and wake, and read its log, all over the one port. The simulator runs the same
 image (`--cable`), so the same scenario runs on both and the frames are compared.
 
-State: built and tested against the simulator. Not yet run on a device.
+State: the scenario passes on an X4 Pro (2026-12-23): all 25 frames are those of the simulator,
+through a restart and a sleep. Not yet run on an X3 or X4. What the first runs found, none of which
+the simulator can show:
+
+- The main task had 20 KB of stack and needed 21 KB to open any EPUB for the first time, 25 KB with a
+  baseline JPEG in it and 32 KB with a progressive one, beside the 8 KB that the frame of `main` kept.
+  The device restarted. `main` now leaves the stack before the reader runs, and the stack is 40 KB on
+  the X4 Pro and 28 KB on the X3 and X4, where it is not measured.
+- `DirEntry::file_type` tells neither files nor folders on the device, so the library showed no
+  folder and the fonts of the card were not found. `clippy.toml` forbids it.
 
 ## Why not the remote image
 
@@ -55,7 +64,8 @@ just boot-app0                                     # back to the firmware in app
 `PAPERUST_PORT` names the port for esptool. Only one program can use the port at a time.
 `cable-check` leaves the frames in `out/cable/sim` and `out/cable/device`, and the log of the device
 in `out/cable/device.log`. It fails when a step ends on another screen, a frame differs in one
-pixel, or the log shows a panic or a watchdog.
+pixel, the log shows a panic or a watchdog, or less than 2 KB of the main task's stack was never
+used.
 
 ## The protocol
 
@@ -70,7 +80,7 @@ Paths are absolute on the test card and in base64, as are names and data.
 | Request | Answer |
 | --- | --- |
 | `hello` | `paperust-cable-protocol 1` |
-| `status` | JSON: `screen`, and `status` as `/api/status` of the remote image: heap, battery, light, frame |
+| `status` | JSON: `screen`, and `status` as `/api/status` of the remote image: heap, the least free stack of the main task, battery, light, frame |
 | `input SCRIPT` | the events queued; the script of the simulator's `--script` (`down`, `power-hold`, `tap:X:Y`, `swipe-left`) |
 | `idle MS` | once the reader took all input and has nothing left to do: the frame number and the screen; `error busy` after `MS` |
 | `watch` | the X3 and X4 keep a copy of the frames of the next 10 minutes |

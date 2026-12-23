@@ -1,5 +1,4 @@
 # Common settings for all PapyriX targets.
-CONFIG_ESP_MAIN_TASK_STACK_SIZE=20480
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 # Log and console over the built-in USB Serial/JTAG port.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

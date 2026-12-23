@@ -27,6 +27,8 @@ pub fn for_status() -> paperust_remote::Heap {
         free: free_size(INTERNAL) as u32,
         largest: largest_free_block(INTERNAL) as u32,
         psram_free: free_size(sys::MALLOC_CAP_SPIRAM) as u32,
+        // Asked from the loop, which runs on the main task.
+        stack_unused: super::system::stack_high_water_mark(),
     }
 }
 

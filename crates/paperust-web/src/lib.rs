@@ -1207,7 +1207,7 @@ fn remove_image_caches_in_dir(dir: &Path) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
-        if is_image_cache_name(name) && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+        if is_image_cache_name(name) && entry.metadata().is_ok_and(|meta| meta.is_file()) {
             let _ = fs::remove_file(entry.path());
         }
     }

@@ -4,3 +4,6 @@
 CONFIG_IDF_TARGET="esp32c3"
 CONFIG_ESPTOOLPY_FLASHMODE_DIO=y
 CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+# The reader runs on the main task. Measured on the X4 Pro, whose frames are of the same size: an
+# EPUB takes 21 KB of its stack, with a JPEG 25 KB.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=28672

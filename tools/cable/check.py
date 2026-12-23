@@ -26,6 +26,9 @@ from paperust_cable import Cable, Port, Simulator  # noqa: E402
 # 2026-12-20 12:00:00 UTC.
 UTC = 1797768000
 SETTINGS = b"language=English\n"
+PICTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pictures")
+# The least of the main task's stack that must never have been used.
+STACK_LEFT = 2048
 
 
 def text_book(paragraph, count):
@@ -33,20 +36,26 @@ def text_book(paragraph, count):
 
 
 def epub():
-    """A book of three chapters with styles, a list and a table."""
+    """A book of three chapters with styles, pictures of every decoder, a list and a table."""
+    pictures = sorted(os.listdir(PICTURES))
+    shown = "".join(f'<p><img src="{name}" alt=""/></p>' for name in pictures)
     chapters = [
         f"""<html xmlns="http://www.w3.org/1999/xhtml"><head><title>Chapter {n}</title></head><body>
-<h1>Chapter {n}</h1><p><b>Bold</b>, <i>italic</i> and plain words of chapter {n}.</p>
+<h1>Chapter {n}</h1><p><b>Bold</b>, <i>italic</i> and plain words of chapter {n}.</p>{shown if n == 1 else ""}
 <ul><li>one</li><li>two</li></ul><table><tr><td>a</td><td>b</td></tr></table>
 {"".join(f"<p>Paragraph {p} of chapter {n}: the quick brown fox jumps over the lazy dog, again and again.</p>" for p in range(40))}
 </body></html>"""
         for n in (1, 2, 3)
     ]
     items = "".join(f'<item id="c{n}" href="c{n}.xhtml" media-type="application/xhtml+xml"/>' for n in (1, 2, 3))
+    kinds = {".jpg": "image/jpeg", ".png": "image/png"}
+    items += "".join(
+        f'<item id="{name}" href="{name}" media-type="{kinds[os.path.splitext(name)[1]]}"/>' for name in pictures
+    )
     spine = "".join(f'<itemref idref="c{n}"/>' for n in (1, 2, 3))
     package = f"""<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">cable-check</dc:identifier>
-<dc:title>A Test Book</dc:title><dc:creator>Paperust</dc:creator><dc:language>en</dc:language></metadata>
+<dc:title>A Test Book</dc:title><dc:creator>Paperust</dc:creator><dc:language>en</dc:language><meta name="cover" content="progressive.jpg"/></metadata>
 <manifest>{items}</manifest><spine>{spine}</spine></package>"""
     container = """<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
 <rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"""
@@ -63,6 +72,9 @@ def epub():
         add("book.opf", package)
         for n, chapter in enumerate(chapters, 1):
             add(f"c{n}.xhtml", chapter)
+        for name in pictures:
+            with open(os.path.join(PICTURES, name), "rb") as picture:
+                add(name, picture.read(), zipfile.ZIP_STORED if name.endswith(".jpg") else zipfile.ZIP_DEFLATED)
     return out.getvalue()
 
 
@@ -84,6 +96,7 @@ class Run:
         self.device = Cable(port, log)
         self.frames = []
         self.steps = []
+        self.stack = []
         self.error = None
         self.finished = False
 
@@ -100,6 +113,7 @@ class Run:
         _, screen = self.device.press(script, 60)
         self.steps.append((name, screen, time.monotonic() - began))
         self.shot(name)
+        self.stack.append(self.device.status()["heap"]["stack_unused"])
         assert screen == expected, f"{name}: the screen {screen}, not {expected}"
 
     def ready(self):
@@ -159,7 +173,16 @@ class Run:
         device.sleep(3)
         self.ready()
         self.press("after-sleep", "reader", "down")
-        print(f"{self.name}: heap {device.status()['heap']}")
+        # A folder is told from a file.
+        device.put("/Shelf/inside.txt", text_book("A book in a folder.", 20))
+        self.press("last-menu", "book menu", "power")
+        self.press("library-folder", "library", "down, power")
+        self.press("folder", "library", "down, power")
+        self.press("folder-text", "reader", "down, power")
+        heap = device.status()["heap"]
+        print(f"{self.name}: heap {heap}")
+        unused = heap["stack_unused"]
+        assert unused == 0 or unused >= STACK_LEFT, f"only {unused} B of the stack were never used"
 
 
 def main():
@@ -194,12 +217,13 @@ def main():
     if options.port:
         sim, device = runs
         failed |= [name for name, _ in sim.frames] != [name for name, _ in device.frames]
-        for (name, expected), (_, shown), (step, screen, seconds) in zip(sim.frames, device.frames, device.steps):
+        rows = zip(sim.frames, device.frames, device.steps, device.stack)
+        for (name, expected), (_, shown), (_, screen, seconds), unused in rows:
             pixels = shown.differs(expected)
             same = pixels == 0
             failed |= not same
             verdict = "same" if same else ("another shape" if pixels is None else f"{pixels} pixels differ")
-            print(f"{name:16} {screen:10} {seconds:5.1f} s  {verdict}")
+            print(f"{name:16} {screen:10} {seconds:5.1f} s  {unused:6} B of stack  {verdict}")
         for line in device.device.lines:
             if any(mark in line for mark in ("never used", "heap", "WARN", "ERROR", " W (", " E (")) or line[:2] in ("W ", "E "):
                 print("log:", line)

@@ -245,9 +245,11 @@ impl Storage for StdStorage {
 
     fn list(&self, dir: &Path, visit: &mut dyn FnMut(&OsStr, Kind) -> ControlFlow<()>) -> io::Result<()> {
         for entry in std::fs::read_dir(dir)?.flatten() {
-            // The type comes with the entry on FAT, without another look-up.
-            let Ok(file_type) = entry.file_type() else { continue };
-            if visit(&entry.file_name(), kind(file_type)).is_break() {
+            // Not `DirEntry::file_type`: `std` for ESP-IDF reads it with the constants of another
+            // system, and neither a file nor a folder is told. FAT answers this from the entry
+            // just read, without another look-up.
+            let Ok(meta) = entry.metadata() else { continue };
+            if visit(&entry.file_name(), kind(meta.file_type())).is_break() {
                 break;
             }
         }
