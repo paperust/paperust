@@ -13,7 +13,7 @@ use paperust_platform::power::PowerSigns;
 
 use crate::esp_sys_ext::system;
 use crate::i2c::SharedI2c;
-use crate::wall_clock::{RTC_TIMEOUT_MS, WallClock};
+use crate::wall_clock::WallClock;
 
 /// External power counts as gone only after this long without a sign of it, so that a glitch
 /// of the charge status does not send the device to sleep.
@@ -24,7 +24,7 @@ pub type Clock<'d> = WallClock<Bm8563<SharedI2c<'d>>>;
 
 /// The BM8563 on `i2c`, read once.
 pub fn wall_clock(i2c: Arc<Mutex<I2cDriver<'_>>>) -> Clock<'_> {
-    WallClock::new(Bm8563::new(SharedI2c::new(i2c, RTC_TIMEOUT_MS)))
+    WallClock::new(Bm8563::new(SharedI2c::new(i2c)))
 }
 
 /// External power: the charger reports charging (high on GPIO21), or a computer is connected

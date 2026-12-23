@@ -20,7 +20,6 @@ const POWER: Gpio = PINS.power;
 const RESET: Gpio = PINS.reset;
 /// Interrupt line; its level during reset selects the I2C address (`gt911::ADDRESSES`).
 const INTERRUPT: Gpio = PINS.interrupt;
-const TIMEOUT_MS: u64 = 10;
 
 fn output(pin: Gpio, high: bool) {
     gpio::set_level(pin, high);
@@ -56,7 +55,7 @@ pub fn start(i2c: Arc<Mutex<I2cDriver<'_>>>) -> Option<Gt911<SharedI2c<'_>>> {
     pause(50);
     reset(false);
 
-    let bus = SharedI2c::new(i2c, TIMEOUT_MS);
+    let bus = SharedI2c::new(i2c);
     let probe = || {
         gt911::ADDRESSES.into_iter().find_map(|address| {
             let mut controller = Gt911::new(bus.clone(), address);

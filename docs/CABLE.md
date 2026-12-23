@@ -19,9 +19,17 @@ the simulator can show:
 
 Over Wi-Fi, by hand with the same client, an X4 Pro also passed the scan, a saved network, the
 hotspot (nothing joined it), the web server (3 MB there and back), LocalSend, a printed page, the
-time from NTP, Project Gutenberg over HTTPS with two downloaded books, and the request for an update,
-which has no release to find yet. Its catalog asked for all the root certificates of ESP-IDF, not the
-common ones. Not tried: Calibre, an update that installs, printing from macOS or iOS themselves.
+time from NTP, and Project Gutenberg over HTTPS with two downloaded books. The release 0.1.0
+installed from `/firmware.bin` and from GitHub, and a reset in the middle of the writing left the
+running firmware as it was. Not tried: Calibre, printing from macOS or iOS themselves.
+
+These runs found two more defects:
+
+- The catalog needs all the root certificates of ESP-IDF: the common ones leave out that of Project
+  Gutenberg.
+- Two of three updates restarted the device in the middle of the writing. The erase of the flash
+  held up the I2C bus for longer than its timeout of 10 ms (38 times in one update), and the reset
+  of the bus by ESP-IDF can then hang in an interrupt. The timeout is 1 s now (`src/i2c.rs`), and none expired.
 
 ## Why not the remote image
 
