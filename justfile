@@ -145,6 +145,16 @@ remote-smoke board="x4pro":
     url="$(sed -n 's/^remote: \(http:[^ ]*\) .*/\1/p' "$log" | head -1)"
     python3 tools/remote/example_test.py "$url" SMOKE123 --out out/remote
 
+# The scenario of the device check (tools/cable/check.py, docs/CABLE.md) against the simulator's
+# test image; with PORT (`/dev/cu.usbmodem...`) against the device there too, its frames compared
+# with the simulator's.
+cable-check board="x4pro" port="" *args="":
+    #!/usr/bin/env sh
+    set -e
+    cargo build -q -p paperust-sim
+    sim="$(cargo metadata --format-version 1 --no-deps | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')/debug/paperust-sim"
+    python3 tools/cable/check.py --board {{board}} --sim "$sim" {{ if port == "" { "" } else { "--port " + port } }} --out out/cable {{args}}
+
 # The sibling repositories, read-only at /paperust-*, with the shared `[patch]` at /.cargo/config.toml:
 # its paths are relative to /, so the containers resolve the git dependencies as the host does.
 sibling_mounts := replace_regex(libraries, '(\S+)', '-v "' + siblings + '/$1":/$1:ro') + ' -v "' + justfile_directory() + '/tools/siblings/config.toml":/.cargo/config.toml:ro'
@@ -181,6 +191,8 @@ fw_extra_arg := if fw_extra == "" { "" } else { "," + fw_extra }
 # The name of the API the remote crate embeds: a normal image must not contain it.
 remote_marker := "paperust-remote-api"
 fw_remote_features := ",remote" + fw_extra_arg
+# The protocol of the test image, in no other.
+cable_marker := "paperust-cable-protocol"
 # A release image (PAPERUST_RELEASE set to anything but empty, even `0`) trusts only the
 # release keys and is signed with the key at PAPERUST_SIGNING_KEY, which stays outside the
 # repository (docs/RELEASE.md). Any other build trusts the development key too and is signed
@@ -193,6 +205,7 @@ fw_key_arg := if release == "" { ",dev-key" } else { "" }
 dev_marker := "paperust-development-signing-key"
 fw_features := fw_key_arg + fw_extra_arg
 fw_remote_all := fw_key_arg + fw_remote_features
+fw_cable_all := fw_key_arg + ",cable" + fw_extra_arg
 
 # Build the firmware in Docker and write the application image to out/fw/paperust-<board>.bin.
 # One image per chip family, named by its firmware tag: x4pro (ESP32-S3, feature `esp32s3`),
@@ -202,6 +215,10 @@ fw board="x4pro": (_fw board fw_features "")
 # The remote image (docs/REMOTE.md), version `<version>+remote`, to out/fw/paperust-<board>-remote.bin;
 # on xteink-c3 display mode only.
 fw-remote board="x4pro": (_fw board fw_remote_all "-remote")
+
+# The test image driven over the USB cable (docs/CABLE.md), version `<version>+cable`, to
+# out/fw/paperust-<board>-cable.bin; `just flash-app1 x4pro-cable` writes it to the spare slot.
+fw-cable board="x4pro": (_fw board fw_cable_all "-cable")
 
 _fw board features suffix:
     {{ if board == "x4pro" { "" } else if board == "xteink-c3" { "" } else { error("unknown image " + board + ": x4pro or xteink-c3") } }}
@@ -218,6 +235,8 @@ _fw board features suffix:
       bash -c 'cp /work/firmware/paperust-fw/target/paperust-{{board}}{{suffix}}.bin /work/out/fw/ && chown {{uid}} /work/out/fw/paperust-{{board}}{{suffix}}.bin'
     # The remote code is in the remote image and nowhere else.
     {{ if suffix == "" { "! LC_ALL=C grep -qa " + remote_marker } else { "LC_ALL=C grep -qa " + remote_marker } }} out/fw/paperust-{{board}}{{suffix}}.bin
+    # So is the protocol of the test image.
+    {{ if suffix == "-cable" { "LC_ALL=C grep -qa " + cable_marker } else { "! LC_ALL=C grep -qa " + cable_marker } }} out/fw/paperust-{{board}}{{suffix}}.bin
     # The development key is trusted by local images and by no release image.
     {{ if release == "" { "LC_ALL=C grep -qa " + dev_marker } else { "! LC_ALL=C grep -qa " + dev_marker } }} out/fw/paperust-{{board}}{{suffix}}.bin
     just sign out/fw/paperust-{{board}}{{suffix}}.bin "{{signing_key}}"
@@ -254,6 +273,12 @@ flash-app1 board="x4pro":
     esptool --chip esp32s3 {{port_arg}} --baud 460800 --after no-reset write-flash -z 0x650000 out/fw/paperust-{{board}}.bin
     tools/otadata.py app1 > out/fw/otadata-app1.bin
     esptool --chip esp32s3 {{port_arg}} write-flash 0xe000 out/fw/otadata-app1.bin
+
+# The whole flash of the device into FILE, before anything is written to it: some 5 minutes. It
+# holds the saved Wi-Fi networks of the C++ firmware, so it stays out of the repository.
+backup-flash file:
+    test ! -e "{{file}}"
+    esptool --chip esp32s3 {{port_arg}} --baud 460800 read-flash 0 0x1000000 "{{file}}"
 
 # Boot the C++ firmware in app0 again. Not guaranteed after an update from the settings or
 # `/force_update.bin` started from app1: it writes app0, and a failed write that got past the

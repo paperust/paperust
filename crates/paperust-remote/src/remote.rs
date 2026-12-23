@@ -119,17 +119,17 @@ pub struct State {
     pub facts: Facts,
     pub mirror: Mirror,
     /// Input from the network, given to the application after the board's own.
-    queue: VecDeque<InputEvent>,
+    pub(crate) queue: VecDeque<InputEvent>,
     /// The application rested since the last input from the network was taken.
-    idle: bool,
+    pub(crate) idle: bool,
     /// The application fell asleep and sleep is emulated: the radio stays on.
-    asleep: bool,
+    pub(crate) asleep: bool,
     /// A rest was asked for since [`Remote::take_rested`].
-    rested: bool,
+    pub(crate) rested: bool,
     pub power: Power,
     pub light: Light,
     /// The last frame's orientation, for swipes.
-    orientation: Orientation,
+    pub(crate) orientation: Orientation,
     pub link: Option<Link>,
     /// The device restarts, or was asked to.
     pub(crate) restarting: bool,
@@ -365,9 +365,9 @@ impl<H: Host> Screen for Remote<H> {
 }
 
 /// A screen in front of the board's while it writes an update: its frames are mirrored too.
-struct Mirrored<'a> {
-    screen: &'a mut dyn Screen,
-    state: &'a mut State,
+pub(crate) struct Mirrored<'a> {
+    pub screen: &'a mut dyn Screen,
+    pub state: &'a mut State,
 }
 
 impl Screen for Mirrored<'_> {

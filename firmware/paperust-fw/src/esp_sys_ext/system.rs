@@ -23,6 +23,37 @@ pub fn usb_serial_jtag_is_connected() -> bool {
     unsafe { sys::usb_serial_jtag_is_connected() }
 }
 
+/// `usb_serial_jtag_driver_install` with buffers of `rx` and `tx` bytes, then
+/// `esp_vfs_usb_serial_jtag_use_driver`: the console goes through the driver, which the test image
+/// reads its requests from. The error of the first, or `ESP_OK`.
+#[cfg(feature = "cable")]
+pub fn usb_serial_jtag_install(rx: usize, tx: usize) -> sys::esp_err_t {
+    let mut config = sys::usb_serial_jtag_driver_config_t { tx_buffer_size: tx as u32, rx_buffer_size: rx as u32 };
+    // SAFETY: `config` is a local the call only reads. The console switches to the driver only
+    // once it is installed, and nothing uninstalls it.
+    unsafe {
+        let error = sys::usb_serial_jtag_driver_install(&mut config);
+        if error == sys::ESP_OK {
+            sys::esp_vfs_usb_serial_jtag_use_driver();
+        }
+        error
+    }
+}
+
+/// `usb_serial_jtag_read_bytes`: the bytes read into `out` within `wait`, 0 when none came.
+#[cfg(feature = "cable")]
+pub fn usb_serial_jtag_read(out: &mut [u8], wait: std::time::Duration) -> usize {
+    let ticks = (wait.as_millis() as u32).saturating_mul(sys::configTICK_RATE_HZ) / 1000;
+    // SAFETY: a query without arguments.
+    if !unsafe { sys::usb_serial_jtag_is_driver_installed() } {
+        return 0;
+    }
+    // SAFETY: the driver is there, and nothing uninstalls it; ESP-IDF writes at most `out.len()`
+    // bytes to `out`, borrowed mutably for the call.
+    let read = unsafe { sys::usb_serial_jtag_read_bytes(out.as_mut_ptr().cast(), out.len() as u32, ticks) };
+    usize::try_from(read).unwrap_or(0).min(out.len())
+}
+
 /// `esp_fill_random`: `out` filled from the hardware generator.
 pub fn fill_random(out: &mut [u8]) {
     // SAFETY: ESP-IDF writes exactly `out.len()` bytes to `out`, which is borrowed mutably for

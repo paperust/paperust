@@ -18,7 +18,7 @@ use paperust_platform::firmware::ImageRules;
 use paperust_runtime::{Host, Power, Screen};
 
 use crate::{BUTTON_SAMPLE_MS, POWER_HELD, REPEAT_WAITING, TOUCH_IGNORED};
-use crate::{battery, clock, clock_wake, esp_sys_ext, light, net, power, update};
+use crate::{battery, cable, clock, clock_wake, esp_sys_ext, light, net, power, update};
 
 /// The panel's bus: SPI2 with chip select, DC, RESET and BUSY as plain pins.
 pub type PanelBus = SpiPanelBus<
@@ -118,7 +118,11 @@ impl<Card> Host for X4Pro<Card> {
         match clock {
             // On battery in "Power saving": the timer wakes at the next minute.
             Some(frame) => clock_wake::sleep(&frame, frame.utc_seconds, self.shown_at.elapsed()),
-            None => power::deep_sleep(),
+            None => match cable::wake_after() {
+                // The test image, which nobody is there to wake.
+                Some(delay) => power::deep_sleep_with_timer(delay),
+                None => power::deep_sleep(),
+            },
         }
     }
 

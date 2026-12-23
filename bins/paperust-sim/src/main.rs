@@ -6,6 +6,7 @@
 //! buttons and the mouse to the touch screen. With `--remote` it runs the remote image, driven
 //! over HTTP.
 
+mod cable;
 mod device;
 mod remote;
 mod web;
@@ -46,11 +47,14 @@ struct Args {
     remote: Option<u16>,
     remote_mode: Option<Mode>,
     remote_code: Option<String>,
+    /// The test image on the standard streams instead of a script.
+    cable: bool,
 }
 
 const USAGE: &str =
     "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--updates URL] [--layout-thread] [--window] [--web PORT] [--web-code CODE] [--mdns PORT]
        paperust-sim [--board x4pro|x4|x3] [--sd DIR] --remote PORT [--remote-mode remote|display] [--remote-code CODE]
+       paperust-sim [--board x4pro|x4|x3] [--sd DIR] --cable
   --sd DIR         directory used as the SD card (default: out/sdcard)
   --script STEPS   comma-separated steps: up, down, power, back, confirm, left, right (short
                    presses), up-hold, power-hold... (long presses), up-repeat:N, down-repeat:N
@@ -81,7 +85,9 @@ const USAGE: &str =
                    (docs/REMOTE.md); the access code is in remote.txt on the card
   --remote-mode M  remote (the reader) or display (frames sent by a client), instead of the
                    mode in remote.txt
-  --remote-code C  the access code of --remote instead of the one in remote.txt";
+  --remote-code C  the access code of --remote instead of the one in remote.txt
+  --cable          run the test image instead of a script: requests on the standard input, answers
+                   on the standard output, as over the USB cable of a device (docs/CABLE.md)";
 
 fn parse_args() -> Result<Args, String> {
     let mut parsed = Args {
@@ -100,6 +106,7 @@ fn parse_args() -> Result<Args, String> {
         remote: None,
         remote_mode: None,
         remote_code: None,
+        cable: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -117,6 +124,7 @@ fn parse_args() -> Result<Args, String> {
                 parsed.plugged = Some(utc.parse().map_err(|_| format!("--plugged needs UTC seconds, not {utc}"))?);
             }
             "--window" => parsed.window = true,
+            "--cable" => parsed.cable = true,
             "--layout-thread" => parsed.layout_thread = true,
             "--ntp" => parsed.ntp.push(value("--ntp")?),
             "--updates" => parsed.updates.push(value("--updates")?),
@@ -160,6 +168,9 @@ fn parse_args() -> Result<Args, String> {
     }
     if parsed.remote.is_some() && (parsed.window || parsed.web.is_some() || !parsed.script.is_empty()) {
         return Err("--remote runs alone: without --script, --web and --window".into());
+    }
+    if parsed.cable && (parsed.window || parsed.web.is_some() || parsed.remote.is_some() || !parsed.script.is_empty()) {
+        return Err("--cable runs alone: without --script, --web, --remote and --window".into());
     }
     Ok(parsed)
 }
@@ -252,7 +263,9 @@ fn main() -> ExitCode {
 
     // What interrupted receives left on the card goes before anything receives again.
     paperust_net::card::sweep(&args.sd);
-    let result = if let Some(port) = args.remote {
+    let result = if args.cable {
+        cable::run(&args)
+    } else if let Some(port) = args.remote {
         let options = remote::Options {
             board: args.board,
             sd: &args.sd,

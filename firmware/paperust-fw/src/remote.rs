@@ -57,17 +57,6 @@ pub struct Options {
     pub card_mounted: bool,
 }
 
-/// Free memory for `/api/status`: internal RAM and PSRAM (none on the C3).
-fn heap() -> Heap {
-    const INTERNAL: u32 = sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT;
-    use crate::esp_sys_ext::heap;
-    Heap {
-        free: heap::free_size(INTERNAL) as u32,
-        largest: heap::largest_free_block(INTERNAL) as u32,
-        psram_free: heap::free_size(sys::MALLOC_CAP_SPIRAM) as u32,
-    }
-}
-
 fn data_root() -> PathBuf {
     Path::new(SD_ROOT).join(paperust_app::DATA_DIR)
 }
@@ -89,7 +78,7 @@ pub fn run<H: RemoteBoard>(
         board,
         image: image.into(),
         version: app_desc::version!().into(),
-        heap,
+        heap: crate::esp_sys_ext::heap::for_status,
         remote_mode,
         address: net::held_address,
     };

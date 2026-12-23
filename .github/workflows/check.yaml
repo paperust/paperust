@@ -73,19 +73,20 @@ jobs:
       - uses: DeterminateSystems/magic-nix-cache-action@7a757cab7ee1211f45fdf169aa82f04b7296e697 # main
       - name: Format, lint, test
         working-directory: paperust
-        run: nix develop -c sh -c 'just siblings && just check'
+        run: nix develop -c sh -c 'just siblings && just check && just cable-check'
 
   firmware:
     runs-on: ubuntu-latest
-    # X4 Pro (ESP32-S3) and one image for the X3 and the X4 (ESP32-C3), each normal and remote
-    # (docs/REMOTE.md). `just fw` checks that a normal image holds none of the remote code.
+    # X4 Pro (ESP32-S3) and one image for the X3 and the X4 (ESP32-C3), each normal, remote
+    # (docs/REMOTE.md) and for the device check (docs/CABLE.md). `just fw` checks that a normal
+    # image holds none of the code of the others.
     strategy:
       fail-fast: false
       matrix:
         board: [x4pro, xteink-c3]
-        image: [normal, remote]
+        image: [normal, remote, cable]
     env:
-      NAME: paperust-${{ matrix.board }}${{ matrix.image == 'remote' && '-remote' || '' }}
+      NAME: paperust-${{ matrix.board }}${{ matrix.image != 'normal' && format('-{0}', matrix.image) || '' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -146,7 +147,7 @@ jobs:
       - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4
       - name: Build the ${{ matrix.image }} ${{ matrix.board }} image in Docker
         working-directory: paperust
-        run: just ${{ matrix.image == 'remote' && 'fw-remote' || 'fw' }} ${{ matrix.board }}
+        run: just ${{ matrix.image != 'normal' && format('fw-{0}', matrix.image) || 'fw' }} ${{ matrix.board }}
       # The application slots of the partition table are 0x640000 bytes.
       - name: Report the image size
         working-directory: paperust
