@@ -29,6 +29,9 @@ impl Profile {
                 hyphen_files: 1,
                 hyphen_file_bytes: HYPHEN_FILE_BYTES_LITE,
                 hyphen_reserve: Some(HYPHEN_RESERVE),
+                catalog_entries: 20,
+                catalog_kept: 0,
+                tls: false,
             },
             Profile::Full => Limits {
                 sleep_image_block: None,
@@ -43,6 +46,9 @@ impl Profile {
                 hyphen_files: 2,
                 hyphen_file_bytes: 1024 * 1024,
                 hyphen_reserve: None,
+                catalog_entries: 50,
+                catalog_kept: 128 * 1024,
+                tls: true,
             },
         }
     }
@@ -121,6 +127,13 @@ pub struct Limits {
     /// The free block that must be left beside a pattern file for it to be read; `None`: no
     /// check ([`Profile::Full`]). 96 KiB on [`Profile::Lite`].
     pub hyphen_reserve: Option<usize>,
+    /// Entries of a feed of a book catalog in memory at once; "More" gives the next ones.
+    pub catalog_entries: usize,
+    /// Bytes of the pages of a catalog kept for Back; past them a page is asked for again: none
+    /// on [`Profile::Lite`], 128 KiB on [`Profile::Full`].
+    pub catalog_kept: usize,
+    /// The image has TLS, for `https` addresses; [`Profile::Lite`] has no memory for it (D8).
+    pub tls: bool,
 }
 
 #[cfg(test)]
@@ -137,7 +150,8 @@ mod tests {
     /// progressive JPEG files within 512 KiB); the C3 keeps the size with the memory it took, the
     /// X4 Pro takes 8192 x 8192 within 1 MiB. A search keeps 100 matches on the C3, 500 on the
     /// X4 Pro. The C3 keeps one pattern file of up to 32 KiB, read beside a free block of
-    /// 96 KiB; the X4 Pro the last two used, of up to 1 MiB.
+    /// 96 KiB; the X4 Pro the last two used, of up to 1 MiB. The C3 has 20 entries of a book
+    /// catalog at a time and no page kept, the X4 Pro 50 and 128 KiB, and TLS.
     #[test]
     fn the_limits_of_each_board_are_the_values_it_had() {
         for board in Board::ALL {
@@ -160,6 +174,9 @@ mod tests {
                             hyphen_files: 2,
                             hyphen_file_bytes: 1_048_576,
                             hyphen_reserve: None,
+                            catalog_entries: 50,
+                            catalog_kept: 131_072,
+                            tls: true,
                         }
                     );
                 }
@@ -180,6 +197,9 @@ mod tests {
                             hyphen_files: 1,
                             hyphen_file_bytes: 32_768,
                             hyphen_reserve: Some(98_304),
+                            catalog_entries: 20,
+                            catalog_kept: 0,
+                            tls: false,
                         }
                     );
                 }

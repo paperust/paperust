@@ -8,6 +8,8 @@ mod apps;
 pub mod book;
 mod browser;
 mod calibre_password;
+mod catalog;
+mod catalogs;
 mod clock_sleep;
 mod ctx;
 mod error;
@@ -51,6 +53,8 @@ use paperust_hal::storage::{Kind, Storage};
 use paperust_platform::InputEvent;
 
 pub use calibre_password::CalibrePassword;
+pub use catalog::CatalogRequest;
+pub use catalogs::Catalog;
 pub use clock_sleep::{ClockFrame, FRAME_WORDS, draw_clock_frame, next_minute_delay};
 pub use firmware_update::{
     FORCED_FILE as FORCED_FIRMWARE_FILE, FirmwareResult, ForcedEnd, UNSIGNED_HOLD_MS, UpdateRequest, forced_end,

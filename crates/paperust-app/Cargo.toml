@@ -21,6 +21,7 @@ paperust-hal.workspace = true
 paperust-hyphen.workspace = true
 paperust-image.workspace = true
 paperust-layout.workspace = true
+paperust-net.workspace = true
 paperust-platform.workspace = true
 paperust-text.workspace = true
 paperust-ui.workspace = true

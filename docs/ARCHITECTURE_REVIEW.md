@@ -296,14 +296,15 @@ The rules:
   state, glyph cache, images. When the radio goes off, the book is reopened at the same
   `SourcePos` (D5), without a reboot. Only one network service runs at a time. Built in stage 4,
   step 3 (`Limits::book_with_radio`).
-- **Compile-time features only for TLS.** mbedTLS and everything built on it (OPDS, LocalSend
-  over HTTPS, update download over HTTPS) is built only into the S3 image.
+- **Compile-time features only for TLS.** mbedTLS and everything built on it (book catalogs and
+  update download over HTTPS, LocalSend over HTTPS) is built only into the S3 image. Catalogs and
+  updates over plain HTTP are in both.
 
 | | Both | Reduced on the C3 | S3 only |
 | --- | --- | --- | --- |
 | Books | all formats, CSS, hyphenation, widow and orphan control, `SourcePos`, footnotes | greedy line breaking, a glyph cache of 8 to 16 KB, smaller image limits, no page pre-rendering | Knuth-Plass, layout on a background thread, page pre-rendering in PSRAM |
 | Fonts | `.epdfont` v2, read from the card on demand | small glyph cache | a whole font held in RAM |
-| Network | web server, Calibre, LocalSend over HTTP, IPP, mDNS, signed updates | one service at a time, the book unloaded | TLS: OPDS, LocalSend over HTTPS, update over Wi-Fi |
+| Network | web server, Calibre, LocalSend over HTTP, IPP, mDNS, signed updates, OPDS over HTTP | one service at a time, the book unloaded | TLS: OPDS, LocalSend and the update over HTTPS |
 
 The first step is to measure on an X3 or an X4 how much heap is free once the radio is up (the
 `heap …` lines of the device log, stage 1 step 6). That number sets the `Lite` limits for the
@@ -1410,7 +1411,7 @@ both images.
 | G9 | Hyphenation patterns from the card (pl, cs, nl, pt…) (done 2026-12-21: pattern files of paperust-hyphen in `/.config/paperust/hyphen`, a converter from hyph-utf8, seven languages shipped; see below) | — |
 | G10 | Layout on a background thread on the S3 (cooperative on the C3) (done 2026-12-22; see below) | A1, D3 |
 | G11 | Firmware update over Wi-Fi, signed (done 2026-12-22; see below) | D6, N2 |
-| G12 | An OPDS client; LocalSend over HTTPS (mbedTLS, S3 only) | N2 |
+| G12 | An OPDS client (done 2026-12-23; see below); LocalSend over HTTPS (mbedTLS, S3 only) | N2 |
 | G13 | Language files from the card, more interface languages | A3 |
 | G14 | New formats as IR producers: DOCX, Mobi/AZW3, RTF | D4 |
 | G15 | A heap high-water mark per screen on the C3 (done 2026-12-22: in the log, by the name of the screen; see below; the numbers wait for a device) | D3 |
@@ -1687,6 +1688,18 @@ starts an update the news of the radio asked for in the same pass, with the radi
 one waited for the next input. Not checked on a device: the handshake with GitHub, the stack left
 (the log line `update: thread ends`), the heap of the C3 during the download, and the whole way
 from the button to the restart.
+
+The OPDS client of G12 was done on 2026-12-23. Apps → Book catalogs keeps up to 16 catalogs in
+`catalogs.txt` of the data folder, joins a network and shows the feeds as lists, with the search
+of the catalog and the formats of a book, which goes to the books folder. The screen
+(`catalog.rs`) holds one window of a feed (20 entries on the C3, 50 on the X4 Pro) and gives the
+platform one numbered request at a time; `paperust_net::opds::net::Driver` does it on a thread
+that ends with it. A feed goes to a temporary file and is read from there, its texts and names
+cut before the XML parser, so that a hostile one costs the parser about 20 KB. TLS is the
+transport of G11, so catalogs over `https` are for the X4 Pro only; the C3 says so. A proxy for the
+C3 could later be one more `Connect`. Not done: OPDS 2.0, facets, covers, loans. Not checked on a
+device: the stack left (the log line `catalog: thread ends`) and the heap of the C3 with a page
+(`with a catalog page`).
 
 ## 7. Owner's decisions and open questions
 

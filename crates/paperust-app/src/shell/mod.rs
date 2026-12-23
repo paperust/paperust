@@ -164,6 +164,13 @@ impl Shell {
         self.nav.active().web_access_code()
     }
 
+    /// What a book catalog is asked for while [`Shell::service`] is [`Service::Catalog`]. The
+    /// platform does it with `paperust_net::opds::net::Driver` and answers with
+    /// [`NetEvent::Catalog`]; one with another number replaces it.
+    pub fn catalog_request(&self) -> Option<&crate::CatalogRequest> {
+        self.nav.active().catalog_request()
+    }
+
     /// The orientation of the frame the shell drew last, which the platform shows it in.
     pub fn shown_orientation(&self) -> Orientation {
         self.shown
@@ -648,13 +655,16 @@ impl Shell {
     }
 
     /// News from the radio, for the file transfer screen; ignored elsewhere. Books Calibre
-    /// and LocalSend sent show in the library, and those Calibre deleted leave the recent
+    /// and LocalSend sent and a catalog gave show in the library, and those Calibre deleted leave the recent
     /// list, wherever the news finds the shell.
     pub(crate) fn net_event(&mut self, renderer: &mut Renderer, event: NetEvent) -> Action {
         match &event {
             NetEvent::Calibre(CalibreStatus::Received)
             | NetEvent::LocalSend(LocalSendStatus::Received { .. })
-            | NetEvent::Printer(PrinterStatus::Printed { .. }) => self.ctx.library_stale = true,
+            | NetEvent::Printer(PrinterStatus::Printed { .. })
+            | NetEvent::Catalog { update: paperust_net::opds::net::Update::Saved { .. }, .. } => {
+                self.ctx.library_stale = true
+            }
             NetEvent::Calibre(CalibreStatus::Deleted { path }) => {
                 self.ctx.forget(std::slice::from_ref(path));
                 self.ctx.library_stale = true;

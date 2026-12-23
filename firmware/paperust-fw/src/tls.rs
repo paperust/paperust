@@ -1,8 +1,9 @@
-//! HTTPS for the update over Wi-Fi on the ESP32-S3: mbedTLS through esp-tls, with the
+//! HTTPS for the update over Wi-Fi and the book catalogs on the ESP32-S3: mbedTLS through esp-tls, with the
 //! certificate checked against the host and the root certificates of ESP-IDF. ESP-IDF does not
 //! check the dates of certificates (`CONFIG_MBEDTLS_HAVE_TIME_DATE` is off), so a clock that
-//! was never set, or runs on local time, does not stop an update; what is downloaded is
-//! trusted by its own signature. The ESP32-C3 has no memory for TLS and reads the mirror.
+//! was never set, or runs on local time, does not stop a connection; an update is trusted by its
+//! own signature, a catalog by its certificate alone, an expired one too. The ESP32-C3 has no
+//! memory for TLS: it reads the mirror and catalogs over HTTP.
 //!
 //! The socket never blocks, and every wait, those of the handshake too, sees the stop and a
 //! deadline ([`Tcp::pause`]); the blocking calls of esp-tls see neither.
@@ -84,7 +85,7 @@ struct Tcp {
 }
 
 impl Tcp {
-    /// A short wait before the connection is tried again, on the thread of the update, which
+    /// A short wait before the connection is tried again, on the thread of the download, which
     /// has nothing else to do; an error once the service stops or the time is up.
     fn pause(&self) -> Poll<Result<(), EspError>> {
         if self.limits.is_stopped() || self.limits.is_past() {

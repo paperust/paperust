@@ -106,7 +106,8 @@ page.
 - **Network:** Wi-Fi (saved networks, scan, WPA2 hotspot `Paperust` with a random password), a
   web server for file transfer with a QR code and an access code on the screen, also reachable as
   `http://paperust.local`, Calibre wireless device, LocalSend receiver, a driverless
-  IPP printer, time sync over NTP; while the web server or the printer runs, one mDNS responder
+  IPP printer, book catalogs (OPDS, over HTTPS on the X4 Pro only) with search and download to the
+  books folder, time sync over NTP; while the web server or the printer runs, one mDNS responder
   announces the reader's name and them; one network service at a time. On the X3 and X4 the open book
   is closed while Wi-Fi is on (time sync from its settings) and reopens at the same place
   after it, so that the book and the radio never share the memory.
@@ -185,7 +186,7 @@ Rust program could use have repositories of their own:
 | [paperust-epd](https://github.com/paperust/paperust-epd) | E-paper panel bus, panel probe and drivers: UC8279 and UC8179 (X4 Pro), UC8279 and UC8253 (X3), SSD1677 (X4) |
 | [paperust-drivers](https://github.com/paperust/paperust-drivers) | Drivers for the I2C chips of Xteink readers: GT911 touch, BQ27220 and CW2017 fuel gauges, BM8563 and DS3231 real-time clocks |
 | [paperust-image](https://github.com/paperust/paperust-image) | BMP, baseline and progressive JPEG and PNG decoding, with dithering and scaling row by row |
-| [paperust-net](https://github.com/paperust/paperust-net) | Network services: HTTP server core, Calibre wireless device, LocalSend receiver, IPP printer, mDNS and SNTP |
+| [paperust-net](https://github.com/paperust/paperust-net) | Network services: HTTP server core, Calibre wireless device, LocalSend receiver, IPP printer, OPDS catalogs, mDNS and SNTP |
 | [paperust-site](https://github.com/paperust/paperust-site) | The documentation site, built with Astro and Starlight |
 
 The same descriptions open each repository's README and the

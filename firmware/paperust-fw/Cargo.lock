@@ -1019,6 +1019,7 @@ dependencies = [
  "paperust-hyphen",
  "paperust-image",
  "paperust-layout",
+ "paperust-net",
  "paperust-platform",
  "paperust-text",
  "paperust-ui",
@@ -1141,6 +1142,7 @@ dependencies = [
  "memchr",
  "paperust-image",
  "paperust-text",
+ "quick-xml",
 ]
 
 [[package]]

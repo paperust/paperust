@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use paperust_gfx::{Orientation, View};
 
-use crate::screens::apps::{APPS_ROWS, CALIBRE_ROW, LOCALSEND_ROW, PRINTER_ROW, TRANSFER_ROW};
+use crate::screens::apps::{CALIBRE_ROW, LOCALSEND_ROW, PRINTER_ROW, TRANSFER_ROW};
 use crate::screens::go_to::GO_TO_ROWS;
 use crate::screens::message::{Return, Working};
 use crate::screens::settings::{SettingsAction, SettingsScreen};
@@ -4240,7 +4240,6 @@ fn open_printer(shell: &mut Shell, renderer: &mut Renderer) {
     while !(shell.top() == Kind::Apps && shell.menu_selection() == Some(PRINTER_ROW)) {
         press(shell, renderer, DOWN);
     }
-    assert_eq!(PRINTER_ROW, APPS_ROWS - 1, "the last row");
     assert_eq!(press(shell, renderer, POWER), Action::Refresh(RefreshMode::Half));
     assert!(transfer(shell).offers_hotspot(), "clients may join the hotspot");
     assert_eq!(shell.take_net_request(), None);
@@ -4384,6 +4383,7 @@ fn the_printer_serves_on_the_hotspot() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+mod catalog;
 mod layout_thread;
 mod radio;
 mod wifi_update;
@@ -4773,6 +4773,11 @@ fn a_link_on_a_small_heap_stops_the_layout_and_needs_a_block() {
 
 /// Types `text` on the keyboard of a search by taps on its keys, then taps Confirm.
 fn type_search(shell: &mut Shell, renderer: &mut Renderer, text: &str) {
+    type_on(paperust_ui::KeyboardLayout::Search, shell, renderer, text);
+}
+
+/// Types `text` on a keyboard with `layout` by taps on its keys, then taps Confirm.
+fn type_on(layout: paperust_ui::KeyboardLayout, shell: &mut Shell, renderer: &mut Renderer, text: &str) {
     let margin = shell.ctx.theme.metrics.margin_side;
     let width = shown(shell, renderer).screen_width();
     let tap_key = |shell: &mut Shell, renderer: &mut Renderer, (row, column): (i32, i32)| {
@@ -4780,7 +4785,7 @@ fn type_search(shell: &mut Shell, renderer: &mut Renderer, text: &str) {
         tap(shell, renderer, key.x + key.width / 2, key.y + key.height / 2)
     };
     for character in text.chars() {
-        let key = paperust_ui::KeyboardLayout::Search.position(character).unwrap();
+        let key = layout.position(character).unwrap();
         assert_eq!(tap_key(shell, renderer, key), Action::Refresh(RefreshMode::Fast), "{character}");
     }
     tap_key(shell, renderer, (0, 8));
