@@ -19,7 +19,7 @@ use paperust_platform::{Board, InputEvent};
 use paperust_runtime::{HeapMark, HeapMarks, Host, Power, Screen};
 
 use crate::esp_sys_ext::heap;
-use crate::{C3Clock, SD_ROOT, buttons, clock_wake, log_heap, net, panel, power, spi, supply, update};
+use crate::{C3Clock, SD_ROOT, buttons, cable, clock_wake, log_heap, net, panel, power, spi, supply, update};
 
 /// How often the heap is logged: the measurements of RAM on the device.
 const REPORT_EVERY: Duration = Duration::from_secs(30);
@@ -189,7 +189,11 @@ impl<Card> Host for XteinkC3<Card> {
         match clock {
             // On battery in "Power saving" (X3): the timer wakes at the next minute.
             Some(frame) => clock_wake::sleep(self.board, &frame, frame.utc_seconds, self.shown_at.elapsed()),
-            None => power::deep_sleep(self.board, self.external_now),
+            None => match cable::wake_after() {
+                // The test image, which nobody is there to wake: GPIO13 stays high for the timer.
+                Some(delay) => power::deep_sleep_with_timer(self.board, delay),
+                None => power::deep_sleep(self.board, self.external_now),
+            },
         }
     }
 

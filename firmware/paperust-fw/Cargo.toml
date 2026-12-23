@@ -22,6 +22,10 @@ rollback-test = []
 # 8080, or display mode; on the C3 display mode only. Version `<version>+remote`, file
 # `paperust-<board>-remote.bin` (`just fw-remote`). Never in the normal images.
 remote = ["dep:paperust-remote"]
+# The test image (docs/CABLE.md): the reader driven from a computer over the USB cable, on a
+# folder of its own on the card. Version `<version>+cable`, file `paperust-<board>-cable.bin`
+# (`just fw-cable`). Never in the normal images, never with `remote`.
+cable = ["dep:paperust-remote"]
 # Trust the development signing key for updates (crates/paperust-platform/keys): every local
 # build (`just fw`). A release image (`PAPERUST_RELEASE=1 just fw`) leaves it out and trusts only
 # the release keys (docs/RELEASE.md).

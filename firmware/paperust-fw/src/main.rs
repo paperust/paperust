@@ -4,6 +4,7 @@
 
 mod app_desc;
 mod battery;
+mod cable;
 mod clock;
 mod clock_wake;
 #[allow(unsafe_code)]
@@ -28,6 +29,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+use cable::{SD_MOUNT, SD_ROOT};
 use esp_idf_svc::fs::fatfs::Fatfs;
 use esp_idf_svc::hal::delay::Delay;
 use esp_idf_svc::hal::gpio::{AnyIOPin, PinDriver, Pull};
@@ -131,8 +133,6 @@ fn log_layout_stack() {
 /// How often the input thread samples the buttons.
 const BUTTON_SAMPLE_MS: u64 = 10;
 
-/// Mount point of the SD card; `std::fs` works below it.
-const SD_ROOT: &str = "/sd";
 /// Files open at once on the card. A book in a font from the card with a picture being converted
 /// takes 7, and the layout thread lets the main loop open its own beside them: the place saved, a
 /// note, a search, an upload. Within `CONFIG_FATFS_FS_LOCK` of sdkconfig.
@@ -336,9 +336,10 @@ fn main() -> Result<(), sys::EspError> {
     )
     .and_then(|host| SdCardDriver::new_mmc(host, &SdCardConfiguration::new()))
     .and_then(|card| Fatfs::new_sdcard(0, card))
-    .and_then(|fatfs| MountedFatfs::mount(fatfs, SD_ROOT, SD_OPEN_FILES));
+    .and_then(|fatfs| MountedFatfs::mount(fatfs, SD_MOUNT, SD_OPEN_FILES));
     let sd = match sd {
         Ok(mounted) => {
+            cable::make_root();
             report_sd();
             Some(mounted)
         }
@@ -386,7 +387,7 @@ fn main() -> Result<(), sys::EspError> {
         renderer.insert_font(*id, family.clone());
     }
     let footer = format!("Paperust {} {}", app_desc::version!(), BOARD.name());
-    // The card through the FAT file system the VFS mounts at `SD_ROOT`.
+    // The card through the FAT file system the VFS mounts at `SD_MOUNT`.
     let mut app = Shell::new(std::sync::Arc::new(StdStorage), SD_ROOT, footer);
     app.set_touch_screen(has_touch);
     app.set_front_light(BOARD.has_front_light());
@@ -453,7 +454,7 @@ fn main() -> Result<(), sys::EspError> {
     }
     #[cfg(not(feature = "remote"))]
     {
-        let mut runtime = Runtime::new(board, app, renderer);
+        let mut runtime = Runtime::new(cable::wrap(board, BOARD, APP_NAME), app, renderer);
         if card_mounted {
             update::forced_at_start(&mut runtime, std::path::Path::new(SD_ROOT), &update_rules);
         }
@@ -462,16 +463,16 @@ fn main() -> Result<(), sys::EspError> {
         // with its progress.
         runtime.start();
         // The reader is up and drew its first screen; a new image is confirmed a while later.
-        runtime.host().confirmation.first_screen();
+        cable::board(runtime.host_mut()).confirmation.first_screen();
 
         // The radio of the file transfer screen; off until the screen asks for it.
         // The printer's page is the screen in portrait.
         let page = (i32::from(width.min(height)), i32::from(width.max(height)));
         match net::Radio::new(peripherals.modem, SD_ROOT, page, boot) {
-            Ok(radio) => runtime.host_mut().radio = Some(radio),
+            Ok(radio) => cable::board(runtime.host_mut()).radio = Some(radio),
             Err(error) => log::error!("wifi: no driver: {error}"),
         }
-        runtime.host_mut().last_report = Instant::now();
+        cable::board(runtime.host_mut()).last_report = Instant::now();
         runtime.run()
     }
 }

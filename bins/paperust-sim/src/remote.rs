@@ -15,7 +15,7 @@ use paperust_remote::config::{ConfigFile, Hotspot};
 use paperust_remote::{Display, Facts, Heap, Link, LinkKind, MemoryPlanes, Mode, Remote, Server, State};
 use paperust_runtime::Runtime;
 
-use crate::device::{SimBoard, parts};
+use crate::device::{SimBoard, footer, parts};
 
 /// How long the loop waits when it rested: the panel of the device is not faster.
 const REST: Duration = Duration::from_millis(10);
@@ -99,7 +99,7 @@ pub fn run(options: &Options) -> Result<(), String> {
         state.link = Some(link(config.config().hotspot));
         state.config = Some(config);
         let (mut board, app, renderer) =
-            parts(options.board, options.sd, now(), options.board.profile() == Profile::Full);
+            parts(options.board, options.sd, now(), options.board.profile() == Profile::Full, footer(options.board));
         board.set_now(now());
         board.set_remote_image();
         server = match mode {

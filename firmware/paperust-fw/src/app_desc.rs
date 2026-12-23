@@ -12,7 +12,7 @@ use esp_idf_svc::sys;
 
 /// The version of the image, in the descriptor, the footer and the status of the web server:
 /// a literal, which `format!` takes into its string as it did before the remote image.
-#[cfg(not(feature = "remote"))]
+#[cfg(not(any(feature = "remote", feature = "cable")))]
 macro_rules! version {
     () => {
         env!("CARGO_PKG_VERSION")
@@ -23,6 +23,13 @@ macro_rules! version {
 macro_rules! version {
     () => {
         concat!(env!("CARGO_PKG_VERSION"), "+remote")
+    };
+}
+/// The version of the test image: the suffix `+cable` tells it apart (docs/CABLE.md).
+#[cfg(feature = "cable")]
+macro_rules! version {
+    () => {
+        concat!(env!("CARGO_PKG_VERSION"), "+cable")
     };
 }
 pub(crate) use version;

@@ -1,0 +1,99 @@
+# Paperust over the cable: a device checked from a computer
+
+A separate "test" image of the firmware, built with the Cargo feature `cable`, lets a script on a
+computer drive a device over its USB cable: press its buttons, read its frames, put files on its
+card, let it sleep and wake, and read its log, all over the one port. The simulator runs the same
+image (`--cable`), so the same scenario runs on both and the frames are compared.
+
+State: built and tested against the simulator. Not yet run on a device.
+
+## Why not the remote image
+
+The remote image ([REMOTE.md](REMOTE.md)) is driven over Wi-Fi. It holds its link for its whole
+life, so the Wi-Fi screens, the memory of the radio and the sleep of the device are not those of the
+normal image, and on the X3 and X4 it has no reader at all. The test image leaves all of that to the
+application:
+
+| | Remote image | Test image |
+| --- | --- | --- |
+| Driven over | Wi-Fi, HTTP with a code | the USB cable, no code |
+| Wi-Fi of the application | answered by the image | its own |
+| Sleep | emulated | real; a timer wakes the device |
+| The reader on X3 and X4 | no | yes |
+| Card | the whole card | the folder `/paperust-test` alone |
+| Memory it takes | the server, the mirror | about 8 KB of buffers and a stack, and the mirror |
+
+Whoever holds the cable can write the flash too, so the test image asks for no code. The normal and
+the remote images hold none of it: `just fw` looks for the name of the protocol
+(`paperust-cable-protocol`).
+
+## Parts
+
+| Place | What |
+| --- | --- |
+| `crates/paperust-remote/src/cable.rs` | `Cable<H>`, a `Host` around the board's: the protocol, the files, the input queue; the mirror and the input script are those of the remote image |
+| `firmware/paperust-fw/src/cable.rs` | the USB Serial/JTAG driver under the console, the thread that reads lines, the wake-up timer, the folder of the card |
+| `bins/paperust-sim/src/cable.rs` | `--cable`: the same on the standard streams |
+| `tools/cable/paperust_cable.py` | the client (the standard library only) |
+| `tools/cable/check.py` | the scenario of the check and the comparison of frames |
+
+The reader of the test image takes `/paperust-test` for its card, and no request leaves it. The
+books, the settings and the saved networks on the card stay as they are. The test image is
+`paperust-<board tag>` like any other, with the version `<version>+cable`, so an update leaves it.
+
+## Using it
+
+```sh
+just cable-check x4pro                             # the scenario on the simulator
+just fw-cable x4pro                                # the image -> out/fw/paperust-x4pro-cable.bin
+just backup-flash ~/x4pro-flash.bin                # once, before the first write
+just flash-app1 x4pro-cable                        # into the spare slot, and boot it
+just cable-check x4pro /dev/cu.usbmodem1101        # on the device and the simulator, compared
+just boot-app0                                     # back to the firmware in app0
+```
+
+`PAPERUST_PORT` names the port for esptool. Only one program can use the port at a time.
+`cable-check` leaves the frames in `out/cable/sim` and `out/cable/device`, and the log of the device
+in `out/cable/device.log`. It fails when a step ends on another screen, a frame differs in one
+pixel, or the log shows a panic or a watchdog.
+
+## The protocol
+
+A line `@ID VERB ARGUMENTS*CRC` is a request. The answer is any number of `@ID data ...*CRC` lines
+and one `@ID ok ...*CRC` or `@ID error WHY*CRC`. The CRC-32 (that of zlib, eight hexadecimal digits)
+covers the text between `@` and `*`. Every other line is the log. A request line is at most 2,048
+bytes. A damaged line gets no answer: the client asks again under the same id, and a request already
+carried out is answered again without being carried out twice. One request at a time.
+
+Paths are absolute on the test card and in base64, as are names and data.
+
+| Request | Answer |
+| --- | --- |
+| `hello` | `paperust-cable-protocol 1` |
+| `status` | JSON: `screen`, and `status` as `/api/status` of the remote image: heap, battery, light, frame |
+| `input SCRIPT` | the events queued; the script of the simulator's `--script` (`down`, `power-hold`, `tap:X:Y`, `swipe-left`) |
+| `idle MS` | once the reader took all input and has nothing left to do: the frame number and the screen; `error busy` after `MS` |
+| `watch` | the X3 and X4 keep a copy of the frames of the next 10 minutes |
+| `frame` | pieces `OFFSET BASE64` of the frame in PackBits, then its number, width, height, gray, length, CRC, refresh, orientation |
+| `pretend PERCENT\|none [UTC]`, `pretend no` | the battery and the time the application is told, on battery, so that frames do not depend on them; the end of it |
+| `awake 0\|1` | whether the auto-sleep is held off, as it is from a start on |
+| `wake SECONDS` | the timer that ends the next sleeps (10 s from a start on); 0: only Power does |
+| `restart` | `ok`, then a new start |
+| `clear` | `ok`, then a new start with an empty test card: FAT does not delete a file while it is open |
+| `list FOLDER` | `f\|d SIZE NAME` for each name, then their number |
+| `get PATH OFFSET` | up to 32 pieces `OFFSET BASE64`, then the size of the file |
+| `put PATH`, `piece OFFSET BASE64`, `end` | a file, 768 bytes a piece; `end` gives its size |
+| `remove PATH` | a file, or a folder with all in it |
+
+Before a sleep the device writes `@- sleep SECONDS CLOCK*CRC`; its USB port then goes until the timer
+wakes it. With the timer on, the clock on battery is not kept through the sleep, because its own timer
+would put the device back to sleep every minute; `wake 0` leaves the sleep as in the normal image.
+After every start `pretend`, `awake` and `wake` are back at their defaults.
+
+## Limits
+
+- The input goes in after the buttons and the touch controller: their drivers, the wake by Power and
+  what the panel really shows need a person.
+- The frame is the one handed to the panel driver, not a picture of the panel.
+- The memory of the X3 and X4 is smaller by the test image's own buffers; the marks of the heap are
+  to be read with that in mind.

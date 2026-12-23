@@ -99,6 +99,14 @@ impl SimBoard {
         self.clock_ms = now_ms;
     }
 
+    /// What the arguments of the simulator set: the servers of a time sync, the folders of an
+    /// update and the wall clock with external power.
+    pub(crate) fn set_sources(&mut self, ntp: Vec<String>, updates: Vec<String>, plugged: Option<i64>) {
+        self.ntp_servers = ntp;
+        self.update_sources = updates;
+        self.wall_clock = plugged.map(|utc| (utc, true));
+    }
+
     /// A time sync with [`paperust_net::sntp`], waited for: the wall clock is set to its time.
     fn sync_time(&mut self) -> TimeStatus {
         if self.ntp_servers.is_empty() {
@@ -319,6 +327,11 @@ impl Host for SimBoard {
 /// The stack of the layout thread: ample for a build without optimization.
 const LAYOUT_STACK: usize = 2 * 1024 * 1024;
 
+/// The line at the foot of the screens that show the version.
+pub(crate) fn footer(board: Board) -> String {
+    format!("simulator, {}", board.name())
+}
+
 /// The board, the application and the renderer of a device started when the clock reads
 /// `now_ms`. With `layout_thread`, books are laid out on a thread in idle time, as on the X4 Pro;
 /// without, on the thread of the loop, where a script always meets the same pages.
@@ -327,6 +340,7 @@ pub(crate) fn parts(
     sd_root: &Path,
     now_ms: u64,
     layout_thread: bool,
+    footer: String,
 ) -> (SimBoard, Shell, Renderer<'static>) {
     let (width, height) = board.panel_size();
     let new_renderer = || {
@@ -356,7 +370,7 @@ pub(crate) fn parts(
         sleep_clock: None,
         remote_image: false,
     };
-    let mut app = Shell::new(Arc::new(StdStorage), sd_root, format!("simulator, {}", board.name()));
+    let mut app = Shell::new(Arc::new(StdStorage), sd_root, footer);
     app.set_touch_screen(board.has_touch());
     app.set_front_light(board.has_front_light());
     app.set_button_row(board.has_button_row());
@@ -375,7 +389,7 @@ impl Device {
 
     /// A device started when the clock reads `now_ms`, with or without a layout thread.
     pub fn new_at(board: Board, sd_root: &Path, now_ms: u64, layout_thread: bool) -> Self {
-        let (host, app, renderer) = parts(board, sd_root, now_ms, layout_thread);
+        let (host, app, renderer) = parts(board, sd_root, now_ms, layout_thread, footer(board));
         let mut device = Self { runtime: Runtime::new(host, app, renderer) };
         device.runtime.start();
         device.runtime.auto_sleep();

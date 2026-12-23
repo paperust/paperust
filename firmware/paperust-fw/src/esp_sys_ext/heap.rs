@@ -18,6 +18,18 @@ pub fn largest_free_block(caps: u32) -> usize {
     unsafe { sys::heap_caps_get_largest_free_block(caps) }
 }
 
+/// Free memory for the status of the remote and the test image: internal RAM and PSRAM (none on
+/// the C3).
+#[cfg(any(feature = "remote", feature = "cable"))]
+pub fn for_status() -> paperust_remote::Heap {
+    const INTERNAL: u32 = sys::MALLOC_CAP_INTERNAL | sys::MALLOC_CAP_8BIT;
+    paperust_remote::Heap {
+        free: free_size(INTERNAL) as u32,
+        largest: largest_free_block(INTERNAL) as u32,
+        psram_free: free_size(sys::MALLOC_CAP_SPIRAM) as u32,
+    }
+}
+
 /// The least free memory taken by [`take_lowest`] so far.
 #[cfg(feature = "esp32c3")]
 static LOWEST: AtomicUsize = AtomicUsize::new(usize::MAX);

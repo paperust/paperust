@@ -14,6 +14,8 @@
 
 #[path = "../app_desc.rs"]
 mod app_desc;
+#[path = "../cable.rs"]
+mod cable;
 #[path = "../esp_sys_ext/mod.rs"]
 #[allow(unsafe_code)]
 mod esp_sys_ext;
@@ -47,6 +49,7 @@ mod supply;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use cable::{SD_MOUNT, SD_ROOT};
 use esp_idf_svc::fs::fatfs::Fatfs;
 use esp_idf_svc::hal::gpio::{AnyIOPin, PinDriver, Pull};
 use esp_idf_svc::hal::peripherals::Peripherals;
@@ -113,9 +116,6 @@ const _: () = {
     assert!(matches!(Board::X4.power().battery, BatterySource::Adc { pin } if pin.number() == 0));
     assert!(matches!(Board::X4.power().external, ExternalSign::DetectPin(pin) if pin.number() == 20));
 };
-
-/// Mount point of the SD card; `std::fs` works below it.
-const SD_ROOT: &str = "/sd";
 
 /// The wall clock of X3.
 type C3Clock = wall_clock::WallClock<Ds3231<i2c::SharedI2c<'static>>>;
@@ -290,9 +290,12 @@ fn main() -> Result<(), sys::EspError> {
     )
     .and_then(|host| SdCardDriver::new_spi(host, &SdCardConfiguration::new()))
     .and_then(|card| Fatfs::new_sdcard(0, card))
-    .and_then(|fatfs| MountedFatfs::mount(fatfs, SD_ROOT, 8));
+    .and_then(|fatfs| MountedFatfs::mount(fatfs, SD_MOUNT, 8));
     let sd = match sd {
-        Ok(mounted) => Some(mounted),
+        Ok(mounted) => {
+            cable::make_root();
+            Some(mounted)
+        }
         Err(error) => {
             log::error!("sd: mount failed: {error}");
             None
@@ -305,7 +308,7 @@ fn main() -> Result<(), sys::EspError> {
         renderer.insert_font(*id, family.clone());
     }
     let footer = format!("Paperust {} {}", app_desc::version!(), board.name());
-    // The card through the FAT file system the VFS mounts at `SD_ROOT`.
+    // The card through the FAT file system the VFS mounts at `SD_MOUNT`.
     let mut app = Shell::new(std::sync::Arc::new(StdStorage), SD_ROOT, footer);
     app.set_touch_screen(false);
     app.set_front_light(false);
@@ -380,12 +383,12 @@ fn main() -> Result<(), sys::EspError> {
     }
     #[cfg(not(feature = "remote"))]
     {
-        let mut runtime = Runtime::new(host, app, renderer);
+        let mut runtime = Runtime::new(cable::wrap(host, board, APP_NAME), app, renderer);
         // The update at start from `force_update.bin`, as on X4 Pro.
         if card_mounted {
             update::forced_at_start(&mut runtime, std::path::Path::new(SD_ROOT), &update_rules);
         }
-        let host = runtime.host_mut();
+        let host = cable::board(runtime.host_mut());
         host.read = host.sensors.read(boot.elapsed().as_millis() as u32);
         let battery = host.read.0.percentage;
         runtime.app_mut().set_battery(battery);
@@ -393,12 +396,12 @@ fn main() -> Result<(), sys::EspError> {
         esp_sys_ext::heap::take_lowest();
         runtime.start();
         // A new image is confirmed a while after its first screen.
-        runtime.host().confirmation.first_screen();
+        cable::board(runtime.host_mut()).confirmation.first_screen();
         log_heap("with the first screen");
 
         // For the radio driver, which `esp_sys_ext` lends it each time it starts.
         esp_sys_ext::peripherals::give_up_modem(peripherals.modem);
-        runtime.host_mut().last_report = Instant::now();
+        cable::board(runtime.host_mut()).last_report = Instant::now();
         runtime.run()
     }
 }

@@ -204,7 +204,7 @@ crates/paperust-platform       boards as data (pins, panel, power policy, memory
 crates/paperust-builtin-fonts  the fonts built into the firmware
 crates/paperust-update         the firmware update over Wi-Fi: the signed manifest and the download
 crates/paperust-web            the web file manager: the routes of the web server and its page (fuzz/: fuzz target)
-crates/paperust-remote         the remote image: the board wrapped for a browser or a test, the mirror of the frames (fuzz/: fuzz targets)
+crates/paperust-remote         the remote image and the test image: the board wrapped for a browser or a test, the mirror of the frames (fuzz/: fuzz targets)
 firmware/paperust-fw           ESP-IDF firmware: the boards under the runtime (separate Cargo workspace, built in Docker)
 bins/paperust-sim              PC simulator: a simulated board under the runtime
 bins/paperust-sign             signs firmware images and makes signing keys (`just sign`, `just keygen`)
@@ -215,6 +215,7 @@ tools/otadata.py               builds and decodes the OTA boot-slot selector
 tools/tz                       generates the time zone table from a pinned tzdata release
 tools/web                      HTTP limit and load checks of the web server on a reader
 tools/remote                   a Python client of the remote API and an example test
+tools/cable                    a Python client of the test image over USB and the device check
 tools/siblings                 the shared Cargo [patch] and [env] configuration for side-by-side checkouts
 docs/                          plan, task list, navigation, firmware update notes, interface design
 ```
@@ -267,6 +268,7 @@ nix develop -c just fw x4pro              # X4 Pro (ESP32-S3) -> out/fw/paperust
 nix develop -c just fw xteink-c3          # X3 + X4 (ESP32-C3) -> out/fw/paperust-xteink-c3.bin
 nix develop -c just fw-remote x4pro       # the remote image -> out/fw/paperust-x4pro-remote.bin
 nix develop -c just fw-remote xteink-c3   # display mode only -> out/fw/paperust-xteink-c3-remote.bin
+nix develop -c just fw-cable x4pro        # the test image -> out/fw/paperust-x4pro-cable.bin
 ```
 
 The remote image ([docs/REMOTE.md](docs/REMOTE.md)) is the same firmware with the Cargo feature
@@ -276,7 +278,12 @@ the remote API (`paperust-remote-api`), and `just fw-remote` if the remote image
 check a built image as the updater of a board does:
 `cargo run -p paperust-platform --features dev-key --example verify_image -- x4pro out/fw/paperust-x4pro-remote.bin`.
 
-`just fw` and `just fw-remote` sign the image they build: a local build trusts the development
+The test image ([docs/CABLE.md](docs/CABLE.md)), Cargo feature `cable`, version `<version>+cable`, is
+the same firmware driven from a computer over the USB cable, on the folder `/paperust-test` of the
+card. `just cable-check` runs one scenario on the simulator and, given a port, on a device, and
+compares their frames.
+
+`just fw`, `just fw-remote` and `just fw-cable` sign the image they build: a local build trusts the development
 key, whose private half is in the repository (`crates/paperust-platform/keys`), and is signed
 with it, so it installs on a device running another local build. `just sign IMAGE [KEY]` signs
 any image. A release build (`PAPERUST_RELEASE=1 PAPERUST_SIGNING_KEY=<path> just fw x4pro`)
@@ -317,6 +324,7 @@ or a test, on real time, as the firmware's remote image does on a device.
 ```sh
 nix develop -c just sim-remote 8080 x4pro   # the page and the API on http://127.0.0.1:8080/
 nix develop -c just remote-smoke            # tools/remote/example_test.py against it
+nix develop -c just cable-check x4pro       # the device check against the simulator's test image
 ```
 
 ## Verification
@@ -368,11 +376,11 @@ there is no `unwrap` or unchecked index on file data. Work is split into tasks i
 [.github/workflows/check.yaml](.github/workflows/check.yaml) runs on every push to `main` and on
 pull requests. Both jobs check the library repositories out next to this one:
 
-- `host`: `nix develop -c sh -c 'just siblings && just check'`;
-- `firmware`: `just fw` and `just fw-remote` for `x4pro` and `xteink-c3` in Docker, each image
+- `host`: `nix develop -c sh -c 'just siblings && just check && just cable-check'`;
+- `firmware`: `just fw`, `just fw-remote` and `just fw-cable` for `x4pro` and `xteink-c3` in Docker, each image
   uploaded as an artifact (`paperust-x4pro`, `paperust-xteink-c3`, `paperust-x4pro-remote`,
-  `paperust-xteink-c3-remote`) with its share of the application slot in the job summary; an image
-  larger than the slot, a normal image with the remote code or a remote image without it fails
+  `paperust-xteink-c3-remote`, `paperust-x4pro-cable`, `paperust-xteink-c3-cable`) with its share of the application slot in the job summary; an image
+  larger than the slot, a normal image with the remote or the test code, or one of those images without its own, fails
   the job.
 
 The CI of each library repository that depends on other Paperust libraries through the shared
