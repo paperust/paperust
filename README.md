@@ -204,6 +204,7 @@ crates/paperust-runtime        the loop of the reader over the Host trait, for b
 crates/paperust-ui             UI elements and widgets (the list, the dialog, the status line), the theme, the keyboard, the home and clock views, QR codes
 crates/paperust-gfx            the renderer on the 1-bit frame buffer, in four orientations (fuzz/: fuzz targets)
 crates/paperust-hal            hardware traits: Clock, Storage (the card), and RefreshMode of paperust-epd
+crates/paperust-identity       the certificate a device shows to LocalSend senders
 crates/paperust-platform       boards as data (pins, panel, power policy, memory profile), input, touch, battery, clock time, front light, firmware image check (fuzz/: fuzz target)
 crates/paperust-builtin-fonts  the fonts built into the firmware
 crates/paperust-update         the firmware update over Wi-Fi: the signed manifest and the download

@@ -18,10 +18,11 @@ the simulator can show:
   folder and the fonts of the card were not found. `clippy.toml` forbids it.
 
 Over Wi-Fi, by hand with the same client, an X4 Pro also passed the scan, a saved network, the
-hotspot (nothing joined it), the web server (3 MB there and back), LocalSend, a printed page, the
-time from NTP, and Project Gutenberg over HTTPS with two downloaded books. The release 0.1.0
-installed from `/firmware.bin` and from GitHub, and a reset in the middle of the writing left the
-running firmware as it was. Not tried: Calibre, printing from macOS or iOS themselves.
+hotspot (nothing joined it), the web server (3 MB there and back), LocalSend over HTTP and HTTPS
+(sent by `curl`), a printed page, the time from NTP, and Project Gutenberg over HTTPS with two
+downloaded books. The release 0.1.0 installed from `/firmware.bin` and from GitHub, and a reset in
+the middle of the writing left the running firmware as it was. Not tried: Calibre, printing from
+macOS or iOS themselves.
 
 These runs found two more defects:
 

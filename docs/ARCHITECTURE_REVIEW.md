@@ -1411,7 +1411,7 @@ both images.
 | G9 | Hyphenation patterns from the card (pl, cs, nl, pt…) (done 2026-12-21: pattern files of paperust-hyphen in `/.config/paperust/hyphen`, a converter from hyph-utf8, seven languages shipped; see below) | — |
 | G10 | Layout on a background thread on the S3 (cooperative on the C3) (done 2026-12-22; see below) | A1, D3 |
 | G11 | Firmware update over Wi-Fi, signed (done 2026-12-22; see below) | D6, N2 |
-| G12 | An OPDS client (done 2026-12-23; see below); LocalSend over HTTPS (mbedTLS, S3 only) | N2 |
+| G12 | An OPDS client (done 2026-12-23; see below); LocalSend over HTTPS (mbedTLS, S3 only) (done 2026-12-24; see below) | N2 |
 | G13 | Language files from the card, more interface languages | A3 |
 | G14 | New formats as IR producers: DOCX, Mobi/AZW3, RTF | D4 |
 | G15 | A heap high-water mark per screen on the C3 (done 2026-12-22: in the log, by the name of the screen; see below; the numbers wait for a device) | D3 |
@@ -1700,6 +1700,23 @@ transport of G11, so catalogs over `https` are for the X4 Pro only; the C3 says 
 C3 could later be one more `Connect`. Not done: OPDS 2.0, facets, covers, loans. Not checked on a
 device: the stack left (the log line `catalog: thread ends`) and the heap of the C3 with a page
 (`with a catalog page`).
+
+LocalSend over HTTPS, the rest of G12, was done on 2026-12-24, on the X4 Pro only (D8). LocalSend
+encrypts unless told not to, and then finds a plain receiver only by its announce. The receiver
+takes an optional `localsend::net::Tls` from the platform: the announce names `https` and the
+fingerprint of the certificate, and port 53317 takes TLS and plain HTTP, told apart by the first
+byte. `paperust-identity` makes the certificate, self-signed, from a P-256 key alone, so the same
+key always gives the same fingerprint; the key is random and kept in `localsend.txt` of the data
+folder. Without a key the receiver falls back to HTTP. Trust is that of LocalSend: a sender holds
+the certificate against the announce, which nothing signs, so this hides files from listeners, not
+from one who forges announces.
+
+Measured on the X4 Pro at 160 MHz: a handshake takes 330 ms (510 ms before the curve tables went to
+flash and X25519 out of the build; a sender gives its first request 500 ms), 19 KB of the 24 KB
+stack stay unused, and a file goes at 320 to 340 KB/s against 470 KB/s over HTTP, 185 against 330
+KB/s in the chunks LocalSend sends. `localsend-cli` 1.19.2 took the certificate and sent 8 files (32
+MB) to the same receiver on a computer, with rustls as its TLS. Not checked: the LocalSend app
+itself against the device.
 
 ## 7. Owner's decisions and open questions
 
