@@ -17,6 +17,12 @@ the simulator can show:
 - `DirEntry::file_type` tells neither files nor folders on the device, so the library showed no
   folder and the fonts of the card were not found. `clippy.toml` forbids it.
 
+Over Wi-Fi, by hand with the same client, an X4 Pro also passed the scan, a saved network, the
+hotspot (nothing joined it), the web server (3 MB there and back), LocalSend, a printed page, the
+time from NTP, Project Gutenberg over HTTPS with two downloaded books, and the request for an update,
+which has no release to find yet. Its catalog asked for all the root certificates of ESP-IDF, not the
+common ones. Not tried: Calibre, an update that installs, printing from macOS or iOS themselves.
+
 ## Why not the remote image
 
 The remote image ([REMOTE.md](REMOTE.md)) is driven over Wi-Fi. It holds its link for its whole

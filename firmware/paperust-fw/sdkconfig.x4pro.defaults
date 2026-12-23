@@ -7,9 +7,9 @@ CONFIG_SPIRAM_USE_CAPS_ALLOC=y
 CONFIG_SPIRAM_IGNORE_NOTFOUND=y
 # Wi-Fi and lwIP buffers in PSRAM where they can be, so internal RAM stays for DMA and the panel.
 CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
-# HTTPS for the update over Wi-Fi (src/tls.rs): the root certificates in common use, and the
-# buffers of TLS in PSRAM.
-CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_CMN=y
+# HTTPS for the update over Wi-Fi and the book catalogs (src/tls.rs): all the root certificates of
+# Mozilla, as the common ones leave out that of Project Gutenberg, and the buffers of TLS in PSRAM.
+CONFIG_MBEDTLS_CERTIFICATE_BUNDLE_DEFAULT_FULL=y
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 # The reader runs on the main task. Measured on the device (docs/CABLE.md): an EPUB with
 # a JPEG takes 25 KB of its stack.
