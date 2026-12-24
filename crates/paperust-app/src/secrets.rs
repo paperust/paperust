@@ -72,8 +72,15 @@ pub fn hotspot_password(storage: &dyn Storage, data_root: &Path, random: &mut dy
 /// The private key of the LocalSend certificate: the one kept in `data_root`, or a new one, kept
 /// there so that the fingerprint senders remember stays the same.
 pub fn localsend_key(storage: &dyn Storage, data_root: &Path, random: &mut dyn Rng) -> io::Result<[u8; KEY_LEN]> {
-    if let Some(key) = load_localsend_key(storage, data_root) {
-        return Ok(key);
+    match storage.read_durable_to_string(&data_root.join(LOCALSEND_FILE)) {
+        Ok(text) => {
+            if let Some(key) = parse_localsend_key(&text) {
+                return Ok(key);
+            }
+        }
+        Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::InvalidData) => {}
+        // The key may be there still: a card that fails once must not change the fingerprint.
+        Err(error) => return Err(error),
     }
     let mut key = [0; KEY_LEN];
     random.fill(&mut key);
@@ -83,8 +90,7 @@ pub fn localsend_key(storage: &dyn Storage, data_root: &Path, random: &mut dyn R
     Ok(key)
 }
 
-fn load_localsend_key(storage: &dyn Storage, data_root: &Path) -> Option<[u8; KEY_LEN]> {
-    let text = storage.read_durable_to_string(&data_root.join(LOCALSEND_FILE)).ok()?;
+fn parse_localsend_key(text: &str) -> Option<[u8; KEY_LEN]> {
     let value = |name: &str| text.lines().find_map(|line| line.strip_prefix(name)?.strip_prefix('='));
     let hex = value("key").filter(|hex| hex.len() == 2 * KEY_LEN && value("version") == Some(VERSION))?;
     let mut digits = hex.chars().map(|digit| digit.to_digit(16));
@@ -160,10 +166,15 @@ mod tests {
 
         // A damaged file gives a new key.
         for damaged in ["version=1\nkey=12\n".to_string(), format!("version=1\nkey={}\n", "+1".repeat(KEY_LEN))] {
+            assert_eq!(parse_localsend_key(&damaged), None);
             std::fs::write(root.join(LOCALSEND_FILE), damaged).unwrap();
-            assert_eq!(load_localsend_key(&StdStorage, &root), None);
         }
         assert_ne!(localsend_key(&StdStorage, &root, &mut random).unwrap(), first);
+
+        // A file that cannot be read is no reason for a new one.
+        std::fs::remove_dir_all(&root).unwrap();
+        std::fs::create_dir_all(root.join(LOCALSEND_FILE)).unwrap();
+        assert!(localsend_key(&StdStorage, &root, &mut random).is_err());
         let _ = std::fs::remove_dir_all(&root);
     }
 }
