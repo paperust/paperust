@@ -182,9 +182,9 @@ Used by [paperust-builtin-fonts](../paperust-builtin-fonts) (for `FontId`),
 
 ## Documentation
 
-- [Architecture: repositories](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
-- [Architecture: the reading pipeline](https://paperust-site.paperust.workers.dev/developers/architecture/#the-reading-pipeline)
-- [Verification: fuzzing](https://paperust-site.paperust.workers.dev/developers/verification/#fuzzing)
+- [Architecture: repositories](https://paperust.com/developers/architecture/#repositories)
+- [Architecture: the reading pipeline](https://paperust.com/developers/architecture/#the-reading-pipeline)
+- [Verification: fuzzing](https://paperust.com/developers/verification/#fuzzing)
 
 ## License
 

@@ -159,9 +159,9 @@ Used by the firmware (`firmware/paperust-fw`) and the simulator (`bins/paperust-
 
 ## Documentation
 
-- [Architecture: repositories](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
-- [Wi-Fi and file transfer](https://paperust-site.paperust.workers.dev/guides/wifi-file-transfer/)
-- [Verification: fuzzing](https://paperust-site.paperust.workers.dev/developers/verification/#fuzzing)
+- [Architecture: repositories](https://paperust.com/developers/architecture/#repositories)
+- [Wi-Fi and file transfer](https://paperust.com/guides/wifi-file-transfer/)
+- [Verification: fuzzing](https://paperust.com/developers/verification/#fuzzing)
 
 ## License
 

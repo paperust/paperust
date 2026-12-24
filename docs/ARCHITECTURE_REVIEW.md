@@ -572,7 +572,7 @@ both images.
    address), `with the hotspot` and `serving` (the web server listens), besides `before the
    radio`, `with the radio` (the driver up) and `without the radio` (the driver dropped). How
    the owner takes the measurement and what to send back: the site's
-   [Verification](https://paperust-site.paperust.workers.dev/developers/verification/#the-c3-memory-measurement)
+   [Verification](https://paperust.com/developers/verification/#the-c3-memory-measurement)
    page.
 
 ### Stage 2. The app (L)

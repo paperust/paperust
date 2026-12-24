@@ -11,7 +11,7 @@ the existing firmwares for these devices,
 and in a PC simulator. This repository holds the firmware binary and the host tools; the
 application and its libraries live in sibling repositories (see [Repositories](#repositories)).
 
-Documentation, guides and the roadmap: https://paperust-site.paperust.workers.dev (source in
+Documentation, guides and the roadmap: https://paperust.com (source in
 [paperust-site](https://github.com/paperust/paperust-site)).
 
 Goals:
@@ -38,7 +38,7 @@ use Paperust as your only firmware: install it in the spare slot (see
 [Installing and flashing](#installing-and-flashing)) and keep your current firmware next to it.
 
 What is done, what is verified on a device and what is planned: the
-[Roadmap](https://paperust-site.paperust.workers.dev/roadmap/), built from
+[Roadmap](https://paperust.com/roadmap/), built from
 [docs/PLAN.md](docs/PLAN.md) (section 8) and [docs/TASKS.md](docs/TASKS.md).
 
 ## Supported devices
@@ -52,11 +52,11 @@ What is done, what is verified on a device and what is planned: the
 The X3 and the X4 share one image, which picks the board at startup. The touch screen and the
 front light are on the X4 Pro only. Other boards (X4 v2 Classic, Seeed reTerminal Sticky,
 Murphy M4) are not supported. See
-[Supported devices](https://paperust-site.paperust.workers.dev/#supported-devices).
+[Supported devices](https://paperust.com/#supported-devices).
 
 ## Features
 
-A summary; the full list is on the [Features](https://paperust-site.paperust.workers.dev/features/)
+A summary; the full list is on the [Features](https://paperust.com/features/)
 page.
 
 - **Books:** EPUB 2/3 with CSS, FB2 (also `.fb2.zip` and `.fbz`), HTML, Markdown and plain text in
@@ -121,13 +121,13 @@ page.
   serves an API and a page on port 8080: in remote mode the reader runs, mirrored to a browser and
   driven by its buttons or a test script; in display mode the device shows pictures a browser or
   a script sends. The X3 and X4 image has display mode only. The normal images hold none of it.
-  See [Remote image](https://paperust-site.paperust.workers.dev/guides/remote/).
+  See [Remote image](https://paperust.com/guides/remote/).
 
 Paperust keeps its data in `/.config/paperust/`, so it can share an SD card with PapyriX. It keeps
 no compatibility with PapyriX data: on the first start it imports the PapyriX settings and saved
 Wi-Fi networks once, and nothing else, then asks once whether to erase the PapyriX files it read;
 that erase, if you agree, is the only write it ever makes to `/.papyrix/`. Where it behaves differently from the other firmwares on purpose is
-listed in [Compared with other firmwares](https://paperust-site.paperust.workers.dev/differences/)
+listed in [Compared with other firmwares](https://paperust.com/differences/)
 and recorded in [docs/PLAN.md](docs/PLAN.md).
 
 ## Installing and flashing
@@ -151,7 +151,7 @@ nix develop -c just boot-app0          # boot the firmware in app0 again
 Set `PAPERUST_PORT=/dev/cu.usbmodem101` if the port is not detected. `flash-app1` is written for
 the ESP32-S3; the X3 / X4 steps are in the guide.
 
-Before you flash, read [Installing](https://paperust-site.paperust.workers.dev/guides/installing/):
+Before you flash, read [Installing](https://paperust.com/guides/installing/):
 a firmware update always writes the other slot, so an update started from Paperust in `app1`
 overwrites `app0`; a new image boots as pending and confirms itself 30 seconds after its first
 screen (or before an earlier sleep or update, once that screen is shown), and if it crashes or
@@ -168,7 +168,7 @@ file manager, the remote image. Only the update from the settings screen, which 
 device, takes an unsigned PapyriX image, so going back to PapyriX from the card stays possible; a
 web upload must be signed. Signing keys and releases:
 [docs/FIRMWARE_UPDATE.md](docs/RELEASE.md). What is taken over from PapyriX:
-[Switching from PapyriX](https://paperust-site.paperust.workers.dev/guides/migrating/). The update
+[Switching from PapyriX](https://paperust.com/guides/migrating/). The update
 procedure of PapyriX itself: [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md).
 
 ## Repositories
@@ -193,7 +193,7 @@ Rust program could use have repositories of their own:
 | [paperust-site](https://github.com/paperust/paperust-site) | The documentation site, built with Astro and Starlight |
 
 The same descriptions open each repository's README and the
-[Architecture](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
+[Architecture](https://paperust.com/developers/architecture/#repositories)
 page; `just check-sync` in paperust-site checks that they agree.
 
 In this repository:
@@ -256,7 +256,7 @@ repositories (`PAPERUST_FORMATS_DIR`, `PAPERUST_HYPHEN_DIR`, `PAPERUST_IMAGE_DIR
 serves this checkout, any worktree inside it and every library repository; it refuses to
 overwrite a different existing file. Until the repositories are published, `Cargo.lock` must
 already hold the patched packages. More in
-[Library repositories](https://paperust-site.paperust.workers.dev/developers/building/#library-repositories).
+[Library repositories](https://paperust.com/developers/building/#library-repositories).
 
 ```sh
 nix develop -c just check   # cargo fmt --check, clippy -D warnings (also with the simulator window), all tests
@@ -306,7 +306,7 @@ The firmware is a separate Cargo workspace (`firmware/paperust-fw`) on Rust `std
 read-only and the shared configuration at `/.cargo/config.toml`. `espflash save-image` writes the
 application image with the PapyriX partition table. The first build takes several minutes; build
 caches live in named Docker volumes. Details:
-[Building with Nix and Docker](https://paperust-site.paperust.workers.dev/developers/building/).
+[Building with Nix and Docker](https://paperust.com/developers/building/).
 
 ## Simulator
 
@@ -320,7 +320,7 @@ nix develop -c just sim-window x4pro   # arrows = Up/Down, P = Power, mouse = fi
 ```
 
 Script steps and all screens: [docs/NAVIGATION.md](docs/NAVIGATION.md) and
-[Simulator](https://paperust-site.paperust.workers.dev/developers/simulator/).
+[Simulator](https://paperust.com/developers/simulator/).
 
 The simulator also runs the remote image (crates/paperust-remote,
 [docs/REMOTE.md](docs/REMOTE.md)): the reader, or display mode, driven over HTTP from a browser
@@ -367,7 +367,7 @@ nix develop -c just cable-check x4pro       # the device check against the simul
   reports every refusal on stderr; `PAPERUST_FATLOCK=0` turns it off. The limit on files open
   at once is not emulated.
 
-See [Verification and fuzzing](https://paperust-site.paperust.workers.dev/developers/verification/).
+See [Verification and fuzzing](https://paperust.com/developers/verification/).
 
 Rules that matter most: a change that alters a snapshot updates it on purpose and says why (page
 numbers depend on pixel widths); no
@@ -405,7 +405,7 @@ from their main branches: their CI checks out the repository alone.
   so that its updater installs Paperust, imports its settings and Wi-Fi networks once; the first
   snapshots of the tests were made from its sources.
 
-More on the [Related projects](https://paperust-site.paperust.workers.dev/related/) page.
+More on the [Related projects](https://paperust.com/related/) page.
 
 ## License
 

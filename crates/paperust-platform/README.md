@@ -197,7 +197,7 @@ foreign one). `just fuzz 120 firmware` at the repository root runs it; `fuzz/see
 seeds.
 
 The crate depends on paperust-drivers, a sibling repository (see
-[Library repositories](https://paperust-site.paperust.workers.dev/developers/building/#library-repositories)).
+[Library repositories](https://paperust.com/developers/building/#library-repositories)).
 The tests read none of the `PAPERUST_*_DIR` test-data directories.
 
 ## Test data
@@ -220,12 +220,12 @@ Used by [paperust-gfx](../paperust-gfx), [paperust-ui](../paperust-ui),
 
 ## Documentation
 
-- [Architecture: repositories](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
-- [Architecture: the application](https://paperust-site.paperust.workers.dev/developers/architecture/#the-application)
-- [Installing: image checks](https://paperust-site.paperust.workers.dev/guides/installing/#image-checks)
-- [Clock](https://paperust-site.paperust.workers.dev/guides/clock/)
-- [Front light](https://paperust-site.paperust.workers.dev/guides/front-light/)
-- [Supported devices](https://paperust-site.paperust.workers.dev/#supported-devices)
+- [Architecture: repositories](https://paperust.com/developers/architecture/#repositories)
+- [Architecture: the application](https://paperust.com/developers/architecture/#the-application)
+- [Installing: image checks](https://paperust.com/guides/installing/#image-checks)
+- [Clock](https://paperust.com/guides/clock/)
+- [Front light](https://paperust.com/guides/front-light/)
+- [Supported devices](https://paperust.com/#supported-devices)
 
 ## License
 

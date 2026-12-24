@@ -510,14 +510,14 @@ simulator (`bins/paperust-sim`).
 
 ## Documentation
 
-- [Architecture: repositories](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
-- [Architecture: the application](https://paperust-site.paperust.workers.dev/developers/architecture/#the-application)
-- [Architecture: data on the card](https://paperust-site.paperust.workers.dev/developers/architecture/#data-on-the-card)
-- [Features](https://paperust-site.paperust.workers.dev/features/)
-- [Screen map](https://paperust-site.paperust.workers.dev/interface/screen-map/)
-- [Settings](https://paperust-site.paperust.workers.dev/guides/settings/)
-- [Switching from PapyriX](https://paperust-site.paperust.workers.dev/guides/migrating/)
-- [Simulator](https://paperust-site.paperust.workers.dev/developers/simulator/)
+- [Architecture: repositories](https://paperust.com/developers/architecture/#repositories)
+- [Architecture: the application](https://paperust.com/developers/architecture/#the-application)
+- [Architecture: data on the card](https://paperust.com/developers/architecture/#data-on-the-card)
+- [Features](https://paperust.com/features/)
+- [Screen map](https://paperust.com/interface/screen-map/)
+- [Settings](https://paperust.com/guides/settings/)
+- [Switching from PapyriX](https://paperust.com/guides/migrating/)
+- [Simulator](https://paperust.com/developers/simulator/)
 
 ## License
 

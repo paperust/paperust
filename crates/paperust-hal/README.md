@@ -99,7 +99,7 @@ firmware (`firmware/paperust-fw`) and the simulator (`bins/paperust-sim`).
 
 ## Documentation
 
-- [Architecture: repositories](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
+- [Architecture: repositories](https://paperust.com/developers/architecture/#repositories)
 - [Architecture review](../../docs/ARCHITECTURE_REVIEW.md), P3, P4 and D7
 
 ## License
