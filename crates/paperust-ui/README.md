@@ -138,10 +138,10 @@ Used by [paperust-app](../paperust-app).
 
 ## Documentation
 
-- [Architecture: repositories](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
-- [Architecture: the application](https://paperust-site.paperust.workers.dev/developers/architecture/#the-application)
-- [Screen map](https://paperust-site.paperust.workers.dev/interface/screen-map/)
-- [Interface design](https://paperust-site.paperust.workers.dev/interface/)
+- [Architecture: repositories](https://paperust.com/developers/architecture/#repositories)
+- [Architecture: the application](https://paperust.com/developers/architecture/#the-application)
+- [Screen map](https://paperust.com/interface/screen-map/)
+- [Interface design](https://paperust.com/interface/)
 
 ## License
 

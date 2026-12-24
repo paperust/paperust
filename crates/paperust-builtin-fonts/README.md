@@ -81,8 +81,8 @@ Used by [paperust-app](../paperust-app), [paperust-ui](../paperust-ui), the test
 
 ## Documentation
 
-- [Architecture: repositories](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
-- [Settings: reading](https://paperust-site.paperust.workers.dev/guides/settings/#reading)
+- [Architecture: repositories](https://paperust.com/developers/architecture/#repositories)
+- [Settings: reading](https://paperust.com/guides/settings/#reading)
 
 ## License
 

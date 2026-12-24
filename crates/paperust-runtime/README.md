@@ -112,7 +112,7 @@ Used by the firmware (`firmware/paperust-fw`) and the simulator (`bins/paperust-
 
 ## Documentation
 
-- [Architecture: repositories](https://paperust-site.paperust.workers.dev/developers/architecture/#repositories)
+- [Architecture: repositories](https://paperust.com/developers/architecture/#repositories)
 - [Architecture review](../../docs/ARCHITECTURE_REVIEW.md), D3
 
 ## License
