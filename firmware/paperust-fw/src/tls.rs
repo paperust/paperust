@@ -141,8 +141,8 @@ struct Tcp {
 }
 
 impl Tcp {
-    /// A short wait before the connection is tried again, on the thread of the download, which
-    /// has nothing else to do; an error once the service stops or the time is up.
+    /// A short wait before the connection is tried again, on the thread of the service, which
+    /// has nothing else to do; an error once the time is up. The callers look at the stop.
     fn pause(&self) -> Poll<Result<(), EspError>> {
         if self.limits.is_past() {
             return Poll::Ready(Err(EspError::from_infallible::<ESP_ERR_TIMEOUT>()));
@@ -188,6 +188,10 @@ struct Tls {
 
 impl Transport for Tls {
     fn read_within(&mut self, buf: &mut [u8], wait: Duration) -> io::Result<usize> {
+        // A read that never waits does not look at the stop by itself.
+        if self.limits.is_stopped() {
+            return Err(ErrorKind::ConnectionAborted.into());
+        }
         self.limits.set(wait);
         block_on(self.tls.read(buf)).map_err(|error| self.limits.error(error))
     }
