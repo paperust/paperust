@@ -285,7 +285,8 @@ fn set_up() -> Result<Reader, sys::EspError> {
     // not hold up the buttons. The bus is locked per transfer, never across a wait.
     std::thread::Builder::new()
         .name("battery".into())
-        .stack_size(4096)
+        // A reading of a gauge that works uses 2 KB; a repair of the gauge was not measured.
+        .stack_size(6 * 1024)
         .spawn(move || {
             loop {
                 battery::publish(gauge.read_status(boot.elapsed().as_millis() as u32));
