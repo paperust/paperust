@@ -147,6 +147,9 @@ answering nothing or an old manifest, but not change it or offer an older versio
    done
    ```
 
+5. The [web installer](https://paperust.com/install/) takes the files from the mirror: open it, connect
+   a reader and see that it offers the new version.
+
 The images keep their names from release to release. A device that read the manifest of one release
 and downloads the image of the next refuses it, and finds the new release at its next check.
 

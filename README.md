@@ -1,45 +1,47 @@
 # Paperust
 
-The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font, web file manager and remote crates, the ESP-IDF firmware, the PC simulator, the heap, OTA boot-slot, firmware signing, web server and remote API tools, and the design notes.
+E-reader firmware in Rust for Xteink readers: the application, the ESP-IDF firmware, the PC simulator, the tools and the design notes.
 
-Paperust is an independent, open-source e-reader firmware in Rust for [Xteink](https://www.xteink.com)
-e-paper readers: the X4 Pro (ESP32-S3) and the X3 / X4 (ESP32-C3). It was written with an eye on
-the existing firmwares for these devices,
-[CrossPoint](https://github.com/crosspoint-reader/crosspoint-reader),
-[CrossInk](https://github.com/uxjulia/CrossInk) and
-[PapyriX](https://github.com/bigbag/papyrix-reader). The same application code runs on the device
-and in a PC simulator. This repository holds the firmware binary and the host tools; the
-application and its libraries live in sibling repositories (see [Repositories](#repositories)).
+Paperust is an independent, open-source e-reader firmware for [Xteink](https://www.xteink.com)
+e-paper readers: the X4 Pro (ESP32-S3) and the X3 and X4 (ESP32-C3). The same application code runs
+on the device and in a PC simulator.
 
-Documentation, guides and the roadmap: https://paperust.com (source in
-[paperust-site](https://github.com/paperust/paperust-site)).
+**[Install from the browser](https://paperust.com/install/)** ·
+[Documentation](https://paperust.com) ·
+[Features](https://paperust.com/features/) ·
+[Roadmap](https://paperust.com/roadmap/) ·
+[Releases](https://github.com/paperust/paperust/releases)
 
-Goals:
-
-- **Memory-safe.** No `unsafe` in the library crates (`unsafe_code = "forbid"`); in the firmware
-  only in one module, `esp_sys_ext`, behind safe functions, each with its invariant (the crate
-  roots deny `unsafe_code` everywhere else).
-- **Safe on hostile input.** Books, images, fonts and network peers are treated as hostile. Every
-  buffer that depends on input has a fixed limit; parsers are fuzzed and run against a corpus of
-  broken books.
-- **Checked against snapshots.** Layout, panel drivers, images and UI scenes are compared with
-  committed snapshots: page breaks line by line, panel bus traffic byte by byte, images and UI
-  scenes pixel by pixel. The first snapshots were made from the PapyriX sources; they are the
-  project's own now.
-
-This project is not affiliated with Xteink or with the authors of PapyriX, CrossPoint or
-CrossInk.
+<p>
+  <img src="https://paperust.com/screens/home.png" alt="The home screen with the cover, title and author of the current book" width="200">
+  <img src="https://paperust.com/screens/reader.png" alt="A book page: justified text with hyphenation, page number and file name" width="200">
+  <img src="https://paperust.com/screens/library.png" alt="The library: a list of folders and books" width="200">
+</p>
 
 ## Status
 
-Early development. Most features are written and tested on a PC; only some are verified on a
-device, and only on one X4 Pro with a UC8279 panel. Nothing has run on an X3 or an X4 yet. Do not
-use Paperust as your only firmware: install it in the spare slot (see
-[Installing and flashing](#installing-and-flashing)) and keep your current firmware next to it.
+Early development. Most features are written and tested on a PC; some are verified on a device, and
+only on one X4 Pro with a UC8279 panel. **Nothing has run on an X3 or an X4 yet.** Do not use
+Paperust as your only firmware: the reader has two firmware slots, so keep your current firmware in
+the other one.
 
-What is done, what is verified on a device and what is planned: the
-[Roadmap](https://paperust.com/roadmap/), built from
-[docs/PLAN.md](docs/PLAN.md) (section 8) and [docs/TASKS.md](docs/TASKS.md).
+What is done, what is verified on a device and what is planned is on the
+[Roadmap](https://paperust.com/roadmap/), built from [docs/PLAN.md](docs/PLAN.md) (section 8) and
+[docs/TASKS.md](docs/TASKS.md).
+
+## Install
+
+| Way | You need |
+| --- | --- |
+| [From the browser](https://paperust.com/install/) | Chrome or Edge on a computer and a USB cable. The page shows both slots, saves a backup, installs the latest release and can start your old firmware again |
+| [From the command line](https://paperust.com/guides/installing/#from-the-command-line) | `esptool` (`uvx esptool`) and a USB cable |
+| [From the SD card](https://paperust.com/guides/installing/#from-the-sd-card) | PapyriX on the reader; for readers with USB flashing locked. Not yet checked on a device |
+| [A build of your own](#building-the-firmware) | Nix, Docker and a USB cable |
+
+Later releases install from the reader: Settings → Device → Update over Wi-Fi. How the slots, the
+return to the previous firmware and the signatures of the images work is in
+[Installing and updating](https://paperust.com/guides/installing/); what is taken over from PapyriX,
+in [Switching from PapyriX](https://paperust.com/guides/migrating/).
 
 ## Supported devices
 
@@ -50,126 +52,47 @@ What is done, what is verified on a device and what is planned: the
 | Xteink X4 | ESP32-C3, no PSRAM | 800×480, SSD1677 | `paperust-xteink-c3.bin` |
 
 The X3 and the X4 share one image, which picks the board at startup. The touch screen and the
-front light are on the X4 Pro only. Other boards (X4 v2 Classic, Seeed reTerminal Sticky,
-Murphy M4) are not supported. See
-[Supported devices](https://paperust.com/#supported-devices).
+front light are on the X4 Pro only. Other boards are not supported. Take care with the X4 v2
+Classic: it has the chip of the X4 Pro, but the X4 Pro image may damage it.
 
 ## Features
 
-A summary; the full list is on the [Features](https://paperust.com/features/)
-page.
+The full list, with the limits of each device, is on the
+[Features](https://paperust.com/features/) page.
 
-- **Books:** EPUB 2/3 with CSS, FB2 (also `.fb2.zip` and `.fbz`), HTML, Markdown and plain text in
-  UTF-8, Windows-1251, KOI8-R or Windows-1252; a zip with exactly one book inside opens as the
-  book. An archive (an EPUB too) opens with up to 4096 files on the X3 and X4 and up to 10,000
-  on the X4 Pro. Images in EPUB and FB2 (BMP, baseline and progressive JPEG, PNG), dithered to the panel,
-  up to 2048 x 3072 pixels on the X3 and X4 and up to 8192 x 8192 on the X4 Pro, each within the
-  board's memory budget for pictures; a larger one shows the placeholder.
-  The book's CSS gives alignment, bold and italic, margins, first-line indents, page breaks,
-  kept spaces and line breaks, what is shown as a block, inline or not at all, font sizes, line
-  heights and small capitals.
-- **Layout and text:** justified or left-aligned text, line spacing, first-line indent, page
-  margins, four font sizes, four orientations, a light or dark theme; justified lines end
-  exactly at the margin; page breaks avoid widows and orphans and keep a heading with the text
-  after it; headings of the first two levels (and FB2 titles and Markdown headers) are set up
-  to two sizes up, limited by the largest face, and the font sizes of CSS at the nearest size of
-  the built-in reader face (a family from the card has one size), with superscripts raised and
-  subscripts lowered; a word cut by markup (`note<sup>12</sup>`, bold inside a word) stays one
-  word; hyphenation for en, fr, de, ru, es, it and uk, and for other languages (pl, nl, pt…)
-  from pattern files on the card (`/.config/paperust/hyphen/<language>.hyph`); 15 built-in faces and `.epdfont`
-  families from the card, version 1 or 2 (`/.config/paperust/fonts/<family>/`, uploaded from
-  the web file manager's Fonts tab), read in place through a glyph cache of 16 KiB (32 KiB on
-  the X4 Pro); fractional advances and kerning of the built-in reader faces; Thai clusters,
-  Arabic shaping, and right-to-left and mixed text by bidi; CJK text broken by kinsoku;
-  optional grayscale text smoothing. Pages are cached on the card and laid out in the background;
-  the cache commits each chapter of an EPUB book, so after a restart the layout goes on in the
-  chapter it stopped in.
-- **Reading:** table of contents, chapter jumps, bookmarks, "Go to" by percent, reading
-  statistics. Notes (EPUB `noteref` links and raised note numbers, FB2 `type="note"` links,
-  Markdown `[^1]`) open in a sheet over the page: a tap on the reference on the X4 Pro, "Notes
-  on this page" in the book menu on every board; footnote bodies are left out of the reading
-  flow (not placed at the bottom of the page), end notes stay in it. Links in the book (EPUB,
-  HTML, FB2, Markdown) are underlined and followed: a tap on the X4 Pro, "Links on this page" in
-  the book menu on every board, with Back or "Return" to the page of the link; a link out of
-  the book shows its address. Search in the book ("Search in the book" in the book menu, the
-  query typed on a keyboard of Latin and Cyrillic letters or one of the last five): the whole
-  text in reading order without regard to case or diacritics (`ёлка` finds `Ёлка`, `cafe`
-  `CAFÉ`), across lines, pages and hyphenation, not in note bodies; the matches listed with
-  their text and page as the search goes, which a key stops; a match shown on its page with its
-  words underlined, "Next match", "Previous match" and "Return". Tables (EPUB, HTML, FB2) are
-  laid out as rows of framed cells, with column widths from their content, spans, the header row
-  again on every page, and a list of "header: value" lines when the columns do not fit the
-  page. The place and the bookmarks are positions in the book's text, so they stay on the
-  same words when the font, the margins or the orientation change.
-- **Library:** home screen with the current book and its cover, a library rooted at a books
-  folder, recent books, the 2048 game, English and Russian interface, on-screen keyboard.
-- **Network:** Wi-Fi (saved networks, scan, WPA2 hotspot `Paperust` with a random password), a
-  web server for file transfer with a QR code and an access code on the screen, also reachable as
-  `http://paperust.local`, Calibre wireless device, LocalSend receiver, a driverless
-  IPP printer, book catalogs (OPDS, over HTTPS on the X4 Pro only) with search and download to the
-  books folder, time sync over NTP; while the web server or the printer runs, one mDNS responder
-  announces the reader's name and them; one network service at a time. On the X3 and X4 the open book
-  is closed while Wi-Fi is on (time sync from its settings) and reopens at the same place
-  after it, so that the book and the radio never share the memory.
-- **Power and clock:** sleep screen with the cover, text or your own picture (uploaded from the
-  web file manager's Sleep tab), a clock while on external power, an optional deep-sleep clock
-  on battery, auto-sleep, front light on the X4 Pro.
-- **System:** firmware update from `/firmware.bin` or `/force_update.bin` with image checks, an
-  Ed25519 signature check and rollback, a one-time import of the PapyriX settings and Wi-Fi networks on the first start, the PC
-  simulator.
-- **Remote image:** a separate image (`paperust-<board>-remote.bin`, version `+remote`) that
-  serves an API and a page on port 8080: in remote mode the reader runs, mirrored to a browser and
-  driven by its buttons or a test script; in display mode the device shows pictures a browser or
-  a script sends. The X3 and X4 image has display mode only. The normal images hold none of it.
-  See [Remote image](https://paperust.com/guides/remote/).
+- **Books:** EPUB 2 and 3 with CSS, FB2, HTML, Markdown and plain text, also zipped; pictures in
+  EPUB and FB2 (BMP, JPEG, PNG).
+- **Text:** hyphenation in seven languages, and in others from pattern files; kerning; Arabic and
+  Thai shaping, right-to-left and CJK text; fonts from the card; optional grayscale smoothing.
+- **Reading:** table of contents, notes in a sheet over the page, links, search in the book,
+  tables, bookmarks, statistics, four orientations, a dark theme.
+- **Library:** a home screen with the current book, a library of folders, recent books; an English
+  and a Russian interface.
+- **Network:** a web file manager, Calibre wireless device, a LocalSend receiver, a driverless
+  printer, book catalogs (OPDS), time sync.
+- **Power and clock:** a sleep screen with the cover, a clock while charging or in deep sleep,
+  auto-sleep, the front light of the X4 Pro.
+- **Updates:** from the card, the web file manager or over Wi-Fi, signed with Ed25519, with a return
+  to the previous firmware if the new one does not start.
+- **Remote image:** a [separate image](https://paperust.com/guides/remote/) that mirrors the reader
+  to a browser or shows pictures sent to it.
 
-Paperust keeps its data in `/.config/paperust/`, so it can share an SD card with PapyriX. It keeps
-no compatibility with PapyriX data: on the first start it imports the PapyriX settings and saved
-Wi-Fi networks once, and nothing else, then asks once whether to erase the PapyriX files it read;
-that erase, if you agree, is the only write it ever makes to `/.papyrix/`. Where it behaves differently from the other firmwares on purpose is
-listed in [Compared with other firmwares](https://paperust.com/differences/)
-and recorded in [docs/PLAN.md](docs/PLAN.md).
+Paperust keeps its data in `/.config/paperust/`, so it can share an SD card with PapyriX. On the
+first start it imports the PapyriX settings and saved Wi-Fi networks once. Where it behaves
+differently from the other firmwares on purpose is listed in
+[Compared with other firmwares](https://paperust.com/differences/).
 
-## Installing and flashing
+## Principles
 
-The images of the [releases](https://github.com/paperust/paperust/releases) go to `out/fw/`
-in place of a build of your own; the image for the X3 and X4 has never run on one.
-
-Paperust keeps the PapyriX partition table, and its images carry the PapyriX board tag
-`PAPYRIX-BOARD-V1:<board>;` only so that the PapyriX updater installs them. During development it goes into the
-spare slot `app1` (`0x650000`) and the firmware in `app0` stays intact. Use a USB cable with data
-and a device whose USB flashing is not locked.
-
-```sh
-nix develop -c just fw x4pro           # build the image, see Building the firmware
-nix develop -c just flash-app1 x4pro   # write app1 and select it (ESP32-S3)
-nix develop -c just monitor            # USB log
-nix develop -c just slot               # which slot boots next
-nix develop -c just boot-app0          # boot the firmware in app0 again
-```
-
-Set `PAPERUST_PORT=/dev/cu.usbmodem101` if the port is not detected. `flash-app1` is written for
-the ESP32-S3; the X3 / X4 steps are in the guide.
-
-Before you flash, read [Installing](https://paperust.com/guides/installing/):
-a firmware update always writes the other slot, so an update started from Paperust in `app1`
-overwrites `app0`; a new image boots as pending and confirms itself 30 seconds after its first
-screen (or before an earlier sleep or update, once that screen is shown), and if it crashes or
-restarts before that, the next boot returns to the previous slot; images are checked (size, magic, chip ID,
-segments, checksum, SHA-256, board) before anything is written. The updater accepts a Paperust
-image whose descriptor (`project_name` `paperust-x4pro` or `paperust-xteink_c3` in the standard
-`esp_app_desc_t`) names this board, and checks any other image as PapyriX does (the board tag, if
-present, must name this board), so going back to PapyriX from the card stays possible; a Paperust
-image for another board is refused. Every Paperust image must carry an Ed25519 signature by a
-key the running firmware trusts (in the reserved words of its descriptor, so that the PapyriX
-updater still installs it); an unsigned or badly signed image is refused with a message on the
-screen, on every path: the card's `/firmware.bin` and `/force_update.bin`, an upload from the web
-file manager, the remote image. Only the update from the settings screen, which you confirm on the
-device, takes an unsigned PapyriX image, so going back to PapyriX from the card stays possible; a
-web upload must be signed. Signing keys and releases:
-[docs/FIRMWARE_UPDATE.md](docs/RELEASE.md). What is taken over from PapyriX:
-[Switching from PapyriX](https://paperust.com/guides/migrating/). The update
-procedure of PapyriX itself: [docs/FIRMWARE_UPDATE.md](docs/FIRMWARE_UPDATE.md).
+- **Memory-safe.** No `unsafe` in the library crates (`unsafe_code = "forbid"`); in the firmware
+  only in one module, `esp_sys_ext`, behind safe functions, each with its invariant.
+- **Safe on hostile input.** Books, images, fonts and network peers are treated as hostile. Every
+  buffer that depends on input has a fixed limit; parsers are fuzzed and run against a corpus of
+  broken books.
+- **Checked against snapshots.** Layout, panel drivers, images and UI scenes are compared with
+  committed snapshots: page breaks line by line, panel bus traffic byte by byte, images and UI
+  scenes pixel by pixel. The first snapshots were made from the PapyriX sources; they are the
+  project's own now.
 
 ## Repositories
 
@@ -179,7 +102,7 @@ Rust program could use have repositories of their own:
 
 | Repository | Contents |
 | --- | --- |
-| [paperust](https://github.com/paperust/paperust) | The product: the application, runtime loop, UI, renderer, hardware traits, platform, built-in font, web file manager and remote crates, the ESP-IDF firmware, the PC simulator, the heap, OTA boot-slot, firmware signing, web server and remote API tools, and the design notes |
+| [paperust](https://github.com/paperust/paperust) | E-reader firmware in Rust for Xteink readers: the application, the ESP-IDF firmware, the PC simulator, the tools and the design notes |
 | [paperust-formats](https://github.com/paperust/paperust-formats) | Book formats: EPUB 2/3 with CSS, FB2, HTML, Markdown, plain text with its encodings, ZIP, pictures, covers and metadata |
 | [paperust-doc](https://github.com/paperust/paperust-doc) | A resumable stream of document events between book parsers and page layout |
 | [paperust-layout](https://github.com/paperust/paperust-layout) | Line breaking, justification, pagination of document events, and the `ContentParser` trait |
@@ -244,7 +167,7 @@ mkdir paperust-src && cd paperust-src
 for r in paperust paperust-formats paperust-doc \
          paperust-layout paperust-hyphen paperust-fonts paperust-text paperust-epd \
          paperust-drivers paperust-image paperust-net paperust-site; do
-  git clone git@github.com:paperust/$r.git
+  git clone https://github.com/paperust/$r.git
 done
 cd paperust && nix develop -c just siblings
 ```
@@ -254,8 +177,7 @@ cd paperust && nix develop -c just siblings
 checkout with `[patch]` and sets the test-data directories that tests read from other
 repositories (`PAPERUST_FORMATS_DIR`, `PAPERUST_HYPHEN_DIR`, `PAPERUST_IMAGE_DIR`). The same file
 serves this checkout, any worktree inside it and every library repository; it refuses to
-overwrite a different existing file. Until the repositories are published, `Cargo.lock` must
-already hold the patched packages. More in
+overwrite a different existing file. More in
 [Library repositories](https://paperust.com/developers/building/#library-repositories).
 
 ```sh
@@ -276,6 +198,19 @@ nix develop -c just fw-remote xteink-c3   # display mode only -> out/fw/paperust
 nix develop -c just fw-cable x4pro        # the test image -> out/fw/paperust-x4pro-cable.bin
 ```
 
+To write the image to the spare slot `app1`, with the firmware in `app0` left as it is:
+
+```sh
+nix develop -c just backup-flash backup.bin   # the whole flash, the first time (ESP32-S3)
+nix develop -c just flash-app1 x4pro   # write app1 and select it (ESP32-S3)
+nix develop -c just monitor            # USB log
+nix develop -c just slot               # which slot boots next
+nix develop -c just boot-app0          # boot the firmware in app0 again
+```
+
+Set `PAPERUST_PORT=/dev/cu.usbmodem101` if the port is not detected. For the X3 and X4 use the
+[commands of the guide](https://paperust.com/guides/installing/#from-the-command-line).
+
 The remote image ([docs/REMOTE.md](docs/REMOTE.md)) is the same firmware with the Cargo feature
 `remote`: the same descriptor name and board tag, the version `<version>+remote`, so either
 image installs the other like any update. `just fw` fails if a normal image contains the name of
@@ -293,7 +228,7 @@ key, whose private half is in the repository (`crates/paperust-platform/keys`), 
 with it, so it installs on a device running another local build. `just sign IMAGE [KEY]` signs
 any image. A release build (`PAPERUST_RELEASE=1 PAPERUST_SIGNING_KEY=<path> just fw x4pro`)
 trusts only the release keys and is signed with the release key, which never enters the
-repository: [docs/FIRMWARE_UPDATE.md](docs/RELEASE.md).
+repository: [docs/RELEASE.md](docs/RELEASE.md).
 
 One image serves each chip family: the Cargo feature `esp32s3` builds the X4 Pro image,
 `esp32c3` the image of the X3 and the X4, which tells them apart at start. The boards themselves
@@ -339,7 +274,7 @@ nix develop -c just cable-check x4pro       # the device check against the simul
   the PapyriX sources; a change that alters the output updates them on purpose.
 - **Fuzzing.** The parsers, the paginator, the renderer, the web file manager and every parser
   of bytes from the network are fuzzed with `just fuzz` (`just fuzz-all SECONDS` runs every
-  target, as the CI is to with a short budget): here the books of every format opened and laid
+  target): here the books of every format opened and laid
   out to their end and searched as the reader does, FB2 and EPUB also with their pictures, the
   page cache read from damaged files, and the folded search against a plain one
   (`crates/paperust-app/fuzz`), the renderer (`crates/paperust-gfx/fuzz`),
@@ -406,6 +341,8 @@ from their main branches: their CI checks out the repository alone.
   snapshots of the tests were made from its sources.
 
 More on the [Related projects](https://paperust.com/related/) page.
+
+This project is not affiliated with Xteink or with the authors of PapyriX, CrossPoint or CrossInk.
 
 ## License
 
