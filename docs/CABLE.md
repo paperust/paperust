@@ -14,6 +14,11 @@ which the simulator can show:
   heap), beside the 8 KB that the frame of `main` kept.
   The device restarted. `main` now leaves the stack before the reader runs, and the stack is 40 KB on
   the X4 Pro and 28 KB on the X3 and X4, where it is not measured.
+- Up to one start in ten ended in a panic of the input thread (`LoadProhibited`), and the device
+  started again by itself. The Xtensa compiler realigns a stack with an `add` where it needs `movsp`
+  ([espressif/llvm-project#140](https://github.com/espressif/llvm-project/issues/140)): an interrupt
+  at that moment leaves the caller, here of `mpsc::channel`, with a wrong stack pointer. The build
+  lowers the alignment that calls for it and checks the image (`tools/stackalign`).
 - The thread that lays books out had 20 KB of stack, and a chapter with PNG pictures left 508 bytes
   of it. It has 28 KB now.
 - A chapter of 100 MiB of blanks (`hostile/bomb.epub`) kept the reader without an answer for more
@@ -86,7 +91,7 @@ just boot-app0                                     # back to the firmware in app
 `cable-check` leaves the frames in `out/cable/<scenario>/sim` and `out/cable/<scenario>/device`, and
 the log of the device beside them in `device.log`. It fails when a step ends on another screen, a
 frame differs in one pixel, a file the reader made differs, the log shows a panic or a watchdog, or
-less than 2 KB of the stack of the main task or of the layout thread was left unused.
+less than 2 KB of the stack of the main task or of a thread was left unused.
 
 `--scenario` takes names with commas between them, or `all` (some 10 minutes on a device):
 `just cable-check x4pro /dev/cu.usbmodem1101 --scenario search,game`. Without it `basics` runs.
