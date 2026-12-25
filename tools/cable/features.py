@@ -172,21 +172,21 @@ def functions(run):
     run.press("book", "reader", "down, power")
     # The first page has a note and links, whose rows come before those of the two parts.
     run.press("menu", "book menu", "power")
-    run.press("note", None, "up, up, power")
-    run.press("note-closed", None, "back")
-    run.press("links", None, "power, up, power")
-    run.press("link-followed", None, "power")
+    run.press("note", "note", "up, up, power")
+    run.press("note-closed", "reader", "back")
+    run.press("links", "links", "power, up, power")
+    run.press("link-followed", "reader", "power")
     run.press("menu-return", "book menu", "power")
-    run.press("returned", None, "up, up, power")
+    run.press("returned", "reader", "up, up, power")
     # The menu opens on the first part, below the notes and the links; the front light of the
     # X4 Pro is passed by neither way.
-    run.press("bookmark", None, "power, up, up, up, up, power")
+    run.press("bookmark", "reader", "power, up, up, up, up, power")
     run.press("menu-bookmark", "book menu", "power")
-    run.press("go-to", None, "down, down, down, down, down, power")
-    run.press("go-to-half", None, "down, down, down, down, down")
-    run.press("half", None, "power")
+    run.press("go-to", "go to", "down, down, down, down, down, power")
+    run.press("go-to-half", "go to", "down, down, down, down, down")
+    run.press("half", "reader", "power")
     # It counts the seconds.
-    run.press("statistics", None, "power, down, down, down, down, down, down, power", compare=False)
+    run.press("statistics", "statistics", "power, down, down, down, down, down, down, power", compare=False)
 
 
 def search(run):
@@ -203,7 +203,7 @@ def search(run):
         for at in range(0, count, 7):
             device.press(repeat(key, min(7, count - at)))
         run.press(f"typed-{letter}", "search", "power")
-    run.press("found", None, "up-hold, down, down, power")
+    run.press("found", "search", "up-hold, down, down, power")
     run.press("match", "reader", "power")
     run.press("match-menu", "book menu", "power")
 
@@ -225,6 +225,10 @@ def sleeps(run):
     run.press("book", "reader", "down, power")
     device.sleep(3)
     run.ready()
+    # The folder of the only book in the cache; the home screen makes a smaller picture of its own.
+    cache = "/.config/paperust/cache"
+    folder = next(name for name, size in device.list(cache).items() if size is None)
+    run.file("cover", f"{cache}/{folder}/cover.bmp")
     run.press("after-cover", "reader", "down")
     # The home screen with the cover: from the menu, open on the first chapter, to the library.
     run.press("library", "library", f"power, {repeat('up', run.menu_rows - 1)}, power")
@@ -247,8 +251,8 @@ def imports(run):
 def game(run):
     """2048: its tiles are random, so its frames are not compared."""
     settings(run)
-    run.press("apps", None, "down-hold")
-    run.press("game", None, "power", compare=False)
+    run.press("apps", "apps", "down-hold")
+    run.press("game", "2048", "power", compare=False)
 
 
 SCENARIOS = [formats, hostile, archive, looks, functions, search, sleeps, imports, game]
