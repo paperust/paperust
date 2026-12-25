@@ -344,6 +344,11 @@ More on the [Related projects](https://paperust.com/related/) page.
 
 This project is not affiliated with Xteink or with the authors of PapyriX, CrossPoint or CrossInk.
 
+## Contact
+
+Report problems and ideas in the [issues](https://github.com/paperust/paperust/issues), or write to
+[contact@paperust.com](mailto:contact@paperust.com).
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
