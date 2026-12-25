@@ -121,13 +121,22 @@ static REPEAT_WAITING: AtomicBool = AtomicBool::new(false);
 const BATTERY_POLL_MS: u64 = 30_000;
 
 /// The stack of the layout thread, in internal RAM from the first idle time of a book until it is
-/// laid out. A chapter with a progressive JPEG left 5 KB of it.
-const LAYOUT_STACK: usize = 20 * 1024;
+/// laid out. A chapter with PNG pictures needs 19 KB of it, one with a progressive JPEG 15 KB
+/// (measured on the X4 Pro by `just cable-check`, which fails when less than 2 KB is left).
+const LAYOUT_STACK: usize = 28 * 1024;
 
 /// Logs how much of its stack the layout thread used, as it ends.
 fn log_layout_stack() {
     let free = esp_sys_ext::system::stack_high_water_mark();
     log::info!("layout: thread ends, {free} B of its {LAYOUT_STACK} B stack never used");
+}
+
+/// Logs how much of its stack a thread that never ends has left so far, in the test image: `just
+/// cable-check` looks for these lines.
+fn log_stack(thread: &str) {
+    if cfg!(feature = "cable") {
+        log::info!("{thread}: {} B of its stack never used", esp_sys_ext::system::stack_high_water_mark());
+    }
 }
 /// How often the input thread samples the buttons.
 const BUTTON_SAMPLE_MS: u64 = 10;
@@ -280,6 +289,7 @@ fn set_up() -> Result<Reader, sys::EspError> {
         .spawn(move || {
             loop {
                 battery::publish(gauge.read_status(boot.elapsed().as_millis() as u32));
+                log_stack("battery");
                 std::thread::sleep(Duration::from_millis(BATTERY_POLL_MS));
             }
         })
@@ -305,8 +315,13 @@ fn set_up() -> Result<Reader, sys::EspError> {
             for button in buttons.into_iter().filter(|button| sample(*button)) {
                 tracker.suppress_until_release(button);
             }
+            let mut next_report_ms = 5_000;
             loop {
                 let now_ms = boot.now_ms();
+                if now_ms >= next_report_ms {
+                    next_report_ms = now_ms + BATTERY_POLL_MS;
+                    log_stack("input");
+                }
                 for button in buttons {
                     let Some(event) = tracker.update(button, sample(button), now_ms) else { continue };
                     if matches!(event, InputEvent::Repeat(_)) && REPEAT_WAITING.swap(true, Ordering::Relaxed) {

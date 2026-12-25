@@ -49,12 +49,14 @@ struct Args {
     remote_code: Option<String>,
     /// The test image on the standard streams instead of a script.
     cable: bool,
+    /// The version the test image shows instead of its own.
+    image_version: Option<String>,
 }
 
 const USAGE: &str =
     "usage: paperust-sim [--board x4pro|x4|x3] [--sd DIR] [--out DIR] [--script EVENTS] [--plugged UTC] [--ntp SERVER] [--updates URL] [--layout-thread] [--window] [--web PORT] [--web-code CODE] [--mdns PORT]
        paperust-sim [--board x4pro|x4|x3] [--sd DIR] --remote PORT [--remote-mode remote|display] [--remote-code CODE]
-       paperust-sim [--board x4pro|x4|x3] [--sd DIR] --cable
+       paperust-sim [--board x4pro|x4|x3] [--sd DIR] --cable [--image-version VERSION]
   --sd DIR         directory used as the SD card (default: out/sdcard)
   --script STEPS   comma-separated steps: up, down, power, back, confirm, left, right (short
                    presses), up-hold, power-hold... (long presses), up-repeat:N, down-repeat:N
@@ -87,7 +89,8 @@ const USAGE: &str =
                    mode in remote.txt
   --remote-code C  the access code of --remote instead of the one in remote.txt
   --cable          run the test image instead of a script: requests on the standard input, answers
-                   on the standard output, as over the USB cable of a device (docs/CABLE.md)";
+                   on the standard output, as over the USB cable of a device (docs/CABLE.md)
+  --image-version V  the version --cable shows, to compare its frames with a device's";
 
 fn parse_args() -> Result<Args, String> {
     let mut parsed = Args {
@@ -107,6 +110,7 @@ fn parse_args() -> Result<Args, String> {
         remote_mode: None,
         remote_code: None,
         cable: false,
+        image_version: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -125,6 +129,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--window" => parsed.window = true,
             "--cable" => parsed.cable = true,
+            "--image-version" => parsed.image_version = Some(value("--image-version")?),
             "--layout-thread" => parsed.layout_thread = true,
             "--ntp" => parsed.ntp.push(value("--ntp")?),
             "--updates" => parsed.updates.push(value("--updates")?),

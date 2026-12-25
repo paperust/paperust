@@ -39,15 +39,16 @@ pub fn run(args: &Args) -> Result<(), String> {
     let now = || started.elapsed().as_millis() as u64;
     loop {
         prepare(&args.sd).map_err(|error| format!("cannot prepare {}: {error}", args.sd.display()))?;
+        let version = args.image_version.as_deref().unwrap_or(VERSION);
         let facts = Facts {
             board,
             image: "paperust-sim".into(),
-            version: VERSION.into(),
+            version: version.into(),
             heap: Heap::default,
             remote_mode: true,
             address: || None,
         };
-        let footer = format!("Paperust {VERSION} {}", board.name());
+        let footer = format!("Paperust {version} {}", board.name());
         let (mut host, app, renderer) = parts(board, &args.sd, now(), board.profile() == Profile::Full, footer);
         host.set_now(now());
         host.set_sources(args.ntp.clone(), args.updates.clone(), args.plugged);
