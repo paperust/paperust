@@ -3,7 +3,8 @@ target = "xtensa-esp32s3-espidf"
 
 [target.xtensa-esp32s3-espidf]
 linker = "ldproxy"
-rustflags = ["--cfg", "espidf_time64"]
+# `std_align16` marks the build with the patched standard library (tools/stackalign/patch-std.sh).
+rustflags = ["--cfg", "espidf_time64", "--cfg", "std_align16"]
 
 [target.riscv32imc-esp-espidf]
 linker = "ldproxy"
