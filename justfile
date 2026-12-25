@@ -147,7 +147,7 @@ remote-smoke board="x4pro":
 
 # The scenario of the device check (tools/cable/check.py, docs/CABLE.md) against the simulator's
 # test image; with PORT (`/dev/cu.usbmodem...`) against the device there too, its frames compared
-# with the simulator's.
+# with the simulator's. ARGS: `--scenario all`, or names of scenarios.
 cable-check board="x4pro" port="" *args="":
     #!/usr/bin/env sh
     set -e

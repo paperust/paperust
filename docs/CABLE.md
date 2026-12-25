@@ -5,15 +5,19 @@ computer drive a device over its USB cable: press its buttons, read its frames, 
 card, let it sleep and wake, and read its log, all over the one port. The simulator runs the same
 image (`--cable`), so the same scenario runs on both and the frames are compared.
 
-State: the scenario passes on an X4 Pro (2026-12-23): all 25 frames are those of the simulator,
-through a restart and a sleep. Not yet run on an X3 or X4. What the first runs found, none of which
-the simulator can show:
+State: the ten scenarios pass on an X4 Pro (2026-12-25): the frames are those of the simulator to
+the pixel, through restarts and sleeps. Not yet run on an X3 or X4. What the runs found, none of
+which the simulator can show:
 
 - The main task had 20 KB of stack and needed 21 KB to open any EPUB for the first time, 25 KB with
   a baseline JPEG in it and 32 KB with a progressive one (25 KB since its tables are built on the
   heap), beside the 8 KB that the frame of `main` kept.
   The device restarted. `main` now leaves the stack before the reader runs, and the stack is 40 KB on
   the X4 Pro and 28 KB on the X3 and X4, where it is not measured.
+- The thread that lays books out had 20 KB of stack, and a chapter with PNG pictures left 508 bytes
+  of it. It has 28 KB now.
+- A chapter of 100 MiB of blanks (`hostile/bomb.epub`) kept the reader without an answer for more
+  than 100 seconds. A document of an EPUB past 16 MiB is no longer read.
 - `DirEntry::file_type` tells neither files nor folders on the device, so the library showed no
   folder and the fonts of the card were not found. `clippy.toml` forbids it.
 
@@ -60,7 +64,8 @@ the remote images hold none of it: `just fw` looks for the name of the protocol
 | `firmware/paperust-fw/src/cable.rs` | the USB Serial/JTAG driver under the console, the thread that reads lines, the wake-up timer, the folder of the card |
 | `bins/paperust-sim/src/cable.rs` | `--cable`: the same on the standard streams |
 | `tools/cable/paperust_cable.py` | the client (the standard library only) |
-| `tools/cable/check.py` | the scenario of the check and the comparison of frames |
+| `tools/cable/check.py` | the scenario `basics` and the comparison of frames |
+| `tools/cable/features.py` | the other scenarios, one for each group of features |
 
 The reader of the test image takes `/paperust-test` for its card, and no request leaves it. The
 books, the settings and the saved networks on the card stay as they are. The test image is
@@ -78,10 +83,29 @@ just boot-app0                                     # back to the firmware in app
 ```
 
 `PAPERUST_PORT` names the port for esptool. Only one program can use the port at a time.
-`cable-check` leaves the frames in `out/cable/sim` and `out/cable/device`, and the log of the device
-in `out/cable/device.log`. It fails when a step ends on another screen, a frame differs in one
-pixel, the log shows a panic or a watchdog, or a step left less than 2 KB of the main
-task's stack unused.
+`cable-check` leaves the frames in `out/cable/<scenario>/sim` and `out/cable/<scenario>/device`, and
+the log of the device beside them in `device.log`. It fails when a step ends on another screen, a
+frame differs in one pixel, a file the reader made differs, the log shows a panic or a watchdog, or
+less than 2 KB of the stack of the main task or of the layout thread was left unused.
+
+`--scenario` takes names with commas between them, or `all` (some 10 minutes on a device):
+`just cable-check x4pro /dev/cu.usbmodem1101 --scenario search,game`. Without it `basics` runs.
+
+| Scenario | What |
+| --- | --- |
+| `basics` | settings, the library, an EPUB and a text, a restart and a sleep |
+| `formats` | a book of every format |
+| `hostile` | damaged and hostile books |
+| `archive` | a zip archive opened as a folder |
+| `looks` | font sizes, smoothing, the four orientations, the dark theme, a font from the card, Russian |
+| `functions` | notes, links and the way back, bookmarks, `Go to`, statistics |
+| `search` | a word typed on the keyboard, its matches |
+| `sleeps` | the picture and the cover made for the sleep screen |
+| `imports` | the settings of PapyriX at the first start |
+| `game` | 2048 opens (its tiles are random and are not compared) |
+
+The books and pictures come from the checkouts of `paperust-formats` and `paperust-image` beside this
+repository. Every run empties the test card.
 
 ## The protocol
 
