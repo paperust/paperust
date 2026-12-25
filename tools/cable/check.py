@@ -23,7 +23,7 @@ import zipfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import features  # noqa: E402
-from paperust_cable import Cable, Port, Simulator  # noqa: E402
+from paperust_cable import Cable, CableError, Port, Simulator  # noqa: E402
 
 # 2026-12-20 12:00:00 UTC.
 UTC = 1797768000
@@ -161,7 +161,7 @@ class Run:
         print(f"{self.name}: heap {heap}")
         # The mark starts anew with every start, so each step has its own; the simulator has none.
         unused = min(unused for _, _, unused in self.steps.values())
-        assert unused == 0 or unused >= STACK_LEFT, f"only {unused} B of the stack were never used"
+        assert self.name == "sim" or unused >= STACK_LEFT, f"only {unused} B of the stack were never used"
 
 
 def basics(run):
@@ -244,8 +244,13 @@ def check(options, name):
             device = Run("device", Port(options.port), out, scenario, log)
             runs.append(device)
             # The library shows the version of the image: the simulator shows the device's.
-            device.device.hello()
-            version = ["--image-version", device.device.status()["version"]]
+            try:
+                device.device.hello()
+                version = ["--image-version", device.device.status()["version"]]
+            except CableError as error:
+                device.device.close()
+                print(f"device: FAILED: {error}")
+                return True
         runs.insert(0, Run("sim", Simulator(options.sim, options.board, card, *version), out, scenario))
         threads = [threading.Thread(target=run.run) for run in runs]
         for thread in threads:

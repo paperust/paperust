@@ -98,6 +98,8 @@ impl<Card> Host for X4Pro<Card> {
     fn sleep(&mut self, clock: Option<ClockFrame>) {
         // A deep sleep is a start: a new image past its first screen is confirmed first.
         self.confirmation.before_restart();
+        // The picture of the sleep screen was decoded on this stack, and the mark goes with the sleep.
+        crate::log_stack("main");
         self.front_light.off_for_sleep();
         let slept = self.panel.deep_sleep(&mut self.bus);
         log::info!("panel deep sleep: {slept:?}, bus fault={}", self.bus.faulted());
