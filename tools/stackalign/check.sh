@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Fails when a function of an Xtensa ELF realigns its stack without `movsp`.
 #
-# The compiler moves the stack pointer of a function with a local aligned to more than 16 bytes
+# The compiler moves the stack pointer of a function with a local aligned to more than 32 bytes
 # by a plain `add` after `entry` (https://github.com/espressif/llvm-project/issues/140). An
 # interrupt between the two saves the registers of the caller below the old pointer, and they
 # are read back from below the new one: the caller goes on with a wrong stack. On the X4 Pro
 # `std::sync::mpsc::channel`, whose blocks are aligned to 64 bytes, crashed up to one start in ten;
-# patch-std.sh lowers that alignment. Keep locals of our own at 16 bytes or less.
+# patch-std.sh lowers that alignment. Keep locals of our own at 16 bytes or
+# less: 32 is not honoured, and this check does not see it.
 #
 # Usage: check.sh ELF, with the toolchain of the firmware image installed.
 set -euo pipefail
